@@ -4,8 +4,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.mockk.every
 import io.mockk.mockk
@@ -16,6 +18,7 @@ import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
+import su.kidoz.jetaprog.vcs.GitCommit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -99,5 +102,34 @@ class VcsPerspectiveUiTest {
                 )
             setContent { JetaProgTheme { VcsMainArea(vm) } }
             onNodeWithText("Binary files differ; text preview is unavailable.").assertIsDisplayed()
+        }
+
+    @Test
+    fun logStripKeepsCommitCountAndExpandControlReachable() =
+        runComposeUiTest {
+            val vm = mockk<GitViewModel>()
+            every { vm.state } returns
+                MutableStateFlow(
+                    GitState(
+                        commitLog =
+                            listOf(
+                                GitCommit(
+                                    hash = "0123456789abcdef",
+                                    shortHash = "0123456",
+                                    message = "Harden terminal sessions",
+                                    author = "Aleksandr Pavlov",
+                                    authorEmail = "ckidoz@gmail.com",
+                                    relativeDate = "2 hours ago",
+                                    refs = listOf("main"),
+                                ),
+                            ),
+                    ),
+                )
+            setContent { JetaProgTheme { VcsMainArea(vm) } }
+
+            onNodeWithText("1 commits").assertIsDisplayed()
+            onNodeWithContentDescription("Expand log").assertIsDisplayed().performClick()
+            onNodeWithContentDescription("Collapse log").assertIsDisplayed()
+            onNodeWithText("Branch / Commit").assertIsDisplayed()
         }
 }

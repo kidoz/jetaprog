@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -408,7 +409,15 @@ private fun LogTab(
     label: String,
     selected: Boolean,
 ) {
-    Box(modifier = Modifier.height(Dimensions.gitLogTabStripHeight.dp)) {
+    // The tab shares its strip with the commit count and the expand control, so it must wrap its
+    // content: the selected underline below uses fillMaxWidth(), which would otherwise stretch the
+    // tab across the whole strip and squeeze those siblings down to zero width.
+    Box(
+        modifier =
+            Modifier
+                .height(Dimensions.gitLogTabStripHeight.dp)
+                .width(IntrinsicSize.Max),
+    ) {
         Row(
             modifier = Modifier.height(Dimensions.gitLogTabStripHeight.dp).padding(horizontal = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
