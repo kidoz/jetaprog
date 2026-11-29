@@ -94,8 +94,15 @@ public class GradleImportCoordinator(
     private fun Result<GradleImportModel>.toSyncState(): GradleSyncState =
         fold(
             onSuccess = { model -> GradleSyncState.Synchronized(model.modules.size) },
-            onFailure = { error -> GradleSyncState.Failed(error.message ?: "Gradle model import failed") },
+            onFailure = { error -> GradleSyncState.Failed(describeFailure(error)) },
         )
+
+    /** The failure's own message, followed by its deepest cause when that adds information. */
+    private fun describeFailure(error: Throwable): String {
+        val message = error.message ?: return "Gradle model import failed"
+        val rootCause = generateSequence(error.cause) { it.cause }.lastOrNull()?.message
+        return if (rootCause == null || rootCause in message) message else "$message\nCaused by: $rootCause"
+    }
 
     private suspend fun readExistingModules(): List<ExistingModuleEntry> {
         val path = "$projectPath/.jetaprog/modules.json"
