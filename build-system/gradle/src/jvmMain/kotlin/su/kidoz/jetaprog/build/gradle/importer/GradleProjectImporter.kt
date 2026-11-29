@@ -12,6 +12,7 @@ import org.gradle.tooling.model.idea.IdeaModuleDependency
 import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import org.gradle.tooling.model.idea.IdeaSourceDirectory
+import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
 import java.io.File
 
 private val logger = KotlinLogging.logger {}
@@ -51,11 +52,11 @@ public class GradleProjectImporter : GradleModelImporter {
                         .useBuildDistribution()
 
                 connector.connect().use { connection ->
-                    val ideaProject =
-                        connection
-                            .model(IdeaProject::class.java)
-                            .withCancellationToken(cancellation.token())
-                            .get()
+                    val request = connection.model(IdeaProject::class.java).withCancellationToken(cancellation.token())
+                    // The packaged app runs on a runtime that cannot host a daemon, so an installed JDK is
+                    // picked for it; in development the current JVM keeps hosting the daemon.
+                    GradleDaemonJavaHome.resolve(rootDir)?.let { request.setJavaHome(it) }
+                    val ideaProject = request.get()
                     Result.success(mapModel(ideaProject, rootDir))
                 }
             } catch (error: CancellationException) {

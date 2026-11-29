@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.build.gradle.wrapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.gradle.tooling.GradleConnector
+import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
 import java.io.File
 import java.nio.file.Files
 
@@ -29,11 +30,15 @@ public class JvmGradleWrapperGenerator : GradleWrapperGenerator {
                 try {
                     initScript.writeText(wrapperInitScript(spec))
                     connector.connect().use { connection ->
-                        connection
-                            .newBuild()
-                            .forTasks("wrapper")
-                            .withArguments("--init-script", initScript.absolutePath)
-                            .run()
+                        val launcher =
+                            connection
+                                .newBuild()
+                                .forTasks("wrapper")
+                                .withArguments("--init-script", initScript.absolutePath)
+                        // The packaged app runs on a runtime that cannot host a daemon, so an installed
+                        // JDK is picked for it; in development the current JVM keeps hosting the daemon.
+                        GradleDaemonJavaHome.resolve(root)?.let { launcher.setJavaHome(it) }
+                        launcher.run()
                     }
                 } finally {
                     initScript.delete()
