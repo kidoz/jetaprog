@@ -389,9 +389,13 @@ private fun MainScreenContent(
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
+    // The gear opens Settings instead of selecting a tool window, so a layout saved
+    // while it was selected restores with the Project tool window.
     LaunchedEffect(session) {
         restoredLayout.sidebarItem?.let { name ->
-            ActivityBarItem.entries.firstOrNull { it.name == name }?.let(onSelectedActivityItemChange)
+            ActivityBarItem.entries
+                .firstOrNull { it.name == name && it != ActivityBarItem.SETTINGS }
+                ?.let(onSelectedActivityItemChange)
         }
     }
 
@@ -912,8 +916,9 @@ private fun MainScreenContent(
                                 if (selectedBottomTab == BottomTab.BUILD) closeBottomPanel() else openBuildTab()
                             }
 
-                            else -> {
-                                onSelectedActivityItemChange(item)
+                            // Same dialog as File ▸ Settings…
+                            ActivityBarItem.SETTINGS -> {
+                                openSettings()
                             }
                         }
                     },
