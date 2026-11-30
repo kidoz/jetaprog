@@ -269,6 +269,10 @@ public class EditorViewModel(
                 closeAllTabs(intent.discardChanges)
             }
 
+            is EditorIntent.CloseOtherTabs -> {
+                closeOtherTabs(intent.keepIndex, intent.discardChanges)
+            }
+
             is EditorIntent.SwitchTab -> {
                 val previous = currentState.activeTabIndex
                 switchTab(intent.index)
@@ -1160,6 +1164,52 @@ public class EditorViewModel(
                 scrollLine = 0,
                 lineChangeMarkers = emptyMap(),
             )
+        }
+    }
+
+    /**
+     * Closes every tab but the one at [keepIndex], which stays open and becomes the
+     * active one. Dirty tabs ask first, with one confirmation for all of them, the
+     * way [closeAllTabs] does.
+     */
+    private fun closeOtherTabs(
+        keepIndex: Int,
+        discardChanges: Boolean = false,
+    ) {
+        val keptUri = currentState.tabs.getOrNull(keepIndex)?.uri ?: return
+        val others = currentState.tabs.filterNot { it.uri == keptUri }
+        if (others.any { it.isDirty } && !discardChanges) {
+            viewModelScope.launch {
+                emitEffect(
+                    EditorEffect.ShowConfirmation(
+                        message = "Discard unsaved changes in the other open files?",
+                        onConfirm = {
+                            // Tabs may have moved while the dialog was up: look the kept one up again.
+                            val index = currentState.tabs.indexOfFirst { it.uri == keptUri }
+                            if (index >= 0) dispatch(EditorIntent.CloseOtherTabs(index, discardChanges = true))
+                        },
+                        onCancel = {},
+                        onSave = { dispatch(EditorIntent.SaveAll) },
+                    ),
+                )
+            }
+            return
+        }
+
+        // Sessions are still in place for the language servers' close notifications.
+        others.forEach { tab -> syncDocumentClosed(tab.uri, detectLanguage(tab.name)) }
+        others.forEach { tab ->
+            autoSaveJobs.remove(tab.uri)?.cancel()
+            documentSessions.remove(tab.uri.value)
+            undoManagers.remove(tab.uri.value)
+            incrementalTokenizers.keys.removeAll { it.startsWith("${tab.uri.value}:") }
+            clearDiagnostics(tab.uri)
+        }
+        val kept = currentState.tabs.filter { it.uri == keptUri }
+        if (keepIndex == currentState.activeTabIndex) {
+            updateState { copy(tabs = kept, activeTabIndex = 0) }
+        } else {
+            activateTab(kept, 0)
         }
     }
 

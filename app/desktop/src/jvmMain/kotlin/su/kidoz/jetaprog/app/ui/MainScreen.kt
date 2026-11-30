@@ -991,6 +991,13 @@ private fun MainScreenContent(
                                 onTabClose = { index ->
                                     session.editorViewModel.dispatch(EditorIntent.CloseTab(index))
                                 },
+                                onTabCloseOthers = { index ->
+                                    session.editorViewModel.dispatch(EditorIntent.CloseOtherTabs(index))
+                                },
+                                onTabCloseAll = {
+                                    session.editorViewModel.dispatch(EditorIntent.CloseAllTabs())
+                                },
+                                onTabCopyPath = ::copyToClipboard,
                             )
                         }
 
@@ -1501,6 +1508,11 @@ private fun MainScreenContent(
             modifier = Modifier.padding(bottom = Dimensions.statusBarHeight.dp),
         )
     }
+}
+
+/** Puts [text] on the system clipboard, as the editor's own Copy does. */
+private fun copyToClipboard(text: String) {
+    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 }
 
 @Composable

@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.ui.components
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +45,14 @@ import su.kidoz.jetaprog.editor.state.EditorTab
  * - Active tab: rounded background with accent underline
  * - Better close button visibility on hover
  * - Smoother visual transitions
+ * - A right-click on a tab opens its context menu: Close, Close Others, Close All and
+ *   Copy Path. An action the host does not wire has no row.
+ *
+ * @param onTabClose Closes the tab at the given index.
+ * @param onTabCloseOthers Closes every tab but the one at the given index. Unsaved tabs
+ * go through the editor's unsaved-changes prompt.
+ * @param onTabCloseAll Closes every tab, unsaved ones through the same prompt.
+ * @param onTabCopyPath Copies the absolute path of the tab's file.
  */
 @Composable
 public fun IntelliJEditorTabs(
@@ -51,6 +61,9 @@ public fun IntelliJEditorTabs(
     onTabClick: (Int) -> Unit,
     onTabClose: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onTabCloseOthers: ((Int) -> Unit)? = null,
+    onTabCloseAll: (() -> Unit)? = null,
+    onTabCopyPath: ((String) -> Unit)? = null,
 ) {
     Row(
         modifier =
@@ -62,15 +75,60 @@ public fun IntelliJEditorTabs(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEachIndexed { index, tab ->
-            IntelliJTab(
-                tab = tab,
-                isActive = index == activeTabIndex,
-                onClick = { onTabClick(index) },
-                onClose = { onTabClose(index) },
-            )
+            ContextMenuArea(
+                // Built when the menu opens, so the rows act on the tab as it is now.
+                items = {
+                    tabContextMenuItems(
+                        path = tab.filePath,
+                        onClose = { onTabClose(index) },
+                        onCloseOthers = onTabCloseOthers?.let { action -> { action(index) } },
+                        onCloseAll = onTabCloseAll,
+                        onCopyPath = onTabCopyPath,
+                    )
+                },
+            ) {
+                IntelliJTab(
+                    tab = tab,
+                    isActive = index == activeTabIndex,
+                    onClick = { onTabClick(index) },
+                    onClose = { onTabClose(index) },
+                )
+            }
         }
     }
 }
+
+/**
+ * The rows of a tab's context menu; an action without a handler has none.
+ *
+ * @param path The tab's absolute file path, or null for a document that was never
+ * saved, whose Copy Path is then shown disabled.
+ */
+internal fun tabContextMenuItems(
+    path: String?,
+    onClose: () -> Unit,
+    onCloseOthers: (() -> Unit)?,
+    onCloseAll: (() -> Unit)?,
+    onCopyPath: ((String) -> Unit)?,
+): List<ContextMenuItem> =
+    listOfNotNull(
+        IdeContextMenuItem("Close", onClose),
+        onCloseOthers?.let { IdeContextMenuItem("Close Others", it) },
+        onCloseAll?.let { IdeContextMenuItem("Close All", it) },
+        onCopyPath?.let { copy ->
+            if (path == null) {
+                IdeContextMenuItem("Copy Path", onClick = {}, enabled = false)
+            } else {
+                IdeContextMenuItem("Copy Path", onClick = { copy(path) })
+            }
+        },
+    )
+
+/** The absolute path of the tab's file, or null for a document without one. */
+private val EditorTab.filePath: String?
+    get() = uri.value.takeIf { it.startsWith(FILE_URI_PREFIX) }?.removePrefix(FILE_URI_PREFIX)
+
+private const val FILE_URI_PREFIX = "file://"
 
 @Composable
 private fun IntelliJTab(

@@ -95,6 +95,17 @@ public sealed interface EditorIntent : Intent {
     ) : EditorIntent
 
     /**
+     * Close every tab but the one at [keepIndex], which becomes the active tab.
+     *
+     * Unsaved tabs go through the same confirmation as [CloseAllTabs]. As with
+     * [CloseTab], [discardChanges] is reserved for that confirmation flow.
+     */
+    public data class CloseOtherTabs(
+        val keepIndex: Int,
+        val discardChanges: Boolean = false,
+    ) : EditorIntent
+
+    /**
      * Switch to a tab by index.
      */
     public data class SwitchTab(
