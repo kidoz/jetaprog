@@ -56,6 +56,10 @@ public enum class MarkdownViewMode {
 
 /**
  * Markdown editor with live preview support.
+ *
+ * @param onFindUsages Passed to the code editor it hosts for its Find Usages context-menu item.
+ * @param goToDeclarationShortcut Printed next to the code editor's Go to Declaration item.
+ * @param findUsagesShortcut Printed next to the code editor's Find Usages item.
  */
 @Composable
 public fun MarkdownEditor(
@@ -67,6 +71,9 @@ public fun MarkdownEditor(
     settings: EditorSettings = EditorSettings.DEFAULT,
     modifier: Modifier = Modifier,
     syntaxTheme: SyntaxTheme? = null,
+    onFindUsages: ((TextPosition) -> Unit)? = null,
+    goToDeclarationShortcut: String? = null,
+    findUsagesShortcut: String? = null,
 ) {
     var viewMode by remember { mutableStateOf(MarkdownViewMode.SPLIT) }
     val content = state.content
@@ -119,6 +126,9 @@ public fun MarkdownEditor(
                         onSignatureHelpDismiss = { onIntent(EditorIntent.DismissSignatureHelp) },
                         onFormatDocument = { onIntent(EditorIntent.FormatDocument) },
                         onIntent = onIntent,
+                        onFindUsages = onFindUsages,
+                        goToDeclarationShortcut = goToDeclarationShortcut,
+                        findUsagesShortcut = findUsagesShortcut,
                         indentUnit = indentUnit,
                         settings = settings,
                         modifier = Modifier.fillMaxSize(),

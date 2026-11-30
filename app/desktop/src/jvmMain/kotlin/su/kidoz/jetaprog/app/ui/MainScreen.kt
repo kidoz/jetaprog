@@ -407,6 +407,17 @@ private fun MainScreenContent(
             )
         }
     }
+    // The editor context menu's Find Usages: same path as its shortcut.
+    val findUsages: (String, TextPosition) -> Unit = { uri, position ->
+        coroutineScope.launch {
+            session.navigationViewModel.processIntent(
+                NavigationIntent.ShowUsages(uri.removePrefix("file://"), position.line, position.column),
+            )
+        }
+    }
+    // Printed next to those two items, the way the Navigate menu prints them.
+    val goToDeclarationShortcut = app.keymapManager.getShortcut(NavigationActions.GOTO_DECLARATION)?.toDisplayString()
+    val findUsagesShortcut = app.keymapManager.getShortcut(NavigationActions.FIND_USAGES)?.toDisplayString()
     val terminalState by session.terminalViewModel.state.collectAsState()
     val gradleState by session.gradleViewModel.state.collectAsState()
     val gradleSyncState by session.gradleImportCoordinator.state.collectAsState()
@@ -1069,6 +1080,11 @@ private fun MainScreenContent(
                                         onGoToDefinition = { position ->
                                             goToDeclaration(activeTab.uri.value, position)
                                         },
+                                        onFindUsages = { position ->
+                                            findUsages(activeTab.uri.value, position)
+                                        },
+                                        goToDeclarationShortcut = goToDeclarationShortcut,
+                                        findUsagesShortcut = findUsagesShortcut,
                                         indentUnit =
                                             if (editorSettings.editor.useTabs) {
                                                 "\t"
@@ -1128,6 +1144,11 @@ private fun MainScreenContent(
                                         onGoToDefinition = { position ->
                                             goToDeclaration(activeTab.uri.value, position)
                                         },
+                                        onFindUsages = { position ->
+                                            findUsages(activeTab.uri.value, position)
+                                        },
+                                        goToDeclarationShortcut = goToDeclarationShortcut,
+                                        findUsagesShortcut = findUsagesShortcut,
                                         onHoverRequest = { position ->
                                             session.editorViewModel.dispatch(
                                                 EditorIntent.RequestHover(position),

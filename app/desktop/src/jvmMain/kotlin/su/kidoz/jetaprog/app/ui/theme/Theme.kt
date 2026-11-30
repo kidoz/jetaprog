@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.theme
 
+import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
 
 // Material slots are derived from the design tokens so any Material component that
 // falls back to the colorScheme (menus, dialogs, tonal surfaces) stays on-palette
@@ -130,7 +132,8 @@ private fun jetaProgScrollbarStyle(palette: IntelliJPalette): ScrollbarStyle =
  * the active [IntelliJPalette] through [LocalIntelliJColors] so custom
  * composables render on-palette, sets JetBrains Mono as the default typeface
  * so `Text` calls without an explicit `fontFamily` still render on-contract,
- * and styles desktop scrollbars from the scrollbar tokens.
+ * styles desktop scrollbars from the scrollbar tokens, and draws every context
+ * menu, the text fields' included, on the popup chrome.
  */
 @Composable
 public fun JetaProgTheme(
@@ -143,6 +146,7 @@ public fun JetaProgTheme(
     CompositionLocalProvider(
         LocalIntelliJColors provides palette,
         LocalScrollbarStyle provides jetaProgScrollbarStyle(palette),
+        LocalContextMenuRepresentation provides IdeContextMenuRepresentation,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

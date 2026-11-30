@@ -1,10 +1,14 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ContextMenuState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.contextMenuOpenDetector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.LocalTextContextMenu
+import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -72,6 +79,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -99,7 +109,24 @@ import kotlin.math.roundToInt
 
 /**
  * Code editor composable with syntax highlighting support.
+ *
+ * A right-click opens the context menu: the text field's own Cut, Copy, Paste and
+ * Select All, then the editor actions below. The click keeps a selection it lands in
+ * and otherwise selects the word under the pointer, as in IntelliJ, so Copy always
+ * has something to take.
+ *
+ * @param onGoToDefinition Jumps to the declaration of the symbol at the given position,
+ * for Ctrl/Cmd+Click and the context menu. Null leaves the context-menu item out.
+ * @param onFormatDocument Formats the whole document, for Ctrl/Cmd+Alt+L and the context
+ * menu. Null leaves the context-menu item out.
+ * @param onFindUsages Finds the usages of the symbol at the given position, the context
+ * menu's counterpart of the Find Usages shortcut. Null leaves the item out.
+ * @param goToDeclarationShortcut How the menus print the Go to Declaration shortcut, shown
+ * next to the context-menu item.
+ * @param findUsagesShortcut How the menus print the Find Usages shortcut, shown next to
+ * the context-menu item.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 public fun CodeEditor(
     state: EditorState,
@@ -111,14 +138,17 @@ public fun CodeEditor(
     onCompletionDismiss: () -> Unit = {},
     onCompletionFilterChange: (String) -> Unit = {},
     onCursorMove: (TextPosition) -> Unit = {},
-    onGoToDefinition: (TextPosition) -> Unit = {},
+    onGoToDefinition: ((TextPosition) -> Unit)? = null,
     onHoverRequest: (TextPosition) -> Unit = {},
     onHoverDismiss: () -> Unit = {},
     onSignatureHelpNextSignature: () -> Unit = {},
     onSignatureHelpPreviousSignature: () -> Unit = {},
     onSignatureHelpDismiss: () -> Unit = {},
-    onFormatDocument: () -> Unit = {},
+    onFormatDocument: (() -> Unit)? = null,
     onIntent: (EditorIntent) -> Unit = {},
+    onFindUsages: ((TextPosition) -> Unit)? = null,
+    goToDeclarationShortcut: String? = null,
+    findUsagesShortcut: String? = null,
     indentUnit: String = TextEditingOps.DEFAULT_INDENT_UNIT,
     settings: EditorSettings = EditorSettings.DEFAULT,
     modifier: Modifier = Modifier,
@@ -551,7 +581,7 @@ public fun CodeEditor(
                                                     ) ?: continue
                                                 event.changes.forEach { it.consume() }
                                                 swallowRelease = true
-                                                onGoToDefinition(liveProjection.sourcePosition(position))
+                                                onGoToDefinition?.invoke(liveProjection.sourcePosition(position))
                                             }
                                         }
                                     }
@@ -672,7 +702,81 @@ public fun CodeEditor(
                         }
                     }
 
-                    ProvideEditorBringIntoViewSpec(bringIntoViewSpec) {
+                    // The actions the context menu shares with their shortcuts: one code
+                    // path for both. They read the field when they run, not when composed.
+                    val formatDocument: () -> Unit = { onFormatDocument?.invoke() }
+                    val duplicateLine: () -> Unit = { onIntent(EditorIntent.DuplicateLine) }
+                    val deleteLine: () -> Unit = { onIntent(EditorIntent.DeleteLine) }
+                    val toggleLineComment: () -> Unit = {
+                        commentPrefix?.let { prefix ->
+                            applyEdit(
+                                TextEditingOps.toggleLineComment(
+                                    textFieldValue.text,
+                                    textFieldValue.selection.min,
+                                    textFieldValue.selection.max,
+                                    prefix,
+                                ),
+                            )
+                        }
+                    }
+                    val currentMenuActions by rememberUpdatedState(
+                        EditorMenuActions(
+                            caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
+                            // Hit-tested the way hover and Ctrl+Click are, on the editor's fixed
+                            // character grid. The grid is laid out by text line, so a wrapped
+                            // document defers to the text field's own answer.
+                            onCharacter = { position ->
+                                settings.wordWrap ||
+                                    pointerTextPosition(
+                                        pointer = position,
+                                        lines = liveProjection.text.lines(),
+                                        scrollY = 0,
+                                        scrollX = 0,
+                                        lineHeightPx = lineHeightPxF,
+                                        charWidthPx = charWidthPx,
+                                    ) != null
+                            },
+                            goToDeclaration = onGoToDefinition,
+                            goToDeclarationShortcut = goToDeclarationShortcut,
+                            findUsages = onFindUsages,
+                            findUsagesShortcut = findUsagesShortcut,
+                            formatDocument = onFormatDocument,
+                            toggleLineComment = commentPrefix?.let { toggleLineComment },
+                            duplicateLine = duplicateLine,
+                            deleteLine = deleteLine,
+                        ),
+                    )
+                    val textContextMenu =
+                        remember {
+                            object : TextContextMenu {
+                                @Composable
+                                override fun Area(
+                                    textManager: TextContextMenu.TextManager,
+                                    state: ContextMenuState,
+                                    content: @Composable () -> Unit,
+                                ) {
+                                    Box(
+                                        Modifier.contextMenuOpenDetector(key = state) { position ->
+                                            // As in IntelliJ, and on every platform: the click keeps a
+                                            // selection it lands in, and otherwise selects the word
+                                            // under the pointer. Past the end of a line there is no
+                                            // word, and the selection stays as it was.
+                                            if (currentMenuActions.onCharacter(position)) {
+                                                textManager.selectWordAtPositionIfNotAlreadySelected(position)
+                                            }
+                                            state.status = ContextMenuState.Status.Open(Rect(position, 0f))
+                                        },
+                                    ) {
+                                        content()
+                                        IdeContextMenuRepresentation.Representation(state) {
+                                            currentMenuActions.items(textManager)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                    ProvideEditorTextField(textContextMenu, bringIntoViewSpec) {
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = change@{ newValue ->
@@ -808,7 +912,7 @@ public fun CodeEditor(
 
                                             // Format document shortcut
                                             isFormatShortcut -> {
-                                                onFormatDocument()
+                                                formatDocument()
                                                 true
                                             }
 
@@ -881,13 +985,13 @@ public fun CodeEditor(
 
                                             // Duplicate line: Ctrl+D / Cmd+D
                                             plainCtrlOrMeta && keyEvent.key == Key.D -> {
-                                                onIntent(EditorIntent.DuplicateLine)
+                                                duplicateLine()
                                                 true
                                             }
 
                                             // Delete line: Ctrl+Y / Cmd+Y
                                             plainCtrlOrMeta && keyEvent.key == Key.Y -> {
-                                                onIntent(EditorIntent.DeleteLine)
+                                                deleteLine()
                                                 true
                                             }
 
@@ -1008,16 +1112,7 @@ public fun CodeEditor(
 
                                             // Toggle line comment: Ctrl+/ or Cmd+/
                                             plainCtrlOrMeta && keyEvent.key == Key.Slash -> {
-                                                commentPrefix?.let { prefix ->
-                                                    applyEdit(
-                                                        TextEditingOps.toggleLineComment(
-                                                            textFieldValue.text,
-                                                            textFieldValue.selection.min,
-                                                            textFieldValue.selection.max,
-                                                            prefix,
-                                                        ),
-                                                    )
-                                                }
+                                                toggleLineComment()
                                                 true
                                             }
 
@@ -1188,6 +1283,87 @@ public data class EditorDebugInfo(
     val showInlineValues: Boolean,
     val onToggleBreakpoint: (Int) -> Unit,
 )
+
+/**
+ * Wraps the editor's text field in what it needs on top of a plain Compose text
+ * field: the editor's context menu and the bring-into-view policy its caret
+ * reveals follow.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProvideEditorTextField(
+    textContextMenu: TextContextMenu,
+    bringIntoViewSpec: EditorBringIntoViewSpec,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalTextContextMenu provides textContextMenu) {
+        ProvideEditorBringIntoViewSpec(bringIntoViewSpec, content)
+    }
+}
+
+/**
+ * What the editor's context menu can do. The rows are built when the menu opens,
+ * so they act on the selection the right-click left and call the host's current
+ * callbacks. An action whose host gives no handler has no row.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class EditorMenuActions(
+    private val caretPosition: () -> TextPosition,
+    val onCharacter: (Offset) -> Boolean,
+    private val goToDeclaration: ((TextPosition) -> Unit)?,
+    private val goToDeclarationShortcut: String?,
+    private val findUsages: ((TextPosition) -> Unit)?,
+    private val findUsagesShortcut: String?,
+    private val formatDocument: (() -> Unit)?,
+    private val toggleLineComment: (() -> Unit)?,
+    private val duplicateLine: () -> Unit,
+    private val deleteLine: () -> Unit,
+) {
+    /** The menu rows: the text field's own actions, then the editor's. */
+    fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> =
+        listOfNotNull(
+            textManager.cut?.let { action -> textItem("Cut", Key.X, action) },
+            textManager.copy?.let { action -> textItem("Copy", Key.C, action) },
+            textManager.paste?.let { action -> textItem("Paste", Key.V, action) },
+            textManager.selectAll?.let { action -> textItem("Select All", Key.A, action) },
+            goToDeclaration?.let { action ->
+                actionItem(
+                    "Go to Declaration",
+                    goToDeclarationShortcut,
+                    onClick = { action(caretPosition()) },
+                    startsGroup = true,
+                )
+            },
+            findUsages?.let { action ->
+                actionItem("Find Usages", findUsagesShortcut, onClick = { action(caretPosition()) })
+            },
+            formatDocument?.let { action -> actionItem("Format Document", shortcutLabel(Key.L, alt = true), action) },
+            toggleLineComment?.let { action -> actionItem("Toggle Line Comment", shortcutLabel(Key.Slash), action) },
+            actionItem("Duplicate Line", shortcutLabel(Key.D), duplicateLine),
+            actionItem("Delete Line", shortcutLabel(Key.Y), deleteLine),
+        )
+
+    private fun textItem(
+        label: String,
+        key: Key,
+        action: TextContextMenu.Action,
+    ): ContextMenuItem =
+        IdeContextMenuItem(label, onClick = action.execute, enabled = action.enabled, shortcut = shortcutLabel(key))
+
+    /** An editor action; [startsGroup] puts its row below a separator. */
+    private fun actionItem(
+        label: String,
+        shortcut: String?,
+        onClick: () -> Unit,
+        startsGroup: Boolean = false,
+    ): ContextMenuItem = IdeContextMenuItem(label, onClick = onClick, shortcut = shortcut, startsGroup = startsGroup)
+}
+
+/** A chord the text field or the editor handles itself, printed as the menus print shortcuts. */
+private fun shortcutLabel(
+    key: Key,
+    alt: Boolean = false,
+): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString()
 
 /** Maximum lines scanned for inline value hints, to bound work on large files. */
 private const val MAX_INLINE_SCAN_LINES = 4000

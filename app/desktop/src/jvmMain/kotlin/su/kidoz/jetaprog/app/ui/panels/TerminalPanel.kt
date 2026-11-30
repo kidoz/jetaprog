@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.ContextMenuDataProvider
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,6 +84,7 @@ import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -152,6 +154,7 @@ public fun TerminalPanel(
                 showCursor = state.searchQuery.isEmpty() && activeTab.isCursorVisible,
                 onInput = { input -> onIntent(TerminalIntent.SendInput(input)) },
                 onViewportResize = { columns, rows -> onIntent(TerminalIntent.ResizeTerminal(columns, rows)) },
+                onClear = { onIntent(TerminalIntent.ClearOutput) },
                 focusRequester = focusRequester,
                 modifier = Modifier.weight(1f),
             )
@@ -479,6 +482,15 @@ private fun SearchBar(
     }
 }
 
+/**
+ * The terminal's output area and its input capture.
+ *
+ * A right-click opens the context menu: the selection container's own Copy, then
+ * Paste and Clear. The rows are built when the menu opens, so Paste knows whether
+ * the clipboard holds text and both act on the tab as it is then.
+ *
+ * @param onClear Clears the output, the tab-bar button's action.
+ */
 @Composable
 private fun TerminalContent(
     tab: TerminalTab,
@@ -486,6 +498,7 @@ private fun TerminalContent(
     showCursor: Boolean,
     onInput: (String) -> Unit,
     onViewportResize: (Int, Int) -> Unit,
+    onClear: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
@@ -509,6 +522,13 @@ private fun TerminalContent(
                 height = measurement.size.height.coerceAtLeast(1),
             )
         }
+    val inputMode =
+        TerminalInputMode(
+            applicationCursorKeys = tab.applicationCursorKeys,
+            bracketedPaste = tab.bracketedPaste,
+            focusReporting = tab.focusReporting,
+            applicationKeypad = tab.applicationKeypad,
+        )
 
     LaunchedEffect(tab.id) {
         focusRequester.requestFocus()
@@ -538,36 +558,46 @@ private fun TerminalContent(
                     }
                 }.clickable { focusRequester.requestFocus() },
     ) {
-        SelectionContainer {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(Spacing.sm.dp),
-                state = listState,
-            ) {
-                itemsIndexed(lines, key = { index, _ -> "line$index" }) { index, line ->
-                    TerminalOutputLine(
-                        line = line,
-                        cursorColumn = if (showCursor && index == tab.cursorLineIndex) tab.cursorColumn else -1,
-                        horizontalScrollState = horizontalScrollState,
-                    )
-                }
-                itemsIndexed(tab.errorMessages, key = { index, _ -> "error$index" }) { _, message ->
-                    TerminalErrorLine(text = message, horizontalScrollState = horizontalScrollState)
+        // The selection container brings the menu's Copy row; these complete the menu.
+        ContextMenuDataProvider(
+            items = {
+                val clipboardText = readClipboardText()
+                listOf(
+                    if (clipboardText == null) {
+                        IdeContextMenuItem("Paste", onClick = {}, enabled = false)
+                    } else {
+                        // Bracketed when the program asked for it, as the paste shortcut does.
+                        IdeContextMenuItem("Paste", onClick = { onInput(inputMode.paste(clipboardText)) })
+                    },
+                    IdeContextMenuItem("Clear", onClick = onClear, startsGroup = true),
+                )
+            },
+        ) {
+            SelectionContainer {
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(Spacing.sm.dp),
+                    state = listState,
+                ) {
+                    itemsIndexed(lines, key = { index, _ -> "line$index" }) { index, line ->
+                        TerminalOutputLine(
+                            line = line,
+                            cursorColumn = if (showCursor && index == tab.cursorLineIndex) tab.cursorColumn else -1,
+                            horizontalScrollState = horizontalScrollState,
+                        )
+                    }
+                    itemsIndexed(tab.errorMessages, key = { index, _ -> "error$index" }) { _, message ->
+                        TerminalErrorLine(text = message, horizontalScrollState = horizontalScrollState)
+                    }
                 }
             }
         }
 
         TerminalInputCapture(
             onInput = onInput,
-            inputMode =
-                TerminalInputMode(
-                    applicationCursorKeys = tab.applicationCursorKeys,
-                    bracketedPaste = tab.bracketedPaste,
-                    focusReporting = tab.focusReporting,
-                    applicationKeypad = tab.applicationKeypad,
-                ),
+            inputMode = inputMode,
             focusRequester = focusRequester,
             modifier = Modifier.align(Alignment.BottomStart),
         )
