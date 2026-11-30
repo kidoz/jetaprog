@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.ASSIGNABLE_KEYS
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -94,7 +95,7 @@ public fun KeymapPanel(
                             }
 
                             else -> {
-                                shortcuts[action]?.toDisplayString(isMac = isMacOperatingSystem())
+                                shortcuts[action]?.toDisplayString(isMac = DefaultKeymap.isMac)
                                     ?: "—"
                             }
                         },
@@ -211,9 +212,6 @@ private fun KeymapActionRow(
         }
     }
 }
-
-/** True when running on macOS, used to render ⌘-style shortcut text. */
-private fun isMacOperatingSystem(): Boolean = "Mac" in System.getProperty("os.name", "")
 
 /**
  * Converts a recorded key event into a persisted shortcut spec, or null when

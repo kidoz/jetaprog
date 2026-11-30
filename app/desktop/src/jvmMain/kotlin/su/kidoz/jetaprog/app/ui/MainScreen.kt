@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -60,7 +61,10 @@ import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
+import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.keymap.RunActions
+import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
@@ -142,7 +146,6 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
-import su.kidoz.jetaprog.configuration.ConfigurationState
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorEffect
@@ -684,6 +687,84 @@ private fun MainScreenContent(
             ),
         )
     }
+    val saveActiveDocument: () -> Unit = { session.editorViewModel.dispatch(EditorIntent.Save) }
+    val openSettings: () -> Unit = { app.settingsViewModel.dispatch(SettingsIntent.Show) }
+
+    // Run / Debug / Stop, shared by the Run menu, the toolbar and their shortcuts.
+    val runActiveConfiguration: () -> Unit = {
+        val gradleSettings = configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
+        if (gradleSettings != null) {
+            // Route Gradle runs through the Build panel so output streams live
+            session.gradleViewModel.dispatch(
+                su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
+                    taskPath = gradleSettings.taskPath,
+                    args = gradleSettings.arguments + gradleSettings.jvmArguments.map { "-D$it" },
+                ),
+            )
+            openBuildTab()
+        } else {
+            session.configurationViewModel.dispatch(ConfigurationIntent.RunActive)
+        }
+    }
+    val debugActiveConfiguration: () -> Unit = {
+        session.configurationViewModel.dispatch(ConfigurationIntent.DebugActive)
+        openDebuggerTab()
+    }
+    val stopActiveConfiguration: () -> Unit = {
+        session.configurationViewModel.dispatch(ConfigurationIntent.Stop)
+    }
+
+    // File, Run and tool-window shortcuts arrive as action ids (see
+    // ProjectSession.handleKeyEvent) and run through the same callbacks as their
+    // menu items. rememberUpdatedState keeps the collector on the latest callbacks,
+    // which close over the layout state of the current composition.
+    val performIdeAction: (String) -> Unit = { action ->
+        when (action) {
+            FileActions.SAVE -> {
+                saveActiveDocument()
+            }
+
+            FileActions.SAVE_AS -> {
+                saveFileAs()
+            }
+
+            FileActions.OPEN_FILE -> {
+                openFile()
+            }
+
+            FileActions.OPEN_PROJECT -> {
+                openProject()
+            }
+
+            FileActions.SETTINGS -> {
+                openSettings()
+            }
+
+            RunActions.RUN -> {
+                runActiveConfiguration()
+            }
+
+            RunActions.DEBUG -> {
+                debugActiveConfiguration()
+            }
+
+            RunActions.STOP -> {
+                stopActiveConfiguration()
+            }
+
+            else -> {
+                when (val item = toolWindowItemFor(action)) {
+                    ActivityBarItem.TERMINAL -> openTerminalTab()
+                    null -> Unit
+                    else -> onSelectedActivityItemChange(toggledActivityItem(selectedActivityItem, item))
+                }
+            }
+        }
+    }
+    val currentPerformIdeAction by rememberUpdatedState(performIdeAction)
+    LaunchedEffect(session) {
+        session.ideActionRequests.collect { action -> currentPerformIdeAction(action) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -698,7 +779,6 @@ private fun MainScreenContent(
                 app = app,
                 editorState = editorState,
                 gitState = gitState,
-                configurationState = configurationState,
                 selectedActivityItem = selectedActivityItem,
                 onSelectedActivityItemChange = onSelectedActivityItemChange,
                 onSelectBottomTab = { selectedBottomTab = it },
@@ -709,11 +789,15 @@ private fun MainScreenContent(
                 onNewProject = { app.newProjectViewModel.dispatch(NewProjectIntent.Show) },
                 onOpenProject = openProject,
                 onOpenFile = openFile,
+                onSave = saveActiveDocument,
                 onSaveAs = saveFileAs,
+                onRun = runActiveConfiguration,
+                onDebug = debugActiveConfiguration,
+                onStop = stopActiveConfiguration,
                 onCloseProject = {
                     coroutineScope.launch { app.closeProject() }
                 },
-                onSettings = { app.settingsViewModel.dispatch(SettingsIntent.Show) },
+                onSettings = openSettings,
             )
 
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
@@ -752,31 +836,9 @@ private fun MainScreenContent(
                 onSelectConfiguration = { id ->
                     session.configurationViewModel.dispatch(ConfigurationIntent.SelectConfiguration(id))
                 },
-                onRunConfiguration = {
-                    val gradleSettings =
-                        configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
-                    if (gradleSettings != null) {
-                        // Route Gradle runs through the Build panel so output streams live
-                        session.gradleViewModel.dispatch(
-                            su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
-                                taskPath = gradleSettings.taskPath,
-                                args =
-                                    gradleSettings.arguments +
-                                        gradleSettings.jvmArguments.map { "-D$it" },
-                            ),
-                        )
-                        openBuildTab()
-                    } else {
-                        session.configurationViewModel.dispatch(ConfigurationIntent.RunActive)
-                    }
-                },
-                onDebugConfiguration = {
-                    session.configurationViewModel.dispatch(ConfigurationIntent.DebugActive)
-                    openDebuggerTab()
-                },
-                onStopConfiguration = {
-                    session.configurationViewModel.dispatch(ConfigurationIntent.Stop)
-                },
+                onRunConfiguration = runActiveConfiguration,
+                onDebugConfiguration = debugActiveConfiguration,
+                onStopConfiguration = stopActiveConfiguration,
                 onEditConfigurations = {
                     session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
                 },
@@ -1567,7 +1629,6 @@ private fun IntelliJMenuBar(
     app: JetaProgApplication,
     editorState: EditorState,
     gitState: GitState,
-    configurationState: ConfigurationState,
     selectedActivityItem: ActivityBarItem?,
     onSelectedActivityItemChange: (ActivityBarItem?) -> Unit,
     onSelectBottomTab: (BottomTab?) -> Unit,
@@ -1578,7 +1639,11 @@ private fun IntelliJMenuBar(
     onNewProject: () -> Unit,
     onOpenProject: () -> Unit,
     onOpenFile: () -> Unit,
+    onSave: () -> Unit,
     onSaveAs: () -> Unit,
+    onRun: () -> Unit,
+    onDebug: () -> Unit,
+    onStop: () -> Unit,
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -1587,7 +1652,7 @@ private fun IntelliJMenuBar(
     val palette = LocalIntelliJColors.current
 
     fun toggleActivityItem(item: ActivityBarItem) {
-        onSelectedActivityItemChange(if (selectedActivityItem == item) null else item)
+        onSelectedActivityItemChange(toggledActivityItem(selectedActivityItem, item))
     }
 
     fun navigate(intent: NavigationIntent) {
@@ -1609,7 +1674,7 @@ private fun IntelliJMenuBar(
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
             onOpenFile = onOpenFile,
-            onSave = { session.editorViewModel.dispatch(EditorIntent.Save) },
+            onSave = onSave,
             onSaveAs = onSaveAs,
             onCloseProject = onCloseProject,
             onSettings = onSettings,
@@ -1637,32 +1702,33 @@ private fun IntelliJMenuBar(
             text = "View",
             entries =
                 listOf(
+                    // The tool-window chords differ per platform, so they come from the keymap.
                     MenuEntry(
                         "Project",
-                        ActivityBarItem.PROJECT.shortcut,
+                        keymapShortcut(ToolWindowActions.PROJECT),
                     ) { toggleActivityItem(ActivityBarItem.PROJECT) },
                     MenuEntry(
                         "Find in Files",
-                        ActivityBarItem.SEARCH.shortcut,
+                        keymapShortcut(ToolWindowActions.FIND_IN_FILES),
                     ) { toggleActivityItem(ActivityBarItem.SEARCH) },
                     MenuEntry(
                         "Git",
-                        ActivityBarItem.VCS.shortcut,
+                        keymapShortcut(ToolWindowActions.VCS),
                     ) { toggleActivityItem(ActivityBarItem.VCS) },
                     MenuEntry(
                         "Agent",
-                        ActivityBarItem.AGENT.shortcut,
+                        keymapShortcut(ToolWindowActions.AGENT),
                     ) { toggleActivityItem(ActivityBarItem.AGENT) },
                     MenuEntry(
                         "Debug",
-                        ActivityBarItem.DEBUG.shortcut,
+                        keymapShortcut(ToolWindowActions.DEBUG),
                     ) { toggleActivityItem(ActivityBarItem.DEBUG) },
                     MenuEntry(
                         "Database",
-                        ActivityBarItem.DATABASE.shortcut,
+                        keymapShortcut(ToolWindowActions.DATABASE),
                     ) { toggleActivityItem(ActivityBarItem.DATABASE) },
                     null,
-                    MenuEntry("Terminal", onClick = onOpenTerminalTab),
+                    MenuEntry("Terminal", keymapShortcut(ToolWindowActions.TERMINAL), onClick = onOpenTerminalTab),
                     MenuEntry("Build", onClick = onOpenBuildTab),
                     MenuEntry("Tests", onClick = onOpenTestsTab),
                     MenuEntry("Debugger", onClick = onOpenDebuggerTab),
@@ -1745,28 +1811,9 @@ private fun IntelliJMenuBar(
             text = "Run",
             entries =
                 listOf(
-                    MenuEntry("Run", "Shift+F10") {
-                        val gradleSettings =
-                            configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
-                        if (gradleSettings != null) {
-                            session.gradleViewModel.dispatch(
-                                GradleIntent.RunTask(
-                                    gradleSettings.taskPath,
-                                    args = gradleSettings.arguments + gradleSettings.jvmArguments.map { "-D$it" },
-                                ),
-                            )
-                            onOpenBuildTab()
-                        } else {
-                            session.configurationViewModel.dispatch(ConfigurationIntent.RunActive)
-                        }
-                    },
-                    MenuEntry("Debug", "Shift+F9") {
-                        session.configurationViewModel.dispatch(ConfigurationIntent.DebugActive)
-                        onOpenDebuggerTab()
-                    },
-                    MenuEntry("Stop", "Ctrl+F2") {
-                        session.configurationViewModel.dispatch(ConfigurationIntent.Stop)
-                    },
+                    MenuEntry("Run", "Shift+F10", onClick = onRun),
+                    MenuEntry("Debug", "Shift+F9", onClick = onDebug),
+                    MenuEntry("Stop", "Ctrl+F2", onClick = onStop),
                 ),
         )
         MenuBarItem(

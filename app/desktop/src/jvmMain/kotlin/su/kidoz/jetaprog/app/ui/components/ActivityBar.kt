@@ -42,21 +42,23 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 /**
  * Activity bar item representing a tool window.
+ *
+ * @property icon The stripe icon.
+ * @property label The accessible name shown for the stripe button.
  */
 public enum class ActivityBarItem(
     public val icon: ImageVector,
     public val label: String,
-    public val shortcut: String,
 ) {
-    PROJECT(Icons.Default.Folder, "Project", "Alt+1"),
-    SEARCH(Icons.Default.Search, "Search", "Alt+2"),
-    BUILD(Icons.Default.Build, "Build", "Alt+3"),
-    DEBUG(Icons.Default.BugReport, "Debug", "Alt+4"),
-    TERMINAL(Icons.Default.Terminal, "Terminal", "Alt+5"),
-    VCS(Icons.Default.AccountTree, "Git", "Alt+6"),
-    DATABASE(Icons.Default.Storage, "Database", "Alt+7"),
-    AGENT(Icons.Default.AutoAwesome, "AI Agent", "Alt+8"),
-    SETTINGS(Icons.Default.Settings, "Settings", ""),
+    PROJECT(Icons.Default.Folder, "Project"),
+    SEARCH(Icons.Default.Search, "Search"),
+    BUILD(Icons.Default.Build, "Build"),
+    DEBUG(Icons.Default.BugReport, "Debug"),
+    TERMINAL(Icons.Default.Terminal, "Terminal"),
+    VCS(Icons.Default.AccountTree, "Git"),
+    DATABASE(Icons.Default.Storage, "Database"),
+    AGENT(Icons.Default.AutoAwesome, "AI Agent"),
+    SETTINGS(Icons.Default.Settings, "Settings"),
 }
 
 /**

@@ -14,8 +14,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
@@ -40,6 +43,7 @@ import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
 import su.kidoz.jetaprog.app.keymap.CommandActions
+import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
@@ -60,6 +64,7 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
+import su.kidoz.jetaprog.app.ui.dialogs.isModalOverlayOpen
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
@@ -872,16 +877,34 @@ public class ProjectSession(
      */
     private var lastShiftReleaseAtMillis = 0L
 
+    private val _ideActionRequests = MutableSharedFlow<String>(extraBufferCapacity = IDE_ACTION_REQUEST_BUFFER)
+
+    /** Resolves shell shortcuts to their actions, once per key press. */
+    private val ideActions = IdeActions(keymapManager)
+
+    /**
+     * Shell actions triggered by their shortcuts (File and Run menus, tool
+     * windows), as [su.kidoz.jetaprog.app.keymap.IdeActions] ids. The main
+     * screen collects this and runs each one the way its menu item does, since
+     * they change layout state only the shell owns.
+     */
+    public val ideActionRequests: SharedFlow<String> = _ideActionRequests.asSharedFlow()
+
     /**
      * Handles an IDE-wide key event for navigation shortcuts.
      *
      * Routed from the window's preview key handler. Recognizes the [su.kidoz.jetaprog.app.keymap.KeymapManager]
      * navigation chords (Go to Class/File/Symbol, declaration, usages, structure, back/forward)
-     * plus double-Shift for Search Everywhere.
+     * plus double-Shift for Search Everywhere. Shell shortcuts are forwarded to
+     * [ideActionRequests] instead, unless an in-window modal dialog is open.
      *
-     * @return true when the event triggered a navigation action and should not propagate.
+     * @return true when the event triggered a navigation or shell action and should not propagate.
      */
     public fun handleKeyEvent(event: KeyEvent): Boolean {
+        // Resolved before anything returns early: the once-per-press rule in
+        // IdeActions has to see each held key's key-up as well.
+        val ideAction = ideActions.onKeyEvent(event)
+
         // While a navigation popup is open it owns the keyboard.
         val navState = navigationViewModel.state.value
         val popupOpen =
@@ -901,6 +924,16 @@ public class ProjectSession(
         }
 
         if (handleDoubleShift(event)) return true
+
+        // Shell chords are consumed even while held: their auto-repeat must neither
+        // run the action again nor reach the focused component on its own.
+        if (ideActions.isShortcut(event)) {
+            // An in-window modal dialog owns the keyboard (the Keymap recorder
+            // must see every chord), so let the event through untouched.
+            if (isModalOverlayOpen()) return false
+            if (ideAction != null) _ideActionRequests.tryEmit(ideAction)
+            return true
+        }
 
         if (event.type == KeyEventType.KeyDown &&
             keymapManager.findAction(event) == NavigationActions.RENAME
@@ -1261,5 +1294,8 @@ public class ProjectSession(
 
         /** How many project files the agent `@` menu asks navigation to return. */
         const val MENTION_FILE_LIMIT = 8
+
+        /** Room for shell shortcut requests queued ahead of the main screen's collector. */
+        const val IDE_ACTION_REQUEST_BUFFER = 16
     }
 }

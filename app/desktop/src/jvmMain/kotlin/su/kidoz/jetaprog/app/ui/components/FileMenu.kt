@@ -94,9 +94,9 @@ public fun FileMenu(
                             .popupChrome(Dimensions.cornerRadius.dp)
                             .padding(vertical = Spacing.xs.dp),
                 ) {
+                    // No shortcut: Ctrl+Shift+N is Go to File.
                     FileMenuItem(
                         text = "New Project...",
-                        shortcut = "Ctrl+Shift+N",
                         onClick = {
                             expanded = false
                             onNewProject()

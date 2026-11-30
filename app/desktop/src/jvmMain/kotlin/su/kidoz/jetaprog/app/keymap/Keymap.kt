@@ -2,11 +2,13 @@ package su.kidoz.jetaprog.app.keymap
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -128,6 +130,8 @@ private fun Key.toDisplayString(): String =
         Key.F10 -> "F10"
         Key.F11 -> "F11"
         Key.F12 -> "F12"
+        Key.Comma -> ","
+        Key.Slash -> "/"
         Key.Escape -> "Esc"
         Key.Enter -> "Enter"
         Key.Tab -> "Tab"
@@ -205,6 +209,68 @@ public object CommandActions {
 }
 
 /**
+ * File-menu action identifiers. The shell runs these on behalf of their
+ * shortcuts exactly as the menu items do.
+ */
+public object FileActions {
+    /** Saves the active document. */
+    public const val SAVE: String = "file.save"
+
+    /** Opens the save-as picker for the active document. */
+    public const val SAVE_AS: String = "file.saveAs"
+
+    /** Opens the picker for a single file to open in the editor. */
+    public const val OPEN_FILE: String = "file.openFile"
+
+    /** Opens the picker for another project. */
+    public const val OPEN_PROJECT: String = "file.openProject"
+
+    /** Opens the Settings dialog. */
+    public const val SETTINGS: String = "file.settings"
+}
+
+/**
+ * Run-menu action identifiers.
+ */
+public object RunActions {
+    /** Runs the selected run configuration. */
+    public const val RUN: String = "run.run"
+
+    /** Debugs the selected run configuration. */
+    public const val DEBUG: String = "run.debug"
+
+    /** Stops the running configuration. */
+    public const val STOP: String = "run.stop"
+}
+
+/**
+ * Tool-window action identifiers. Each one activates its tool window the way
+ * the View menu item does.
+ */
+public object ToolWindowActions {
+    /** The Project tool window. */
+    public const val PROJECT: String = "toolWindow.project"
+
+    /** The Find in Files tool window. */
+    public const val FIND_IN_FILES: String = "toolWindow.findInFiles"
+
+    /** The Debug tool window. */
+    public const val DEBUG: String = "toolWindow.debug"
+
+    /** The Git tool window. */
+    public const val VCS: String = "toolWindow.vcs"
+
+    /** The Database tool window. */
+    public const val DATABASE: String = "toolWindow.database"
+
+    /** The Agent tool window. */
+    public const val AGENT: String = "toolWindow.agent"
+
+    /** The Terminal tab of the bottom tool window. */
+    public const val TERMINAL: String = "toolWindow.terminal"
+}
+
+/**
  * Human-readable names for customizable actions, keyed by action id. Actions
  * missing here fall back to their raw id in the Keymap settings panel.
  */
@@ -240,6 +306,21 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         NavigationActions.NEXT_METHOD to "Next Method",
         NavigationActions.PREV_METHOD to "Previous Method",
         CommandActions.COMMAND_PALETTE to "Command Palette",
+        FileActions.SAVE to "Save",
+        FileActions.SAVE_AS to "Save As…",
+        FileActions.OPEN_FILE to "Open File…",
+        FileActions.OPEN_PROJECT to "Open Project…",
+        FileActions.SETTINGS to "Settings…",
+        RunActions.RUN to "Run",
+        RunActions.DEBUG to "Debug",
+        RunActions.STOP to "Stop",
+        ToolWindowActions.PROJECT to "Project Tool Window",
+        ToolWindowActions.FIND_IN_FILES to "Find in Files Tool Window",
+        ToolWindowActions.DEBUG to "Debug Tool Window",
+        ToolWindowActions.VCS to "Git Tool Window",
+        ToolWindowActions.DATABASE to "Database Tool Window",
+        ToolWindowActions.AGENT to "Agent Tool Window",
+        ToolWindowActions.TERMINAL to "Terminal Tool Window",
     )
 
 /**
@@ -247,9 +328,9 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
  */
 public object DefaultKeymap {
     /**
-     * All default shortcuts.
+     * The default shortcuts that are the same on every platform.
      */
-    public val shortcuts: Map<String, KeyboardShortcut> =
+    private val platformShortcuts: Map<String, KeyboardShortcut> =
         mapOf(
             // Symbol Search
             NavigationActions.GOTO_CLASS to KeyboardShortcut(Key.N, ctrl = true),
@@ -290,7 +371,78 @@ public object DefaultKeymap {
             NavigationActions.PREV_METHOD to KeyboardShortcut(Key.DirectionUp, alt = true),
             // Commands - matches IntelliJ's Find Action chord
             CommandActions.COMMAND_PALETTE to KeyboardShortcut(Key.A, ctrl = true, shift = true),
+            // File menu, as its items advertise them
+            FileActions.SAVE to KeyboardShortcut(Key.S, ctrl = true),
+            FileActions.SAVE_AS to KeyboardShortcut(Key.S, ctrl = true, shift = true),
+            FileActions.OPEN_FILE to KeyboardShortcut(Key.O, ctrl = true),
+            FileActions.OPEN_PROJECT to KeyboardShortcut(Key.O, ctrl = true, shift = true),
+            FileActions.SETTINGS to KeyboardShortcut(Key.Comma, ctrl = true),
+            // Run menu, as its items advertise them
+            RunActions.RUN to KeyboardShortcut(Key.F10, shift = true),
+            RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
+            RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),
+            // Terminal: IntelliJ's own chord, since Ctrl/Cmd+F12 is File Structure
+            ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
         )
+
+    /** The left tool windows and the digit of their stripe key, in stripe order. */
+    private val toolWindowDigits: Map<String, Key> =
+        mapOf(
+            ToolWindowActions.PROJECT to Key.One,
+            ToolWindowActions.FIND_IN_FILES to Key.Two,
+            ToolWindowActions.DEBUG to Key.Four,
+            ToolWindowActions.VCS to Key.Six,
+            ToolWindowActions.DATABASE to Key.Seven,
+            ToolWindowActions.AGENT to Key.Eight,
+        )
+
+    /** The platform these defaults were built for; see [shortcutsFor]. */
+    public val isMac: Boolean = isMacOperatingSystem()
+
+    /**
+     * All default shortcuts, for the running platform.
+     */
+    public val shortcuts: Map<String, KeyboardShortcut> = shortcutsFor(isMac)
+
+    /**
+     * Second chords for actions that take more than one, for the running platform.
+     * They are not shown in the Keymap settings panel and stay active when a
+     * custom shortcut replaces the primary one.
+     */
+    public val alternateShortcuts: Map<String, KeyboardShortcut> = alternateShortcutsFor(isMac)
+
+    /**
+     * The default shortcuts of one platform.
+     *
+     * Option+digit types characters on macOS (™, £, • in every text field), so the
+     * tool windows there take the Ctrl/Cmd+digit chord instead and Alt+digit stays
+     * unbound. Windows and Linux keep the Alt+digit chords the View menu has always
+     * printed, with Ctrl+digit as a second chord ([alternateShortcutsFor]).
+     *
+     * @param mac True for the macOS defaults, false for the Windows and Linux ones.
+     */
+    public fun shortcutsFor(mac: Boolean): Map<String, KeyboardShortcut> =
+        platformShortcuts +
+            toolWindowDigits.mapValues { (_, key) ->
+                if (mac) {
+                    KeyboardShortcut(key, ctrl = true)
+                } else {
+                    KeyboardShortcut(key, alt = true)
+                }
+            }
+
+    /**
+     * The second chords of one platform: Ctrl+digit for the Windows and Linux tool
+     * windows, none on macOS where that chord is the primary one.
+     *
+     * @param mac True for the macOS defaults, false for the Windows and Linux ones.
+     */
+    public fun alternateShortcutsFor(mac: Boolean): Map<String, KeyboardShortcut> =
+        if (mac) {
+            emptyMap()
+        } else {
+            toolWindowDigits.mapValues { (_, key) -> KeyboardShortcut(key, ctrl = true) }
+        }
 
     /**
      * Get the shortcut for an action.
@@ -298,9 +450,88 @@ public object DefaultKeymap {
     public fun getShortcut(action: String): KeyboardShortcut? = shortcuts[action]
 
     /**
-     * Find the action that matches a key event.
+     * Find the action that matches a key event, primary shortcuts before alternates.
      */
-    public fun findAction(event: KeyEvent): String? = shortcuts.entries.find { it.value.matches(event) }?.key
+    public fun findAction(event: KeyEvent): String? = shortcuts.actionFor(event) ?: alternateShortcuts.actionFor(event)
+}
+
+/** The action whose shortcut in this map matches [event]. */
+private fun Map<String, KeyboardShortcut>.actionFor(event: KeyEvent): String? =
+    entries.find { it.value.matches(event) }?.key
+
+/** True on macOS, where Option plus a key types a character instead of acting as a shortcut modifier. */
+private fun isMacOperatingSystem(): Boolean = "Mac" in System.getProperty("os.name", "")
+
+/**
+ * Resolves the shortcuts the main screen performs on behalf of a key press: the
+ * File and Run menus and the tool windows. They change layout state only the
+ * shell owns, so [su.kidoz.jetaprog.app.ProjectSession] forwards the resolved
+ * action id to it (see [su.kidoz.jetaprog.app.ProjectSession.ideActionRequests]).
+ *
+ * One instance belongs to one stream of key events, and every event of that
+ * stream, key-ups included, must pass through [onKeyEvent] for held keys to be
+ * tracked correctly.
+ */
+public class IdeActions(
+    private val keymapManager: KeymapManager,
+) {
+    /** The key of the last key-down, kept until it is released or another key is pressed. */
+    private var heldKey: Key? = null
+
+    /**
+     * The shell action to run for [event], or null when there is none: the event
+     * is not a key down, its chord is unbound or belongs to an action another
+     * component handles (navigation, the command palette), or it is the auto-repeat
+     * of a chord already run for this press.
+     *
+     * A chord acts once per press. Holding a key makes the platform repeat its
+     * key-down events and send a single key-up at the end, so a key-down that
+     * repeats the key still held is such an auto-repeat.
+     */
+    public fun onKeyEvent(event: KeyEvent): String? {
+        if (event.type != KeyEventType.KeyDown) {
+            if (event.type == KeyEventType.KeyUp && heldKey == event.key) heldKey = null
+            return null
+        }
+        val firstPress = heldKey != event.key
+        heldKey = event.key
+        return shortcutFor(event)?.takeIf { firstPress }
+    }
+
+    /**
+     * Whether [event] is a key-down of a shell shortcut chord, whether it is the
+     * first press of that chord or its auto-repeat. A held chord is consumed
+     * either way, so its repeats neither run the action again nor reach the
+     * focused component on their own.
+     */
+    public fun isShortcut(event: KeyEvent): Boolean = shortcutFor(event) != null
+
+    private fun shortcutFor(event: KeyEvent): String? {
+        if (event.type != KeyEventType.KeyDown) return null
+        return keymapManager.findAction(event)?.takeIf { it in ALL }
+    }
+
+    /** Every shell action id. */
+    public companion object {
+        public val ALL: Set<String> =
+            setOf(
+                FileActions.SAVE,
+                FileActions.SAVE_AS,
+                FileActions.OPEN_FILE,
+                FileActions.OPEN_PROJECT,
+                FileActions.SETTINGS,
+                RunActions.RUN,
+                RunActions.DEBUG,
+                RunActions.STOP,
+                ToolWindowActions.PROJECT,
+                ToolWindowActions.FIND_IN_FILES,
+                ToolWindowActions.DEBUG,
+                ToolWindowActions.VCS,
+                ToolWindowActions.DATABASE,
+                ToolWindowActions.AGENT,
+                ToolWindowActions.TERMINAL,
+            )
+    }
 }
 
 /**
@@ -310,8 +541,15 @@ public object DefaultKeymap {
  * application seeds them from the persisted settings (see [applyFromSettings])
  * and the settings dialog writes changes back through [setShortcut] and
  * [removeCustomShortcut].
+ *
+ * @param mac The platform whose default shortcuts apply. Leave it at the running
+ * platform outside tests, which use it to exercise the other one.
  */
-public class KeymapManager {
+public class KeymapManager(
+    mac: Boolean = DefaultKeymap.isMac,
+) {
+    private val defaultShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcutsFor(mac)
+    private val defaultAlternateShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.alternateShortcutsFor(mac)
     private val mutableCustomShortcuts = MutableStateFlow(emptyMap<String, KeyboardShortcut>())
 
     /** The current custom overrides, keyed by action id. */
@@ -321,7 +559,7 @@ public class KeymapManager {
      * Get the effective shortcut for an action (custom override or default).
      */
     public fun getShortcut(action: String): KeyboardShortcut? =
-        mutableCustomShortcuts.value[action] ?: DefaultKeymap.getShortcut(action)
+        mutableCustomShortcuts.value[action] ?: defaultShortcuts[action]
 
     /**
      * Set a custom shortcut for an action.
@@ -361,17 +599,15 @@ public class KeymapManager {
     /**
      * Find the action that matches a key event (custom overrides first).
      */
-    public fun findAction(event: KeyEvent): String? {
-        mutableCustomShortcuts.value.entries
-            .find { it.value.matches(event) }
-            ?.let { return it.key }
-        return DefaultKeymap.findAction(event)
-    }
+    public fun findAction(event: KeyEvent): String? =
+        mutableCustomShortcuts.value.actionFor(event)
+            ?: defaultShortcuts.actionFor(event)
+            ?: defaultAlternateShortcuts.actionFor(event)
 
     /**
      * Get all actions with their effective shortcuts.
      */
-    public fun getAllShortcuts(): Map<String, KeyboardShortcut> = DefaultKeymap.shortcuts + mutableCustomShortcuts.value
+    public fun getAllShortcuts(): Map<String, KeyboardShortcut> = defaultShortcuts + mutableCustomShortcuts.value
 
     /**
      * Whether [action] has a user-defined override.
@@ -418,6 +654,7 @@ public val ASSIGNABLE_KEYS: List<Key> =
                 Key.PageUp,
                 Key.PageDown,
                 Key.Spacebar,
+                Key.Comma,
                 Key.DirectionUp,
                 Key.DirectionDown,
                 Key.DirectionLeft,

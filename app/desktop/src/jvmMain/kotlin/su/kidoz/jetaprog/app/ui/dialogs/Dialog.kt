@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +20,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+
+/** Number of modal overlays that are currently composed. */
+private val openModalOverlays = MutableStateFlow(0)
+
+/**
+ * True while a [DialogOverlay]-based modal dialog is showing.
+ *
+ * These overlays live in the main window, so unlike platform dialogs they do
+ * not stop its global shortcuts; shell actions check this to avoid running
+ * behind an open dialog.
+ */
+internal fun isModalOverlayOpen(): Boolean = openModalOverlays.value > 0
 
 /**
  * IntelliJ-styled modal dialog.
@@ -60,6 +75,11 @@ public fun DialogOverlay(
     content: @Composable () -> Unit,
 ) {
     if (!isVisible) return
+
+    DisposableEffect(Unit) {
+        openModalOverlays.update { it + 1 }
+        onDispose { openModalOverlays.update { (it - 1).coerceAtLeast(0) } }
+    }
 
     Box(
         modifier =
