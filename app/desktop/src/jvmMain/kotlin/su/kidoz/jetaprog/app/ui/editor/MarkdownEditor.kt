@@ -60,6 +60,9 @@ public enum class MarkdownViewMode {
  * @param onFindUsages Passed to the code editor it hosts for its Find Usages context-menu item.
  * @param goToDeclarationShortcut Printed next to the code editor's Go to Declaration item.
  * @param findUsagesShortcut Printed next to the code editor's Find Usages item.
+ * @param focusRequest Passed to the code editor it hosts: incremented by the shell
+ * whenever the editor was revealed, so the keyboard moves into it.
+ * @param onFocusRequestHandled Reports that [focusRequest] was served.
  */
 @Composable
 public fun MarkdownEditor(
@@ -74,6 +77,8 @@ public fun MarkdownEditor(
     onFindUsages: ((TextPosition) -> Unit)? = null,
     goToDeclarationShortcut: String? = null,
     findUsagesShortcut: String? = null,
+    focusRequest: Int = 0,
+    onFocusRequestHandled: () -> Unit = {},
 ) {
     var viewMode by remember { mutableStateOf(MarkdownViewMode.SPLIT) }
     val content = state.content
@@ -133,6 +138,8 @@ public fun MarkdownEditor(
                         settings = settings,
                         modifier = Modifier.fillMaxSize(),
                         syntaxTheme = syntaxTheme,
+                        focusRequest = focusRequest,
+                        onFocusRequestHandled = onFocusRequestHandled,
                     )
                 }
             }

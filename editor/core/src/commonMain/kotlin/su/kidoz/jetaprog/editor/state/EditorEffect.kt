@@ -45,6 +45,18 @@ public sealed interface EditorEffect : Effect {
     ) : EditorEffect
 
     /**
+     * A file was opened or navigated to by request, as opposed to restored with the
+     * workspace. The shell makes the editor visible, since a tool-window perspective
+     * can have taken its place.
+     *
+     * @param requestFocus Whether the editor should also take the keyboard. False for
+     * an open that came from a single click in the Project tree, which keeps it.
+     */
+    public data class RevealEditor(
+        val requestFocus: Boolean = true,
+    ) : EditorEffect
+
+    /**
      * File was closed.
      */
     public data class FileClosed(

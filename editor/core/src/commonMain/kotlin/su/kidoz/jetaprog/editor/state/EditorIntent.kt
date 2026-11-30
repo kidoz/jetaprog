@@ -13,9 +13,15 @@ public sealed interface EditorIntent : Intent {
 
     /**
      * Open a file at the given path.
+     *
+     * @param requestFocus Whether the open is an explicit navigation (Go to File, a
+     * search result, the Open File dialog), after which the editor takes the keyboard.
+     * A click in the Project tree passes false: the editor is revealed, but the tree
+     * keeps the keyboard so the arrow keys keep navigating it.
      */
     public data class OpenFile(
         val path: String,
+        val requestFocus: Boolean = true,
     ) : EditorIntent
 
     /**

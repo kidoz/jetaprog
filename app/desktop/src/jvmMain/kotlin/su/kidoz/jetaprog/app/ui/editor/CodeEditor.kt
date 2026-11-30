@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -125,6 +127,11 @@ import kotlin.math.roundToInt
  * next to the context-menu item.
  * @param findUsagesShortcut How the menus print the Find Usages shortcut, shown next to
  * the context-menu item.
+ * @param focusRequest Incremented by the shell whenever the editor was revealed (a file
+ * was opened or navigated to). The editor then takes the keyboard, as IntelliJ does
+ * after navigation.
+ * @param onFocusRequestHandled Reports that [focusRequest] was served, so the shell can
+ * clear it: an editor composed later for unrelated reasons must not take the keyboard.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -154,11 +161,21 @@ public fun CodeEditor(
     modifier: Modifier = Modifier,
     syntaxTheme: SyntaxTheme? = null,
     debug: EditorDebugInfo? = null,
+    focusRequest: Int = 0,
+    onFocusRequestHandled: () -> Unit = {},
 ) {
     val palette = LocalIntelliJColors.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
     val verticalScrollState = remember(state.activeDocumentUri) { androidx.compose.foundation.ScrollState(0) }
     val horizontalScrollState = remember(state.activeDocumentUri) { androidx.compose.foundation.ScrollState(0) }
+
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusRequest) {
+        if (focusRequest != 0) {
+            focusRequester.requestFocus()
+            onFocusRequestHandled()
+        }
+    }
 
     // The text field reveals its caret whenever it gains focus, using the caret it held
     // before the click that focused it (see EditorBringIntoViewSpec). Reveals stay muted
@@ -1143,7 +1160,11 @@ public fun CodeEditor(
                                                 false
                                             }
                                         }
-                                    },
+                                    }
+                                    // Last in the chain on purpose: the scroll modifiers carry
+                                    // a focus target that is never focusable, and a requester
+                                    // serves the first target below itself.
+                                    .focusRequester(focusRequester),
                             decorationBox = { innerTextField ->
                                 Box {
                                     // Render syntax-highlighted text as visual layer

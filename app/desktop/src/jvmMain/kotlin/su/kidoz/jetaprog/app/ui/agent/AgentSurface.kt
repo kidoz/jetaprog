@@ -367,6 +367,21 @@ internal fun AgentRestorationNotice(
     }
 }
 
+/**
+ * Docks the agent perspective into the left tool window.
+ *
+ * @param dispatch Receives the intent for the agent that is showing.
+ * @param mirrorLayout Also receives it when the docked flag lives on another session,
+ * so the main layout follows.
+ */
+internal fun dockAgentToToolWindow(
+    dispatch: (AgentIntent) -> Unit,
+    mirrorLayout: ((AgentIntent) -> Unit)?,
+) {
+    dispatch(AgentIntent.DockToToolWindow)
+    mirrorLayout?.invoke(AgentIntent.DockToToolWindow)
+}
+
 @Composable
 private fun AgentHeader(
     state: AgentUiState,
@@ -416,8 +431,7 @@ private fun AgentHeader(
                 }
             } else {
                 HeaderIcon(Icons.Default.CloseFullscreen, "Dock") {
-                    dispatch(AgentIntent.DockToToolWindow)
-                    mirrorLayout?.invoke(AgentIntent.DockToToolWindow)
+                    dockAgentToToolWindow(dispatch, mirrorLayout)
                 }
             }
         }

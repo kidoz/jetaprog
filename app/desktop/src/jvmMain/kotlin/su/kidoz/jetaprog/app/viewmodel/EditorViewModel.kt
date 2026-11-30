@@ -226,6 +226,7 @@ public class EditorViewModel(
         when (intent) {
             is EditorIntent.OpenFile -> {
                 openFile(intent.path)
+                revealEditor(intent.path, intent.requestFocus)
             }
 
             is EditorIntent.RestoreSession -> {
@@ -359,6 +360,7 @@ public class EditorViewModel(
 
             is EditorIntent.NavigateTo -> {
                 navigateTo(intent.path, intent.position)
+                revealEditor(intent.path)
             }
 
             // Completion intents
@@ -2170,6 +2172,24 @@ public class EditorViewModel(
         openFile(path, recordInHistory = false)
         goToLine(position.line + 1)
         moveCursor(position, synchronizeUi = true)
+    }
+
+    /**
+     * Asks the shell to show the editor after [path] was opened or navigated to on
+     * request. A workspace restore reopens its tabs through [openFile] as well, so
+     * the request is made for the two navigation intents only. Nothing is asked
+     * when the file did not become the active document.
+     *
+     * [requestFocus] is passed through from the open: navigation asks for the
+     * keyboard, a click in the Project tree does not.
+     */
+    private suspend fun revealEditor(
+        path: String,
+        requestFocus: Boolean = true,
+    ) {
+        if (currentState.activeDocumentUri == DocumentUri.file(path)) {
+            emitEffect(EditorEffect.RevealEditor(requestFocus))
+        }
     }
 
     /**

@@ -71,6 +71,7 @@ import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
+import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
@@ -429,6 +430,12 @@ private fun MainScreenContent(
     val debugState by session.debugViewModel.state.collectAsState()
     var showBreakpointsDialog by remember { mutableStateOf(false) }
     val databaseState by session.databaseViewModel.state.collectAsState()
+    // The main session owns the agent's docked flag even while the worktree agent is
+    // showing, so layout changes made there are mirrored onto it.
+    val agentViewModel by session.agentSessionHost.active.collectAsState()
+    val mainAgentState by session.agentSessionViewModel.state.collectAsState()
+    val viewingWorktree = agentViewModel !== session.agentSessionViewModel
+    val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
     val currentProjectPath = session.projectPath
     val notificationCenter = app.notificationCenter
@@ -523,6 +530,25 @@ private fun MainScreenContent(
         }
     }
 
+    // Same as the Dock button in the agent header.
+    val dockAgent: () -> Unit = { dockAgentToToolWindow(agentViewModel::dispatch, mirrorLayout) }
+
+    // A file was opened or navigated to while Git or the Agent had the main area:
+    // hand the main area back to the editor.
+    val revealEditor: () -> Unit = {
+        when (val reveal = editorRevealFor(selectedActivityItem, mainAgentState.docked)) {
+            is EditorReveal.SelectActivityItem -> onSelectedActivityItemChange(reveal.item)
+            EditorReveal.DockAgent -> dockAgent()
+            null -> Unit
+        }
+    }
+    val currentRevealEditor by rememberUpdatedState(revealEditor)
+
+    // Bumped whenever the editor is revealed. The editor takes the keyboard and
+    // reports the request served, so it is not repeated when the editor is next
+    // composed for an unrelated reason.
+    var editorFocusRequest by remember(session) { mutableStateOf(0) }
+
     // Session-scoped effect collectors: toasts plus navigation effects
     // (go-to-definition jumps, usages popup, symbol search, index refresh).
     LaunchedEffect(session) {
@@ -530,6 +556,15 @@ private fun MainScreenContent(
             when (effect) {
                 is EditorEffect.ShowError -> {
                     notificationCenter.error(title = "Editor", message = effect.message)
+                }
+
+                // Layout state: read through rememberUpdatedState so the decision
+                // uses the activity bar and agent layout as they are now.
+                is EditorEffect.RevealEditor -> {
+                    currentRevealEditor()
+                    // A click in the Project tree reveals the editor but leaves the
+                    // keyboard in the tree, so the arrow keys keep navigating it.
+                    if (effect.requestFocus) editorFocusRequest++
                 }
 
                 is EditorEffect.NavigateTo -> {
@@ -890,10 +925,7 @@ private fun MainScreenContent(
                 // Left tool window (resizable) — content switches with the activity bar
                 val sidebarItem = selectedActivityItem
                 val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
-                val agentViewModel by session.agentSessionHost.active.collectAsState()
-                val mainAgentState by session.agentSessionViewModel.state.collectAsState()
                 val worktreeAgent by session.agentSessionHost.worktree.collectAsState()
-                val viewingWorktree = agentViewModel !== session.agentSessionViewModel
                 val checkoutLabel =
                     when {
                         viewingWorktree -> "Main"
@@ -907,7 +939,6 @@ private fun MainScreenContent(
                         session.agentSessionHost.showWorktree()
                     }
                 }
-                val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
                     val minWidth = Dimensions.toolWindowMinWidth.dp
@@ -1000,7 +1031,11 @@ private fun MainScreenContent(
                             }
                             ProjectPanel(
                                 projectPath = currentProjectPath,
-                                onFileOpen = { path -> session.editorViewModel.dispatch(EditorIntent.OpenFile(path)) },
+                                // A single click reveals the editor and leaves the
+                                // keyboard in the tree, as IntelliJ does.
+                                onFileOpen = { path ->
+                                    session.editorViewModel.dispatch(EditorIntent.OpenFile(path, requestFocus = false))
+                                },
                                 modifier = panelModifier,
                                 fileSystem = app.fileSystem,
                                 fileActions = session.projectFileActions,
@@ -1162,6 +1197,8 @@ private fun MainScreenContent(
                                             },
                                         settings = editorSettings.editor,
                                         modifier = Modifier.fillMaxSize(),
+                                        focusRequest = editorFocusRequest,
+                                        onFocusRequestHandled = { editorFocusRequest = 0 },
                                     )
                                 } else {
                                     CodeEditor(
@@ -1275,6 +1312,8 @@ private fun MainScreenContent(
                                                     )
                                                 },
                                         modifier = Modifier.fillMaxSize(),
+                                        focusRequest = editorFocusRequest,
+                                        onFocusRequestHandled = { editorFocusRequest = 0 },
                                     )
                                 }
                             } else {
