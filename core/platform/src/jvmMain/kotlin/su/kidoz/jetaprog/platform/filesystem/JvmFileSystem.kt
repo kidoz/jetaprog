@@ -19,6 +19,7 @@ import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchEvent
 import java.nio.file.WatchKey
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
@@ -73,6 +74,7 @@ public class JvmFileSystem : FileSystem {
                     val temporaryFile = Files.createTempFile(parent, ".${target.fileName}.", ".tmp")
                     temporary = temporaryFile
                     Files.writeString(temporaryFile, content, encoding)
+                    carryOverPermissions(temporaryFile, target)
                     replaceFile(temporaryFile, target)
                     Unit
                 } finally {
@@ -93,6 +95,38 @@ public class JvmFileSystem : FileSystem {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: AtomicMoveNotSupportedException) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    /**
+     * Gives the replacement the permissions the target should have, because the move in
+     * [replaceFile] makes the target take the replacement's mode: a temporary file starts
+     * as owner-only `rw-------`, which would silently drop a script's executable bit and
+     * make a shared file unreadable for others. An existing target keeps its own
+     * permissions; a new file gets `rw-rw-r--`, the usual mode for files the user creates.
+     * File systems without POSIX permissions are left alone.
+     */
+    private fun carryOverPermissions(
+        replacement: Path,
+        target: Path,
+    ) {
+        if ("posix" !in FileSystems.getDefault().supportedFileAttributeViews()) return
+        try {
+            val permissions =
+                if (target.exists()) {
+                    Files.getPosixFilePermissions(target)
+                } else {
+                    setOf(
+                        PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.GROUP_READ,
+                        PosixFilePermission.GROUP_WRITE,
+                        PosixFilePermission.OTHERS_READ,
+                    )
+                }
+            Files.setPosixFilePermissions(replacement, permissions)
+        } catch (_: UnsupportedOperationException) {
+            // The store does not expose POSIX permissions after all; the content is still saved.
         }
     }
 
