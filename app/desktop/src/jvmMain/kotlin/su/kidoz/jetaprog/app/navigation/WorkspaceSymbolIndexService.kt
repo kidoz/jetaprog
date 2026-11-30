@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.platform.filesystem.ScanExclusions
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import java.io.File
 import java.io.IOException
@@ -81,8 +82,8 @@ public class WorkspaceSymbolIndexService(
     }
 
     public companion object {
-        public val EXCLUDED_DIRECTORIES: Set<String> =
-            setOf("build", "out", "dist", "node_modules", "target", "bin", "obj")
+        /** Build output and dependency caches, the names every workspace scan skips. */
+        public val EXCLUDED_DIRECTORIES: Set<String> = ScanExclusions.OUTPUT_DIRECTORY_NAMES
 
         /** Files larger than this are skipped to keep indexing fast. */
         public const val MAX_INDEXED_FILE_BYTES: Long = 1_000_000L

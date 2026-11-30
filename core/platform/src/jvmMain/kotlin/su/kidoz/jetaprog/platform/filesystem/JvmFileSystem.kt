@@ -255,9 +255,24 @@ public class JvmFileSystem : FileSystem {
                 registerPath(root)
                 if (recursive && Files.isDirectory(root)) {
                     runCatching {
-                        Files.walk(root).use { paths ->
-                            paths.filter { Files.isDirectory(it) && it != root }.forEach { registerPath(it) }
-                        }
+                        // Build output and tool state are never watched: they dwarf the sources and
+                        // would use up the process's supply of watch descriptors.
+                        Files.walkFileTree(
+                            root,
+                            object : SimpleFileVisitor<Path>() {
+                                override fun preVisitDirectory(
+                                    dir: Path,
+                                    attrs: BasicFileAttributes,
+                                ): FileVisitResult {
+                                    if (dir == root) return FileVisitResult.CONTINUE
+                                    if (ScanExclusions.isExcludedDirectoryName(dir.fileName.toString())) {
+                                        return FileVisitResult.SKIP_SUBTREE
+                                    }
+                                    registerPath(dir)
+                                    return FileVisitResult.CONTINUE
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -275,6 +290,15 @@ public class JvmFileSystem : FileSystem {
                                 @Suppress("UNCHECKED_CAST")
                                 val ev = event as WatchEvent<Path>
                                 val eventPath = watchablePath.resolve(ev.context())
+                                // An excluded directory is reported by its parent when it appears or
+                                // disappears; what happens inside it never is, and that one event is
+                                // of no interest to the workspace either.
+                                if (ScanExclusions.isExcludedRelativePath(
+                                        watchedPath.relativize(eventPath).toString(),
+                                    )
+                                ) {
+                                    continue
+                                }
                                 val eventType =
                                     when (event.kind()) {
                                         StandardWatchEventKinds.ENTRY_CREATE -> FileSystemEventType.CREATED

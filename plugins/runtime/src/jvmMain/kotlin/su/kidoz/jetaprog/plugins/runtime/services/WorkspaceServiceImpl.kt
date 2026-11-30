@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
+import su.kidoz.jetaprog.platform.filesystem.ScanExclusions
 import su.kidoz.jetaprog.plugins.api.services.SettingsAccessService
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceFolder
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceService
@@ -60,6 +61,8 @@ public class WorkspaceServiceImpl(
 
                 if (entry.isDirectory) {
                     if (exclude != null && matchesPattern(entry.name, exclude)) continue
+                    // Build output and tool state hold no project files and dwarf the sources.
+                    if (ScanExclusions.isExcludedDirectoryName(entry.name)) continue
                     searchDir(entry.path)
                 } else {
                     if (matchesPattern(entry.name, pattern)) {
