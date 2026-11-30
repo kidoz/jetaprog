@@ -17,7 +17,8 @@
         </encoder>
     </appender>
 
-    <logger name="su.kidoz.jetaprog" level="DEBUG"/>
+    <!-- INFO in packaged builds; the Gradle run tasks pass -DJETAPROG_LOG_LEVEL=DEBUG for development. -->
+    <logger name="su.kidoz.jetaprog" level="${JETAPROG_LOG_LEVEL:-INFO}"/>
 
     <root level="INFO">
         <appender-ref ref="STDOUT"/>

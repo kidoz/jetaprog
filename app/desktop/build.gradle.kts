@@ -107,6 +107,11 @@ tasks.register<Test>("liveAgentRecoveryTest") {
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
 
+// Development runs keep debug logging; packaged builds default to INFO (see logback.xml).
+tasks.matching { it.name == "run" || it.name == "hotRunJvm" }.configureEach {
+    if (this is JavaExec) systemProperty("JETAPROG_LOG_LEVEL", "DEBUG")
+}
+
 compose.desktop {
     application {
         mainClass = "su.kidoz.jetaprog.app.MainKt"
