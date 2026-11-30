@@ -235,7 +235,7 @@ public object SettingsSchemaGenerator {
             SettingsFieldSchema("editor.bracketMatching", SchemaType.BOOLEAN, "Highlight matching brackets", "true"),
         )
         fields.add(SettingsFieldSchema("editor.autoCloseBrackets", SchemaType.BOOLEAN, "Auto-close brackets", "true"))
-        fields.add(SettingsFieldSchema("editor.autoSave", SchemaType.BOOLEAN, "Auto-save files", "false"))
+        fields.add(SettingsFieldSchema("editor.autoSave", SchemaType.BOOLEAN, "Auto-save files", "true"))
         fields.add(
             SettingsFieldSchema(
                 "editor.autoSaveDelayMs",

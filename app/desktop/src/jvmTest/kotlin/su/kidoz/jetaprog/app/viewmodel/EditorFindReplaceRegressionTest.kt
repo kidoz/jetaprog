@@ -34,8 +34,11 @@ class EditorFindReplaceRegressionTest {
         val settings = mockk<SettingsService>()
         coEvery { fs.readText(any(), any()) } returns Result.success(content)
         coEvery { fs.writeText(any(), any(), any()) } returns Result.failure(IllegalStateException("Disk is read-only"))
-        every { settings.getCurrentSettings() } returns AllSettings()
-        every { settings.settings } returns MutableStateFlow(AllSettings())
+        // These checks drive edits through the find bar and formatting; auto-save must not
+        // rewrite the document under them with its save actions.
+        val noAutoSave = AllSettings().let { it.copy(editor = it.editor.copy(autoSave = false)) }
+        every { settings.getCurrentSettings() } returns noAutoSave
+        every { settings.settings } returns MutableStateFlow(noAutoSave)
         val vm = EditorViewModel(fs, settings)
         try {
             vm.dispatch(EditorIntent.OpenFile("/audit/a.txt"))

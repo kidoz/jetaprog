@@ -80,8 +80,11 @@ class EditorFormattingRegressionTest {
         coEvery { fileSystem.readText("/a.kt", any()) } returns Result.success("one\ntwo\nthree\nfour\nfive")
         coEvery { fileSystem.readText("/b.kt", any()) } returns Result.success("other")
         val settingsService = mockk<SettingsService>()
-        every { settingsService.getCurrentSettings() } returns AllSettings()
-        every { settingsService.settings } returns MutableStateFlow(AllSettings())
+        // These checks drive edits through the find bar and formatting; auto-save must not
+        // rewrite the document under them with its save actions.
+        val noAutoSave = AllSettings().let { it.copy(editor = it.editor.copy(autoSave = false)) }
+        every { settingsService.getCurrentSettings() } returns noAutoSave
+        every { settingsService.settings } returns MutableStateFlow(noAutoSave)
         val formatter = DelayedFormatter(formattedText)
         val viewModel = EditorViewModel(fileSystem, settingsService)
         val registration = FormatterRegistry.register(formatter)

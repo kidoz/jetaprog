@@ -241,7 +241,7 @@ public class EditorViewModel(
                     documentSessions[intent.uri.value]?.version == intent.expectedVersion &&
                     currentState.tabs.any { it.uri == intent.uri && it.isDirty }
                 ) {
-                    saveDocument(intent.uri)
+                    saveDocument(intent.uri, announce = false)
                 }
             }
 
@@ -861,7 +861,14 @@ public class EditorViewModel(
         saveDocument(currentState.activeDocumentUri ?: return)
     }
 
-    private suspend fun saveDocument(uri: DocumentUri) {
+    /**
+     * @param announce Whether to confirm the save with a notification. Auto-saves pass
+     * `false`: they follow every typing pause and would otherwise notify constantly.
+     */
+    private suspend fun saveDocument(
+        uri: DocumentUri,
+        announce: Boolean = true,
+    ) {
         val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
         val path = uri.toPath() ?: return
         val session = documentSessions[uri.value] ?: return
@@ -897,7 +904,7 @@ public class EditorViewModel(
             emitEffect(EditorEffect.FileSaved(path))
             syncDocumentSaved(uri, languageId, contentToSave)
             scheduleLint(uri, languageId, contentToSave, LintTrigger.SAVE)
-            emitEffect(EditorEffect.ShowNotification("File saved", NotificationType.SUCCESS))
+            if (announce) emitEffect(EditorEffect.ShowNotification("File saved", NotificationType.SUCCESS))
         } catch (error: ExternalFileChangeException) {
             markSaveFailed(uri, error)
             emitEffect(

@@ -46,9 +46,10 @@ public data class EditorSettings(
      */
     val autoCloseBrackets: Boolean = true,
     /**
-     * Enable auto-save after a delay.
+     * Enable auto-save after a delay. On by default, so an edit reaches disk without a
+     * Save and survives a crash or an accidental close.
      */
-    val autoSave: Boolean = false,
+    val autoSave: Boolean = true,
     /**
      * Delay in milliseconds before auto-save triggers.
      */

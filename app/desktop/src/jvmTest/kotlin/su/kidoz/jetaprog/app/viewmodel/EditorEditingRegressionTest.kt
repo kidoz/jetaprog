@@ -6,9 +6,12 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -19,6 +22,7 @@ import su.kidoz.jetaprog.common.completion.TextEditData
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
@@ -93,6 +97,25 @@ class EditorEditingRegressionTest {
             assertEquals("edited A\n", vm.state.value.content)
             vm.perform(EditorIntent.Undo)
             assertEquals("edited A  ", vm.state.value.content)
+        }
+
+    @Test
+    fun autoSaveStaysQuietWhileAnExplicitSaveIsAnnounced() =
+        testEditor(autoSave = true) { vm, _ ->
+            val announcements = mutableListOf<String>()
+            val collector =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    vm.effects.collect { if (it is EditorEffect.ShowNotification) announcements += it.message }
+                }
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("edited A\n"))
+            vm.state.first { it.tabs.none { tab -> tab.isDirty } }
+            assertEquals(emptyList(), announcements)
+
+            vm.perform(EditorIntent.UpdateContent("edited again\n"))
+            vm.perform(EditorIntent.Save)
+            assertEquals(listOf("File saved"), announcements)
+            collector.cancel()
         }
 
     @Test
