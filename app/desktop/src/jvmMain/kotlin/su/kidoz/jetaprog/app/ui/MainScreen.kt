@@ -864,6 +864,7 @@ private fun MainScreenContent(
                 branchName = gitState.branch,
                 branches = gitState.branches,
                 ahead = gitState.ahead,
+                behind = gitState.behind,
                 isGitBusy = gitState.isBusy,
                 onUpdate = { session.gitViewModel.pull() },
                 onPush = { session.gitViewModel.push() },
@@ -1934,6 +1935,7 @@ internal fun MainToolbar(
     branchName: String?,
     branches: List<su.kidoz.jetaprog.vcs.GitBranch>,
     ahead: Int,
+    behind: Int = 0,
     isGitBusy: Boolean = false,
     onUpdate: () -> Unit,
     onPush: () -> Unit,
@@ -2020,6 +2022,7 @@ internal fun MainToolbar(
                         ToolbarAction(
                             icon = Icons.Filled.South,
                             label = "Update",
+                            badge = behind,
                             onClick = onUpdate,
                             showLabel = !compact,
                             enabled = !isGitBusy,
