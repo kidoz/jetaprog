@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.CloneRepositoryViewModel
@@ -42,7 +43,7 @@ public fun CloneRepositoryDialog(
         onDismiss = { viewModel.dispatch(CloneRepositoryIntent.Hide) },
     ) {
         DialogContainer(
-            modifier = Modifier.width(560.dp),
+            modifier = Modifier.width(Dimensions.cloneDialogWidth.dp),
         ) {
             Text(
                 text = "Clone Repository",
