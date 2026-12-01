@@ -1,10 +1,49 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
+import su.kidoz.jetaprog.app.ui.toolbar.filterBranches
+import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitCommit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+@OptIn(ExperimentalTestApi::class)
 class GitUiEnhancementsTest {
+    @Test
+    fun branchSelectorExposesBranchNameAndFiltersBranches() =
+        runComposeUiTest {
+            val branches =
+                listOf(
+                    GitBranch("main", isCurrent = true),
+                    GitBranch("design/application-branding", isCurrent = false),
+                    GitBranch("feature/git-ui", isCurrent = false),
+                )
+            setContent {
+                JetaProgTheme {
+                    BranchSelector(
+                        branchName = "main",
+                        branches = branches,
+                        onCheckoutBranch = {},
+                        onCreateBranch = {},
+                        onDeleteBranch = {},
+                        onRenameBranch = { _, _ -> },
+                    )
+                }
+            }
+
+            onNodeWithContentDescription("Branch: main").assertIsDisplayed().performClick()
+            onNodeWithText("Search branches…").assertIsDisplayed()
+            onNodeWithText("design/application-branding").assertIsDisplayed()
+            assertEquals(listOf("feature/git-ui"), filterBranches(branches, "git").map { it.name })
+        }
+
     @Test
     fun unifiedDiffParserBuildsHunkSeparatorsAndChangeBlocks() {
         val diff =

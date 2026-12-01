@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.toolbar
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,19 +13,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,11 +48,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,16 +76,19 @@ import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.vcs.GitBranch
 
 /**
- * Toolbar branch chip with a dropdown for switching and creating branches.
+ * Toolbar branch chip with a searchable, scrollable dropdown for switching,
+ * creating, renaming, and deleting local branches.
  *
  * Styled to match IntelliJ IDEA's branch widget in the main toolbar.
  */
 @Composable
+@Suppress("LongMethod")
 public fun BranchSelector(
     branchName: String,
     branches: List<GitBranch>,
@@ -75,6 +100,7 @@ public fun BranchSelector(
     enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var isCreating by remember { mutableStateOf(false) }
     var newBranchName by remember { mutableStateOf("") }
     var renamingBranch by remember { mutableStateOf<String?>(null) }
@@ -83,6 +109,7 @@ public fun BranchSelector(
 
     val closeMenu = {
         expanded = false
+        searchQuery = ""
         isCreating = false
         newBranchName = ""
         renamingBranch = null
@@ -100,14 +127,16 @@ public fun BranchSelector(
                     .height(Dimensions.chipHeight.dp)
                     .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                     .background(LocalIntelliJColors.current.surfaceElevated)
-                    .clickable(enabled = enabled) { expanded = !expanded }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Branch: $branchName"
+                    }.clickable(enabled = enabled, role = Role.DropdownList) { expanded = !expanded }
                     .padding(horizontal = Dimensions.toolbarChipHorizontalPadding.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Dimensions.toolbarChipSpacing.dp),
         ) {
             Icon(
                 imageVector = Icons.Filled.AccountTree,
-                contentDescription = "Branch",
+                contentDescription = null,
                 tint = LocalIntelliJColors.current.success,
                 modifier = Modifier.size(Dimensions.gitLogIconSize.dp),
             )
@@ -137,14 +166,15 @@ public fun BranchSelector(
                 Column(
                     modifier =
                         Modifier
-                            .width(Dimensions.menuWidth.dp)
+                            .width(Dimensions.gitBranchPopupWidth.dp)
                             .popupChrome(Dimensions.cornerRadius.dp)
                             .padding(vertical = Spacing.xs.dp),
                 ) {
                     when {
                         isCreating -> {
-                            NewBranchField(
+                            BranchNameField(
                                 name = newBranchName,
+                                placeholder = "New branch name",
                                 onNameChange = { newBranchName = it },
                                 onConfirm = {
                                     if (newBranchName.isNotBlank()) {
@@ -152,12 +182,17 @@ public fun BranchSelector(
                                         closeMenu()
                                     }
                                 },
+                                onCancel = {
+                                    isCreating = false
+                                    newBranchName = ""
+                                },
                             )
                         }
 
                         renamingBranch != null -> {
-                            NewBranchField(
+                            BranchNameField(
                                 name = renameValue,
+                                placeholder = "Rename branch",
                                 onNameChange = { renameValue = it },
                                 onConfirm = {
                                     if (renameValue.isNotBlank()) {
@@ -165,35 +200,62 @@ public fun BranchSelector(
                                         closeMenu()
                                     }
                                 },
+                                onCancel = {
+                                    renamingBranch = null
+                                    renameValue = ""
+                                },
                             )
                         }
 
                         else -> {
-                            branches.forEach { branch ->
-                                BranchMenuItem(
-                                    branch = branch,
-                                    onClick = {
-                                        if (!branch.isCurrent) {
-                                            onCheckoutBranch(branch.name)
-                                        }
-                                        closeMenu()
-                                    },
-                                    onRename = {
-                                        renamingBranch = branch.name
-                                        renameValue = branch.name
-                                    },
-                                    onDelete = {
-                                        pendingDelete = branch.name
-                                        closeMenu()
-                                    },
-                                )
-                            }
-
-                            if (branches.isNotEmpty()) {
-                                HorizontalDivider(color = LocalIntelliJColors.current.border)
-                            }
-
+                            BranchSearchField(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                onDismiss = closeMenu,
+                            )
+                            HorizontalDivider(color = LocalIntelliJColors.current.border)
                             NewBranchAction(onClick = { isCreating = true })
+                            HorizontalDivider(color = LocalIntelliJColors.current.border)
+                            val filtered =
+                                remember(branches, searchQuery) {
+                                    filterBranches(branches, searchQuery)
+                                }
+                            if (filtered.isEmpty()) {
+                                Text(
+                                    text = "No matching branches",
+                                    color = LocalIntelliJColors.current.textMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                                )
+                            } else {
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = Dimensions.gitBranchPopupMaxHeight.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                ) {
+                                    filtered.forEach { branch ->
+                                        BranchMenuItem(
+                                            branch = branch,
+                                            onClick = {
+                                                if (!branch.isCurrent) {
+                                                    onCheckoutBranch(branch.name)
+                                                }
+                                                closeMenu()
+                                            },
+                                            onRename = {
+                                                renamingBranch = branch.name
+                                                renameValue = branch.name
+                                            },
+                                            onDelete = {
+                                                pendingDelete = branch.name
+                                                closeMenu()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -201,17 +263,114 @@ public fun BranchSelector(
         }
     }
 
-    pendingDelete?.let { branchName ->
+    pendingDelete?.let { targetBranch ->
         ConfirmationDialog(
             title = "Delete branch?",
-            message = "Delete local branch \"$branchName\"? Git refuses to delete branches that are not fully merged.",
+            message =
+                "Delete local branch \"$targetBranch\"? " +
+                    "Git refuses to delete branches that are not fully merged.",
             confirmLabel = "Delete",
             onConfirm = {
-                onDeleteBranch(branchName)
+                onDeleteBranch(targetBranch)
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null },
         )
+    }
+}
+
+/** Filters [branches] by case-insensitive substring match, keeping the current branch first. */
+internal fun filterBranches(
+    branches: List<GitBranch>,
+    query: String,
+): List<GitBranch> {
+    val needle = query.trim()
+    val matching =
+        if (needle.isEmpty()) {
+            branches
+        } else {
+            branches.filter { it.name.contains(needle, ignoreCase = true) }
+        }
+    return matching.sortedWith(compareByDescending<GitBranch> { it.isCurrent }.thenBy { it.name.lowercase() })
+}
+
+@Composable
+private fun BranchSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalIntelliJColors.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)
+                .height(Dimensions.chipHeight.dp)
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                .background(palette.inputBackground)
+                .border(
+                    width = Dimensions.dividerThickness.dp,
+                    color = palette.inputBorder,
+                    shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
+                ).padding(horizontal = Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = palette.textMuted,
+            modifier = Modifier.size(Dimensions.iconSm.dp),
+        )
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "Search branches…",
+                    color = palette.inputPlaceholder,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle =
+                    TextStyle(
+                        color = palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                    ),
+                cursorBrush = SolidColor(palette.accent),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                onDismiss()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+            )
+        }
+        if (query.isNotEmpty()) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Clear branch filter",
+                tint = palette.textMuted,
+                modifier =
+                    Modifier
+                        .size(Dimensions.iconSm.dp)
+                        .clickable { onQueryChange("") },
+            )
+        }
     }
 }
 
@@ -222,8 +381,27 @@ private fun BranchMenuItem(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val palette = LocalIntelliJColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val slashIndex = branch.name.lastIndexOf('/')
+    val formattedName =
+        remember(branch.name, palette) {
+            buildAnnotatedString {
+                if (slashIndex > 0) {
+                    withStyle(SpanStyle(color = palette.textMuted)) {
+                        append(branch.name.substring(0, slashIndex + 1))
+                    }
+                    withStyle(SpanStyle(color = palette.textPrimary)) {
+                        append(branch.name.substring(slashIndex + 1))
+                    }
+                } else {
+                    withStyle(SpanStyle(color = palette.textPrimary)) {
+                        append(branch.name)
+                    }
+                }
+            }
+        }
 
     Row(
         modifier =
@@ -231,8 +409,8 @@ private fun BranchMenuItem(
                 .fillMaxWidth()
                 .background(
                     when {
-                        branch.isCurrent -> LocalIntelliJColors.current.selectionBackground
-                        isHovered -> LocalIntelliJColors.current.buttonBackgroundHover
+                        branch.isCurrent -> palette.selectionBackground
+                        isHovered -> palette.buttonBackgroundHover
                         else -> Color.Transparent
                     },
                 ).hoverable(interactionSource)
@@ -243,43 +421,36 @@ private fun BranchMenuItem(
         Icon(
             imageVector = if (branch.isCurrent) Icons.Filled.Check else Icons.Filled.AccountTree,
             contentDescription = null,
-            tint =
-                if (branch.isCurrent) {
-                    LocalIntelliJColors.current.accent
-                } else {
-                    LocalIntelliJColors.current.textSecondary
-                },
+            tint = if (branch.isCurrent) palette.accent else palette.textSecondary,
             modifier = Modifier.size(Dimensions.iconMd.dp),
         )
         Spacer(modifier = Modifier.width(Spacing.sm.dp))
         Text(
-            text = branch.name,
-            color = LocalIntelliJColors.current.textPrimary,
+            text = formattedName,
             fontSize = 12.sp,
             fontWeight = if (branch.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (isHovered) {
-            if (branch.isCurrent) {
-                IconButton(onClick = onRename, modifier = Modifier.size(Dimensions.gitBranchActionSize.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Rename branch",
-                        tint = LocalIntelliJColors.current.textSecondary,
-                        modifier = Modifier.size(Dimensions.gitBranchActionIconSize.dp),
-                    )
-                }
-            } else {
-                IconButton(onClick = onDelete, modifier = Modifier.size(Dimensions.gitBranchActionSize.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Delete branch",
-                        tint = LocalIntelliJColors.current.textSecondary,
-                        modifier = Modifier.size(Dimensions.gitBranchActionIconSize.dp),
-                    )
-                }
+        if (isHovered || branch.isCurrent) {
+            IconButton(onClick = onRename, modifier = Modifier.size(Dimensions.gitBranchActionSize.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Rename branch ${branch.name}",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(Dimensions.gitBranchActionIconSize.dp),
+                )
+            }
+        }
+        if (isHovered && !branch.isCurrent) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(Dimensions.gitBranchActionSize.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Delete branch ${branch.name}",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(Dimensions.gitBranchActionIconSize.dp),
+                )
             }
         }
     }
@@ -317,15 +488,20 @@ private fun NewBranchAction(onClick: () -> Unit) {
 }
 
 @Composable
-private fun NewBranchField(
+private fun BranchNameField(
     name: String,
+    placeholder: String,
     onNameChange: (String) -> Unit,
     onConfirm: () -> Unit,
+    onCancel: () -> Unit,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
     OutlinedTextField(
         value = name,
         onValueChange = onNameChange,
-        placeholder = { Text("New branch name") },
+        placeholder = { Text(placeholder) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onConfirm() }),
@@ -344,6 +520,15 @@ private fun NewBranchField(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        onCancel()
+                        true
+                    } else {
+                        false
+                    }
+                },
     )
 }
