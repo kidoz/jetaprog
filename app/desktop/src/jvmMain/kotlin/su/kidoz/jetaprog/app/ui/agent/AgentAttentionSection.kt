@@ -2,14 +2,20 @@ package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -30,9 +36,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -40,7 +48,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-/** Pinned next actions; permissions can be inspected without searching the transcript. */
+/** A single status line: what the agent is doing, what needs the user, and the one next action. */
 @Composable
 internal fun AgentAttentionSection(
     attention: AgentAttention,
@@ -54,43 +62,86 @@ internal fun AgentAttentionSection(
     detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
     requestExpanded: Boolean? = null,
     onRequestExpandedChange: ((Boolean) -> Unit)? = null,
+    checks: List<AgentCheck> = emptyList(),
+    onShowChecks: (() -> Unit)? = null,
 ) {
     if (attention.status == AgentSessionStatus.IDLE && !connectionFailed && !reviewVisible) return
     val approval = attention.approval
     var expanded by remember(approval?.id) { mutableStateOf(false) }
     val showingRequest = requestExpanded ?: expanded
     val colors = LocalIntelliJColors.current
+    val statusText =
+        when {
+            stopState == AgentStopState.STOPPING -> "Stopping"
+            waitingForInput && approval == null -> "Waiting for input"
+            connectionFailed -> "Connection failed"
+            else -> sessionStatusLabel(attention.status)
+        }
+    val statusTone =
+        when {
+            connectionFailed -> StatusTone.ERROR
+            stopState == AgentStopState.STOPPING -> StatusTone.WARNING
+            approval != null || waitingForInput -> StatusTone.WARNING
+            attention.execution == AgentExecution.INTERRUPTED -> StatusTone.NEUTRAL
+            attention.execution == AgentExecution.FAILED -> StatusTone.ERROR
+            attention.status == AgentSessionStatus.REVIEW_READY -> StatusTone.ACCENT
+            attention.execution == AgentExecution.RUNNING -> StatusTone.ACCENT
+            else -> StatusTone.NEUTRAL
+        }
+    // The strip is tinted only when the user must act; a running task stays on the plain surface.
+    val needsUser = approval != null || waitingForInput || connectionFailed || attention.failure != null
     Column(
-        modifier.fillMaxWidth().background(colors.toolCardBackground).padding(Spacing.sm.dp),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        modifier
+            .fillMaxWidth()
+            .background(if (needsUser) colors.warning.copy(alpha = 0.06f) else colors.toolCardBackground),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.popupRowHeightCompact.dp).padding(horizontal = Spacing.md.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
+            StatusDot(statusTone.color())
             Text(
-                if (stopState == AgentStopState.STOPPING) {
-                    "Stopping"
-                } else if (waitingForInput && attention.approval == null) {
-                    "Waiting for input"
-                } else if (connectionFailed) {
-                    "Connection failed"
-                } else {
-                    sessionStatusLabel(attention.status)
-                },
+                statusText,
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
+            // Activity detail stays quiet and yields space to the actions on a narrow dock.
+            if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null && !waitingForInput) {
+                TaskActivity(presence, Modifier.weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (approval != null) {
+                // The collapsed request names what is being asked, so the click is a choice, not a search.
+                if (!showingRequest) {
+                    Text(
+                        text = approval.command ?: approval.title,
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 220.dp).horizontalScroll(rememberScrollState()),
+                    )
+                }
+                AttentionButton(
+                    if (showingRequest) "Hide request" else "Review request",
+                    expanded = showingRequest,
+                    onClick = {
+                        expanded = !showingRequest
+                        onRequestExpandedChange?.invoke(expanded)
+                    },
+                )
+            }
             if (attention.execution == AgentExecution.RUNNING && stopState != AgentStopState.STOPPING) {
                 AttentionButton("Stop", onClick = { dispatch(AgentIntent.Stop) })
             }
             if (connectionFailed) {
                 AttentionButton("Retry", onClick = { dispatch(AgentIntent.EnsureConnected) })
             }
-        }
-        if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null && !waitingForInput) {
-            TaskActivity(presence)
         }
         if (attention.execution == AgentExecution.INTERRUPTED) {
             Text(
@@ -109,6 +160,7 @@ internal fun AgentAttentionSection(
                 },
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp),
             )
         }
         if (connectionFailed) {
@@ -116,6 +168,7 @@ internal fun AgentAttentionSection(
                 "Check the agent command and sign-in, then retry.",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp),
             )
         }
         attention.failure?.let {
@@ -126,21 +179,14 @@ internal fun AgentAttentionSection(
                 modifier =
                     Modifier
                         .heightIn(max = detailMaxHeight)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Spacing.md.dp),
             )
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            if (approval != null) {
-                AttentionButton(
-                    if (showingRequest) "Hide request" else "Review request",
-                    expanded = showingRequest,
-                    onClick = {
-                        expanded = !showingRequest
-                        onRequestExpandedChange?.invoke(expanded)
-                    },
-                )
-            }
-            if (reviewVisible || (attention.pendingFiles > 0 && attention.execution != AgentExecution.RUNNING)) {
+        val reviewAction =
+            reviewVisible || (attention.pendingFiles > 0 && attention.execution != AgentExecution.RUNNING)
+        if (reviewAction) {
+            Row(modifier = Modifier.padding(horizontal = Spacing.sm.dp)) {
                 AttentionButton(
                     if (reviewVisible) "Back to conversation" else "Review changes (${attention.pendingFiles})",
                     onClick = { dispatch(if (reviewVisible) AgentIntent.HideReview else AgentIntent.ShowReview) },
@@ -149,7 +195,7 @@ internal fun AgentAttentionSection(
         }
         if (showingRequest && approval != null) {
             Column(
-                Modifier.heightIn(max = detailMaxHeight).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = detailMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.sm.dp),
             ) {
                 ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
             }
@@ -159,7 +205,7 @@ internal fun AgentAttentionSection(
 
 /** Quiet activity detail; the explicit lifecycle determines whether this is shown. */
 @Composable
-private fun TaskActivity(presence: Presence) {
+private fun TaskActivity(presence: Presence, modifier: Modifier = Modifier) {
     var elapsed by remember(presence.startedAtEpochMillis) { mutableStateOf(0L) }
     LaunchedEffect(presence.startedAtEpochMillis) {
         while (true) {
@@ -176,6 +222,7 @@ private fun TaskActivity(presence: Presence) {
         style = MaterialTheme.typography.bodySmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
     )
 }
 

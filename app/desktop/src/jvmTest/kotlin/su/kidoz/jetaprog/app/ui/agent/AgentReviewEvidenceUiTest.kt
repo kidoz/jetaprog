@@ -94,9 +94,9 @@ class AgentReviewEvidenceUiTest {
                 }
             }
             onNodeWithContentDescription("Active workspace").assertTextEquals("Workspace unavailable")
-            onNodeWithText("Not run").assertIsDisplayed()
-            onNodeWithText("Checks").performClick()
-            onNodeWithText("No command evidence in this session.").assertIsDisplayed()
+            // An idle session with no turns shows no checks band; the workspace identity stands alone.
+            onNodeWithText("Not run").assertDoesNotExist()
+            onNodeWithText("Checks").assertDoesNotExist()
             onAllNodesWithText("Worktree").assertCountEquals(1)
         }
 

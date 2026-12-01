@@ -4,6 +4,8 @@ import su.kidoz.jetaprog.acp.protocol.AcpPatch
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.app.ui.agent.AgentCompaction
+import su.kidoz.jetaprog.app.ui.agent.AgentCost
+import su.kidoz.jetaprog.app.ui.agent.AgentNotice
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTelemetry
 
 /** Applies metadata without deriving execution or authorization from presentation events. */
@@ -21,6 +23,9 @@ internal fun AgentSessionTelemetry.applyTelemetry(update: SessionUpdate): AgentS
                 usage =
                     "Context: ${update.used} / ${update.size} tokens" +
                         (update.cost?.let { " · Session cost: ${it.amount} ${it.currency}" } ?: ""),
+                contextUsed = update.used,
+                contextSize = update.size,
+                cost = update.cost?.let { AgentCost(it.amount, it.currency) },
             )
         }
 
@@ -31,6 +36,7 @@ internal fun AgentSessionTelemetry.applyTelemetry(update: SessionUpdate): AgentS
                         notices +
                             listOfNotNull("${update.severity}: ${update.title}", update.description).joinToString("\n")
                     ).takeLast(MAX_SESSION_NOTICES),
+                noticeItems = (noticeItems + AgentNotice(update.severity, update.title, update.description)).takeLast(MAX_SESSION_NOTICES),
             )
         }
 

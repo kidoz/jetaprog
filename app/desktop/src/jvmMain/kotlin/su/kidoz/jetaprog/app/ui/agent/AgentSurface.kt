@@ -214,8 +214,12 @@ internal fun AgentSurfaceContent(
     val workspaceReview = reviewing && state.reviewScope == ReviewScope.WORKSPACE
     val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
     var expandedPanel by remember(state.activeRecordId, attention.approval?.id) { mutableStateOf<TaskPanel?>(null) }
-    val showChecks =
-        !reviewing && (checks.isNotEmpty() || files.isNotEmpty() || state.goal != null || state.turns.isEmpty())
+    // Checks stay reachable once a command has run, while a turn is active, or while their
+    // drawer is open. An idle session with no command evidence no longer spends a row on "Not run".
+    // Review hosts its own checks evidence, so the bottom band yields to keep one surface at a time.
+    val checksRelevant =
+        !reviewing &&
+            (checks.isNotEmpty() || attention.execution != AgentExecution.IDLE || expandedPanel == TaskPanel.CHECKS)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val detailMaxHeight = maxHeight / 4
         Column(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
@@ -237,14 +241,8 @@ internal fun AgentSurfaceContent(
                                     if (workspaceReview) Modifier else Modifier.verticalScroll(rememberScrollState()),
                                 ),
                     ) {
-                        state.telemetry.title?.let { AgentStatusMessage(it) }
-                        state.telemetry.usage?.let { AgentStatusMessage(it) }
-                        state.telemetry.notices
-                            .lastOrNull()
-                            ?.let { AgentStatusMessage(it) }
-                        state.telemetry.compactions.lastOrNull()?.let {
-                            AgentStatusMessage("Context compaction: ${it.status}")
-                        }
+                        // Session title, usage, notices and compactions are agent-reported metadata.
+                        // They surface in the header and task panel rather than as permanent rows here.
                         val goalNotice = state.goalNotice
                         if (!goalNotice.isNullOrBlank()) AgentStatusMessage(goalNotice)
                         if (reviewing) {
@@ -278,7 +276,7 @@ internal fun AgentSurfaceContent(
                     SessionChangesRail(state, dispatch)
                 }
             }
-            if (showChecks) {
+            if (checksRelevant) {
                 AgentChecksSection(
                     checks = checks,
                     workspace = workspace,
