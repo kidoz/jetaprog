@@ -244,6 +244,20 @@ public object RunActions {
 }
 
 /**
+ * Version-control action identifiers.
+ */
+public object VcsActions {
+    /** Opens the Commit / Git tool window. */
+    public const val COMMIT: String = "vcs.commit"
+
+    /** Pushes the current branch to its upstream. */
+    public const val PUSH: String = "vcs.push"
+
+    /** Updates (pulls) the current branch from its upstream. */
+    public const val UPDATE: String = "vcs.update"
+}
+
+/**
  * Tool-window action identifiers. Each one activates its tool window the way
  * the View menu item does.
  */
@@ -314,6 +328,9 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         RunActions.RUN to "Run",
         RunActions.DEBUG to "Debug",
         RunActions.STOP to "Stop",
+        VcsActions.COMMIT to "Commit…",
+        VcsActions.PUSH to "Push",
+        VcsActions.UPDATE to "Update Project",
         ToolWindowActions.PROJECT to "Project Tool Window",
         ToolWindowActions.FIND_IN_FILES to "Find in Files Tool Window",
         ToolWindowActions.DEBUG to "Debug Tool Window",
@@ -381,6 +398,10 @@ public object DefaultKeymap {
             RunActions.RUN to KeyboardShortcut(Key.F10, shift = true),
             RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
             RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),
+            // Git / VCS actions (matching IntelliJ IDEA)
+            VcsActions.COMMIT to KeyboardShortcut(Key.K, ctrl = true),
+            VcsActions.PUSH to KeyboardShortcut(Key.K, ctrl = true, shift = true),
+            VcsActions.UPDATE to KeyboardShortcut(Key.T, ctrl = true),
             // Terminal: IntelliJ's own chord, since Ctrl/Cmd+F12 is File Structure
             ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
         )
@@ -523,6 +544,9 @@ public class IdeActions(
                 RunActions.RUN,
                 RunActions.DEBUG,
                 RunActions.STOP,
+                VcsActions.COMMIT,
+                VcsActions.PUSH,
+                VcsActions.UPDATE,
                 ToolWindowActions.PROJECT,
                 ToolWindowActions.FIND_IN_FILES,
                 ToolWindowActions.DEBUG,

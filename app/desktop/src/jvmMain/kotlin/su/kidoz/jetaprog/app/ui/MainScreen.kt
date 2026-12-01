@@ -65,6 +65,7 @@ import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
+import su.kidoz.jetaprog.app.keymap.VcsActions
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
@@ -789,6 +790,22 @@ private fun MainScreenContent(
 
             RunActions.STOP -> {
                 stopActiveConfiguration()
+            }
+
+            VcsActions.COMMIT -> {
+                onSelectedActivityItemChange(ActivityBarItem.VCS)
+            }
+
+            VcsActions.UPDATE -> {
+                if (gitState.isRepository && !gitState.isBusy) {
+                    session.gitViewModel.pull()
+                }
+            }
+
+            VcsActions.PUSH -> {
+                if (gitState.isRepository && !gitState.isBusy) {
+                    session.gitViewModel.push()
+                }
             }
 
             else -> {
@@ -1882,18 +1899,33 @@ private fun IntelliJMenuBar(
                 ),
         )
         MenuBarItem(
-            text = "VCS",
+            text = if (gitState.isRepository) "Git" else "VCS",
             entries =
                 listOf(
-                    MenuEntry("Show Git Tool Window") { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                    MenuEntry(
+                        "Show Git Tool Window",
+                        keymapShortcut(ToolWindowActions.VCS),
+                    ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
                     null,
-                    MenuEntry("Commit...") { onSelectedActivityItemChange(ActivityBarItem.VCS) },
-                    MenuEntry("Update Project", enabled = !gitState.isBusy && gitState.isRepository) {
+                    MenuEntry(
+                        "Commit...",
+                        keymapShortcut(VcsActions.COMMIT),
+                    ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                    MenuEntry(
+                        "Update Project",
+                        keymapShortcut(VcsActions.UPDATE),
+                        enabled = !gitState.isBusy && gitState.isRepository,
+                    ) {
                         session.gitViewModel.pull()
                     },
-                    MenuEntry("Push", enabled = !gitState.isBusy && gitState.isRepository) {
+                    MenuEntry(
+                        "Push",
+                        keymapShortcut(VcsActions.PUSH),
+                        enabled = !gitState.isBusy && gitState.isRepository,
+                    ) {
                         session.gitViewModel.push()
                     },
+                    null,
                     MenuEntry("Refresh", enabled = !gitState.isBusy) { session.gitViewModel.refresh() },
                 ),
         )
