@@ -36,6 +36,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.state.EditorTab
+import su.kidoz.jetaprog.vcs.GitChangeType
 
 /**
  * Modern flat-styled editor tabs with IntelliJ-inspired design.
@@ -53,8 +54,11 @@ import su.kidoz.jetaprog.editor.state.EditorTab
  * go through the editor's unsaved-changes prompt.
  * @param onTabCloseAll Closes every tab, unsaved ones through the same prompt.
  * @param onTabCopyPath Copies the absolute path of the tab's file.
+ * @param gitStatuses Optional repository-relative path to Git change type map for tab name coloring.
+ * @param projectRoot Optional project root path used to resolve repository-relative paths for [gitStatuses].
  */
 @Composable
+@Suppress("LongParameterList")
 public fun IntelliJEditorTabs(
     tabs: List<EditorTab>,
     activeTabIndex: Int,
@@ -64,7 +68,10 @@ public fun IntelliJEditorTabs(
     onTabCloseOthers: ((Int) -> Unit)? = null,
     onTabCloseAll: (() -> Unit)? = null,
     onTabCopyPath: ((String) -> Unit)? = null,
+    gitStatuses: Map<String, GitChangeType> = emptyMap(),
+    projectRoot: String? = null,
 ) {
+    val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
     Row(
         modifier =
             modifier
@@ -75,6 +82,16 @@ public fun IntelliJEditorTabs(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEachIndexed { index, tab ->
+            val tabGitStatus =
+                if (gitStatuses.isEmpty() || normalizedRoot == null) {
+                    null
+                } else {
+                    tab.filePath
+                        ?.replace('\\', '/')
+                        ?.takeIf { it.startsWith("$normalizedRoot/") }
+                        ?.removePrefix("$normalizedRoot/")
+                        ?.let { gitStatuses[it] }
+                }
             ContextMenuArea(
                 // Built when the menu opens, so the rows act on the tab as it is now.
                 items = {
@@ -90,6 +107,7 @@ public fun IntelliJEditorTabs(
                 IntelliJTab(
                     tab = tab,
                     isActive = index == activeTabIndex,
+                    gitStatus = tabGitStatus,
                     onClick = { onTabClick(index) },
                     onClose = { onTabClose(index) },
                 )
@@ -134,24 +152,30 @@ private const val FILE_URI_PREFIX = "file://"
 private fun IntelliJTab(
     tab: EditorTab,
     isActive: Boolean,
+    gitStatus: GitChangeType?,
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val palette = LocalIntelliJColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
     val backgroundColor =
         when {
-            isActive -> LocalIntelliJColors.current.tabBackgroundSelected
-            isHovered -> LocalIntelliJColors.current.tabBackgroundHover
+            isActive -> palette.tabBackgroundSelected
+            isHovered -> palette.tabBackgroundHover
             else -> Color.Transparent
         }
 
     val textColor =
-        when {
-            isActive -> LocalIntelliJColors.current.textPrimary
-            isHovered -> LocalIntelliJColors.current.textPrimary
-            else -> LocalIntelliJColors.current.textSecondary
+        when (gitStatus) {
+            GitChangeType.ADDED -> palette.success
+            GitChangeType.MODIFIED -> palette.info
+            GitChangeType.DELETED -> palette.error
+            GitChangeType.RENAMED, GitChangeType.COPIED -> palette.warning
+            GitChangeType.UNTRACKED -> palette.vcsUntracked
+            GitChangeType.CONFLICTED -> palette.error
+            else -> if (isActive || isHovered) palette.textPrimary else palette.textSecondary
         }
 
     Box(

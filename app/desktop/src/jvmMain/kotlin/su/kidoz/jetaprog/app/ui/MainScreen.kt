@@ -1187,6 +1187,8 @@ private fun MainScreenContent(
                                     session.editorViewModel.dispatch(EditorIntent.CloseAllTabs())
                                 },
                                 onTabCopyPath = ::copyToClipboard,
+                                gitStatuses = gitStatuses,
+                                projectRoot = currentProjectPath,
                             )
                         }
 
