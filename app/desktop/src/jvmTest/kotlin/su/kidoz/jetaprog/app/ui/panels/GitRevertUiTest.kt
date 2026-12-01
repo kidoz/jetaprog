@@ -56,16 +56,18 @@ class GitRevertUiTest {
                     GitState(staged = listOf(staged), unstaged = listOf(unstaged, untracked), selected = unstaged),
                 )
             setContent { JetaProgTheme(darkTheme = dark) { GitPanel(vm, Modifier.width(320.dp)) } }
-            onNodeWithText("Revert").assertIsDisplayed()
+            onNodeWithText("Staged Changes").assertIsDisplayed()
+            onNodeWithText("Unstaged Changes").assertIsDisplayed()
+            onNodeWithContentDescription("Revert").assertIsDisplayed()
             onRoot().saveUiArtifacts("git-revert-${if (dark) "dark" else "light"}")
-            onNodeWithText("Revert").performClick()
+            onNodeWithContentDescription("Revert").performClick()
             onNodeWithText("Revert uncommitted changes?").assertIsDisplayed()
             onNodeWithText("Discard staged and unstaged changes in 1 file(s)?", substring = true).assertIsDisplayed()
             onNodeWithText("src/Main.kt", substring = true).assertIsDisplayed()
             verify(exactly = 0) { vm.discardChanges(any()) }
             onNodeWithText("Cancel").performClick()
             verify(exactly = 0) { vm.discardChanges(any()) }
-            onNodeWithText("Revert").performClick()
+            onNodeWithContentDescription("Revert").performClick()
             onNodeWithText("Revert changes").performClick()
             verify(exactly = 1) { vm.discardChanges(listOf(unstaged)) }
         }
@@ -85,7 +87,7 @@ class GitRevertUiTest {
                         ),
                     )
                 setContent { JetaProgTheme { GitPanel(vm) } }
-                onNodeWithText("Revert").assertIsNotEnabled()
+                onNodeWithContentDescription("Revert").assertIsNotEnabled()
                 onNodeWithText("new.txt").performClick()
                 onRoot().performKeyInput {
                     withKeyDown(Key.CtrlLeft) {
@@ -94,7 +96,7 @@ class GitRevertUiTest {
                 }
                 onNodeWithText("new.txt").assertIsSelected()
                 onNodeWithText("other.txt").assertIsSelected()
-                onNodeWithText("Revert").performClick()
+                onNodeWithContentDescription("Revert").performClick()
                 onNodeWithText(
                     "Discard staged and unstaged changes in 2 file(s)?",
                     substring = true,
@@ -119,7 +121,7 @@ class GitRevertUiTest {
                 withKeyDown(Key.ShiftLeft) { onNodeWithText("new.txt").performMouseInput { click() } }
                 withKeyDown(Key.MetaLeft) { onNodeWithText("middle.txt").performMouseInput { click() } }
             }
-            onNodeWithText("Revert").performClick()
+            onNodeWithContentDescription("Revert").performClick()
             onNodeWithText("Discard staged and unstaged changes in 2 file(s)?", substring = true).assertIsDisplayed()
             onNodeWithText("Revert changes").performClick()
             verify(exactly = 1) { vm.discardChanges(listOf(unstaged, untracked)) }
@@ -138,7 +140,7 @@ class GitRevertUiTest {
             runOnIdle { state.value = state.value.copy(unstaged = listOf(untracked)) }
             waitForIdle()
             runOnIdle { state.value = state.value.copy(unstaged = listOf(unstaged, untracked)) }
-            onNodeWithText("Revert").performClick()
+            onNodeWithContentDescription("Revert").performClick()
             onNodeWithText("Discard staged and unstaged changes in 1 file(s)?", substring = true).assertIsDisplayed()
             onNodeWithText("Revert changes").performClick()
             verify(exactly = 1) { vm.discardChanges(listOf(untracked)) }
@@ -151,9 +153,9 @@ class GitRevertUiTest {
             val vm = mockk<GitViewModel>(relaxed = true)
             every { vm.state } returns state
             setContent { JetaProgTheme { GitPanel(vm) } }
-            onNodeWithText("Revert").assertIsNotEnabled()
+            onNodeWithContentDescription("Revert").assertIsNotEnabled()
             runOnIdle { state.value = GitState() }
-            onNodeWithText("Revert").assertIsNotEnabled()
+            onNodeWithContentDescription("Revert").assertIsNotEnabled()
         }
 
     @Test

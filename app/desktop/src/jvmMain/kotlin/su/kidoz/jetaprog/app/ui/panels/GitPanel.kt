@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +33,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
@@ -65,9 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
-import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -79,7 +91,8 @@ import su.kidoz.jetaprog.vcs.GitChange
 
 /**
  * The Git **commit panel** (left tool window of the Version Control perspective):
- * changed files with stage checkboxes and status, plus a commit message with
+ * changed files grouped into Staged / Unstaged sections with stage checkboxes,
+ * compact IntelliJ-style toolbar actions, resizable commit message area, and
  * Commit / Commit and Push. The diff and log live in the main-area perspective.
  *
  * @param viewModel the Git view model.
@@ -87,6 +100,7 @@ import su.kidoz.jetaprog.vcs.GitChange
  * @param onSaveOpenDocuments saves open documents and returns whether commit may proceed.
  */
 @Composable
+@Suppress("LongMethod")
 public fun GitPanel(
     viewModel: GitViewModel,
     modifier: Modifier = Modifier,
@@ -113,18 +127,42 @@ public fun GitPanel(
 
     val changes = state.staged + state.unstaged
     val stageSelection = changes.stageSelection()
+    val showSections = state.staged.isNotEmpty()
+    var stagedExpanded by remember { mutableStateOf(true) }
+    var unstagedExpanded by remember { mutableStateOf(true) }
     var collapsedDirectories by remember { mutableStateOf(emptySet<String>()) }
     var pendingRollback by remember { mutableStateOf<List<GitChange>?>(null) }
     var selectedKeys by remember { mutableStateOf(setOfNotNull(state.selected?.selectionKey())) }
     var selectionAnchor by remember { mutableStateOf(state.selected?.selectionKey()) }
+    var commitAreaHeight by remember { mutableStateOf(Dimensions.gitCommitAreaDefaultHeight.dp) }
     val currentKeys = changes.map { it.selectionKey() }.toSet()
     LaunchedEffect(currentKeys) { selectedKeys = selectedKeys.intersect(currentKeys) }
-    val treeItems = buildGitChangeTreeItems(changes, collapsedDirectories)
+
+    val stagedTree = buildGitChangeTreeItems(state.staged, collapsedDirectories)
+    val unstagedTree = buildGitChangeTreeItems(state.unstaged, collapsedDirectories)
+    val allDirectoryPaths =
+        remember(state.staged, state.unstaged) {
+            (buildGitChangeTreeItems(state.staged) + buildGitChangeTreeItems(state.unstaged))
+                .filterIsInstance<GitChangeTreeItem.Directory>()
+                .map { it.path }
+                .toSet()
+        }
     val visibleKeys =
-        if (state.changesViewMode == GitChangesViewMode.FLAT) {
-            changes.map { it.selectionKey() }
-        } else {
-            treeItems.filterIsInstance<GitChangeTreeItem.File>().map { it.change.selectionKey() }
+        buildList {
+            if (!showSections || stagedExpanded) {
+                if (state.changesViewMode == GitChangesViewMode.FLAT) {
+                    addAll(state.staged.map { it.selectionKey() })
+                } else {
+                    addAll(stagedTree.filterIsInstance<GitChangeTreeItem.File>().map { it.change.selectionKey() })
+                }
+            }
+            if (!showSections || unstagedExpanded) {
+                if (state.changesViewMode == GitChangesViewMode.FLAT) {
+                    addAll(state.unstaged.map { it.selectionKey() })
+                } else {
+                    addAll(unstagedTree.filterIsInstance<GitChangeTreeItem.File>().map { it.change.selectionKey() })
+                }
+            }
         }
     val selectFile: (GitChange, Boolean, Boolean) -> Unit = { change, toggle, extend ->
         val key = change.selectionKey()
@@ -153,6 +191,15 @@ public fun GitPanel(
         if (!extend) selectionAnchor = key
         viewModel.select(change)
     }
+    val hasSelectedChanges = changes.any { it.selectionKey() in selectedKeys }
+    val toggleDirectory: (String) -> Unit = { path ->
+        collapsedDirectories =
+            if (path in collapsedDirectories) {
+                collapsedDirectories - path
+            } else {
+                collapsedDirectories + path
+            }
+    }
 
     Column(
         modifier =
@@ -160,7 +207,27 @@ public fun GitPanel(
                 .fillMaxSize()
                 .background(LocalIntelliJColors.current.toolWindowBackground),
     ) {
-        CommitHeader(isBusy = state.isBusy, onRefresh = viewModel::refresh)
+        CommitHeader(
+            isBusy = state.isBusy,
+            canRevertSelected = !state.isBusy && hasSelectedChanges,
+            viewMode = state.changesViewMode,
+            hasDirectories = allDirectoryPaths.isNotEmpty(),
+            onRefresh = viewModel::refresh,
+            onRevertSelected = {
+                pendingRollback = changes.filter { it.selectionKey() in selectedKeys }
+            },
+            onToggleViewMode = {
+                viewModel.setChangesViewMode(
+                    if (state.changesViewMode == GitChangesViewMode.FLAT) {
+                        GitChangesViewMode.DIRECTORY_TREE
+                    } else {
+                        GitChangesViewMode.FLAT
+                    },
+                )
+            },
+            onExpandAll = { collapsedDirectories = emptySet() },
+            onCollapseAll = { collapsedDirectories = allDirectoryPaths },
+        )
 
         state.error?.let { error ->
             Text(
@@ -174,88 +241,112 @@ public fun GitPanel(
         ChangesHeader(
             fileCount = changes.distinctBy { it.path }.size,
             stageSelection = stageSelection,
-            viewMode = state.changesViewMode,
             isBusy = state.isBusy,
             onToggleAll = { viewModel.setAllStaged(stageSelection != StageSelection.CHECKED) },
-            onToggleViewMode = {
-                viewModel.setChangesViewMode(
-                    if (state.changesViewMode == GitChangesViewMode.FLAT) {
-                        GitChangesViewMode.DIRECTORY_TREE
-                    } else {
-                        GitChangesViewMode.FLAT
-                    },
-                )
-            },
-        )
-
-        IntelliJButton(
-            text = "Revert",
-            enabled = !state.isBusy && changes.any { it.selectionKey() in selectedKeys },
-            onClick = { pendingRollback = changes.filter { it.selectionKey() in selectedKeys } },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
         )
 
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (changes.isEmpty()) {
                 item { EmptyChanges() }
-            }
-            if (state.changesViewMode == GitChangesViewMode.FLAT) {
-                items(changes, key = { "${it.staged}:${it.path}" }) { change ->
-                    ChangeRow(
-                        change = change,
-                        isSelected = change.selectionKey() in selectedKeys,
-                        showParentPath = true,
-                        onToggle = { viewModel.toggleStage(change) },
-                        onClick = { toggle, extend -> selectFile(change, toggle, extend) },
-                        onRollback = {
-                            pendingRollback = changes.filter { it.selectionKey() == change.selectionKey() }
-                        },
-                        canRevert = !state.isBusy,
-                        canStage = !state.isBusy,
+            } else if (showSections) {
+                item(key = "section:staged") {
+                    ChangeSectionHeader(
+                        title = "Staged Changes",
+                        count = state.staged.size,
+                        staged = true,
+                        isExpanded = stagedExpanded,
+                        isBusy = state.isBusy,
+                        onToggleExpanded = { stagedExpanded = !stagedExpanded },
+                        onToggleStageSection = { viewModel.setStaged(state.staged, staged = false) },
                     )
                 }
-            } else {
-                items(treeItems, key = GitChangeTreeItem::key) { item ->
-                    when (item) {
-                        is GitChangeTreeItem.Directory -> {
-                            DirectoryRow(
-                                directory = item,
-                                isExpanded = item.path !in collapsedDirectories,
-                                canStage = !state.isBusy,
-                                onToggleExpanded = {
-                                    collapsedDirectories =
-                                        if (item.path in collapsedDirectories) {
-                                            collapsedDirectories - item.path
-                                        } else {
-                                            collapsedDirectories + item.path
-                                        }
-                                },
-                                onToggleStage = {
-                                    val selection = item.changes.stageSelection()
-                                    viewModel.setStaged(item.changes, selection != StageSelection.CHECKED)
-                                },
-                            )
-                        }
-
-                        is GitChangeTreeItem.File -> {
-                            ChangeRow(
-                                change = item.change,
-                                isSelected = item.change.selectionKey() in selectedKeys,
-                                depth = item.depth,
-                                showParentPath = false,
-                                onToggle = { viewModel.toggleStage(item.change) },
-                                onClick = { toggle, extend -> selectFile(item.change, toggle, extend) },
-                                onRollback = {
-                                    pendingRollback = changes.filter { it.selectionKey() == item.change.selectionKey() }
-                                },
-                                canRevert = !state.isBusy,
-                                canStage = !state.isBusy,
-                            )
-                        }
+                if (stagedExpanded) {
+                    changeEntries(
+                        sectionPrefix = "staged",
+                        changes = state.staged,
+                        treeItems = stagedTree,
+                        viewMode = state.changesViewMode,
+                        selectedKeys = selectedKeys,
+                        collapsedDirectories = collapsedDirectories,
+                        isBusy = state.isBusy,
+                        onToggleStage = viewModel::toggleStage,
+                        onStageDirectory = { dir ->
+                            val selection = dir.changes.stageSelection()
+                            viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                        },
+                        onToggleDirectory = toggleDirectory,
+                        onSelectFile = selectFile,
+                        onRollback = { target ->
+                            pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                        },
+                    )
+                }
+                if (state.unstaged.isNotEmpty()) {
+                    item(key = "section:unstaged") {
+                        ChangeSectionHeader(
+                            title = "Unstaged Changes",
+                            count = state.unstaged.size,
+                            staged = false,
+                            isExpanded = unstagedExpanded,
+                            isBusy = state.isBusy,
+                            onToggleExpanded = { unstagedExpanded = !unstagedExpanded },
+                            onToggleStageSection = { viewModel.setStaged(state.unstaged, staged = true) },
+                        )
+                    }
+                    if (unstagedExpanded) {
+                        changeEntries(
+                            sectionPrefix = "unstaged",
+                            changes = state.unstaged,
+                            treeItems = unstagedTree,
+                            viewMode = state.changesViewMode,
+                            selectedKeys = selectedKeys,
+                            collapsedDirectories = collapsedDirectories,
+                            isBusy = state.isBusy,
+                            onToggleStage = viewModel::toggleStage,
+                            onStageDirectory = { dir ->
+                                val selection = dir.changes.stageSelection()
+                                viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                            },
+                            onToggleDirectory = toggleDirectory,
+                            onSelectFile = selectFile,
+                            onRollback = { target ->
+                                pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                            },
+                        )
                     }
                 }
+            } else {
+                changeEntries(
+                    sectionPrefix = "unstaged",
+                    changes = state.unstaged,
+                    treeItems = unstagedTree,
+                    viewMode = state.changesViewMode,
+                    selectedKeys = selectedKeys,
+                    collapsedDirectories = collapsedDirectories,
+                    isBusy = state.isBusy,
+                    onToggleStage = viewModel::toggleStage,
+                    onStageDirectory = { dir ->
+                        val selection = dir.changes.stageSelection()
+                        viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                    },
+                    onToggleDirectory = toggleDirectory,
+                    onSelectFile = selectFile,
+                    onRollback = { target ->
+                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                    },
+                )
             }
         }
+
+        HorizontalDragHandle(
+            onDelta = { delta ->
+                commitAreaHeight =
+                    (commitAreaHeight - delta).coerceInDp(
+                        Dimensions.gitCommitAreaMinHeight.dp,
+                        Dimensions.gitCommitAreaMaxHeight.dp,
+                    )
+            },
+        )
 
         CommitArea(
             commitMessage = state.commitMessage,
@@ -266,14 +357,14 @@ public fun GitPanel(
             onAmendModeChange = viewModel::setAmendMode,
             onCommit = { viewModel.commit(onSaveOpenDocuments) },
             onCommitAndPush = { viewModel.commitAndPush(onSaveOpenDocuments) },
+            modifier = Modifier.height(commitAreaHeight),
         )
     }
 
     pendingRollback?.let { rollbackTargets ->
         ConfirmationDialog(
             title = "Revert uncommitted changes?",
-            message =
-                revertChangesMessage(rollbackTargets),
+            message = revertChangesMessage(rollbackTargets),
             confirmLabel = "Revert changes",
             onConfirm = {
                 viewModel.discardChanges(rollbackTargets.distinctBy { it.path })
@@ -281,6 +372,65 @@ public fun GitPanel(
             },
             onDismiss = { pendingRollback = null },
         )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.changeEntries(
+    sectionPrefix: String,
+    changes: List<GitChange>,
+    treeItems: List<GitChangeTreeItem>,
+    viewMode: GitChangesViewMode,
+    selectedKeys: Set<GitChangeKey>,
+    collapsedDirectories: Set<String>,
+    isBusy: Boolean,
+    onToggleStage: (GitChange) -> Unit,
+    onStageDirectory: (GitChangeTreeItem.Directory) -> Unit,
+    onToggleDirectory: (String) -> Unit,
+    onSelectFile: (GitChange, Boolean, Boolean) -> Unit,
+    onRollback: (GitChange) -> Unit,
+) {
+    if (viewMode == GitChangesViewMode.FLAT) {
+        items(changes, key = { "$sectionPrefix:${it.staged}:${it.path}" }) { change ->
+            ChangeRow(
+                change = change,
+                isSelected = change.selectionKey() in selectedKeys,
+                showParentPath = true,
+                onToggle = { onToggleStage(change) },
+                onClick = { toggle, extend -> onSelectFile(change, toggle, extend) },
+                onRollback = { onRollback(change) },
+                canRevert = !isBusy,
+                canStage = !isBusy,
+            )
+        }
+    } else {
+        items(treeItems, key = { "$sectionPrefix:${it.key}" }) { item ->
+            when (item) {
+                is GitChangeTreeItem.Directory -> {
+                    DirectoryRow(
+                        directory = item,
+                        isExpanded = item.path !in collapsedDirectories,
+                        canStage = !isBusy,
+                        onToggleExpanded = { onToggleDirectory(item.path) },
+                        onToggleStage = { onStageDirectory(item) },
+                    )
+                }
+
+                is GitChangeTreeItem.File -> {
+                    ChangeRow(
+                        change = item.change,
+                        isSelected = item.change.selectionKey() in selectedKeys,
+                        depth = item.depth,
+                        showParentPath = false,
+                        onToggle = { onToggleStage(item.change) },
+                        onClick = { toggle, extend -> onSelectFile(item.change, toggle, extend) },
+                        onRollback = { onRollback(item.change) },
+                        canRevert = !isBusy,
+                        canStage = !isBusy,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -298,22 +448,31 @@ internal fun revertChangesMessage(changes: List<GitChange>): String {
 private const val REVERT_PREVIEW_LIMIT = 8
 
 @Composable
+@Suppress("LongParameterList")
 private fun CommitHeader(
     isBusy: Boolean,
+    canRevertSelected: Boolean,
+    viewMode: GitChangesViewMode,
+    hasDirectories: Boolean,
     onRefresh: () -> Unit,
+    onRevertSelected: () -> Unit,
+    onToggleViewMode: () -> Unit,
+    onExpandAll: () -> Unit,
+    onCollapseAll: () -> Unit,
 ) {
+    val palette = LocalIntelliJColors.current
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(Dimensions.panelHeaderHeight.dp)
-                .background(LocalIntelliJColors.current.toolWindowHeader)
+                .background(palette.toolWindowHeader)
                 .padding(start = Spacing.md.dp, end = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = "Commit",
-            color = LocalIntelliJColors.current.textPrimary,
+            color = palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
@@ -326,14 +485,66 @@ private fun CommitHeader(
             Icon(
                 imageVector = Icons.Default.Refresh,
                 contentDescription = "Refresh Git status",
-                tint =
-                    if (isBusy) {
-                        LocalIntelliJColors.current.textDisabled
-                    } else {
-                        LocalIntelliJColors.current.iconDefault
-                    },
+                tint = if (isBusy) palette.textDisabled else palette.iconDefault,
                 modifier = Modifier.size(Dimensions.iconMd.dp),
             )
+        }
+        IconButton(
+            onClick = onRevertSelected,
+            enabled = canRevertSelected,
+            modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Undo,
+                contentDescription = "Revert",
+                tint = if (canRevertSelected) palette.iconDefault else palette.textDisabled,
+                modifier = Modifier.size(Dimensions.iconMd.dp),
+            )
+        }
+        IconButton(
+            onClick = onToggleViewMode,
+            modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
+        ) {
+            Icon(
+                imageVector =
+                    if (viewMode == GitChangesViewMode.FLAT) {
+                        Icons.Default.AccountTree
+                    } else {
+                        Icons.AutoMirrored.Filled.ViewList
+                    },
+                contentDescription =
+                    if (viewMode == GitChangesViewMode.FLAT) {
+                        "Group changes by directory"
+                    } else {
+                        "Show changes as a flat list"
+                    },
+                tint = palette.iconDefault,
+                modifier = Modifier.size(Dimensions.iconMd.dp),
+            )
+        }
+        if (viewMode == GitChangesViewMode.DIRECTORY_TREE && hasDirectories) {
+            IconButton(
+                onClick = onExpandAll,
+                modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.UnfoldMore,
+                    contentDescription = "Expand all directories",
+                    tint = palette.iconDefault,
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
+                )
+            }
+            IconButton(
+                onClick = onCollapseAll,
+                modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.UnfoldLess,
+                    contentDescription = "Collapse all directories",
+                    tint = palette.iconDefault,
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
+                )
+            }
         }
     }
 }
@@ -342,10 +553,8 @@ private fun CommitHeader(
 private fun ChangesHeader(
     fileCount: Int,
     stageSelection: StageSelection,
-    viewMode: GitChangesViewMode,
     isBusy: Boolean,
     onToggleAll: () -> Unit,
-    onToggleViewMode: () -> Unit,
 ) {
     Row(
         modifier =
@@ -360,9 +569,7 @@ private fun ChangesHeader(
             selection = stageSelection,
             enabled = fileCount > 0 && !isBusy,
             contentDescription =
-                if (stageSelection ==
-                    StageSelection.CHECKED
-                ) {
+                if (stageSelection == StageSelection.CHECKED) {
                     "Unstage all changes"
                 } else {
                     "Stage all changes"
@@ -381,20 +588,55 @@ private fun ChangesHeader(
             fontSize = 12.sp,
             modifier = Modifier.weight(1f),
         )
-        ToolWindowButton(
-            icon =
-                if (viewMode == GitChangesViewMode.FLAT) {
-                    Icons.Default.AccountTree
-                } else {
-                    Icons.AutoMirrored.Filled.ViewList
-                },
-            onClick = onToggleViewMode,
-            contentDescription =
-                if (viewMode == GitChangesViewMode.FLAT) {
-                    "Group changes by directory"
-                } else {
-                    "Show changes as a flat list"
-                },
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun ChangeSectionHeader(
+    title: String,
+    count: Int,
+    staged: Boolean,
+    isExpanded: Boolean,
+    isBusy: Boolean,
+    onToggleExpanded: () -> Unit,
+    onToggleStageSection: () -> Unit,
+) {
+    val palette = LocalIntelliJColors.current
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(Dimensions.gitChangeRowHeight.dp)
+                .background(palette.surface)
+                .clickable(onClick = onToggleExpanded)
+                .padding(horizontal = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Icon(
+            imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+            contentDescription = if (isExpanded) "Collapse $title" else "Expand $title",
+            tint = palette.iconDefault,
+            modifier = Modifier.size(Dimensions.iconSm.dp),
+        )
+        StageCheckbox(
+            selection = if (staged) StageSelection.CHECKED else StageSelection.UNCHECKED,
+            enabled = count > 0 && !isBusy,
+            contentDescription = if (staged) "Unstage all staged changes" else "Stage all unstaged changes",
+            onToggle = onToggleStageSection,
+        )
+        Text(
+            text = title,
+            color = palette.textSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = count.toString(),
+            color = palette.textMuted,
+            fontSize = 11.sp,
         )
     }
 }
@@ -479,6 +721,7 @@ private fun EmptyChanges() {
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun ChangeRow(
     change: GitChange,
     isSelected: Boolean,
@@ -533,7 +776,7 @@ private fun ChangeRow(
             FileBadge(fileName = change.fileName())
             Text(
                 text = change.fileName(),
-                color = LocalIntelliJColors.current.textPrimary,
+                color = change.type.statusColor(),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -652,6 +895,7 @@ private fun DirectoryRow(
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun CommitArea(
     commitMessage: String,
     amendMode: Boolean,
@@ -661,11 +905,12 @@ internal fun CommitArea(
     onAmendModeChange: (Boolean) -> Unit,
     onCommit: () -> Unit,
     onCommitAndPush: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val canCommit = !isBusy && (hasStagedChanges || amendMode) && commitMessage.isNotBlank()
     Column(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .background(LocalIntelliJColors.current.toolWindowHeader)
                 .padding(Spacing.sm.dp),
@@ -698,25 +943,62 @@ internal fun CommitArea(
                     fontFamily = JetaProgFonts.codeFont,
                 ),
             minLines = 2,
-            maxLines = 4,
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            event.key == Key.Enter &&
+                            (event.isCtrlPressed || event.isMetaPressed) &&
+                            canCommit
+                        ) {
+                            onCommit()
+                            true
+                        } else {
+                            false
+                        }
+                    },
         )
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp), modifier = Modifier.fillMaxWidth()) {
-            IntelliJButton(
-                text = "Commit",
-                onClick = onCommit,
-                style = ButtonStyle.PRIMARY,
-                enabled = canCommit,
-                icon = Icons.Default.Check,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            IntelliJButton(
-                text = "Commit and Push",
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onCommitAndPush,
-                style = ButtonStyle.SECONDARY,
-                enabled = canCommit,
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val horizontal = maxWidth >= Dimensions.gitCommitButtonMinHorizontalWidth.dp
+            if (horizontal) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    IntelliJButton(
+                        text = "Commit",
+                        onClick = onCommit,
+                        style = ButtonStyle.PRIMARY,
+                        enabled = canCommit,
+                    )
+                    IntelliJButton(
+                        text = "Commit and Push",
+                        onClick = onCommitAndPush,
+                        style = ButtonStyle.SECONDARY,
+                        enabled = canCommit,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp), modifier = Modifier.fillMaxWidth()) {
+                    IntelliJButton(
+                        text = "Commit",
+                        onClick = onCommit,
+                        style = ButtonStyle.PRIMARY,
+                        enabled = canCommit,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    IntelliJButton(
+                        text = "Commit and Push",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onCommitAndPush,
+                        style = ButtonStyle.SECONDARY,
+                        enabled = canCommit,
+                    )
+                }
+            }
         }
     }
 }
