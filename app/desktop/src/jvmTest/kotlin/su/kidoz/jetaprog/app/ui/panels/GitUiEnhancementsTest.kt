@@ -156,6 +156,55 @@ class GitUiEnhancementsTest {
     }
 
     @Test
+    fun projectTreeDirectoryMenuExposesAddToGitAndAddToGitignore() {
+        val tempRoot = Files.createTempDirectory("jetaprog-tree-menu").toFile()
+        try {
+            val dir = File(tempRoot, "new-dir").apply { mkdirs() }
+            val added = mutableListOf<String>()
+            val ignored = mutableListOf<String>()
+
+            val withChanges =
+                buildProjectTreeMenu(
+                    file = dir,
+                    relativePath = "new-dir",
+                    isRoot = false,
+                    isIgnored = false,
+                    gitStatus = null,
+                    hasChangedChild = true,
+                    enabled = true,
+                    onAction = {},
+                    onRename = {},
+                    onAddToGit = { added += it },
+                    onAddToGitignore = { ignored += it },
+                    onShowGitDiff = {},
+                )
+            withChanges.single { it.label == "Add to Git" }.onClick()
+            withChanges.single { it.label == "Add to .gitignore" }.onClick()
+            assertEquals(listOf("new-dir"), added)
+            assertEquals(listOf("new-dir/"), ignored)
+
+            val ignoredDirMenu =
+                buildProjectTreeMenu(
+                    file = dir,
+                    relativePath = "new-dir",
+                    isRoot = false,
+                    isIgnored = true,
+                    gitStatus = null,
+                    hasChangedChild = true,
+                    enabled = true,
+                    onAction = {},
+                    onRename = {},
+                    onAddToGit = {},
+                    onAddToGitignore = {},
+                    onShowGitDiff = {},
+                )
+            assertEquals(false, ignoredDirMenu.any { it.label == "Add to Git" || it.label == "Add to .gitignore" })
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun gitPanelDirectoryContextMenuSupportsAddAndIgnoreForUnversionedDirectories() {
         val unversionedDir =
             GitChangeTreeItem.Directory(

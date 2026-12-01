@@ -13,6 +13,8 @@ public data class ProjectTreeMenuItem(
     val onClick: () -> Unit,
     /** Renders the entry in the error color, for destructive actions. */
     val isDestructive: Boolean = false,
+    /** Draws a horizontal separator above this entry. */
+    val startsGroup: Boolean = false,
 )
 
 /**
@@ -36,7 +38,7 @@ public fun ProjectTreeContextMenu(
                     label = item.label,
                     onClick = item.onClick,
                     isDestructive = item.isDestructive,
-                    startsGroup = index > 0 && item.isDestructive,
+                    startsGroup = index > 0 && (item.startsGroup || item.isDestructive),
                 )
             },
         onDismiss = onDismiss,

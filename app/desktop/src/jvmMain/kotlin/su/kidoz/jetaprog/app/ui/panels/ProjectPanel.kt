@@ -94,6 +94,11 @@ import java.io.File
  *   the panel reads and writes it so the host can persist tree expansion.
  * @param gitStatuses Optional map of repository-relative file paths (using `/`)
  *   to their current Git change type, used to tint modified/added/untracked nodes.
+ * @param gitignoreVersion Optional external counter incremented when `.gitignore` changes outside the tree.
+ * @param onAddToGit Optional callback to stage a repository-relative path (`git add`).
+ * @param onAddToGitignore Optional callback to add a repository-relative path to `.gitignore`.
+ * @param onShowGitDiff Optional callback to open a repository-relative file in the Git diff viewer.
+ * @param onFileCreated Optional callback invoked with the absolute path of a newly created file.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -107,6 +112,11 @@ public fun ProjectPanel(
     onPathRemoved: (String) -> Unit = {},
     expandedDirs: SnapshotStateMap<String, Boolean>? = null,
     gitStatuses: Map<String, GitChangeType> = emptyMap(),
+    gitignoreVersion: Int = 0,
+    onAddToGit: ((String) -> Unit)? = null,
+    onAddToGitignore: ((String) -> Unit)? = null,
+    onShowGitDiff: ((String) -> Unit)? = null,
+    onFileCreated: ((String) -> Unit)? = null,
 ) {
     val projectName = remember(projectPath) { File(projectPath).name }
     var rootFiles by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -121,7 +131,10 @@ public fun ProjectPanel(
     // Ignore rules are cached per matcher, so a new instance is how the tree
     // picks up an edited .gitignore. Bumping the epoch replaces it.
     var gitignoreEpoch by remember(projectPath) { mutableStateOf(0) }
-    val gitignore = remember(projectPath, gitignoreEpoch) { projectGitignoreMatcher(projectPath) }
+    val gitignore =
+        remember(projectPath, gitignoreEpoch, gitignoreVersion) {
+            projectGitignoreMatcher(projectPath)
+        }
     val invalidateGitignore: () -> Unit = { gitignoreEpoch++ }
 
     // Mark the clicked file as selected, then open it.
@@ -162,13 +175,40 @@ public fun ProjectPanel(
     }
 
     val menuItemsFor: (File) -> List<ProjectTreeMenuItem> = { file ->
+        val normalizedRoot = projectPath.trimEnd('/', '\\').replace('\\', '/')
+        val normalizedPath = file.absolutePath.replace('\\', '/')
+        val relativePath =
+            if (normalizedPath.startsWith("$normalizedRoot/")) {
+                normalizedPath.removePrefix("$normalizedRoot/")
+            } else {
+                ""
+            }
+        val isIgnored = gitignore.isIgnored(file.absolutePath, file.isDirectory)
+        val gitStatus = if (file.isDirectory || relativePath.isEmpty()) null else gitStatuses[relativePath]
+        val hasChangedChild =
+            file.isDirectory &&
+                relativePath.isNotEmpty() &&
+                gitStatuses.keys.any { path -> path.startsWith("$relativePath/") }
         buildProjectTreeMenu(
             file = file,
+            relativePath = relativePath,
             isRoot = file.absolutePath == projectPath,
+            isIgnored = isIgnored,
+            gitStatus = gitStatus,
+            hasChangedChild = hasChangedChild,
             enabled = fileActions != null,
             onAction = { action -> pendingAction = action },
             // Renaming is edited in the row itself rather than in a dialog.
             onRename = { path -> renamingPath = path },
+            onAddToGit = onAddToGit,
+            onAddToGitignore =
+                onAddToGitignore?.let { ignore ->
+                    { rel ->
+                        ignore(rel)
+                        invalidateGitignore()
+                    }
+                },
+            onShowGitDiff = onShowGitDiff,
         )
     }
 
@@ -276,7 +316,16 @@ public fun ProjectPanel(
         onDismiss = { pendingAction = null },
         onCreateFile = { parent, name ->
             pendingAction = null
-            fileActions?.let { actions -> runAction { actions.createFile(parent, name) } }
+            fileActions?.let { actions ->
+                runAction {
+                    actions.createFile(parent, name).also { result ->
+                        if (result is FileActionResult.Success) {
+                            handleFileClick(result.path)
+                            onFileCreated?.invoke(result.path)
+                        }
+                    }
+                }
+            }
         },
         onCreateFolder = { parent, name ->
             pendingAction = null
@@ -295,13 +344,21 @@ public fun ProjectPanel(
     )
 }
 
-/** Menu entries for a tree row; directories can also receive new children. */
-private fun buildProjectTreeMenu(
+/** Menu entries for a tree row; directories can also receive new children, and Git files/directories expose VCS actions. */
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
+internal fun buildProjectTreeMenu(
     file: File,
+    relativePath: String,
     isRoot: Boolean,
+    isIgnored: Boolean,
+    gitStatus: GitChangeType?,
+    hasChangedChild: Boolean,
     enabled: Boolean,
     onAction: (ProjectFileAction) -> Unit,
     onRename: (String) -> Unit,
+    onAddToGit: ((String) -> Unit)?,
+    onAddToGitignore: ((String) -> Unit)?,
+    onShowGitDiff: ((String) -> Unit)?,
 ): List<ProjectTreeMenuItem> {
     if (!enabled) return emptyList()
     val path = file.absolutePath
@@ -320,11 +377,51 @@ private fun buildProjectTreeMenu(
                 ),
             )
         }
+        if (!isRoot && !isIgnored && relativePath.isNotEmpty()) {
+            var startedGitGroup = false
+            val canAdd =
+                onAddToGit != null &&
+                    ((!file.isDirectory && gitStatus == GitChangeType.UNTRACKED) || hasChangedChild)
+            if (canAdd) {
+                add(
+                    ProjectTreeMenuItem(
+                        label = "Add to Git",
+                        onClick = { onAddToGit(relativePath) },
+                        startsGroup = true,
+                    ),
+                )
+                startedGitGroup = true
+            }
+            val canIgnore =
+                onAddToGitignore != null &&
+                    (file.isDirectory || gitStatus == GitChangeType.UNTRACKED)
+            if (canIgnore) {
+                val ignoreTarget = if (file.isDirectory) "$relativePath/" else relativePath
+                add(
+                    ProjectTreeMenuItem(
+                        label = "Add to .gitignore",
+                        onClick = { onAddToGitignore(ignoreTarget) },
+                        startsGroup = !startedGitGroup,
+                    ),
+                )
+                startedGitGroup = true
+            }
+            if (!file.isDirectory && gitStatus != null && onShowGitDiff != null) {
+                add(
+                    ProjectTreeMenuItem(
+                        label = "Show Diff",
+                        onClick = { onShowGitDiff(relativePath) },
+                        startsGroup = !startedGitGroup,
+                    ),
+                )
+            }
+        }
         if (!isRoot) {
             add(
                 ProjectTreeMenuItem(
                     label = "Rename",
                     onClick = { onRename(path) },
+                    startsGroup = true,
                 ),
             )
             add(
@@ -339,7 +436,7 @@ private fun buildProjectTreeMenu(
 }
 
 /** A file operation awaiting confirmation in a dialog. Rename is edited inline instead. */
-private sealed interface ProjectFileAction {
+internal sealed interface ProjectFileAction {
     data class NewFile(
         val parentDirectory: String,
     ) : ProjectFileAction

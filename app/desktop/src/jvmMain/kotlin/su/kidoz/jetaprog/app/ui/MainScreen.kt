@@ -1069,13 +1069,6 @@ private fun MainScreenContent(
                                 snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
                                     .collect { expanded -> session.treeExpansion.value = expanded }
                             }
-                            val gitStatuses =
-                                remember(gitState.staged, gitState.unstaged) {
-                                    buildMap {
-                                        gitState.staged.forEach { put(it.path, it.type) }
-                                        gitState.unstaged.forEach { put(it.path, it.type) }
-                                    }
-                                }
                             ProjectPanel(
                                 projectPath = currentProjectPath,
                                 // A single click reveals the editor and leaves the
@@ -1092,6 +1085,48 @@ private fun MainScreenContent(
                                 onPathRemoved = { path -> session.closeTabFor(path) },
                                 expandedDirs = expandedDirs,
                                 gitStatuses = gitStatuses,
+                                gitignoreVersion = gitignoreVersion,
+                                onAddToGit = { relativePath -> session.gitViewModel.stagePaths(listOf(relativePath)) },
+                                onAddToGitignore = { relativePath ->
+                                    session.gitViewModel.addToGitignore(listOf(relativePath)) {
+                                        gitignoreVersion++
+                                    }
+                                },
+                                onShowGitDiff = { relativePath ->
+                                    session.gitViewModel.openWorkingTreeDiff(relativePath)
+                                },
+                                onFileCreated = { absolutePath ->
+                                    if (gitState.isRepository) {
+                                        val normalizedRoot = currentProjectPath.trimEnd('/', '\\').replace('\\', '/')
+                                        val normalizedPath = absolutePath.replace('\\', '/')
+                                        val relativePath =
+                                            normalizedPath
+                                                .takeIf { it.startsWith("$normalizedRoot/") }
+                                                ?.removePrefix("$normalizedRoot/")
+                                        if (!relativePath.isNullOrEmpty()) {
+                                            notificationCenter.push(
+                                                Notification(
+                                                    severity = NotificationSeverity.INFO,
+                                                    title = "Add file to Git?",
+                                                    message = relativePath,
+                                                    actions =
+                                                        listOf(
+                                                            NotificationAction("Add to Git") {
+                                                                session.gitViewModel.stagePaths(listOf(relativePath))
+                                                            },
+                                                            NotificationAction("Add to .gitignore") {
+                                                                session.gitViewModel.addToGitignore(
+                                                                    listOf(relativePath),
+                                                                ) {
+                                                                    gitignoreVersion++
+                                                                }
+                                                            },
+                                                        ),
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
                             )
                         }
                     }
