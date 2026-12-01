@@ -79,15 +79,50 @@ internal fun FileBadge(fileName: String) {
 }
 
 @Composable
-internal fun badgeFor(fileName: String): Pair<Color, String> =
-    when (fileName.substringAfterLast('.', "").lowercase()) {
-        "kt", "kts" -> LocalIntelliJColors.current.iconKotlin to "K"
-        "java" -> LocalIntelliJColors.current.iconJava to "J"
-        "rs" -> LocalIntelliJColors.current.iconRust to "R"
-        "py" -> LocalIntelliJColors.current.iconPython to "P"
-        "" -> LocalIntelliJColors.current.iconFile to "•"
-        else -> LocalIntelliJColors.current.iconFile to fileName.first().uppercase()
+internal fun badgeFor(fileName: String): Pair<Color, String> {
+    val palette = LocalIntelliJColors.current
+    return when (fileName.lowercase()) {
+        ".gitignore", ".gitattributes", ".gitmodules" -> palette.iconGit to "G"
+        ".editorconfig" -> palette.fileIconData to "C"
+        ".env", ".env.local" -> palette.fileIconData to "E"
+        "dockerfile" -> palette.info to "D"
+        "makefile", "justfile" -> palette.fileIconGradle to "M"
+        else -> extensionBadgeFor(fileName, palette)
     }
+}
+
+private fun extensionBadgeFor(
+    fileName: String,
+    palette: su.kidoz.jetaprog.app.ui.theme.IntelliJPalette,
+): Pair<Color, String> {
+    val extension = fileName.substringAfterLast('.', "").lowercase()
+    val fallbackLetter =
+        fileName
+            .trimStart('.')
+            .firstOrNull()
+            ?.uppercase()
+            ?: "•"
+    return when (extension) {
+        "kt", "kts" -> palette.iconKotlin to "K"
+        "java" -> palette.iconJava to "J"
+        "rs" -> palette.iconRust to "R"
+        "py" -> palette.iconPython to "P"
+        "cpp", "cc", "cxx", "c", "h", "hpp" -> palette.iconCpp to "C"
+        "vala", "vapi" -> palette.iconVala to "V"
+        "xml", "html", "htm" -> palette.fileIconMarkup to "X"
+        "json" -> palette.fileIconData to "{"
+        "md", "markdown" -> palette.fileIconMarkdown to "M"
+        "gradle" -> palette.fileIconGradle to "G"
+        "yaml", "yml" -> palette.fileIconMarkup to "Y"
+        "toml" -> palette.fileIconToml to "T"
+        "properties" -> palette.fileIconData to "P"
+        "js", "jsx" -> palette.fileIconJavascript to "J"
+        "ts", "tsx" -> palette.fileIconTypescript to "T"
+        "sh", "zsh", "bash" -> palette.success to "$"
+        "txt" -> palette.textSecondary to "T"
+        else -> palette.iconFile to fallbackLetter
+    }
+}
 
 internal fun GitChangeType.statusLabel(): String =
     when (this) {

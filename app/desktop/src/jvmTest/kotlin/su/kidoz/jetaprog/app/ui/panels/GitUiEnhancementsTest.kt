@@ -17,6 +17,24 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class GitUiEnhancementsTest {
     @Test
+    fun fileBadgeHandlesDotfilesWithoutShowingLiteralDot() =
+        runComposeUiTest {
+            var gitignoreLabel = ""
+            var editorConfigLabel = ""
+            var unknownDotfileLabel = ""
+            setContent {
+                JetaProgTheme {
+                    gitignoreLabel = badgeFor(".gitignore").second
+                    editorConfigLabel = badgeFor(".editorconfig").second
+                    unknownDotfileLabel = badgeFor(".customrc").second
+                }
+            }
+            assertEquals("G", gitignoreLabel)
+            assertEquals("C", editorConfigLabel)
+            assertEquals("C", unknownDotfileLabel)
+        }
+
+    @Test
     fun branchSelectorExposesBranchNameAndFiltersBranches() =
         runComposeUiTest {
             val branches =
