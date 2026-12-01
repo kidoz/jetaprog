@@ -140,6 +140,8 @@ class CFamilyPluginTest {
         assertContains(command, "--background-index")
         assertContains(command, "--clang-tidy")
         assertContains(command, "--enable-config")
+        // Apple's clangd logs an error for the bare form and wants an explicit value.
+        assertContains(command, "--function-arg-placeholders=true")
         assertContains(command, "--compile-commands-dir=/tmp/build")
     }
 

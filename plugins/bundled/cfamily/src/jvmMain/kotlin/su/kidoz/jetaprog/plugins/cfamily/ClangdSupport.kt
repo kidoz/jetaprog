@@ -37,7 +37,8 @@ internal data class ClangdOptions(
             if (backgroundIndex) add("--background-index")
             if (clangTidy) add("--clang-tidy")
             add("--completion-style=detailed")
-            add("--function-arg-placeholders")
+            // The bare flag is rejected by Apple's clangd, which wants an explicit value.
+            add("--function-arg-placeholders=true")
             add("--header-insertion=iwyu")
             add("--all-scopes-completion")
             add("--pch-storage=memory")
