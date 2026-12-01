@@ -176,11 +176,13 @@ internal fun splitAgentMenu(rows: List<AgentMenuRow>): Pair<List<AgentMenuRow>, 
  *
  * @property content The human-readable step.
  * @property status The agent's progress on this step.
+ * @property priority The agent's priority hint, such as `high`. Presentation only.
  */
 @Immutable
 public data class PlanStep(
     val content: String,
     val status: PlanStepStatus,
+    val priority: String? = null,
 )
 
 /** Progress of one [PlanStep], as reported by the agent. */
@@ -424,6 +426,9 @@ public sealed interface Block {
      * @property exitCode Structured process exit code reported by the adapter, when available.
      * @property checkRevision Workspace revision at command start; null for replayed or legacy tools.
      * @property startedAtEpochMillis Local time the command was first observed.
+     * @property locations Files the tool touched, as reported by the agent. Display only.
+     * @property durationMillis Time from the first report to the first non-running status; null while
+     *     still running or when the start time is unknown.
      */
     @Immutable
     public data class Tool(
@@ -438,7 +443,21 @@ public sealed interface Block {
         val exitCode: Int? = null,
         val checkRevision: Long? = null,
         val startedAtEpochMillis: Long? = null,
+        val locations: List<ToolLocation> = emptyList(),
+        val durationMillis: Long? = null,
     ) : Block
+
+    /**
+     * A file location associated with a tool call.
+     *
+     * @property path Absolute path as reported by the agent.
+     * @property line Optional one-based line number.
+     */
+    @Immutable
+    public data class ToolLocation(
+        val path: String,
+        val line: Int? = null,
+    )
 
     /**
      * A proposed file change the agent wants to (or did) make.

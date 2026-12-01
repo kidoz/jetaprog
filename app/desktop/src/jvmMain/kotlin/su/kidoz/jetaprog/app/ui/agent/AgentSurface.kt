@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -703,51 +706,70 @@ private fun UserTurnView(
     streaming: Boolean,
     dispatch: (AgentIntent) -> Unit,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        Box(
-            modifier = Modifier.size(24.dp).clip(CircleShape).background(LocalIntelliJColors.current.accentMuted),
-            contentAlignment = Alignment.Center,
+    // Right-aligned bubble: the user's words read as a distinct, compact unit
+    // rather than another row in the agent's column.
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            Text("You".first().toString(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
+            Text("You", color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(turn.timeLabel, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
+            if (turn.canRestore && !streaming) {
                 Text(
-                    "You",
-                    color = LocalIntelliJColors.current.textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Restore",
+                    color = LocalIntelliJColors.current.accent,
+                    fontSize = 11.sp,
+                    modifier =
+                        Modifier
+                            .semantics { contentDescription = "Restore checkpoint" }
+                            .clickable { dispatch(AgentIntent.RestoreCheckpoint(turn.id)) },
                 )
-                Text(turn.timeLabel, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
-                if (turn.canRestore && !streaming) {
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "Restore",
-                        color = LocalIntelliJColors.current.accent,
-                        fontSize = 11.sp,
-                        modifier =
-                            Modifier
-                                .semantics { contentDescription = "Restore checkpoint" }
-                                .clickable { dispatch(AgentIntent.RestoreCheckpoint(turn.id)) },
-                    )
-                }
             }
-            Text(turn.text, color = LocalIntelliJColors.current.textPrimary, fontSize = 13.sp)
-            turn.restoreNotice?.let { notice ->
-                Text(notice, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
+        }
+        Box(
+            modifier =
+                Modifier
+                    .widthIn(max = USER_BUBBLE_MAX_WIDTH.dp)
+                    .fillMaxWidth(USER_BUBBLE_WIDTH_FRACTION)
+                    .wrapContentWidth(Alignment.End)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = Dimensions.cornerRadiusLarge.dp,
+                            topEnd = Dimensions.cornerRadiusLarge.dp,
+                            bottomStart = Dimensions.cornerRadiusLarge.dp,
+                            bottomEnd = Spacing.xs.dp,
+                        ),
+                    ).background(LocalIntelliJColors.current.surfaceContainer),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            SelectionContainer {
+                Text(
+                    turn.text,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 13.sp,
+                    softWrap = true,
+                    modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                )
             }
-            if (turn.context.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp)) {
-                    turn.context.forEach { ContextChip(it) }
-                }
+        }
+        turn.restoreNotice?.let { notice ->
+            Text(notice, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
+        }
+        if (turn.context.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp)) {
+                turn.context.forEach { ContextChip(it) }
             }
         }
     }
 }
+
+private const val USER_BUBBLE_MAX_WIDTH = 640
+private const val USER_BUBBLE_WIDTH_FRACTION = 0.85f
 
 @Composable
 private fun ContextChip(fileName: String) {
@@ -765,6 +787,60 @@ private fun ContextChip(fileName: String) {
         Text(fileName, color = LocalIntelliJColors.current.textSecondary, fontSize = 11.sp)
     }
 }
+
+/** One run of consecutive tool calls, rendered as a single collapsible ledger group. */
+internal data class ToolGroup(
+    val tools: List<Block.Tool>,
+) {
+    /** A group that is still receiving updates, or that contains a failure, opens by itself. */
+    val openByDefault: Boolean
+        get() = tools.any { it.status == ToolStatus.RUNNING || it.status == ToolStatus.FAILED }
+
+    val totalDurationMillis: Long
+        get() = tools.sumOf { it.durationMillis ?: 0L }
+
+    val label: String
+        get() = "${if (tools.size == 1) "Ran 1 tool" else "Ran ${tools.size} tools"}${formatDuration(totalDurationMillis)}"
+}
+
+/**
+ * Splits an agent turn's blocks so consecutive tool calls form one [ToolGroup]. Text, diff and
+ * approval blocks keep their position. A group with a single tool still collapses the same way,
+ * so the transcript reads as an activity ledger rather than a wall of cards.
+ */
+internal fun groupToolBlocks(blocks: List<Block>): List<BlockRun> {
+    val runs = mutableListOf<BlockRun>()
+    var pending = mutableListOf<Block.Tool>()
+    for (block in blocks) {
+        if (block is Block.Tool) {
+            pending += block
+        } else {
+            if (pending.isNotEmpty()) {
+                runs += BlockRun.Tools(ToolGroup(pending))
+                pending = mutableListOf()
+            }
+            runs += BlockRun.Single(block)
+        }
+    }
+    if (pending.isNotEmpty()) runs += BlockRun.Tools(ToolGroup(pending))
+    return runs
+}
+
+/** A transcript segment: either one block or a group of tool calls. */
+internal sealed interface BlockRun {
+    data class Tools(val group: ToolGroup) : BlockRun
+    data class Single(val block: Block) : BlockRun
+}
+
+/** ` · 1.2s` for a non-zero total, or an empty string so callers can append it directly. */
+internal fun formatDuration(millis: Long): String =
+    when {
+        millis <= 0L -> ""
+        millis < MS_PER_SECOND -> " · ${millis}ms"
+        else -> " · ${"%.1f".format(millis / MS_PER_SECOND.toFloat())}s"
+    }
+
+private const val MS_PER_SECOND: Long = 1_000
 
 @Composable
 private fun AgentTurnView(
@@ -787,9 +863,107 @@ private fun AgentTurnView(
         }
         Column(
             modifier = Modifier.padding(start = 34.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            turn.blocks.forEach { block -> BlockView(block, dispatch) }
+            groupToolBlocks(turn.blocks).forEach { run ->
+                when (run) {
+                    is BlockRun.Single -> BlockView(run.block, dispatch)
+                    is BlockRun.Tools -> ToolGroupView(run.group, dispatch)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolGroupView(
+    group: ToolGroup,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    var expanded by remember(group.tools.first().id, group.tools.last().id, group.tools.size) {
+        mutableStateOf(group.openByDefault)
+    }
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
+                .background(LocalIntelliJColors.current.toolCardBackground)
+                .border(1.dp, LocalIntelliJColors.current.divider, RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)),
+    ) {
+        DisclosureRow(
+            label = group.label,
+            summary = group.tools.lastOrNull()?.name,
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            onClickLabel = "Show or hide tool calls",
+        )
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
+            Column(modifier = Modifier.padding(vertical = Spacing.xs.dp)) {
+                group.tools.forEach { tool ->
+                    ToolLedgerRow(tool) { dispatch(AgentIntent.ToggleToolCall(tool.id)) }
+                }
+            }
+        }
+    }
+}
+
+/** One tool call as a single ledger line; a second click expands the captured result. */
+@Composable
+private fun ToolLedgerRow(
+    tool: Block.Tool,
+    onToggle: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val location =
+        tool.locations.firstOrNull()?.let { loc ->
+            loc.path.substringAfterLast('/') + (loc.line?.let { ":$it" } ?: "")
+        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                    .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                    .semantics {
+                        contentDescription = "${tool.name} tool call"
+                        stateDescription = if (tool.expanded) "Expanded" else "Collapsed"
+                    }.clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            Icon(
+                imageVector = toolIconFor(tool.kind),
+                contentDescription = null,
+                tint = colors.iconFile,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
+            Text(
+                text = tool.name,
+                color = if (tool.status == ToolStatus.FAILED) colors.error else colors.editorIdentifier,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (location != null) {
+                Text(location, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (tool.exitCode != null && tool.exitCode != 0) {
+                Text("exit ${tool.exitCode}", color = colors.error, fontSize = 11.sp)
+            }
+            tool.durationMillis?.let { Text(formatDuration(it).removePrefix(" · "), color = colors.textMuted, fontSize = 11.sp) }
+            ToolStatusIndicator(tool.status)
+        }
+        if (tool.expanded && !tool.result.isNullOrBlank()) {
+            CodeBlock(
+                tool.result,
+                tint = if (tool.status == ToolStatus.FAILED) colors.error else null,
+                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            )
         }
     }
 }
@@ -801,26 +975,21 @@ private fun BlockView(
 ) {
     when (block) {
         is Block.Text -> {
-            Row(verticalAlignment = Alignment.Bottom) {
-                if (block.thought) {
-                    Text(
-                        text = block.text,
-                        color = LocalIntelliJColors.current.textMuted,
-                        fontStyle = FontStyle.Italic,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                } else {
+            if (block.thought) {
+                ThinkingBlock(block)
+            } else {
+                Row(verticalAlignment = Alignment.Bottom) {
                     AgentMarkdown(
                         markdown = block.text,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (block.streaming) StreamingCaret()
                 }
-                if (block.streaming) StreamingCaret()
             }
         }
 
         is Block.Tool -> {
+            // Tool calls are grouped by [groupToolBlocks] and never reach this branch.
             ToolCallCard(block) { dispatch(AgentIntent.ToggleToolCall(block.id)) }
         }
 
@@ -834,11 +1003,67 @@ private fun BlockView(
         }
 
         is Block.Approval -> {
-            Text(
-                "${block.title} · ${if (block.resolved) "Request resolved" else "Review request below"}",
-                color = LocalIntelliJColors.current.textSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            // Pending approvals are decided in the status strip. A resolved one leaves a compact
+            // record here so the transcript keeps the history of what was allowed.
+            val style = MaterialTheme.typography.bodySmall
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Security,
+                    contentDescription = null,
+                    tint = LocalIntelliJColors.current.textMuted,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+                Text(
+                    "${block.title} · ${if (block.resolved) "Request resolved" else "Request recorded"}",
+                    color = LocalIntelliJColors.current.textSecondary,
+                    style = style,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Reasoning is collapsed once it is complete, so a long chain of thought does not push the
+ * answer off-screen. It stays open while streaming and while it is still the newest block.
+ */
+@Composable
+private fun ThinkingBlock(block: Block.Text) {
+    var expanded by remember(block.id) { mutableStateOf(block.streaming) }
+    // A block that starts streaming should open; once it finishes the user's choice stands.
+    LaunchedEffect(block.streaming) {
+        if (block.streaming) expanded = true
+    }
+    val summary = block.text.trim().lineSequence().firstOrNull().orEmpty()
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
+                .background(LocalIntelliJColors.current.toolCardBackground)
+                .border(1.dp, LocalIntelliJColors.current.divider, RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)),
+    ) {
+        DisclosureRow(
+            label = "Thinking",
+            summary = summary,
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            onClickLabel = "Show or hide reasoning",
+            labelColor = LocalIntelliJColors.current.agentEffortText,
+        )
+        if (expanded) {
+            SelectionContainer {
+                Text(
+                    text = block.text,
+                    color = LocalIntelliJColors.current.textMuted,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = Spacing.lg.dp, end = Spacing.md.dp, bottom = Spacing.sm.dp),
+                )
+            }
         }
     }
 }

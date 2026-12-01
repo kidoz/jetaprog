@@ -242,7 +242,7 @@ internal fun ToolCallCard(
 }
 
 @Composable
-private fun ToolStatusIndicator(status: ToolStatus) {
+internal fun ToolStatusIndicator(status: ToolStatus) {
     when (status) {
         ToolStatus.RUNNING -> {
             CircularProgressIndicator(
@@ -286,6 +286,7 @@ private fun ToolStatusIndicator(status: ToolStatus) {
 internal fun CodeBlock(
     text: String,
     tint: Color? = null,
+    modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     Text(
@@ -294,7 +295,7 @@ internal fun CodeBlock(
         fontSize = 12.sp,
         fontFamily = JetaProgFonts.codeFont,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(LocalIntelliJColors.current.codeBlockBackground)

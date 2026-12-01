@@ -49,6 +49,7 @@ import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
 import su.kidoz.jetaprog.acp.protocol.PermissionOutcome
 import su.kidoz.jetaprog.acp.protocol.PermissionToolCall
 import su.kidoz.jetaprog.acp.protocol.PlanEntry
+import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileRequest
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileResponse
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionRequest
@@ -2949,6 +2950,7 @@ public class AgentSessionViewModel(
                     status = update.status,
                     content = update.content,
                     location = update.locations.firstOrNull()?.path,
+                    locations = update.locations,
                     rawInput = update.rawInput,
                     rawOutput = update.rawOutput,
                 )
@@ -2962,6 +2964,7 @@ public class AgentSessionViewModel(
                     status = update.status,
                     content = update.content.orEmpty(),
                     location = update.locations.firstOrNull()?.path,
+                    locations = update.locations,
                     rawInput = update.rawInput,
                     rawOutput = update.rawOutput,
                 )
@@ -3022,6 +3025,7 @@ public class AgentSessionViewModel(
         location: String?,
         rawInput: JsonElement?,
         rawOutput: JsonElement?,
+        locations: List<ToolCallLocation> = emptyList(),
     ) {
         val resultText =
             content
@@ -3035,6 +3039,10 @@ public class AgentSessionViewModel(
             invalidateCheckEvidence()
         }
         val toolStatus = toolStatusOf(status)
+        val reportedLocations =
+            locations
+                .filter { it.path.isNotBlank() }
+                .map { Block.ToolLocation(path = it.path, line = it.line) }
         var createdExecute = false
         mutateAgentTurn { blocks ->
             val stopped = stopStreaming(blocks)
@@ -3042,6 +3050,7 @@ public class AgentSessionViewModel(
             val updated =
                 if (index >= 0) {
                     val existing = stopped[index] as Block.Tool
+                    val finished = existing.status == ToolStatus.RUNNING && toolStatus != ToolStatus.RUNNING
                     stopped.toMutableList().also {
                         it[index] =
                             existing.copy(
@@ -3052,6 +3061,13 @@ public class AgentSessionViewModel(
                                 command = stringField(rawInput, "command", "cmd") ?: existing.command,
                                 exitCode = commandExitCode(rawOutput) ?: existing.exitCode,
                                 result = mergeResult(existing.result, resultText),
+                                locations = reportedLocations.ifEmpty { existing.locations },
+                                durationMillis =
+                                    when {
+                                        !finished -> existing.durationMillis
+                                        existing.startedAtEpochMillis == null -> null
+                                        else -> (now() - existing.startedAtEpochMillis).coerceAtLeast(0L)
+                                    },
                             )
                     }
                 } else {
@@ -3076,6 +3092,7 @@ public class AgentSessionViewModel(
                                     null
                                 },
                             startedAtEpochMillis = now(),
+                            locations = reportedLocations,
                         )
                 }
             content.filter { it.type == "diff" }.foldIndexed(updated) { index, acc, diff ->
@@ -4314,6 +4331,7 @@ public class AgentSessionViewModel(
                         "completed" -> PlanStepStatus.COMPLETED
                         else -> PlanStepStatus.UNKNOWN
                     },
+                priority = entry.priority,
             )
 
         fun toAgentCommand(command: AvailableCommand): AgentCommand? {
