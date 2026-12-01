@@ -435,6 +435,15 @@ private fun MainScreenContent(
     val debugState by session.debugViewModel.state.collectAsState()
     var showBreakpointsDialog by remember { mutableStateOf(false) }
     val databaseState by session.databaseViewModel.state.collectAsState()
+    // Bumped when `.gitignore` changes outside the Project tree, so the tree reloads its ignore rules.
+    var gitignoreVersion by remember(session) { mutableStateOf(0) }
+    val gitStatuses =
+        remember(gitState.staged, gitState.unstaged) {
+            buildMap {
+                gitState.staged.forEach { put(it.path, it.type) }
+                gitState.unstaged.forEach { put(it.path, it.type) }
+            }
+        }
     // The main session owns the agent's docked flag even while the worktree agent is
     // showing, so layout changes made there are mirrored onto it.
     val agentViewModel by session.agentSessionHost.active.collectAsState()
@@ -1004,6 +1013,14 @@ private fun MainScreenContent(
                                         .tabs
                                         .none { it.isDirty }
                                 },
+                                onOpenFile = { relativePath ->
+                                    val fullPath = "$currentProjectPath/$relativePath"
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                    )
+                                    revealEditor()
+                                },
+                                onGitignoreUpdated = { gitignoreVersion++ },
                             )
                         }
 

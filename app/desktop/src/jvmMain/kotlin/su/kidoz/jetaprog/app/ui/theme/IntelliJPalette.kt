@@ -164,6 +164,7 @@ public interface IntelliJPalette {
     public val diffAddedText: Color
     public val diffRemovedText: Color
     public val diffAddedGutter: Color
+    public val vcsUntracked: Color
     public val approvalBorder: Color
     public val approvalText: Color
     public val agentStopBorder: Color

@@ -16,11 +16,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.vcs.DefaultGitService
 import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitChange
+import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitDetails
 import su.kidoz.jetaprog.vcs.GitCommitFile
@@ -28,6 +30,7 @@ import su.kidoz.jetaprog.vcs.GitLineChange
 import su.kidoz.jetaprog.vcs.GitLocalInfo
 import su.kidoz.jetaprog.vcs.GitRepoInfoReader
 import su.kidoz.jetaprog.vcs.GitService
+import java.io.File
 
 /** Available layouts for changes in the Git panel. */
 public enum class GitChangesViewMode {
@@ -90,11 +93,14 @@ public data class GitState(
  * @param processExecutor used to invoke the `git` CLI.
  * @param projectPath the repository working directory.
  * @param onError reports operation failures outside the Git tool window.
+ * @param moveToTrash optional platform trash handler for safely removing untracked files;
+ *   returns true when the file was moved to Trash, or false to fall back to `git clean`.
  */
 public class GitViewModel(
     processExecutor: ProcessExecutor,
     private val projectPath: String,
     private val onError: (String) -> Unit = {},
+    private val moveToTrash: ((String) -> Boolean)? = null,
 ) : Disposable {
     private val service: GitService = DefaultGitService(processExecutor, projectPath)
 
@@ -371,6 +377,69 @@ public class GitViewModel(
         runThenRefresh { service.stage(listOf(change.path)) }
     }
 
+    /** Stages repository-relative [paths] (`git add`), supporting both files and directories. */
+    public fun stagePaths(paths: List<String>) {
+        val normalized =
+            paths
+                .map { it.replace('\\', '/').trim('/') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        if (normalized.isEmpty()) return
+        runThenRefresh { service.stage(normalized) }
+    }
+
+    /**
+     * Appends repository-relative [paths] (files or directories) as anchored ignore rules
+     * in `.gitignore` (with a trailing `/` for directories), avoiding duplicates, and
+     * refreshes repository status.
+     */
+    public fun addToGitignore(
+        paths: List<String>,
+        onUpdated: () -> Unit = {},
+    ) {
+        val normalizedInputs =
+            paths
+                .map { it.replace('\\', '/').trim() }
+                .filter { it.trim('/').isNotEmpty() }
+                .distinct()
+        if (normalizedInputs.isEmpty()) return
+        runOperation {
+            val result =
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val entries =
+                            normalizedInputs
+                                .mapNotNull { gitignoreRuleFor(projectPath, it) }
+                                .distinct()
+                        val gitignore = File(projectPath, ".gitignore")
+                        val existing = if (gitignore.exists()) gitignore.readText() else ""
+                        val existingLines = existing.lineSequence().map { it.trim() }.toSet()
+                        val toAppend =
+                            entries.filterNot { rule ->
+                                val bare = rule.trimStart('/')
+                                rule in existingLines ||
+                                    bare in existingLines ||
+                                    rule.trimEnd('/') in existingLines
+                            }
+                        if (toAppend.isNotEmpty()) {
+                            val prefix =
+                                when {
+                                    existing.isEmpty() -> ""
+                                    existing.endsWith('\n') -> ""
+                                    else -> "\n"
+                                }
+                            gitignore.appendText(prefix + toAppend.joinToString("\n") + "\n")
+                        }
+                    }
+                }
+            result
+                .onSuccess {
+                    onUpdated()
+                    refreshStatus(keepBusy = true)
+                }.onFailure { error -> fail(error) }
+        }
+    }
+
     /** Unstages [change]. */
     public fun unstage(change: GitChange) {
         runThenRefresh { service.unstage(listOf(change.path)) }
@@ -553,14 +622,30 @@ public class GitViewModel(
 
     /**
      * Reverts the working tree of [changes] to HEAD: tracked modifications are
-     * checked out and untracked files are deleted. Intended for user-confirmed
-     * rollback actions; the changes are lost.
+     * checked out and untracked files are moved to Trash when supported or deleted.
+     * Intended for user-confirmed rollback/delete actions.
      */
     public fun discardChanges(changes: List<GitChange>) {
         if (changes.isEmpty()) return
         runOperation {
-            service
-                .discard(changes.map { it.path })
+            val pureUntracked = changes.filter { it.type == GitChangeType.UNTRACKED && !it.staged }
+            val trackedOrStaged = changes.filterNot { it.type == GitChangeType.UNTRACKED && !it.staged }
+            val fallbackUntracked = mutableListOf<String>()
+            val trash = moveToTrash
+            if (trash != null && pureUntracked.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    for (entry in pureUntracked) {
+                        val fullPath = File(projectPath, entry.path).path
+                        val trashed = runCatching { trash(fullPath) }.getOrDefault(false)
+                        if (!trashed) fallbackUntracked += entry.path
+                    }
+                }
+            } else {
+                fallbackUntracked += pureUntracked.map { it.path }
+            }
+            val cliPaths = (trackedOrStaged.map { it.path } + fallbackUntracked).distinct()
+            val result = if (cliPaths.isEmpty()) Result.success(Unit) else service.discard(cliPaths)
+            result
                 .onSuccess { refreshStatus(keepBusy = true) }
                 .onFailure { error -> fail(error) }
         }
@@ -639,4 +724,20 @@ internal fun matchingGitChange(
     val normalized = relativePath.replace('\\', '/').trimStart('/')
     val same = changes.filter { it.path.replace('\\', '/') == normalized }
     return same.firstOrNull { !it.staged } ?: same.firstOrNull()
+}
+
+/**
+ * Formats a repository-relative file or directory path into an anchored `.gitignore` entry.
+ * Directories receive a trailing `/` so Git matches only the directory.
+ */
+internal fun gitignoreRuleFor(
+    projectPath: String,
+    relativePath: String,
+): String? {
+    val normalized = relativePath.replace('\\', '/').trim()
+    val explicitDir = normalized.endsWith('/')
+    val cleaned = normalized.trim('/')
+    if (cleaned.isEmpty()) return null
+    val isDir = explicitDir || File(projectPath, cleaned).isDirectory
+    return if (isDir) "/$cleaned/" else "/$cleaned"
 }

@@ -710,6 +710,7 @@ public class ProjectSession(
             processExecutor = processExecutor,
             projectPath = projectPath,
             onError = { message -> notificationCenter.error(title = "Git", message = message) },
+            moveToTrash = ::moveFileToTrash,
         )
 
     // ========================================================================
@@ -1298,4 +1299,12 @@ public class ProjectSession(
         /** Room for shell shortcut requests queued ahead of the main screen's collector. */
         const val IDE_ACTION_REQUEST_BUFFER = 16
     }
+}
+
+/** Moves [path] to the OS Trash when supported by the desktop environment. */
+private fun moveFileToTrash(path: String): Boolean {
+    if (!java.awt.Desktop.isDesktopSupported()) return false
+    val desktop = java.awt.Desktop.getDesktop()
+    if (!desktop.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH)) return false
+    return runCatching { desktop.moveToTrash(File(path)) }.getOrDefault(false)
 }

@@ -312,6 +312,9 @@ public object IntelliJColors : IntelliJPalette {
     /** Added-line gutter sign in an inline diff. */
     public override val diffAddedGutter: Color = Color(0xFF7FB97A)
 
+    /** Untracked / unversioned file label in Git and Project panels (IntelliJ rust-terracotta). */
+    public override val vcsUntracked: Color = Color(0xFFD16969)
+
     /** Border of the approval (permission gate) card. */
     public override val approvalBorder: Color = Color(0xFF4A4326)
 
@@ -819,6 +822,7 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val diffAddedText: Color = Color(0xFF2E7D43)
     public override val diffRemovedText: Color = Color(0xFFC0392B)
     public override val diffAddedGutter: Color = Color(0xFF2EA043)
+    public override val vcsUntracked: Color = Color(0xFFB33A2E)
     public override val approvalBorder: Color = Color(0xFFE6D9A6)
     public override val approvalText: Color = Color(0xFF7A6A20)
     public override val agentStopBorder: Color = Color(0xFFE0B4B4)

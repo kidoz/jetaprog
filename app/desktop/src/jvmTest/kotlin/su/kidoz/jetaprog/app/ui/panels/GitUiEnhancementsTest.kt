@@ -6,11 +6,23 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
 import su.kidoz.jetaprog.app.ui.toolbar.filterBranches
+import su.kidoz.jetaprog.app.viewmodel.GitChangesViewMode
+import su.kidoz.jetaprog.app.viewmodel.GitState
+import su.kidoz.jetaprog.app.viewmodel.GitViewModel
+import su.kidoz.jetaprog.app.viewmodel.gitignoreRuleFor
 import su.kidoz.jetaprog.vcs.GitBranch
+import su.kidoz.jetaprog.vcs.GitChange
+import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
+import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -102,5 +114,88 @@ class GitUiEnhancementsTest {
         assertEquals(listOf("4dcb63d"), filterGitCommits(commits, "origin/main").map { it.shortHash })
         assertEquals(listOf("f656b8f"), filterGitCommits(commits, "jane").map { it.shortHash })
         assertEquals(listOf("f656b8f"), filterGitCommits(commits, "f656b8f").map { it.shortHash })
+    }
+
+    @Test
+    fun gitPanelSeparatesUnversionedFilesAndProtectsTrackedStageAll() =
+        runComposeUiTest {
+            val tracked = GitChange("src/App.kt", GitChangeType.MODIFIED, staged = false)
+            val untracked = GitChange("notes/draft.md", GitChangeType.UNTRACKED, staged = false)
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns MutableStateFlow(GitState(unstaged = listOf(tracked, untracked)))
+            setContent { JetaProgTheme { GitPanel(vm) } }
+
+            onNodeWithText("Unstaged Changes").assertIsDisplayed()
+            onNodeWithText("Unversioned Files").assertIsDisplayed()
+            onNodeWithContentDescription("Stage all changes").performClick()
+            verify(exactly = 1) { vm.setStaged(listOf(tracked), true) }
+            onNodeWithContentDescription("Stage all unversioned files").performClick()
+            verify(exactly = 1) { vm.setStaged(listOf(untracked), true) }
+        }
+
+    @Test
+    fun trailingSlashPathsKeepValidDisplayNames() {
+        val dirEntry = GitChange("new-dir/", GitChangeType.UNTRACKED, staged = false)
+        assertEquals("new-dir", dirEntry.fileName())
+        assertEquals("", dirEntry.parentPath())
+    }
+
+    @Test
+    fun gitignoreRuleFormatsDirectoriesWithTrailingSlash() {
+        val tempRoot = Files.createTempDirectory("jetaprog-gitignore-rule").toFile()
+        try {
+            val realDir = File(tempRoot, "generated/cache").apply { mkdirs() }
+            val realFile = File(tempRoot, "notes.txt").apply { writeText("hi") }
+            assertEquals("/generated/cache/", gitignoreRuleFor(tempRoot.absolutePath, "generated/cache"))
+            assertEquals("/scratch/", gitignoreRuleFor(tempRoot.absolutePath, "scratch/"))
+            assertEquals("/notes.txt", gitignoreRuleFor(tempRoot.absolutePath, realFile.name))
+            assertEquals(true, realDir.isDirectory)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun gitPanelDirectoryContextMenuSupportsAddAndIgnoreForUnversionedDirectories() {
+        val unversionedDir =
+            GitChangeTreeItem.Directory(
+                path = "zz-dir",
+                name = "zz-dir",
+                depth = 0,
+                changes =
+                    listOf(
+                        GitChange("zz-dir/a.kt", GitChangeType.UNTRACKED, staged = false),
+                        GitChange("zz-dir/b.txt", GitChangeType.UNTRACKED, staged = false),
+                    ),
+            )
+        val unversionedMenu =
+            buildDirectoryRowMenu(
+                directory = unversionedDir,
+                canStage = true,
+                canRevert = true,
+                onToggleStage = {},
+                onIgnore = {},
+                onRollback = {},
+            )
+        assertEquals(listOf("Add to Git", "Add to .gitignore", "Delete…"), unversionedMenu.map { it.label })
+
+        val trackedDir =
+            GitChangeTreeItem.Directory(
+                path = "src",
+                name = "src",
+                depth = 0,
+                changes = listOf(GitChange("src/Main.kt", GitChangeType.MODIFIED, staged = false)),
+            )
+        val trackedMenu =
+            buildDirectoryRowMenu(
+                directory = trackedDir,
+                canStage = true,
+                canRevert = true,
+                onToggleStage = {},
+                onIgnore = {},
+                onRollback = {},
+            )
+        assertEquals(listOf("Stage", "Revert…"), trackedMenu.map { it.label })
+        assertEquals(GitChangesViewMode.DIRECTORY_TREE, GitChangesViewMode.DIRECTORY_TREE)
     }
 }

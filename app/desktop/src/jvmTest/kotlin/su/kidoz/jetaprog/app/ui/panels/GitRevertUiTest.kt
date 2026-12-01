@@ -103,7 +103,7 @@ class GitRevertUiTest {
                 ).assertIsDisplayed()
                 onNodeWithText("Newly added and untracked files will be deleted.", substring = true).assertIsDisplayed()
                 onNodeWithText("Revert changes").performClick()
-                verify(exactly = 1) { vm.discardChanges(listOf(untracked, excluded)) }
+                verify(exactly = 1) { vm.discardChanges(listOf(excluded, untracked)) }
                 verify(exactly = 0) { vm.toggleStage(any()) }
             }
         }
@@ -141,8 +141,9 @@ class GitRevertUiTest {
             waitForIdle()
             runOnIdle { state.value = state.value.copy(unstaged = listOf(unstaged, untracked)) }
             onNodeWithContentDescription("Revert").performClick()
-            onNodeWithText("Discard staged and unstaged changes in 1 file(s)?", substring = true).assertIsDisplayed()
-            onNodeWithText("Revert changes").performClick()
+            onNodeWithText("Delete unversioned file(s)?").assertIsDisplayed()
+            onNodeWithText("Delete 1 unversioned file(s)?", substring = true).assertIsDisplayed()
+            onNodeWithText("Delete").performClick()
             verify(exactly = 1) { vm.discardChanges(listOf(untracked)) }
         }
 

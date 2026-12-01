@@ -144,11 +144,11 @@ internal fun GitChangeType.statusColor(): Color =
         GitChangeType.DELETED -> LocalIntelliJColors.current.error
         GitChangeType.RENAMED -> LocalIntelliJColors.current.warning
         GitChangeType.COPIED -> LocalIntelliJColors.current.warning
-        GitChangeType.UNTRACKED -> LocalIntelliJColors.current.textSecondary
+        GitChangeType.UNTRACKED -> LocalIntelliJColors.current.vcsUntracked
         GitChangeType.CONFLICTED -> LocalIntelliJColors.current.error
         GitChangeType.UNKNOWN -> LocalIntelliJColors.current.textMuted
     }
 
-internal fun GitChange.fileName(): String = path.substringAfterLast('/')
+internal fun GitChange.fileName(): String = path.trimEnd('/').substringAfterLast('/')
 
-internal fun GitChange.parentPath(): String = path.substringBeforeLast('/', missingDelimiterValue = "")
+internal fun GitChange.parentPath(): String = path.trimEnd('/').substringBeforeLast('/', missingDelimiterValue = "")
