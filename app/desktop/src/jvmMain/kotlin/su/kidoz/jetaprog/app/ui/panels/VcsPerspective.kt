@@ -56,6 +56,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
+import su.kidoz.jetaprog.vcs.GitChangeType
 
 /** Display mode for the VCS diff viewer. */
 internal enum class DiffViewMode {
@@ -68,6 +69,7 @@ private data class DiffTarget(
     val beforeTitle: String,
     val afterTitle: String,
     val badgeTag: String? = null,
+    val isNewFile: Boolean = false,
 )
 
 /**
@@ -97,6 +99,9 @@ public fun VcsMainArea(
                         path = change.path,
                         beforeTitle = if (change.staged) "Before — HEAD" else "Before — Index",
                         afterTitle = if (change.staged) "After — Index" else "After — Working tree",
+                        isNewFile =
+                            change.type == GitChangeType.UNTRACKED ||
+                                change.type == GitChangeType.ADDED,
                     )
                 }
 
@@ -108,6 +113,7 @@ public fun VcsMainArea(
                         beforeTitle = "Before — ${commit.shortHash}^",
                         afterTitle = "After — ${commit.shortHash}",
                         badgeTag = commit.shortHash,
+                        isNewFile = file.type == GitChangeType.ADDED,
                     )
                 }
 
@@ -152,6 +158,7 @@ public fun VcsMainArea(
         }
     }
     val extension = target?.path?.substringAfterLast('.', "") ?: ""
+    val singlePaneNewFile = target?.isNewFile == true && oldLines.none { it.number != null }
 
     Column(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
         DiffHeader(
@@ -160,6 +167,7 @@ public fun VcsMainArea(
             deletions = oldLines.count { it.kind == DiffKind.DELETE },
             diffCount = blocks.size,
             viewMode = viewMode,
+            showViewModeToggle = !singlePaneNewFile,
             onPrevDiff = { navigateToBlock(activeBlock - 1) },
             onNextDiff = { navigateToBlock(activeBlock + 1) },
             onToggleViewMode = {
@@ -190,6 +198,7 @@ public fun VcsMainArea(
                 unifiedRows = unifiedRows,
                 extension = extension,
                 viewMode = viewMode,
+                singlePaneNewFile = singlePaneNewFile,
                 listState = listState,
             )
         }
@@ -222,6 +231,7 @@ private fun DiffBody(
     unifiedRows: List<UnifiedDiffRow>,
     extension: String,
     viewMode: DiffViewMode,
+    singlePaneNewFile: Boolean,
     listState: LazyListState,
 ) {
     if (target == null) {
@@ -238,10 +248,18 @@ private fun DiffBody(
                 when {
                     isDiffLoading && !isDiffLoaded -> "Loading diff…"
                     rawDiff.contains("Binary files") -> "Binary files differ; text preview is unavailable."
+                    target.isNewFile -> "New empty file (0 bytes)."
                     else -> "No text changes to display."
                 },
             color = LocalIntelliJColors.current.textMuted,
             modifier = Modifier.padding(Spacing.lg.dp),
+        )
+    } else if (singlePaneNewFile) {
+        NewFileDiffColumn(
+            lines = newLines,
+            extension = extension,
+            headerTitle = "New file — ${target.afterTitle.removePrefix("After — ")}",
+            listState = listState,
         )
     } else if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
         SideBySideDiffColumns(
@@ -263,6 +281,54 @@ private fun DiffBody(
 }
 
 @Composable
+private fun NewFileDiffColumn(
+    lines: List<DiffLine>,
+    extension: String,
+    headerTitle: String,
+    listState: LazyListState,
+) {
+    val palette = LocalIntelliJColors.current
+    val scroll = rememberScrollState()
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = headerTitle,
+            color = palette.textMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(palette.surface)
+                    .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Dimensions.splitterThickness.dp)
+                    .background(palette.divider),
+        )
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            items(lines.size) { index ->
+                val line = lines[index]
+                if (line.kind == DiffKind.HUNK) {
+                    HunkSeparatorRow(label = line.text)
+                } else {
+                    DiffRow(
+                        line = line,
+                        counterpartText = null,
+                        extension = extension,
+                        horizontalScroll = scroll,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 @Suppress("LongParameterList")
 private fun DiffHeader(
     target: DiffTarget?,
@@ -270,6 +336,7 @@ private fun DiffHeader(
     deletions: Int,
     diffCount: Int,
     viewMode: DiffViewMode,
+    showViewModeToggle: Boolean,
     onPrevDiff: () -> Unit,
     onNextDiff: () -> Unit,
     onToggleViewMode: () -> Unit,
@@ -341,26 +408,28 @@ private fun DiffHeader(
                 )
             }
         }
-        IconButton(
-            onClick = onToggleViewMode,
-            modifier = Modifier.size(Dimensions.gitBranchActionSize.dp),
-        ) {
-            Icon(
-                imageVector =
-                    if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
-                        Icons.AutoMirrored.Filled.ViewList
-                    } else {
-                        Icons.Filled.ViewColumn
-                    },
-                contentDescription =
-                    if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
-                        "Switch to unified diff"
-                    } else {
-                        "Switch to side-by-side diff"
-                    },
-                tint = palette.iconDefault,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
-            )
+        if (showViewModeToggle) {
+            IconButton(
+                onClick = onToggleViewMode,
+                modifier = Modifier.size(Dimensions.gitBranchActionSize.dp),
+            ) {
+                Icon(
+                    imageVector =
+                        if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
+                            Icons.AutoMirrored.Filled.ViewList
+                        } else {
+                            Icons.Filled.ViewColumn
+                        },
+                    contentDescription =
+                        if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
+                            "Switch to unified diff"
+                        } else {
+                            "Switch to side-by-side diff"
+                        },
+                    tint = palette.iconDefault,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+            }
         }
         if (onOpenFile != null) {
             IconButton(

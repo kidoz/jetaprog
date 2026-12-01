@@ -134,6 +134,28 @@ class GitUiEnhancementsTest {
         }
 
     @Test
+    fun untrackedNewFilesRenderSinglePanePreviewAndEmptyFileMessage() =
+        runComposeUiTest {
+            val newFile = GitChange("src/NewFile.kt", GitChangeType.UNTRACKED, staged = false)
+            val emptyFile = GitChange("empty.txt", GitChangeType.UNTRACKED, staged = false)
+            val state =
+                MutableStateFlow(
+                    GitState(
+                        selected = newFile,
+                        diff = "@@ -0,0 +1,2 @@\n+package demo\n+val x = 1\n",
+                    ),
+                )
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns state
+            setContent { JetaProgTheme { VcsMainArea(vm) } }
+
+            onNodeWithText("New file — Working tree").assertIsDisplayed()
+            onNodeWithText("Before — Index").assertDoesNotExist()
+            runOnIdle { state.value = state.value.copy(selected = emptyFile, diff = "") }
+            onNodeWithText("New empty file (0 bytes).").assertIsDisplayed()
+        }
+
+    @Test
     fun trailingSlashPathsKeepValidDisplayNames() {
         val dirEntry = GitChange("new-dir/", GitChangeType.UNTRACKED, staged = false)
         assertEquals("new-dir", dirEntry.fileName())
