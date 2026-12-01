@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -144,8 +145,14 @@ public class LspClient(
         get() = _serverCapabilities
 
     private var _isInitialized: Boolean = false
+
+    /** Whether the server completed its handshake and is still connected. */
     public val isInitialized: Boolean
         get() = _isInitialized
+
+    /** Why the connection to the server ended, or null while it is up. */
+    @Volatile
+    private var transportFailure: Throwable? = null
 
     private var diagnosticsCallback: DiagnosticsCallback? = null
     private var workspaceEditCallback: WorkspaceEditCallback? = null
@@ -171,8 +178,11 @@ public class LspClient(
      * Start the client and initialize the server.
      */
     public suspend fun start() {
-        // Start listening to messages
+        // Start listening to messages. The flow fails once the server's output ends for
+        // good, which releases the requests waiting on answers instead of letting each
+        // one run into its timeout.
         transport.incoming
+            .catch { cause -> onTransportFailed(cause) }
             .onEach { handleMessage(it) }
             .launchIn(scope)
 
@@ -203,6 +213,23 @@ public class LspClient(
                 InitializeResult.serializer(),
             )
         return result ?: throw IllegalStateException("Initialize request returned null")
+    }
+
+    /**
+     * Ends the session once [cause] stopped the server's output for good. Requests in
+     * flight come back unanswered at once rather than after their timeout, and nothing
+     * more is sent to a server that cannot answer.
+     */
+    private suspend fun onTransportFailed(cause: Throwable) {
+        if (transportFailure != null) return
+        transportFailure = cause
+        _isInitialized = false
+
+        val abandoned =
+            mutex.withLock {
+                pendingRequests.values.toList().also { pendingRequests.clear() }
+            }
+        abandoned.forEach { it.complete(null) }
     }
 
     private fun createClientCapabilities(): ClientCapabilities =
@@ -327,7 +354,7 @@ public class LspClient(
                                 "Method not found: ${request.method}",
                             ),
                         )
-                    transport.send(response)
+                    send(response)
                 }
             }
         }
@@ -347,7 +374,7 @@ public class LspClient(
                     ),
                     null,
                 )
-            transport.send(response)
+            send(response)
             return
         }
 
@@ -369,7 +396,7 @@ public class LspClient(
                     json.encodeToJsonElement(ApplyWorkspaceEditResult.serializer(), result),
                     null,
                 )
-            transport.send(response)
+            send(response)
         } catch (e: Exception) {
             val result = ApplyWorkspaceEditResult(applied = false, failureReason = e.message)
             val response =
@@ -378,7 +405,7 @@ public class LspClient(
                     json.encodeToJsonElement(ApplyWorkspaceEditResult.serializer(), result),
                     null,
                 )
-            transport.send(response)
+            send(response)
         }
     }
 
@@ -406,7 +433,10 @@ public class LspClient(
         val id = mutex.withLock { ++requestId }
         val deferred = CompletableDeferred<JsonElement?>()
 
+        // Registered under the lock onTransportFailed clears the map with, so nothing is
+        // left waiting on a server that has already stopped answering.
         mutex.withLock {
+            if (transportFailure != null) return null
             pendingRequests[id] = deferred
         }
 
@@ -418,7 +448,7 @@ public class LspClient(
             }
         val request = JsonRpcRequest(id, method, paramsJson)
 
-        transport.send(request)
+        send(request)
 
         val result =
             try {
@@ -455,7 +485,13 @@ public class LspClient(
                 null
             }
         val notification = JsonRpcNotification(method, paramsJson)
-        transport.send(notification)
+        send(notification)
+    }
+
+    /** Hands [message] to the transport; nothing is written once the server stopped answering. */
+    private suspend fun send(message: JsonRpcMessage) {
+        if (transportFailure != null) return
+        transport.send(message)
     }
 
     // ========================================================================
@@ -697,12 +733,17 @@ public class LspClient(
      * Stop the client.
      */
     public suspend fun stop() {
-        if (_isInitialized) {
-            shutdown()
-            exit()
+        try {
+            if (_isInitialized) {
+                shutdown()
+                exit()
+            }
+        } finally {
+            // A server that is already gone makes shutdown() throw; the transport must
+            // still be torn down.
+            transport.close()
+            scope.cancel()
         }
-        transport.close()
-        scope.cancel()
     }
 }
 
