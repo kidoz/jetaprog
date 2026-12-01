@@ -1035,6 +1035,13 @@ private fun MainScreenContent(
                                 snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
                                     .collect { expanded -> session.treeExpansion.value = expanded }
                             }
+                            val gitStatuses =
+                                remember(gitState.staged, gitState.unstaged) {
+                                    buildMap {
+                                        gitState.staged.forEach { put(it.path, it.type) }
+                                        gitState.unstaged.forEach { put(it.path, it.type) }
+                                    }
+                                }
                             ProjectPanel(
                                 projectPath = currentProjectPath,
                                 // A single click reveals the editor and leaves the
@@ -1050,6 +1057,7 @@ private fun MainScreenContent(
                                 },
                                 onPathRemoved = { path -> session.closeTabFor(path) },
                                 expandedDirs = expandedDirs,
+                                gitStatuses = gitStatuses,
                             )
                         }
                     }

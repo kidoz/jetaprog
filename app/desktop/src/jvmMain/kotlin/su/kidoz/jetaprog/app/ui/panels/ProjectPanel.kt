@@ -77,6 +77,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.ignore.GitignoreMatcher
 import java.io.File
 
@@ -91,6 +92,8 @@ import java.io.File
  *
  * @param expandedDirs Optional externally-owned expansion state; when given,
  *   the panel reads and writes it so the host can persist tree expansion.
+ * @param gitStatuses Optional map of repository-relative file paths (using `/`)
+ *   to their current Git change type, used to tint modified/added/untracked nodes.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -103,6 +106,7 @@ public fun ProjectPanel(
     onMessage: (String) -> Unit = {},
     onPathRemoved: (String) -> Unit = {},
     expandedDirs: SnapshotStateMap<String, Boolean>? = null,
+    gitStatuses: Map<String, GitChangeType> = emptyMap(),
 ) {
     val projectName = remember(projectPath) { File(projectPath).name }
     var rootFiles by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -234,6 +238,7 @@ public fun ProjectPanel(
                     indent = 0,
                     isSelected = false,
                     isIgnored = false,
+                    gitStatus = null,
                     onFileClick = { }, // Root is always a directory, so no file click action
                     onToggleExpand = { },
                     menuItems = menuItemsFor,
@@ -247,6 +252,7 @@ public fun ProjectPanel(
             items(rootFiles) { file ->
                 FileTreeNode(
                     file = file,
+                    projectRoot = projectPath,
                     indent = 1,
                     expandedDirs = expandedDirs,
                     childrenCache = childrenCache,
@@ -254,6 +260,7 @@ public fun ProjectPanel(
                     onFileClick = handleFileClick,
                     fileSystem = fileSystem,
                     gitignore = gitignore,
+                    gitStatuses = gitStatuses,
                     onGitignoreInvalidate = invalidateGitignore,
                     menuItems = menuItemsFor,
                     renamingPath = renamingPath,
@@ -441,6 +448,7 @@ private const val WATCH_DEBOUNCE_MS = 150L
 @Suppress("LongParameterList")
 private fun FileTreeNode(
     file: File,
+    projectRoot: String,
     indent: Int,
     expandedDirs: MutableMap<String, Boolean>,
     childrenCache: MutableMap<String, List<File>>,
@@ -448,6 +456,7 @@ private fun FileTreeNode(
     onFileClick: (String) -> Unit,
     fileSystem: FileSystem?,
     gitignore: GitignoreMatcher,
+    gitStatuses: Map<String, GitChangeType>,
     onGitignoreInvalidate: () -> Unit,
     menuItems: (File) -> List<ProjectTreeMenuItem>,
     renamingPath: String?,
@@ -459,6 +468,13 @@ private fun FileTreeNode(
     val isExpanded = expandedDirs[path] == true
     // Matching walks the whole ancestor chain, so cache it per row and matcher.
     val isIgnored = remember(path, isDirectory, gitignore) { gitignore.isIgnored(path, isDirectory) }
+    val relativePath =
+        remember(path, projectRoot) {
+            val root = projectRoot.trimEnd('/', '\\').replace('\\', '/')
+            val normalized = path.replace('\\', '/')
+            if (normalized.startsWith("$root/")) normalized.removePrefix("$root/") else normalized
+        }
+    val gitStatus = if (isDirectory) null else gitStatuses[relativePath]
 
     // Load children when expanded
     LaunchedEffect(isExpanded) {
@@ -484,6 +500,7 @@ private fun FileTreeNode(
             indent = indent,
             isSelected = !isDirectory && path == selectedPath,
             isIgnored = isIgnored,
+            gitStatus = gitStatus,
             onFileClick = { onFileClick(path) },
             onToggleExpand = {
                 if (isDirectory) {
@@ -501,6 +518,7 @@ private fun FileTreeNode(
             childrenCache[path]?.forEach { child ->
                 FileTreeNode(
                     file = child,
+                    projectRoot = projectRoot,
                     indent = indent + 1,
                     expandedDirs = expandedDirs,
                     childrenCache = childrenCache,
@@ -508,6 +526,7 @@ private fun FileTreeNode(
                     onFileClick = onFileClick,
                     fileSystem = fileSystem,
                     gitignore = gitignore,
+                    gitStatuses = gitStatuses,
                     onGitignoreInvalidate = onGitignoreInvalidate,
                     menuItems = menuItems,
                     renamingPath = renamingPath,
@@ -529,6 +548,7 @@ private fun ProjectTreeNode(
     indent: Int,
     isSelected: Boolean,
     isIgnored: Boolean,
+    gitStatus: GitChangeType?,
     onFileClick: () -> Unit,
     onToggleExpand: () -> Unit,
     menuItems: (File) -> List<ProjectTreeMenuItem>,
@@ -627,6 +647,8 @@ private fun ProjectTreeNode(
                         when {
                             // Excluded by .gitignore — dimmed, the way IntelliJ and VS Code show it.
                             isIgnored -> LocalIntelliJColors.current.treeForegroundIgnored
+
+                            gitStatus != null -> gitStatus.statusColor()
 
                             isRoot -> LocalIntelliJColors.current.textPrimary
 
