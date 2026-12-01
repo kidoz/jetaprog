@@ -124,7 +124,7 @@ public class DefaultGitService(
     }
 
     override suspend fun status(): Result<GitRepositoryStatus> =
-        runRaw(listOf("status", "--porcelain=v1", "-z", "--branch")).mapCatching { result ->
+        runRaw(listOf("status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all")).mapCatching { result ->
             if (!result.isSuccess) error(result.stderr.ifBlank { "git status failed" })
             GitStatusParser.parse(result.stdout)
         }
@@ -247,7 +247,7 @@ public class DefaultGitService(
             val tracked = (paths + renameSources).distinct() - untracked.toSet() - added.toSet()
             mutate("checkout", tracked, "HEAD").getOrThrow()
             mutate("rm", added, "--cached", "-f").getOrThrow()
-            mutate("clean", untracked + added, "-f", "-q").getOrThrow()
+            mutate("clean", untracked + added, "-f", "-d", "-q").getOrThrow()
         }
     }
 

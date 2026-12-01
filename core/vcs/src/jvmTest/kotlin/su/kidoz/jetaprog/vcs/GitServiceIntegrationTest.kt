@@ -54,4 +54,29 @@ class GitServiceIntegrationTest {
             val diff = git.diff("a.kt", staged = false).getOrThrow()
             assertTrue(diff.contains("val x = 2"), "diff should show the new content: $diff")
         }
+
+    @Test
+    fun statusExpandsFilesInsideUntrackedDirectories() =
+        runTest {
+            git("init", "--initial-branch=main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+
+            val nestedDir = File(repoDir, "new-feature/sub").apply { mkdirs() }
+            File(nestedDir, "First.kt").writeText("val first = 1\n")
+            File(nestedDir, "Second.kt").writeText("val second = 2\n")
+
+            val status = git.status().getOrThrow()
+            val untrackedPaths =
+                status.unstaged
+                    .filter { it.type == GitChangeType.UNTRACKED }
+                    .map { it.path }
+                    .toSet()
+            assertTrue(
+                "new-feature/sub/First.kt" in untrackedPaths && "new-feature/sub/Second.kt" in untrackedPaths,
+                "expected individual files inside untracked directory, got $untrackedPaths",
+            )
+            val diff = git.diff("new-feature/sub/First.kt", staged = false).getOrThrow()
+            assertTrue(diff.contains("val first = 1"), "expected diff for nested untracked file, got: $diff")
+        }
 }
