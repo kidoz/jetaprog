@@ -107,7 +107,7 @@ class VcsPerspectiveUiTest {
     @Test
     fun logStripKeepsCommitCountAndExpandControlReachable() =
         runComposeUiTest {
-            val vm = mockk<GitViewModel>()
+            val vm = mockk<GitViewModel>(relaxed = true)
             every { vm.state } returns
                 MutableStateFlow(
                     GitState(
@@ -120,16 +120,47 @@ class VcsPerspectiveUiTest {
                                     author = "Aleksandr Pavlov",
                                     authorEmail = "ckidoz@gmail.com",
                                     relativeDate = "2 hours ago",
-                                    refs = listOf("main"),
+                                    refs = listOf("main", "origin/main"),
                                 ),
                             ),
                     ),
                 )
             setContent { JetaProgTheme { VcsMainArea(vm) } }
 
-            onNodeWithText("1 commits").assertIsDisplayed()
+            onNodeWithText("1 commit").assertIsDisplayed()
             onNodeWithContentDescription("Expand log").assertIsDisplayed().performClick()
             onNodeWithContentDescription("Collapse log").assertIsDisplayed()
             onNodeWithText("Branch / Commit").assertIsDisplayed()
+            onNodeWithText("main").assertIsDisplayed()
+            onNodeWithText("origin/main").assertIsDisplayed()
+        }
+
+    @Test
+    fun multiHunkDiffShowsHunkSeparatorAndTogglesUnifiedMode() =
+        runComposeUiTest {
+            val multiHunk =
+                "@@ -1,2 +1,3 @@\n line1\n+added1\n line2\n" +
+                    "@@ -20,2 +21,3 @@\n line20\n+added20\n line21\n"
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns
+                MutableStateFlow(
+                    GitState(
+                        selected = GitChange(".gitignore", GitChangeType.MODIFIED, staged = false),
+                        diff = multiHunk,
+                    ),
+                )
+            var openedPath: String? = null
+            setContent {
+                JetaProgTheme {
+                    VcsMainArea(vm, onOpenFile = { openedPath = it })
+                }
+            }
+
+            onNodeWithText("⋯ 17 unchanged lines").assertIsDisplayed()
+            onNodeWithContentDescription("Open file in editor").performClick()
+            assertEquals(".gitignore", openedPath)
+            onNodeWithContentDescription("Switch to unified diff").performClick()
+            onNodeWithContentDescription("Switch to side-by-side diff").assertIsDisplayed()
+            onNodeWithText("Before — Index → After — Working tree").assertIsDisplayed()
         }
 }

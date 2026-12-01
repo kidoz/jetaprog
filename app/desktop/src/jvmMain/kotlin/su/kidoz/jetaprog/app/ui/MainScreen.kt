@@ -1080,6 +1080,15 @@ private fun MainScreenContent(
                         VcsMainArea(
                             viewModel = session.gitViewModel,
                             modifier = Modifier.fillMaxSize(),
+                            onOpenFile = { relativePath ->
+                                val fullPath = "$currentProjectPath/$relativePath"
+                                session.editorViewModel.dispatch(EditorIntent.OpenFile(fullPath, requestFocus = true))
+                                revealEditor()
+                            },
+                            onCopyHash = { hash ->
+                                copyToClipboard(hash)
+                                notificationCenter.info(title = "Git", message = "Copied commit hash")
+                            },
                         )
                     } else {
                         // Editor tabs
@@ -1452,6 +1461,9 @@ private fun MainScreenContent(
             }
 
             // Status bar
+            val showingEditor =
+                selectedActivityItem != ActivityBarItem.VCS &&
+                    !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
             IntelliJStatusBar(
                 gitBranch = gitState.branch,
                 isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
@@ -1464,13 +1476,13 @@ private fun MainScreenContent(
                         it.diagnostic.severity == DiagnosticSeverity.WARNING
                     },
                 lineInfo =
-                    if (editorState.activeTab != null) {
+                    if (showingEditor && editorState.activeTab != null) {
                         "${editorState.currentLine}:${editorState.currentColumn}"
                     } else {
                         null
                     },
                 indentInfo =
-                    if (editorState.activeTab != null) {
+                    if (showingEditor && editorState.activeTab != null) {
                         if (editorSettings.editor.useTabs) {
                             "Tab"
                         } else {
@@ -1480,7 +1492,7 @@ private fun MainScreenContent(
                         null
                     },
                 languageInfo =
-                    if (editorState.activeTab != null) {
+                    if (showingEditor && editorState.activeTab != null) {
                         editorState.languageId.displayName
                     } else {
                         null

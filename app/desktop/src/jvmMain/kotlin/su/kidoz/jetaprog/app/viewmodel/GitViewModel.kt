@@ -22,6 +22,8 @@ import su.kidoz.jetaprog.vcs.DefaultGitService
 import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitCommit
+import su.kidoz.jetaprog.vcs.GitCommitDetails
+import su.kidoz.jetaprog.vcs.GitCommitFile
 import su.kidoz.jetaprog.vcs.GitLineChange
 import su.kidoz.jetaprog.vcs.GitLocalInfo
 import su.kidoz.jetaprog.vcs.GitRepoInfoReader
@@ -64,6 +66,14 @@ public data class GitState(
     val isDiffLoaded: Boolean = false,
     /** Recent commit history, newest first. */
     val commitLog: List<GitCommit> = emptyList(),
+    /** The commit currently selected in the Git log inspector, if any. */
+    val selectedCommit: GitCommit? = null,
+    /** Loaded commit message body and changed files for [selectedCommit]. */
+    val commitDetails: GitCommitDetails? = null,
+    /** Whether [commitDetails] is currently being loaded. */
+    val isCommitDetailsLoading: Boolean = false,
+    /** The historical file selected inside [selectedCommit], when previewing a commit diff. */
+    val selectedCommitFile: GitCommitFile? = null,
     /** The pending commit message. */
     val commitMessage: String = "",
     /** Whether the next commit amends the previous one. */
@@ -98,6 +108,8 @@ public class GitViewModel(
     private val operationMutex = Mutex()
     private var diffJob: Job? = null
     private var diffRequest = 0L
+    private var commitDetailsJob: Job? = null
+    private var commitDetailsRequest = 0L
 
     private var lastHeadSha: String? = null
     private var lastRefsKey: String = ""
@@ -233,10 +245,11 @@ public class GitViewModel(
     public fun select(change: GitChange) {
         diffJob?.cancel()
         val request = ++diffRequest
-        val preservePreview = _state.value.selected == change
+        val preservePreview = _state.value.selected == change && _state.value.selectedCommitFile == null
         _state.update {
             it.copy(
                 selected = change,
+                selectedCommitFile = null,
                 diff = if (preservePreview) it.diff else "",
                 isDiffLoading = true,
                 isDiffLoaded = preservePreview && it.isDiffLoaded,
@@ -260,10 +273,97 @@ public class GitViewModel(
             }
     }
 
+    /** Selects a commit in the log and loads its full message and changed files. */
+    public fun selectCommit(commit: GitCommit?) {
+        commitDetailsJob?.cancel()
+        val request = ++commitDetailsRequest
+        if (commit == null) {
+            _state.update {
+                it.copy(
+                    selectedCommit = null,
+                    commitDetails = null,
+                    isCommitDetailsLoading = false,
+                    selectedCommitFile = null,
+                )
+            }
+            return
+        }
+        val alreadyLoaded = _state.value.commitDetails?.hash == commit.hash
+        _state.update {
+            it.copy(
+                selectedCommit = commit,
+                commitDetails = if (alreadyLoaded) it.commitDetails else null,
+                isCommitDetailsLoading = !alreadyLoaded,
+                error = null,
+            )
+        }
+        if (alreadyLoaded) return
+        commitDetailsJob =
+            scope.launch {
+                service
+                    .commitDetails(commit.hash)
+                    .onSuccess { details ->
+                        if (request == commitDetailsRequest) {
+                            _state.update {
+                                it.copy(commitDetails = details, isCommitDetailsLoading = false)
+                            }
+                        }
+                    }.onFailure { error ->
+                        if (request == commitDetailsRequest) {
+                            _state.update { it.copy(isCommitDetailsLoading = false) }
+                            fail(error)
+                        }
+                    }
+            }
+    }
+
+    /** Loads the diff for [file] from historical commit [commit]. */
+    public fun selectCommitFile(
+        commit: GitCommit,
+        file: GitCommitFile,
+    ) {
+        diffJob?.cancel()
+        val request = ++diffRequest
+        _state.update {
+            it.copy(
+                selected = null,
+                selectedCommit = commit,
+                selectedCommitFile = file,
+                diff = "",
+                isDiffLoading = true,
+                isDiffLoaded = false,
+                error = null,
+            )
+        }
+        diffJob =
+            scope.launch {
+                service
+                    .commitFileDiff(commit.hash, file.path)
+                    .onSuccess { diff ->
+                        if (request == diffRequest) {
+                            _state.update { it.copy(diff = diff, isDiffLoading = false, isDiffLoaded = true) }
+                        }
+                    }.onFailure { error ->
+                        if (request == diffRequest) {
+                            _state.update { it.copy(isDiffLoading = false) }
+                            fail(error)
+                        }
+                    }
+            }
+    }
+
     private fun clearSelection() {
         diffJob?.cancel()
         diffRequest++
-        _state.update { it.copy(selected = null, diff = "", isDiffLoading = false, isDiffLoaded = false) }
+        _state.update {
+            it.copy(
+                selected = null,
+                selectedCommitFile = null,
+                diff = "",
+                isDiffLoading = false,
+                isDiffLoaded = false,
+            )
+        }
     }
 
     /** Stages [change]. */

@@ -96,6 +96,19 @@ public interface GitService {
      * with 0-based line indices into the current file contents.
      */
     public suspend fun lineStatus(path: String): Result<List<GitLineChange>>
+
+    /**
+     * Returns the full commit message and list of files changed by [hash].
+     */
+    public suspend fun commitDetails(hash: String): Result<GitCommitDetails>
+
+    /**
+     * Returns the unified diff of [path] introduced by commit [hash].
+     */
+    public suspend fun commitFileDiff(
+        hash: String,
+        path: String,
+    ): Result<String>
 }
 
 /**
@@ -259,6 +272,58 @@ public class DefaultGitService(
             GitDiffLineParser.parse(result.stdout)
         }
 
+    override suspend fun commitDetails(hash: String): Result<GitCommitDetails> =
+        gitCatching {
+            val messageResult = run("show", "--no-patch", "--pretty=format:%B", hash).getOrThrow()
+            if (!messageResult.isSuccess) {
+                error(messageResult.stderr.ifBlank { "git show failed" })
+            }
+            val filesResult =
+                runRaw(
+                    listOf(
+                        "diff-tree",
+                        "--no-commit-id",
+                        "--name-status",
+                        "-r",
+                        "-m",
+                        "--first-parent",
+                        "--root",
+                        "-z",
+                        hash,
+                    ),
+                ).getOrThrow()
+            if (!filesResult.isSuccess) {
+                error(filesResult.stderr.ifBlank { "git diff-tree failed" })
+            }
+            GitCommitDetails(
+                hash = hash,
+                fullMessage = messageResult.stdout.trim(),
+                files = parseCommitFiles(filesResult.stdout),
+            )
+        }
+
+    override suspend fun commitFileDiff(
+        hash: String,
+        path: String,
+    ): Result<String> =
+        runRaw(
+            listOf(
+                "show",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--format=",
+                "-m",
+                "--first-parent",
+                hash,
+                "--",
+                path,
+            ),
+        ).mapCatching { result ->
+            if (!result.isSuccess) error(result.stderr.ifBlank { "git show failed" })
+            result.stdout
+        }
+
     private suspend fun mutate(
         command: String,
         paths: List<String>,
@@ -338,3 +403,41 @@ private inline fun <T> gitCatching(block: () -> T): Result<T> =
     } catch (error: Throwable) {
         Result.failure(error)
     }
+
+/**
+ * Parses NUL-delimited `git diff-tree --name-status -z` output into [GitCommitFile] entries.
+ */
+internal fun parseCommitFiles(output: String): List<GitCommitFile> {
+    val tokens = output.split('\u0000')
+    val files = mutableListOf<GitCommitFile>()
+    var index = 0
+    while (index < tokens.size) {
+        val status = tokens[index++].trim()
+        if (status.isEmpty()) continue
+        val code = status.first()
+        when (code) {
+            'R', 'C' -> {
+                if (index + 1 >= tokens.size) break
+                val oldPath = tokens[index++]
+                val newPath = tokens[index++]
+                val type = if (code == 'R') GitChangeType.RENAMED else GitChangeType.COPIED
+                files += GitCommitFile(path = newPath, type = type, originalPath = oldPath)
+            }
+
+            else -> {
+                if (index >= tokens.size) break
+                val path = tokens[index++]
+                val type =
+                    when (code) {
+                        'A' -> GitChangeType.ADDED
+                        'M' -> GitChangeType.MODIFIED
+                        'D' -> GitChangeType.DELETED
+                        'U' -> GitChangeType.CONFLICTED
+                        else -> GitChangeType.UNKNOWN
+                    }
+                files += GitCommitFile(path = path, type = type)
+            }
+        }
+    }
+    return files
+}

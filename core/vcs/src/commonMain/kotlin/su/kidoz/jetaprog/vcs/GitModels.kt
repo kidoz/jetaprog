@@ -101,3 +101,27 @@ public data class GitCommit(
     /** Branch and tag names pointing at this commit. */
     val refs: List<String> = emptyList(),
 )
+
+/**
+ * A file modified, added, deleted, or renamed within a historical commit.
+ */
+public data class GitCommitFile(
+    /** Repository-relative path of the file in the commit. */
+    val path: String,
+    /** The kind of change introduced by the commit. */
+    val type: GitChangeType,
+    /** Original repository-relative path for a rename or copy, when reported by Git. */
+    val originalPath: String? = null,
+)
+
+/**
+ * Detailed metadata and changed files for a single commit.
+ */
+public data class GitCommitDetails(
+    /** Full commit hash. */
+    val hash: String,
+    /** Full commit message (subject and optional body). */
+    val fullMessage: String,
+    /** Files touched by this commit. */
+    val files: List<GitCommitFile>,
+)
