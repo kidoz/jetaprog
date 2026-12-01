@@ -755,6 +755,8 @@ public data class AgentUiState(
     val agent: AgentOption? = null,
     /** A short explanation for a refused agent change, or a missing saved agent. */
     val agentNotice: String? = null,
+    /** Whether the perspective shows its task panel beside the transcript. */
+    val taskPanelVisible: Boolean = true,
 ) {
     /** Files the agent changed in this session, for the session rail. */
     val sessionChanges: List<SessionFileChange>
@@ -965,6 +967,9 @@ public sealed interface AgentIntent {
 
     /** Dock the perspective back to a tool window. */
     public data object DockToToolWindow : AgentIntent
+
+    /** Show or hide the task panel beside the transcript in the perspective. */
+    public data object ToggleTaskPanel : AgentIntent
 
     /** Update the composer input text. */
     public data class SetComposerInput(

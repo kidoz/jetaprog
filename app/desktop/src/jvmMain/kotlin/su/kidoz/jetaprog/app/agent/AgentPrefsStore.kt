@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @property docked Whether the surface was last docked.
  * @property agentId The agent a new chat launches. Null for preferences saved before the picker.
  * @property modelIds The model last chosen for each agent id. Empty for older preference files.
+ * @property taskPanelVisible Whether the perspective showed its task panel beside the transcript.
  */
 public data class AgentPrefs(
     val permissions: Map<PermissionKind, PermissionPolicy>,
@@ -22,6 +23,7 @@ public data class AgentPrefs(
     val docked: Boolean,
     val agentId: String? = null,
     val modelIds: Map<String, String> = emptyMap(),
+    val taskPanelVisible: Boolean = true,
 )
 
 @Serializable
@@ -33,6 +35,7 @@ private data class AgentPrefsDto(
     val docked: Boolean = false,
     val agentId: String? = null,
     val modelIds: Map<String, String> = emptyMap(),
+    val taskPanelVisible: Boolean = true,
 )
 
 /**
@@ -74,6 +77,7 @@ public class AgentPrefsStore(
             docked = dto.docked,
             agentId = dto.agentId,
             modelIds = dto.modelIds,
+            taskPanelVisible = dto.taskPanelVisible,
         )
     }
 
@@ -90,6 +94,7 @@ public class AgentPrefsStore(
                     docked = prefs.docked,
                     agentId = prefs.agentId,
                     modelIds = prefs.modelIds,
+                    taskPanelVisible = prefs.taskPanelVisible,
                 )
             fileSystem.writeText(file, json.encodeToString(AgentPrefsDto.serializer(), dto))
         }

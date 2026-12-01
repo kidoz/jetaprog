@@ -407,6 +407,7 @@ public class AgentSessionViewModel(
                 it.copy(
                     permissions = prefs.permissions,
                     docked = prefs.docked,
+                    taskPanelVisible = prefs.taskPanelVisible,
                 )
             }
             if (_state.value.restoration == SessionRestoration.Pending) {
@@ -691,6 +692,11 @@ public class AgentSessionViewModel(
 
             AgentIntent.DockToToolWindow -> {
                 _state.update { it.copy(docked = true) }
+                persist()
+            }
+
+            AgentIntent.ToggleTaskPanel -> {
+                _state.update { it.copy(taskPanelVisible = !it.taskPanelVisible) }
                 persist()
             }
 
@@ -3889,6 +3895,7 @@ public class AgentSessionViewModel(
                 docked = st.docked,
                 agentId = chosenAgentId,
                 modelIds = modelIds.toMap(),
+                taskPanelVisible = st.taskPanelVisible,
             ),
         )
     }
