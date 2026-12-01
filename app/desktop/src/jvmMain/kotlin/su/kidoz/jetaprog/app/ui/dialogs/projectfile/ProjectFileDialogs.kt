@@ -93,7 +93,8 @@ public fun ProjectFileNameDialog(
                 value = name,
                 onValueChange = { name = it },
                 label = "Name",
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                modifier = Modifier.fillMaxWidth(),
+                inputModifier = Modifier.focusRequester(focusRequester),
             )
             Spacer(modifier = Modifier.height(Spacing.lg.dp))
 
