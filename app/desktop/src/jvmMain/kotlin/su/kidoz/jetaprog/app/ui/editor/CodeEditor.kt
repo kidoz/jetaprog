@@ -1183,9 +1183,9 @@ public fun CodeEditor(
                                     CompositionLocalProvider(
                                         LocalTextSelectionColors provides editorSelectionColors,
                                     ) {
-                                        Box(modifier = Modifier.matchParentSize()) {
-                                            innerTextField()
-                                        }
+                                        // Measure both layers independently. A wide, tall document can
+                                        // exceed Compose's packed limits for fixed-size constraints.
+                                        innerTextField()
                                     }
                                 }
                             },

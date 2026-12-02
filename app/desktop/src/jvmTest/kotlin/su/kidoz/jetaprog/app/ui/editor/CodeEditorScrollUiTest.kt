@@ -42,6 +42,21 @@ class CodeEditorScrollUiTest {
         fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
     @Test
+    fun tallDocumentWithAVeryLongLineOpensForEditing() =
+        runComposeUiTest {
+            val document = "x".repeat(48_000) + "\nshort".repeat(1_800)
+            var edited = ""
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = EditorState(content = document), onContentChange = { edited = it })
+                }
+            }
+
+            onNode(hasSetTextAction()).performTextInput("a")
+            runOnIdle { assertEquals("a$document", edited) }
+        }
+
+    @Test
     fun firstClickIntoUnfocusedEditorKeepsViewportWhereUserClicked() =
         runComposeUiTest {
             val moved = mutableListOf<Int>()
