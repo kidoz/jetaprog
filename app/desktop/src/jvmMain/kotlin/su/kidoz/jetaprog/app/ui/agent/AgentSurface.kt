@@ -367,6 +367,12 @@ internal fun AgentSurfaceContent(
                     AgentQuestionSection(it, state.agentName ?: state.agent?.name ?: "Agent", dispatch, detailMaxHeight)
                 }
             }
+            if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
+                AgentBackgroundCheckoutBanner(
+                    switcher = workspaceSwitcher,
+                    actions = workspaceSwitcherActions,
+                )
+            }
             AgentAttentionSection(
                 attention,
                 dispatch,

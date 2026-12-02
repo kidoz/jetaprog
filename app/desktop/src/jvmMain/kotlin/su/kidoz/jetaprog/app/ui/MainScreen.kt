@@ -1014,6 +1014,16 @@ private fun MainScreenContent(
                             session.agentSessionHost.worktree.value
                                 ?.dispatch(AgentIntent.BringWorktreeChanges)
                         },
+                        onReviewCheckout = { target ->
+                            if (target == AgentCheckout.MAIN) {
+                                session.agentSessionHost.showMain()
+                                session.agentSessionHost.main.dispatch(AgentIntent.ShowReview)
+                            } else {
+                                session.agentSessionHost.showWorktree()
+                                session.agentSessionHost.worktree.value
+                                    ?.dispatch(AgentIntent.ShowReview)
+                            }
+                        },
                     )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {

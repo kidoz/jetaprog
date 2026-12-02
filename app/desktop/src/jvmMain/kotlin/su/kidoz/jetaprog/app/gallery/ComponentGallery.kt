@@ -184,6 +184,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                                     title = "Add diff annotations",
                                     pendingFiles = 2,
                                     bringableFiles = 2,
+                                    bringablePaths = listOf("src/Reader.kt", "src/Parser.kt"),
                                 ),
                         ),
                     workspaceSwitcherActions =

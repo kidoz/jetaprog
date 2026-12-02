@@ -70,9 +70,11 @@ private const val WORKSPACE_SWITCHER_POPUP_WIDTH = 304
  * @property title Conversation title, goal summary, or first prompt preview, if any.
  * @property pendingFiles Unreviewed agent-changed files in this checkout.
  * @property bringableFiles Undismissed worktree files eligible for `/bring` into main.
+ * @property bringablePaths Relative paths eligible for `/bring`, used for the pre-bring summary card.
  * @property queuedCount Follow-up prompts queued in this checkout.
  * @property waitingForInput Whether an agent elicitation question is waiting on the user.
  * @property isRunning Whether this checkout currently has an active turn in flight.
+ * @property activitySummary Short live context (pending command, question, active file, or error).
  */
 @Immutable
 public data class AgentCheckoutSummary(
@@ -86,9 +88,11 @@ public data class AgentCheckoutSummary(
     val title: String? = null,
     val pendingFiles: Int = 0,
     val bringableFiles: Int = 0,
+    val bringablePaths: List<String> = emptyList(),
     val queuedCount: Int = 0,
     val waitingForInput: Boolean = false,
     val isRunning: Boolean = false,
+    val activitySummary: String? = null,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean
@@ -140,12 +144,14 @@ public data class AgentWorkspaceSwitcherState(
  * @property onSelectCheckout Switches the visible agent surface to [AgentCheckout.MAIN] or [AgentCheckout.WORKTREE].
  * @property onCreateWorktree Creates (or reopens) the linked Git worktree session from the main checkout.
  * @property onBringChanges Copies undismissed worktree files back into main for review.
+ * @property onReviewCheckout Switches to the checkout and opens its Review panel in one step.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherActions(
     val onSelectCheckout: (AgentCheckout) -> Unit,
     val onCreateWorktree: () -> Unit = {},
     val onBringChanges: () -> Unit = {},
+    val onReviewCheckout: ((AgentCheckout) -> Unit)? = null,
 )
 
 /** Derives a pure [AgentCheckoutSummary] from one checkout's live [AgentUiState]. */
@@ -167,12 +173,24 @@ public fun checkoutSummary(
         state.telemetry.title?.takeIf { it.isNotBlank() }
             ?: state.goal?.objective?.takeIf { it.isNotBlank() }
             ?: sessionTitle(state.turns)?.takeIf { it.isNotBlank() }
-    val bringable =
+    val bringablePaths =
         if (checkout == AgentCheckout.WORKTREE) {
-            bringableRelativePaths(state.workspacePath, state.turns).size
+            bringableRelativePaths(state.workspacePath, state.turns)
         } else {
-            0
+            emptyList()
         }
+    val presenceDetail =
+        state.presence?.let { presence ->
+            presence.action + presence.fileName?.let { " · $it" }.orEmpty()
+        }
+    val activitySummary =
+        when {
+            attention.approval != null -> attention.approval.command ?: attention.approval.title
+            waitingForInput -> state.questions.firstOrNull()?.message
+            attention.failure != null -> attention.failure
+            state.isStreaming -> presenceDetail
+            else -> null
+        }?.takeIf { it.isNotBlank() }
     return AgentCheckoutSummary(
         checkout = checkout,
         label = if (checkout == AgentCheckout.MAIN) "Main" else "Worktree",
@@ -183,10 +201,12 @@ public fun checkoutSummary(
         statusLabel = statusLabel,
         title = title,
         pendingFiles = attention.pendingFiles,
-        bringableFiles = bringable,
+        bringableFiles = bringablePaths.size,
+        bringablePaths = bringablePaths,
         queuedCount = state.queuedPrompts.size,
         waitingForInput = waitingForInput,
         isRunning = state.isStreaming,
+        activitySummary = activitySummary,
     )
 }
 
@@ -368,21 +388,42 @@ private fun WorkspaceSwitcherCards(
     switcher: AgentWorkspaceSwitcherState,
     actions: AgentWorkspaceSwitcherActions,
 ) {
+    val worktree = switcher.worktree
+    var previewingBring by remember(worktree?.bringablePaths) { mutableStateOf(false) }
+
     CheckoutSwitcherCard(
         summary = switcher.main,
         onClick = { actions.onSelectCheckout(AgentCheckout.MAIN) },
     )
-    val worktree = switcher.worktree
     if (worktree != null) {
         CheckoutSwitcherCard(
             summary = worktree,
             onClick = { actions.onSelectCheckout(AgentCheckout.WORKTREE) },
         )
         if (switcher.canBringWorktreeChanges) {
-            BringWorktreeActionRow(
-                fileCount = worktree.bringableFiles,
-                onClick = actions.onBringChanges,
-            )
+            if (previewingBring && worktree.bringablePaths.isNotEmpty()) {
+                BringSummaryCard(
+                    worktreeBranch = worktree.branch,
+                    mainBranch = switcher.main.branch,
+                    paths = worktree.bringablePaths,
+                    onConfirm = {
+                        previewingBring = false
+                        actions.onBringChanges()
+                    },
+                    onCancel = { previewingBring = false },
+                )
+            } else {
+                BringWorktreeActionRow(
+                    fileCount = worktree.bringableFiles,
+                    onClick = {
+                        if (worktree.bringablePaths.isNotEmpty()) {
+                            previewingBring = true
+                        } else {
+                            actions.onBringChanges()
+                        }
+                    },
+                )
+            }
         }
     } else {
         StartWorktreeActionRow(
