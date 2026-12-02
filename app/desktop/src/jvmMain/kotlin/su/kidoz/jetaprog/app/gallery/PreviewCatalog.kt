@@ -250,6 +250,30 @@ private fun AgentResumeConversationPreview() {
     }
 }
 
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun AgentTaskPanelPreview() {
+    JetaProgTheme {
+        su.kidoz.jetaprog.app.ui.agent.AgentTaskPanel(
+            state =
+                su.kidoz.jetaprog.app.ui.agent.AgentUiState(
+                    connection = su.kidoz.jetaprog.app.ui.agent.AgentConnection.CONNECTED,
+                    telemetry =
+                        su.kidoz.jetaprog.app.ui.agent.AgentSessionTelemetry(
+                            contextUsed = 48_000,
+                            contextSize = 200_000,
+                            cost =
+                                su.kidoz.jetaprog.app.ui.agent
+                                    .AgentCost(0.215, "USD"),
+                        ),
+                ),
+            checks = emptyList(),
+            dispatch = {},
+        )
+    }
+}
+
 // Entry point used by the IDE preview renderer.
 @Suppress("UnusedPrivateMember")
 @Preview

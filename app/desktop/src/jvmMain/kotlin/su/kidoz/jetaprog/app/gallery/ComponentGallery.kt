@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -134,6 +135,65 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             AgentCommunicationSpecimen()
         }
 
+        GallerySection("Agent · Task panel and telemetry") {
+            var activeCheckout by remember { mutableStateOf(su.kidoz.jetaprog.app.agent.AgentCheckout.MAIN) }
+            Box(Modifier.size(width = Dimensions.popupCompletionWidth.dp, height = 520.dp)) {
+                su.kidoz.jetaprog.app.ui.agent.AgentTaskPanel(
+                    state =
+                        AgentUiState(
+                            connection = su.kidoz.jetaprog.app.ui.agent.AgentConnection.CONNECTED,
+                            telemetry =
+                                su.kidoz.jetaprog.app.ui.agent.AgentSessionTelemetry(
+                                    contextUsed = 32_000,
+                                    contextSize = 200_000,
+                                    cost =
+                                        su.kidoz.jetaprog.app.ui.agent
+                                            .AgentCost(0.142, "USD"),
+                                    noticeItems =
+                                        listOf(
+                                            su.kidoz.jetaprog.app.ui.agent.AgentNotice(
+                                                "warning",
+                                                "Rate limit approaching",
+                                                "80% of hourly window used.",
+                                            ),
+                                        ),
+                                ),
+                        ),
+                    checks = emptyList(),
+                    dispatch = {},
+                    workspaceSwitcher =
+                        su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState(
+                            main =
+                                su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary(
+                                    checkout = su.kidoz.jetaprog.app.agent.AgentCheckout.MAIN,
+                                    label = "Main",
+                                    branch = "main",
+                                    active = activeCheckout == su.kidoz.jetaprog.app.agent.AgentCheckout.MAIN,
+                                    status = su.kidoz.jetaprog.app.agent.AgentSessionStatus.IDLE,
+                                    statusLabel = "Idle",
+                                    title = "Refactor parser",
+                                ),
+                            worktree =
+                                su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary(
+                                    checkout = su.kidoz.jetaprog.app.agent.AgentCheckout.WORKTREE,
+                                    label = "Worktree",
+                                    branch = "jetaprog/a1b2c3d4",
+                                    active = activeCheckout == su.kidoz.jetaprog.app.agent.AgentCheckout.WORKTREE,
+                                    status = su.kidoz.jetaprog.app.agent.AgentSessionStatus.REVIEW_READY,
+                                    statusLabel = "Review ready",
+                                    title = "Add diff annotations",
+                                    pendingFiles = 2,
+                                    bringableFiles = 2,
+                                ),
+                        ),
+                    workspaceSwitcherActions =
+                        su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions(
+                            onSelectCheckout = { activeCheckout = it },
+                        ),
+                )
+            }
+        }
+
         GallerySection("Agent · Workspace and checks") {
             Column(Modifier.width(Dimensions.popupSearchWidth.dp)) {
                 AgentWorkspaceContext("/projects/jetaprog-worktree")
@@ -173,20 +233,76 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         }
 
         GallerySection("Agent · Workspace review") {
-            Column(Modifier.width(Dimensions.popupSearchWidth.dp)) {
-                AgentReviewPanel(
-                    state =
-                        AgentUiState(
-                            workspacePath = "/projects/jetaprog",
-                            reviewScope = ReviewScope.WORKSPACE,
-                            workspaceReview =
-                                WorkspaceReviewState(
-                                    files = listOf(WorkspaceChange("generated.kt", '?', '?')),
-                                    revision = 0,
-                                    preExistingPaths = emptySet(),
+            var galleryReview by remember {
+                mutableStateOf(
+                    AgentUiState(
+                        workspacePath = "/projects/jetaprog",
+                        reviewScope = ReviewScope.WORKSPACE,
+                        reviewComments =
+                            listOf(
+                                su.kidoz.jetaprog.app.ui.agent.ReviewComment(
+                                    id = "sample-note",
+                                    path = "src/Reader.kt",
+                                    lines = "11-12",
+                                    text = "Guard empty input before advancing the cursor.",
+                                    scope = ReviewScope.WORKSPACE,
                                 ),
-                        ),
-                    dispatch = {},
+                            ),
+                        workspaceReview =
+                            WorkspaceReviewState(
+                                files =
+                                    listOf(
+                                        WorkspaceChange("src/Reader.kt", ' ', 'M'),
+                                        WorkspaceChange("generated.kt", '?', '?'),
+                                    ),
+                                revision = 0,
+                                preExistingPaths = emptySet(),
+                                previewPath = "src/Reader.kt",
+                                preview =
+                                    "Working-tree changes\n" +
+                                        "@@ -10,3 +10,4 @@ fun readToken() {\n" +
+                                        " val head = buffer.peek()\n" +
+                                        "-return parse(head)\n" +
+                                        "+if (head == null) return Token.EOF\n" +
+                                        "+return parse(head)\n" +
+                                        " }",
+                            ),
+                    ),
+                )
+            }
+            Column(Modifier.width(Dimensions.popupSearchWidth.dp).height(460.dp)) {
+                AgentReviewPanel(
+                    state = galleryReview,
+                    dispatch = { intent ->
+                        when (intent) {
+                            is su.kidoz.jetaprog.app.ui.agent.AgentIntent.AddReviewComment -> {
+                                galleryReview =
+                                    galleryReview.copy(
+                                        reviewComments =
+                                            galleryReview.reviewComments +
+                                                su.kidoz.jetaprog.app.ui.agent.ReviewComment(
+                                                    id = "gallery-${galleryReview.reviewComments.size + 1}",
+                                                    path = intent.path,
+                                                    lines = intent.lines,
+                                                    text = intent.text,
+                                                    scope = galleryReview.reviewScope,
+                                                ),
+                                    )
+                            }
+
+                            is su.kidoz.jetaprog.app.ui.agent.AgentIntent.RemoveReviewComment -> {
+                                galleryReview =
+                                    galleryReview.copy(
+                                        reviewComments =
+                                            galleryReview.reviewComments.filterNot { it.id == intent.id },
+                                    )
+                            }
+
+                            else -> {
+                                // Gallery ignores navigation intents; only comment edits change the specimen.
+                            }
+                        }
+                    },
                     files = emptyList(),
                     checks = emptyList(),
                 )
