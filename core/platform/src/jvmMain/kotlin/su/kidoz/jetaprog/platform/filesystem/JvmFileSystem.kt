@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -323,7 +324,9 @@ public class JvmFileSystem : FileSystem {
                             key.reset()
                         }
                     } catch (_: InterruptedException) {
-                        // Expected when closing
+                        // The collector interrupted the watcher during shutdown.
+                    } catch (_: ClosedWatchServiceException) {
+                        // Closing the service can wake take() before it observes the interrupt.
                     }
                 }
             thread.isDaemon = true
