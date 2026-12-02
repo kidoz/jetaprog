@@ -1,30 +1,49 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -46,9 +65,7 @@ internal fun reviewFeedbackPrompt(comments: List<ReviewComment>): String =
             append("\n${index + 1}. ${comment.path}")
             if (comment.lines.isNotBlank()) append(":${comment.lines}")
             append(
-                if (comment.scope ==
-                    ReviewScope.AGENT
-                ) {
+                if (comment.scope == ReviewScope.AGENT) {
                     " (Agent changes)"
                 } else {
                     " (Workspace changes; origin may be mixed)"
@@ -68,62 +85,157 @@ internal fun validReviewLines(lines: String): Boolean {
     return start > 0 && end >= start
 }
 
-/** Batched feedback stays editable in the composer before the user chooses Send or Queue. */
+/** Batched line-range feedback stays editable in the composer before the user chooses Send or Queue. */
 @Composable
 internal fun AgentReviewFeedback(
     state: AgentUiState,
     paths: List<String>,
     dispatch: (AgentIntent) -> Unit,
+    pendingAnnotation: ReviewAnnotationTarget? = null,
 ) {
+    val colors = LocalIntelliJColors.current
     var expanded by remember(state.activeRecordId) { mutableStateOf(false) }
     var path by remember(state.activeRecordId, state.reviewScope) { mutableStateOf("") }
     var lines by remember(state.activeRecordId, state.reviewScope) { mutableStateOf("") }
     var comment by remember(state.activeRecordId, state.reviewScope) { mutableStateOf("") }
-    CompositionLocalProvider(LocalContentColor provides LocalIntelliJColors.current.textPrimary) {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            IntelliJButton(
-                if (expanded) "Hide feedback" else "Review feedback (${state.reviewComments.size})",
-                onClick = { expanded = !expanded },
+    LaunchedEffect(pendingAnnotation?.requestId, paths) {
+        val target = pendingAnnotation ?: return@LaunchedEffect
+        val matched = paths.firstOrNull { sameReviewPath(it, target.path, state.workspacePath) } ?: target.path
+        path = matched
+        lines = target.lines
+        expanded = true
+    }
+    val cardShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+
+    CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(colors.toolCardBackground)
+                    .border(Dimensions.dividerThickness.dp, colors.divider, cardShape),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            DisclosureRow(
+                label = if (expanded) "Hide feedback" else "Review feedback (${state.reviewComments.size})",
+                summary = if (!expanded && state.reviewComments.isNotEmpty()) "Ready to preview" else null,
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                onClickLabel = "Show or hide review feedback",
+                modifier = Modifier.padding(vertical = Spacing.xxs.dp),
             )
             if (expanded) {
-                Text(
-                    "Choose a file, then add a comment. Lines are optional.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
-                    paths.forEach { candidate ->
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    Text(
+                        "Choose a file, then add a comment. Lines are optional.",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                    ) {
+                        paths.forEach { candidate ->
+                            val short = candidate.removePrefix(state.workspacePath.trimEnd('/') + "/")
+                            val active = path == candidate
+                            val chipShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                                        .agentFocusRing(chipShape)
+                                        .clip(chipShape)
+                                        .background(if (active) colors.treeSelectionBackground else colors.surface)
+                                        .border(
+                                            Dimensions.dividerThickness.dp,
+                                            if (active) colors.accent else colors.divider,
+                                            chipShape,
+                                        ).semantics {
+                                            contentDescription = "Comment on $candidate"
+                                            selected = active
+                                            role = Role.Button
+                                        }.clickable(role = Role.Button) { path = candidate }
+                                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                            ) {
+                                FileBadge(short.substringAfterLast('/'))
+                                Text(
+                                    short,
+                                    color = colors.textPrimary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (path.isNotBlank()) {
+                        Text(path, color = colors.textMuted, fontSize = 11.sp, fontFamily = JetaProgFonts.codeFont)
+                    }
+                    FeedbackField(lines, { lines = it }, "Line or range (for example 12-18)")
+                    FeedbackField(comment, { comment = it }, "Review comment")
+                    if (!validReviewLines(lines)) {
+                        Text("Use a positive line number or an ordered range.", color = colors.error, fontSize = 11.sp)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                    ) {
                         IntelliJButton(
-                            candidate.removePrefix(state.workspacePath.trimEnd('/') + "/"),
-                            onClick = { path = candidate },
-                            modifier = Modifier.semantics { contentDescription = "Comment on $candidate" },
+                            "Add comment",
+                            enabled = path in paths && comment.isNotBlank() && validReviewLines(lines),
+                            onClick = {
+                                dispatch(AgentIntent.AddReviewComment(path, lines, comment))
+                                comment = ""
+                                lines = ""
+                            },
+                        )
+                        IntelliJButton(
+                            "Preview in composer",
+                            style = ButtonStyle.PRIMARY,
+                            enabled = state.reviewComments.isNotEmpty(),
+                            onClick = { dispatch(AgentIntent.ComposeReviewFeedback) },
                         )
                     }
+                    state.reviewComments.forEach { item ->
+                        val itemShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(itemShape)
+                                    .background(colors.surface)
+                                    .border(Dimensions.dividerThickness.dp, colors.divider, itemShape)
+                                    .padding(Spacing.sm.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+                            ) {
+                                Text(
+                                    "${item.path}${if (item.lines.isBlank()) "" else ":${item.lines}"}",
+                                    color = colors.accent,
+                                    fontSize = 11.sp,
+                                    fontFamily = JetaProgFonts.codeFont,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(item.text, color = colors.textPrimary, fontSize = 12.sp)
+                            }
+                            IconActionButton(
+                                icon = Icons.Default.Close,
+                                label = "Remove comment",
+                                onClick = { dispatch(AgentIntent.RemoveReviewComment(item.id)) },
+                            )
+                        }
+                    }
                 }
-                if (path.isNotBlank()) Text(path, style = MaterialTheme.typography.bodySmall)
-                FeedbackField(lines, { lines = it }, "Line or range (for example 12-18)")
-                FeedbackField(comment, { comment = it }, "Review comment")
-                if (!validReviewLines(lines)) Text("Use a positive line number or an ordered range.")
-                IntelliJButton(
-                    "Add comment",
-                    enabled = path in paths && comment.isNotBlank() && validReviewLines(lines),
-                    onClick = {
-                        dispatch(AgentIntent.AddReviewComment(path, lines, comment))
-                        comment = ""
-                        lines = ""
-                    },
-                )
-                state.reviewComments.forEach { item ->
-                    Text(
-                        "${item.path}${if (item.lines.isBlank()) "" else ":${item.lines}"}\n${item.text}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    IntelliJButton("Remove comment", onClick = { dispatch(AgentIntent.RemoveReviewComment(item.id)) })
-                }
-                IntelliJButton(
-                    "Preview in composer",
-                    enabled = state.reviewComments.isNotEmpty(),
-                    onClick = { dispatch(AgentIntent.ComposeReviewFeedback) },
-                )
             }
         }
     }
@@ -136,20 +248,33 @@ private fun FeedbackField(
     label: String,
 ) {
     val colors = LocalIntelliJColors.current
-    Column {
+    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-        BasicTextField(
-            value,
-            onChange,
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
-            cursorBrush = SolidColor(colors.accent),
+        Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = Dimensions.popupCompletionMaxHeight.dp)
-                    .semantics { contentDescription = label }
+                    .clip(shape)
                     .background(colors.inputBackground)
+                    .border(Dimensions.dividerThickness.dp, colors.inputBorder, shape)
                     .padding(Spacing.sm.dp),
-        )
+        ) {
+            BasicTextField(
+                value,
+                onChange,
+                textStyle =
+                    MaterialTheme.typography.bodySmall.copy(
+                        color = colors.textPrimary,
+                        fontFamily = JetaProgFonts.codeFont,
+                    ),
+                cursorBrush = SolidColor(colors.accent),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = Dimensions.popupCompletionMaxHeight.dp)
+                        .semantics { contentDescription = label },
+            )
+        }
     }
 }

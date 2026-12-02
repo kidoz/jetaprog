@@ -1,35 +1,83 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -40,41 +88,44 @@ internal fun AgentReviewPanel(
     dispatch: (AgentIntent) -> Unit,
     files: List<ReviewFile>,
     checks: List<AgentCheck>,
+    pendingAnnotation: ReviewAnnotationTarget? = null,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalIntelliJColors.current
     Column(
         modifier.fillMaxWidth().padding(Spacing.md.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            ReviewScope.entries.forEach { scope ->
-                IntelliJButton(
-                    if (scope == ReviewScope.AGENT) "Agent changes" else "Workspace changes",
-                    onClick = { dispatch(AgentIntent.SetReviewScope(scope)) },
-                    style = if (state.reviewScope == scope) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
-                    modifier = Modifier.semantics { selected = state.reviewScope == scope },
-                )
-            }
-            IntelliJButton(
-                "Close review",
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            ReviewScopeSegmentedBar(
+                selectedScope = state.reviewScope,
+                onSelect = { dispatch(AgentIntent.SetReviewScope(it)) },
+                modifier = Modifier.weight(1f, fill = false).padding(end = Spacing.sm.dp),
+            )
+            IconActionButton(
+                icon = Icons.Default.Close,
+                label = "Close review",
                 onClick = { dispatch(AgentIntent.HideReview) },
-                modifier = Modifier.semantics { contentDescription = "Close review" },
             )
         }
         AgentReviewFeedback(
-            state,
-            if (state.reviewScope ==
-                ReviewScope.AGENT
-            ) {
-                files.map { it.key }
-            } else {
-                state.workspaceReview.files.map { it.path }
-            },
-            dispatch,
+            state = state,
+            paths =
+                if (state.reviewScope == ReviewScope.AGENT) {
+                    files.map { it.key }
+                } else {
+                    state.workspaceReview.files.map { it.path }
+                },
+            dispatch = dispatch,
+            pendingAnnotation = pendingAnnotation,
         )
         if (state.reviewScope == ReviewScope.AGENT) {
             if (files.isEmpty()) {
-                ReviewText("No agent-reported changes. Check Workspace changes for other edits.")
+                ReviewText("No agent-reported changes. Check Workspace changes for other edits.", colors.textSecondary)
                 AgentChecksSection(checks, state.workspacePath)
             }
             ReviewCard(
@@ -100,84 +151,187 @@ internal fun AgentReviewPanel(
 }
 
 @Composable
+private fun ReviewScopeSegmentedBar(
+    selectedScope: ReviewScope,
+    onSelect: (ReviewScope) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalIntelliJColors.current
+    val containerShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    Row(
+        modifier =
+            modifier
+                .clip(containerShape)
+                .background(colors.surface)
+                .border(Dimensions.dividerThickness.dp, colors.divider, containerShape)
+                .padding(Spacing.xxs.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+    ) {
+        ReviewScope.entries.forEach { scope ->
+            val active = selectedScope == scope
+            val label = if (scope == ReviewScope.AGENT) "Agent changes" else "Workspace changes"
+            val tabShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+            Box(
+                modifier =
+                    Modifier
+                        .heightIn(min = Dimensions.chipHeight.dp)
+                        .agentFocusRing(tabShape)
+                        .clip(tabShape)
+                        .background(if (active) colors.treeSelectionBackground else Color.Transparent)
+                        .semantics {
+                            selected = active
+                            role = Role.Tab
+                        }.clickable(role = Role.Tab) { onSelect(scope) }
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = if (active) colors.textPrimary else colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WorkspaceReview(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
     agentFiles: List<ReviewFile>,
     modifier: Modifier,
 ) {
+    val colors = LocalIntelliJColors.current
     val review = state.workspaceReview
     val root = state.workspacePath.trimEnd('/', '\\') + "/"
     val agentPaths = agentFiles.map { it.key.replace('\\', '/').removePrefix(root.replace('\\', '/')) }.toSet()
     val listState = rememberLazyListState()
-    LaunchedEffect(review.previewPath, review.preview) {
-        if (review.previewPath != null) listState.animateScrollToItem(review.files.size + 1)
+    var annotationRevealSeq by remember(review.previewPath) { mutableStateOf(0) }
+    LaunchedEffect(review.previewPath, review.preview, annotationRevealSeq) {
+        if (review.previewPath != null) {
+            listState.animateScrollToItem(
+                index = review.files.size + 1,
+                scrollOffset = if (annotationRevealSeq > 0) Int.MAX_VALUE / 2 else 0,
+            )
+        }
     }
-    Box(modifier.fillMaxWidth().heightIn(max = Dimensions.popupCompletionMaxHeight.dp)) {
+    Box(modifier.fillMaxWidth()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().padding(end = Spacing.md.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
                     ReviewText(
                         "Git snapshot · staged, unstaged, and untracked. Excludes ignored and committed changes.",
+                        colors.textSecondary,
                     )
-                    ReviewText("Read-only · file-level evidence can include mixed edits.")
+                    ReviewText("Read-only · file-level evidence can include mixed edits.", colors.textMuted)
                     if (review.preExistingPaths == null) {
-                        ReviewText("Starting state unavailable. Unreported changes have unknown origin.")
+                        ReviewText(
+                            "Starting state unavailable. Unreported changes have unknown origin.",
+                            colors.warning,
+                        )
                     }
                     if (state.hasUnsavedEdits) {
                         ReviewText(
                             "Unsaved editor changes are not included in this disk snapshot.",
+                            colors.warning,
                         )
                     }
                     if (state.isStreaming || (review.revision != null && review.revision != state.workspaceRevision)) {
-                        ReviewText("Workspace may have changed. Refresh before reviewing the result.")
+                        ReviewText("Workspace may have changed. Refresh before reviewing the result.", colors.warning)
                     }
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                     ) {
                         IntelliJButton(
                             "Refresh",
+                            icon = Icons.Default.Refresh,
                             onClick = { dispatch(AgentIntent.RefreshWorkspaceReview) },
                             enabled = !review.loading,
                         )
                         if (review.revision != null && review.error == null) {
-                            ReviewText("${review.files.size} ${if (review.files.size == 1) "file" else "files"}")
+                            StatusChip(
+                                text = "${review.files.size} ${if (review.files.size == 1) "file" else "files"}",
+                                tone = StatusTone.NEUTRAL,
+                            )
                         }
                     }
                     when {
-                        review.loading -> ReviewText("Loading workspace review…")
-                        review.error != null -> ReviewText(review.error)
-                        review.revision == null -> ReviewText("Refresh to inspect workspace changes.")
-                        review.files.isEmpty() -> ReviewText("No local Git changes.")
+                        review.loading -> {
+                            ReviewText("Loading workspace review…", colors.textSecondary)
+                        }
+
+                        review.error != null -> {
+                            ReviewText(review.error, colors.error)
+                        }
+
+                        review.revision == null -> {
+                            ReviewText(
+                                "Refresh to inspect workspace changes.",
+                                colors.textSecondary,
+                            )
+                        }
+
+                        review.files.isEmpty() -> {
+                            ReviewText("No local Git changes.", colors.textSecondary)
+                        }
                     }
                 }
             }
             items(review.files, key = { it.path }) { file ->
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
-                    SelectionContainer { ReviewText(file.path) }
-                    file.originalPath?.let { ReviewText("Renamed/copied from $it") }
-                    ReviewText(workspaceStatusLabel(file))
-                    ReviewText(workspaceChangeOrigin(file, review.preExistingPaths, agentPaths))
-                    IntelliJButton(
-                        "Inspect",
-                        onClick = { dispatch(AgentIntent.PreviewWorkspaceChange(file.path)) },
-                        modifier = Modifier.semantics { contentDescription = "Inspect ${file.path}" },
-                    )
-                }
+                val commentCount =
+                    state.reviewComments.count { sameReviewPath(it.path, file.path, state.workspacePath) }
+                WorkspaceFileRow(
+                    file = file,
+                    origin = workspaceChangeOrigin(file, review.preExistingPaths, agentPaths),
+                    active = review.previewPath == file.path,
+                    commentCount = commentCount,
+                    onInspect = { dispatch(AgentIntent.PreviewWorkspaceChange(file.path)) },
+                    onOpenInEditor = { dispatch(AgentIntent.OpenFileLocation(file.path)) },
+                )
             }
             if (review.previewPath != null) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                        ReviewText("Preview · ${review.previewPath}")
+                    val previewShape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(previewShape)
+                                .background(colors.toolCardBackground)
+                                .border(Dimensions.dividerThickness.dp, colors.agentCardBorder, previewShape)
+                                .padding(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                    ) {
+                        ReviewText("Preview · ${review.previewPath}", colors.textPrimary)
                         when {
-                            review.loading -> ReviewText("Loading preview…")
-                            review.error != null -> ReviewText(review.error)
-                            else -> review.preview?.let { WorkspacePreview(it) }
+                            review.loading -> {
+                                ReviewText("Loading preview…", colors.textSecondary)
+                            }
+
+                            review.error != null -> {
+                                ReviewText(review.error, colors.error)
+                            }
+
+                            else -> {
+                                review.preview?.let { previewText ->
+                                    WorkspacePreview(
+                                        path = review.previewPath,
+                                        preview = previewText,
+                                        workspacePath = state.workspacePath,
+                                        comments = state.reviewComments,
+                                        dispatch = dispatch,
+                                        onSelectionOpened = { annotationRevealSeq += 1 },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -188,26 +342,565 @@ private fun WorkspaceReview(
 }
 
 @Composable
-private fun WorkspacePreview(preview: String) {
-    SelectionContainer {
-        Text(
-            preview,
+private fun WorkspaceFileRow(
+    file: WorkspaceChange,
+    origin: String,
+    active: Boolean,
+    commentCount: Int,
+    onInspect: () -> Unit,
+    onOpenInEditor: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val fileName = file.path.substringAfterLast('/')
+    val (codeBadge, codeTone) = workspaceCodeBadge(file)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(
+                    if (active) colors.treeSelectionBackground.copy(alpha = 0.35f) else colors.toolCardBackground,
+                ).border(
+                    Dimensions.dividerThickness.dp,
+                    if (active) colors.accent else colors.divider,
+                    shape,
+                ).padding(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            FileBadge(fileName)
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(
+                    text = file.path,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (commentCount > 0) {
+                StatusChip(
+                    text = "$commentCount ${if (commentCount == 1) "note" else "notes"}",
+                    tone = StatusTone.ACCENT,
+                    fontSize = 10.sp,
+                )
+            }
+            StatusChip(text = codeBadge, tone = codeTone, fontSize = 10.sp)
+            IconActionButton(
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                label = "Open ${file.path} in editor",
+                onClick = onOpenInEditor,
+            )
+            IconActionButton(
+                icon = Icons.Default.Visibility,
+                label = "Inspect ${file.path}",
+                tint = if (active) colors.accent else colors.textSecondary,
+                onClick = onInspect,
+            )
+        }
+        file.originalPath?.let {
+            ReviewText("Renamed/copied from $it", colors.textMuted)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+        ) {
+            Text(workspaceStatusLabel(file), color = colors.textSecondary, fontSize = 11.sp)
+            Text(origin, color = colors.textMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun workspaceCodeBadge(file: WorkspaceChange): Pair<String, StatusTone> {
+    if (file.index == '?') return "?" to StatusTone.ACCENT
+    val pair = "${file.index}${file.workingTree}"
+    if (pair in setOf("DD", "AU", "UD", "UA", "DU", "AA", "UU")) return "!" to StatusTone.WARNING
+    val primary = if (file.workingTree != ' ') file.workingTree else file.index
+    return when (primary) {
+        'A' -> "A" to StatusTone.SUCCESS
+        'D' -> "D" to StatusTone.ERROR
+        'R', 'C' -> primary.toString() to StatusTone.ACCENT
+        else -> primary.toString() to StatusTone.WARNING
+    }
+}
+
+@Composable
+private fun WorkspacePreview(
+    path: String,
+    preview: String,
+    workspacePath: String,
+    comments: List<ReviewComment>,
+    dispatch: (AgentIntent) -> Unit,
+    onSelectionOpened: () -> Unit = {},
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val parsedLines = remember(preview) { parseWorkspacePreviewLines(preview) }
+    val annotatableLines = remember(parsedLines) { parsedLines.mapNotNull { it.newLine }.distinct().sorted() }
+    val fileComments =
+        remember(comments, path, workspacePath) {
+            comments.filter { sameReviewPath(it.path, path, workspacePath) }
+        }
+    val lineCommentCounts =
+        remember(fileComments) {
+            buildMap<Int, Int> {
+                fileComments.forEach { item ->
+                    parseReviewLineRange(item.lines)?.forEach { lineNumber ->
+                        put(lineNumber, (get(lineNumber) ?: 0) + 1)
+                    }
+                }
+            }
+        }
+    var anchorLine by remember(path, preview) { mutableStateOf<Int?>(null) }
+    var endLine by remember(path, preview) { mutableStateOf<Int?>(null) }
+    var draftComment by remember(path, preview) { mutableStateOf("") }
+    var shiftPressed by remember(path, preview) { mutableStateOf(false) }
+
+    val anchor = anchorLine
+    val end = endLine
+    val selectedRange =
+        if (anchor != null && end != null) {
+            minOf(anchor, end)..maxOf(anchor, end)
+        } else {
+            null
+        }
+    LaunchedEffect(selectedRange != null) {
+        if (selectedRange != null) onSelectionOpened()
+    }
+    val nextAnnotatableLine =
+        selectedRange?.let { range -> annotatableLines.firstOrNull { it > range.last } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        if (annotatableLines.isNotEmpty() && selectedRange == null) {
+            Text(
+                text = "Click a line to comment · extend the selection to cover a range",
+                color = colors.textMuted,
+                fontSize = 11.sp,
+            )
+        }
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = Dimensions.popupCompletionMaxHeight.dp)
-                    .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState()),
-            color = LocalIntelliJColors.current.textPrimary,
-            style = MaterialTheme.typography.bodySmall,
+                    .clip(shape)
+                    .background(colors.codeBlockBackground)
+                    .border(Dimensions.dividerThickness.dp, colors.divider, shape),
+        ) {
+            val viewportWidth = maxWidth
+            Column(
+                modifier =
+                    Modifier
+                        .pointerInput(path, preview) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    shiftPressed = event.keyboardModifiers.isShiftPressed
+                                }
+                            }
+                        }.verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .width(IntrinsicSize.Max)
+                        .widthIn(min = viewportWidth)
+                        .padding(vertical = Spacing.xs.dp),
+            ) {
+                parsedLines.forEach { line ->
+                    val lineNumber = line.newLine
+                    val isSelected = lineNumber != null && selectedRange != null && lineNumber in selectedRange
+                    val commentCount = lineNumber?.let { lineCommentCounts[it] ?: 0 } ?: 0
+                    WorkspacePreviewLineRow(
+                        path = path,
+                        line = line,
+                        selected = isSelected,
+                        commentCount = commentCount,
+                        onSelectLine = { clicked ->
+                            if (shiftPressed && anchorLine != null) {
+                                endLine = clicked
+                            } else if (anchorLine == clicked && endLine == clicked) {
+                                anchorLine = null
+                                endLine = null
+                            } else {
+                                anchorLine = clicked
+                                endLine = clicked
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        selectedRange?.let { range ->
+            InlineAnnotationComposer(
+                path = path,
+                range = range,
+                draft = draftComment,
+                onDraftChange = { draftComment = it },
+                canExtend = nextAnnotatableLine != null,
+                onExtendRange = {
+                    nextAnnotatableLine?.let { next ->
+                        anchorLine = range.first
+                        endLine = next
+                    }
+                },
+                onOpenLine = { dispatch(AgentIntent.OpenFileLocation(path, range.first)) },
+                onSave = {
+                    val text = draftComment.trim()
+                    if (text.isNotEmpty()) {
+                        dispatch(
+                            AgentIntent.AddReviewComment(
+                                path = path,
+                                lines = formatReviewLineRange(range.first, range.last),
+                                text = text,
+                            ),
+                        )
+                        draftComment = ""
+                        anchorLine = null
+                        endLine = null
+                    }
+                },
+                onClose = {
+                    anchorLine = null
+                    endLine = null
+                },
+                showPreviewCta = comments.isNotEmpty(),
+                onPreviewInComposer = { dispatch(AgentIntent.ComposeReviewFeedback) },
+            )
+        }
+        if (fileComments.isNotEmpty()) {
+            PinnedPreviewComments(
+                comments = fileComments,
+                onSelectRange = { range ->
+                    anchorLine = range.first
+                    endLine = range.last
+                },
+                onRemove = { id -> dispatch(AgentIntent.RemoveReviewComment(id)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspacePreviewLineRow(
+    path: String,
+    line: PreviewDiffLine,
+    selected: Boolean,
+    commentCount: Int,
+    onSelectLine: (Int) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val (baseBg, fg) =
+        when (line.kind) {
+            PreviewLineKind.META -> Color.Transparent to colors.textMuted
+            PreviewLineKind.HUNK -> colors.accentSubtle.copy(alpha = 0.25f) to colors.accent
+            PreviewLineKind.ADDED -> colors.diffAddedBackground to colors.diffAddedText
+            PreviewLineKind.REMOVED -> colors.diffRemovedBackground to colors.diffRemovedText
+            PreviewLineKind.CONTEXT, PreviewLineKind.CONTENT -> Color.Transparent to colors.textPrimary
+        }
+    val rowBg =
+        when {
+            selected -> colors.treeSelectionBackground
+            hovered && line.newLine != null -> colors.accentSubtle.copy(alpha = 0.20f)
+            else -> baseBg
+        }
+    val gutterLabel = (line.newLine ?: line.oldLine)?.toString().orEmpty()
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .hoverable(interaction)
+            .let { base ->
+                val targetLine = line.newLine
+                if (targetLine != null) {
+                    base
+                        .semantics {
+                            contentDescription = "Annotate $path:$targetLine"
+                            this.selected = selected
+                            role = Role.Button
+                        }.clickable(role = Role.Button) { onSelectLine(targetLine) }
+                } else {
+                    base
+                }
+            }.padding(end = Spacing.sm.dp, top = Spacing.xxs.dp, bottom = Spacing.xxs.dp)
+
+    Row(
+        modifier = rowModifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .width(2.dp)
+                    .height(16.dp)
+                    .background(
+                        when {
+                            selected -> colors.accent
+                            commentCount > 0 -> colors.accent.copy(alpha = 0.6f)
+                            else -> Color.Transparent
+                        },
+                    ),
+        )
+        Row(
+            modifier = Modifier.width(46.dp).padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (commentCount > 0) {
+                // A note marker in the gutter: present before the hover affordance so saved
+                // comments stay visible without pointing at the line.
+                Box(
+                    modifier =
+                        Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent),
+                )
+            } else if (line.newLine != null && (hovered || selected)) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+            Text(
+                text = gutterLabel,
+                color =
+                    when {
+                        selected || (hovered && line.newLine != null) -> colors.accent
+                        line.kind == PreviewLineKind.REMOVED -> colors.textMuted
+                        else -> colors.lineNumberForeground
+                    },
+                fontFamily = JetaProgFonts.codeFont,
+                fontSize = 11.sp,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            text = line.text,
+            color = fg,
+            fontFamily = JetaProgFonts.codeFont,
+            fontSize = 11.5.sp,
             softWrap = false,
         )
     }
 }
 
 @Composable
-private fun ReviewText(text: String) {
-    Text(text, color = LocalIntelliJColors.current.textPrimary, style = MaterialTheme.typography.bodySmall)
+private fun InlineAnnotationComposer(
+    path: String,
+    range: IntRange,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    canExtend: Boolean,
+    onExtendRange: () -> Unit,
+    onOpenLine: () -> Unit,
+    onSave: () -> Unit,
+    onClose: () -> Unit,
+    showPreviewCta: Boolean,
+    onPreviewInComposer: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val fieldShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    val rangeLabel = formatReviewLineRange(range.first, range.last)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.surface)
+                .border(Dimensions.dividerThickness.dp, colors.accent, shape)
+                .padding(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Text(
+                text = "Annotate · $path:$rangeLabel",
+                color = colors.accent,
+                fontSize = 11.5.sp,
+                fontFamily = JetaProgFonts.codeFont,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (canExtend) {
+                Text(
+                    text = "+1 line",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    modifier =
+                        Modifier
+                            .clip(fieldShape)
+                            .background(colors.toolCardBackground)
+                            .border(Dimensions.dividerThickness.dp, colors.divider, fieldShape)
+                            .semantics {
+                                contentDescription = "Extend selection to next line"
+                                role = Role.Button
+                            }.clickable(role = Role.Button, onClick = onExtendRange)
+                            .padding(horizontal = Spacing.xs.dp + 2.dp, vertical = 2.dp),
+                )
+            }
+            IconActionButton(
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                label = "Open $path:${range.first} in editor",
+                onClick = onOpenLine,
+            )
+            IconActionButton(
+                icon = Icons.Default.Close,
+                label = "Cancel annotation",
+                onClick = onClose,
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(fieldShape)
+                    .background(colors.inputBackground)
+                    .border(Dimensions.dividerThickness.dp, colors.inputBorder, fieldShape)
+                    .padding(Spacing.sm.dp),
+        ) {
+            if (draft.isEmpty()) {
+                Text(
+                    text = "Add review comment… (Ctrl/Cmd+Enter to save)",
+                    color = colors.inputPlaceholder,
+                    fontSize = 11.5.sp,
+                )
+            }
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                textStyle =
+                    MaterialTheme.typography.bodySmall.copy(
+                        color = colors.textPrimary,
+                        fontFamily = JetaProgFonts.codeFont,
+                    ),
+                cursorBrush = SolidColor(colors.accent),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 24.dp, max = 96.dp)
+                        .semantics { contentDescription = "Inline review comment" }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when {
+                                event.key == Key.Escape -> {
+                                    onClose()
+                                    true
+                                }
+
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                    (event.isCtrlPressed || event.isMetaPressed) -> {
+                                    if (draft.isNotBlank()) onSave()
+                                    true
+                                }
+
+                                else -> {
+                                    false
+                                }
+                            }
+                        },
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            IntelliJButton(
+                text = "Save comment",
+                style = ButtonStyle.PRIMARY,
+                enabled = draft.isNotBlank(),
+                onClick = onSave,
+            )
+            if (showPreviewCta) {
+                IntelliJButton(
+                    text = "Preview in composer",
+                    style = ButtonStyle.SECONDARY,
+                    onClick = onPreviewInComposer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedPreviewComments(
+    comments: List<ReviewComment>,
+    onSelectRange: (IntRange) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        comments.forEach { item ->
+            val range = parseReviewLineRange(item.lines)
+            val location = if (item.lines.isBlank()) item.path else "${item.path}:${item.lines}"
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(colors.surface)
+                        .border(Dimensions.dividerThickness.dp, colors.divider, shape)
+                        .then(
+                            if (range != null) {
+                                Modifier.clickable { onSelectRange(range) }
+                            } else {
+                                Modifier
+                            },
+                        ).padding(Spacing.sm.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .width(2.dp)
+                            .height(28.dp)
+                            .background(colors.accent),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+                ) {
+                    Text(
+                        text = location,
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(item.text, color = colors.textPrimary, fontSize = 12.sp)
+                }
+                IconActionButton(
+                    icon = Icons.Default.Close,
+                    label = "Remove inline comment",
+                    onClick = { onRemove(item.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewText(
+    text: String,
+    color: Color = LocalIntelliJColors.current.textPrimary,
+) {
+    Text(text, color = color, style = MaterialTheme.typography.bodySmall)
 }
 
 internal fun workspaceStatusLabel(file: WorkspaceChange): String {

@@ -9,6 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
@@ -65,8 +69,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -315,6 +323,7 @@ internal fun ProposedDiffCard(
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onOpen: () -> Unit,
+    onAnnotateLine: ((Int) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
     Column(
@@ -339,18 +348,34 @@ internal fun ProposedDiffCard(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             FileBadge(block.fileName)
-            Text(block.fileName, color = LocalIntelliJColors.current.editorIdentifier, fontSize = 12.5.sp)
-            if (block.path.isNotEmpty()) {
+            Text(
+                block.fileName,
+                color = LocalIntelliJColors.current.editorIdentifier,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val parentSegment =
+                block.path.trimEnd('/', '\\').substringAfterLast('/').takeIf {
+                    it.isNotBlank() &&
+                        it != "."
+                }
+            if (parentSegment != null) {
                 Text(
-                    "…/${block.path.substringAfterLast('/')}",
+                    "…/$parentSegment",
                     color = LocalIntelliJColors.current.textMuted,
                     fontSize = 11.sp,
+                    maxLines = 1,
                 )
             }
             Spacer(Modifier.weight(1f))
             if (block.previewAvailable) {
-                Text("+${block.added}", color = LocalIntelliJColors.current.diffAddedGutter, fontSize = 11.sp)
-                Text("−${block.removed}", color = LocalIntelliJColors.current.diffRemovedText, fontSize = 11.sp)
+                if (block.added > 0) {
+                    Text("+${block.added}", color = LocalIntelliJColors.current.diffAddedGutter, fontSize = 11.sp)
+                }
+                if (block.removed > 0) {
+                    Text("−${block.removed}", color = LocalIntelliJColors.current.diffRemovedText, fontSize = 11.sp)
+                }
             }
             DecisionPill(block.decision)
         }
@@ -363,7 +388,13 @@ internal fun ProposedDiffCard(
                     modifier = Modifier.padding(horizontal = Spacing.md.dp),
                 )
             }
-            block.lines.forEach { DiffLineRow(it) }
+            block.lines.forEach { diffLine ->
+                DiffLineRow(
+                    line = diffLine,
+                    fileName = block.fileName,
+                    onAnnotate = onAnnotateLine,
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(Spacing.md.dp),
@@ -404,30 +435,70 @@ internal fun ProposedDiffCard(
 }
 
 @Composable
-private fun DiffLineRow(line: DiffLine) {
+private fun DiffLineRow(
+    line: DiffLine,
+    fileName: String,
+    onAnnotate: ((Int) -> Unit)? = null,
+) {
+    val colors = LocalIntelliJColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val annotatableLine = if (onAnnotate != null && line.kind != DiffLineKind.REMOVED) line.number else null
     val background =
         when (line.kind) {
-            DiffLineKind.ADDED -> LocalIntelliJColors.current.diffAddedBackground
-            DiffLineKind.REMOVED -> LocalIntelliJColors.current.diffRemovedBackground
+            DiffLineKind.ADDED -> colors.diffAddedBackground
+            DiffLineKind.REMOVED -> colors.diffRemovedBackground
             DiffLineKind.CONTEXT -> Color.Transparent
         }
     val textColor =
         when (line.kind) {
-            DiffLineKind.ADDED -> LocalIntelliJColors.current.diffAddedText
-            DiffLineKind.REMOVED -> LocalIntelliJColors.current.diffRemovedText
-            DiffLineKind.CONTEXT -> LocalIntelliJColors.current.textSecondary
+            DiffLineKind.ADDED -> colors.diffAddedText
+            DiffLineKind.REMOVED -> colors.diffRemovedText
+            DiffLineKind.CONTEXT -> colors.textSecondary
         }
     Row(
-        modifier = Modifier.fillMaxWidth().height(20.dp).background(background),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .background(background)
+                .hoverable(interaction),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = line.number?.toString().orEmpty(),
-            color = LocalIntelliJColors.current.lineNumberForeground,
-            fontSize = 12.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            modifier = Modifier.width(40.dp).padding(end = Spacing.sm.dp),
-        )
+        val gutterModifier =
+            if (annotatableLine != null && onAnnotate != null) {
+                Modifier
+                    .width(44.dp)
+                    .background(if (hovered) colors.accentSubtle.copy(alpha = 0.35f) else Color.Transparent)
+                    .semantics {
+                        contentDescription = "Annotate $fileName:$annotatableLine"
+                    }.clickable(role = Role.Button) { onAnnotate(annotatableLine) }
+                    .padding(start = Spacing.xs.dp, end = Spacing.sm.dp)
+            } else {
+                Modifier.width(44.dp).padding(start = Spacing.xs.dp, end = Spacing.sm.dp)
+            }
+        Row(
+            modifier = gutterModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (annotatableLine != null && hovered) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+            Text(
+                text = line.number?.toString().orEmpty(),
+                color = if (annotatableLine != null && hovered) colors.accent else colors.lineNumberForeground,
+                fontSize = 12.sp,
+                fontFamily = JetaProgFonts.codeFont,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
         Text(
             text = line.sign.toString(),
             color = textColor,
@@ -441,6 +512,7 @@ private fun DiffLineRow(line: DiffLine) {
             fontSize = 12.5.sp,
             fontFamily = JetaProgFonts.codeFont,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -509,6 +581,20 @@ internal fun ApprovalCard(
         }
         block.command?.let {
             Box(modifier = Modifier.padding(horizontal = Spacing.md.dp)) { CodeBlock("$ $it") }
+        }
+        if (!block.resolved) {
+            val riskHint =
+                if (!block.command.isNullOrBlank()) {
+                    "Runs a shell command in this workspace."
+                } else {
+                    "Applies a gated action in this workspace."
+                }
+            Text(
+                text = riskHint,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            )
         }
         if (!block.resolved && block.choices.isNotEmpty()) {
             FlowRow(
@@ -722,31 +808,48 @@ internal fun ReviewCard(
         )
         verification?.invoke()
         files.forEach { file ->
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+            val fileShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(fileShape)
+                        .background(colors.surface)
+                        .border(Dimensions.dividerThickness.dp, colors.divider, fileShape)
+                        .padding(Spacing.sm.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
+                    FileBadge(file.fileName)
                     Text(
                         text = file.fileName,
                         color = colors.textPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    val counts =
-                        if (file.added != null &&
-                            file.removed != null
-                        ) {
-                            sessionDiffCountLabel(file.added, file.removed) ?: "No net change"
+                    if (file.added != null && file.removed != null) {
+                        val delta = sessionDiffCountLabel(file.added, file.removed)
+                        if (delta == null) {
+                            Text("No net change", color = colors.textMuted, fontSize = 11.sp)
                         } else {
-                            "Net diff unavailable"
+                            Text(
+                                text = coloredDiffCountText(file.added, file.removed),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                            )
                         }
-                    Text(text = counts, color = colors.textSecondary, fontSize = 11.sp)
+                    } else {
+                        Text("Net diff unavailable", color = colors.textMuted, fontSize = 11.sp)
+                    }
                 }
-                if (file.pathLabel.isNotBlank()) {
+                if (file.pathLabel.isNotBlank() && file.pathLabel != ".") {
                     Text(
                         text = file.pathLabel,
                         color = colors.textMuted,
@@ -758,32 +861,31 @@ internal fun ReviewCard(
                 file.conflict?.let { notice ->
                     Text(
                         text = notice,
-                        color = colors.textPrimary,
+                        color = colors.warning,
                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                     )
                 }
-                onOpen?.let { open ->
-                    PillButton(
-                        text = "Open file",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        background = colors.buttonBackground,
-                        foreground = colors.textPrimary,
-                        onClick = { open(file.key) },
-                        bordered = true,
-                    )
-                }
-                val status = file.statusLabel
-                if (status != null) {
-                    Text(
-                        text = status,
-                        color = if (status == "Kept") colors.success else colors.textSecondary,
-                        fontSize = 11.sp,
-                    )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                    ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    onOpen?.let { open ->
+                        PillButton(
+                            text = "Open file",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            background = colors.buttonBackground,
+                            foreground = colors.textPrimary,
+                            onClick = { open(file.key) },
+                            bordered = true,
+                        )
+                    }
+                    val status = file.statusLabel
+                    if (status != null) {
+                        StatusChip(
+                            text = status,
+                            tone = if (status == "Kept") StatusTone.SUCCESS else StatusTone.NEUTRAL,
+                        )
+                    } else {
                         PillButton(
                             text = "Keep",
                             icon = Icons.Filled.Check,
@@ -807,6 +909,24 @@ internal fun ReviewCard(
     }
 }
 
+/** Builds a single styled `+N −N` string matching [sessionDiffCountLabel] with colored spans. */
+@Composable
+internal fun coloredDiffCountText(
+    added: Int,
+    removed: Int,
+) = buildAnnotatedString {
+    val colors = LocalIntelliJColors.current
+    if (added > 0) {
+        withStyle(SpanStyle(color = colors.diffAddedGutter)) { append("+$added") }
+    }
+    if (added > 0 && removed > 0) {
+        append(' ')
+    }
+    if (removed > 0) {
+        withStyle(SpanStyle(color = colors.diffRemovedText)) { append("−$removed") }
+    }
+}
+
 /**
  * The agent's current plan. A later update replaces these steps in place.
  *
@@ -819,23 +939,53 @@ internal fun PlanCard(
     modifier: Modifier = Modifier,
 ) {
     if (steps.isEmpty()) return
+    val colors = LocalIntelliJColors.current
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
+    val completedCount = steps.count { it.status == PlanStepStatus.COMPLETED }
+    val ratio = completedCount.toFloat() / steps.size.toFloat()
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(LocalIntelliJColors.current.toolCardBackground)
-                .border(1.dp, LocalIntelliJColors.current.agentCardBorder, shape)
+                .background(colors.toolCardBackground)
+                .border(1.dp, colors.agentCardBorder, shape)
                 .padding(Spacing.md.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        Text(
-            text = "Plan",
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Plan",
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "$completedCount/${steps.size}",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Spacing.xs.dp)
+                    .clip(RoundedCornerShape(Spacing.xxs.dp))
+                    .background(colors.divider),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(ratio)
+                        .height(Spacing.xs.dp)
+                        .background(if (completedCount == steps.size) colors.success else colors.accent),
+            )
+        }
         steps.forEach { step ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -851,10 +1001,19 @@ internal fun PlanCard(
                 )
                 Text(
                     text = step.content,
-                    color = LocalIntelliJColors.current.textPrimary,
+                    color = colors.textPrimary,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
                 )
+                step.priority?.takeIf { it.isNotBlank() }?.let { priority ->
+                    val tone =
+                        when (priority.lowercase()) {
+                            "high" -> StatusTone.WARNING
+                            "medium" -> StatusTone.ACCENT
+                            else -> StatusTone.NEUTRAL
+                        }
+                    StatusChip(text = priority, tone = tone, fontSize = 10.sp)
+                }
                 Text(
                     text = planStatusLabel(step.status),
                     color = planStatusColor(step.status),
