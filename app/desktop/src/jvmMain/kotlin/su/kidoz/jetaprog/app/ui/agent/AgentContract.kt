@@ -762,7 +762,7 @@ public data class AgentUiState(
 ) {
     /** Whether Full Access is actively bypassing approval prompts (paused in Plan mode). */
     public val effectiveFullAccess: Boolean
-        get() = fullAccess && !isPlanMode(mode)
+        get() = fullAccess && !isPlanMode(mode, configOptions)
 
     /** Files the agent changed in this session, for the session rail. */
     val sessionChanges: List<SessionFileChange>

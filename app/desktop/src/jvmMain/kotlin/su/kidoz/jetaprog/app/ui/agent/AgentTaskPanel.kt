@@ -552,7 +552,7 @@ internal fun AgentFullAccessRow(
     onDisable: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val pausedInPlan = state.fullAccess && isPlanMode(state.mode)
+    val pausedInPlan = state.fullAccess && !state.effectiveFullAccess
     val subtitle =
         when {
             pausedInPlan -> "Paused in Plan mode"
@@ -594,6 +594,7 @@ internal fun AgentFullAccessRow(
             modifier =
                 Modifier
                     .agentFocusRing(shape)
+                    .padding(horizontal = Spacing.xs.dp)
                     .semantics {
                         contentDescription = "Full access"
                         role = Role.Checkbox

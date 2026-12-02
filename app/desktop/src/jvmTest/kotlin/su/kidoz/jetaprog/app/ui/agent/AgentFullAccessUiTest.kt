@@ -10,9 +10,11 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +44,7 @@ class AgentFullAccessUiTest {
 
                 onNodeWithContentDescription("Full access").assertIsOff().performClick()
                 onNodeWithText("Enable Full access?").assertIsDisplayed()
+                onRoot().saveUiArtifacts("agent-full-access-confirm-$dark")
                 assertTrue(intents.filterIsInstance<AgentIntent.SetFullAccess>().isEmpty())
 
                 onNodeWithText("Cancel").performClick()
@@ -57,6 +60,7 @@ class AgentFullAccessUiTest {
                 runOnIdle { state.value = state.value.copy(fullAccess = true) }
                 onNodeWithContentDescription("Full access").assertIsOn()
                 onNodeWithText("Overridden by Full access").assertIsDisplayed()
+                onRoot().saveUiArtifacts("agent-full-access-active-$dark")
                 onNodeWithContentDescription("Disable full access").assertIsDisplayed().performClick()
 
                 assertEquals(

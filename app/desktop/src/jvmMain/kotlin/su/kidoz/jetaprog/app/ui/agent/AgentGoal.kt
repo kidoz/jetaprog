@@ -130,6 +130,25 @@ internal fun isPlanMode(mode: ModeOption?): Boolean {
 }
 
 /**
+ * Whether the session is in Plan mode, either via its primary [mode] or an advertised
+ * `collaboration_mode` config option (used by Codex ACP).
+ */
+internal fun isPlanMode(
+    mode: ModeOption?,
+    configOptions: List<AgentConfigOption>?,
+): Boolean {
+    if (isPlanMode(mode)) return true
+    return configOptions?.any { option ->
+        option.booleanValue == null &&
+            (
+                option.category.equals("collaboration_mode", ignoreCase = true) ||
+                    option.id.equals("collaboration_mode", ignoreCase = true)
+            ) &&
+            option.currentValue.equals("plan", ignoreCase = true)
+    } == true
+}
+
+/**
  * Puts the built-in goal, review, worktree, and bring commands first.
  *
  * A goal, worktree, or bring command advertised by the agent is dropped. A review command

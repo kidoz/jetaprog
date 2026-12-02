@@ -272,6 +272,35 @@ class AgentFullAccessTest {
         }
 
     @Test
+    fun codexCollaborationPlanModePausesFullAccess() =
+        runTest {
+            val transport =
+                FullAccessScriptedTransport(
+                    newSessionResult =
+                        """{"sessionId":"s1","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"agent","options":[{"value":"agent","name":"Auto review"},{"value":"agent-full-access","name":"Full access"}]},{"id":"collaboration_mode","name":"Collaboration mode","category":"collaboration_mode","type":"select","currentValue":"plan","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}""",
+                )
+            val codex = AgentLaunch(id = CODEX_AGENT_ID, label = "Codex", command = listOf("codex-acp"))
+            val viewModel =
+                AgentSessionViewModel(
+                    projectPath = "/proj",
+                    fileSystem = fileSystem,
+                    transportFactory = { transport },
+                    agentChoice = AgentChoice(codex),
+                    discoverAgents = { listOf(codex) },
+                ).also { viewModels += it }
+            viewModel.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            viewModel.dispatch(AgentIntent.Send("Plan it"))
+            runCurrent()
+            viewModel.dispatch(AgentIntent.SetFullAccess(true))
+            runCurrent()
+
+            assertTrue(viewModel.state.value.fullAccess)
+            assertFalse(viewModel.state.value.effectiveFullAccess)
+            assertTrue(transport.setModeCalls.isEmpty())
+        }
+
+    @Test
     fun fullAccessBridgesLegacySessionModeAndRestoresOnDisable() =
         runTest {
             val transport =

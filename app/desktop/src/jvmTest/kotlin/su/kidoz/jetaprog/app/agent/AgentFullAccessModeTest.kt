@@ -47,6 +47,15 @@ class AgentFullAccessModeTest {
                 ModeOption("bypassPermissions", "Bypass"),
             )
         assertEquals("bypassPermissions", findFullAccessModeId(GROK_AGENT_ID, grokModes))
+
+        val kimiModes =
+            listOf(
+                ModeOption("default", "Default"),
+                ModeOption("plan", "Plan"),
+                ModeOption("auto", "Auto"),
+                ModeOption("yolo", "YOLO"),
+            )
+        assertEquals("yolo", findFullAccessModeId(KIMI_AGENT_ID, kimiModes))
     }
 
     @Test
