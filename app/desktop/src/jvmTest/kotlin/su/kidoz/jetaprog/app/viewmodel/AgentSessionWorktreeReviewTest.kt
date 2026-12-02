@@ -291,9 +291,58 @@ class AgentSessionWorktreeReviewTest {
             host.showWorktree()
 
             assertEquals(1, created)
+            assertEquals(tree, host.linkedWorktree.value)
             assertTrue(host.active.value !== main)
             host.showMain()
             assertTrue(host.active.value === main)
+        }
+
+    @Test
+    fun worktreeAndBringIntentsKeepTheComposerDraftIntact() =
+        runTest {
+            files["/wt/src/Reader.kt"] = "new"
+            files["/proj/src/Reader.kt"] = "old"
+            val tree = AgentWorktree("/wt", "jetaprog/wt")
+            val launcher = FakeLauncher(Result.success(tree))
+            val agent = ReviewTransport { it.diff("/wt/src/Reader.kt") }
+            lateinit var host: AgentSessionHost
+            val main =
+                model(
+                    launcher = launcher,
+                    onReady = { createdTree -> host.attach(createdTree) },
+                )
+            val worktree =
+                model(
+                    agent = agent,
+                    checkout = AgentCheckout.WORKTREE,
+                    projectPath = "/wt",
+                    onBringBack = { changes ->
+                        val outcome = main.importBroughtChanges(changes)
+                        if (outcome.imported > 0) host.showMain()
+                        outcome
+                    },
+                )
+            host = AgentSessionHost(main) { worktree }
+
+            main.dispatch(AgentIntent.SetComposerInput("keep main draft"))
+            main.dispatch(AgentIntent.OpenWorktree)
+            runCurrent()
+
+            assertEquals("keep main draft", main.state.value.composerInput)
+            assertEquals(tree, host.linkedWorktree.value)
+            assertTrue(host.active.value === worktree)
+
+            connect(worktree)
+            worktree.dispatch(AgentIntent.Send("Edit the reader"))
+            runCurrent()
+            worktree.dispatch(AgentIntent.SetComposerInput("keep worktree draft"))
+            worktree.dispatch(AgentIntent.BringWorktreeChanges)
+            runCurrent()
+
+            assertEquals("keep worktree draft", worktree.state.value.composerInput)
+            assertTrue(host.active.value === main)
+            assertTrue(main.state.value.reviewVisible)
+            assertEquals("new", files["/proj/src/Reader.kt"])
         }
 
     @Test

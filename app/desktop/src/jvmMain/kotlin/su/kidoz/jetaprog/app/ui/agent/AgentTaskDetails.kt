@@ -1,91 +1,90 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-/** Goals and plans share one disclosure so supporting work does not crowd the conversation. */
+/** Goals and plans share one compact strip so supporting work never crowds the conversation. */
 @Composable
 internal fun AgentTaskDetails(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    modifier: Modifier = Modifier,
+    detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
+    scrollable: Boolean = true,
 ) {
     if (state.goal == null && state.plan.isEmpty()) return
     var expanded by remember(state.activeRecordId) { mutableStateOf(false) }
     val colors = LocalIntelliJColors.current
     val complete = state.plan.count { it.status == PlanStepStatus.COMPLETED }
+    val inProgress = state.plan.firstOrNull { it.status == PlanStepStatus.IN_PROGRESS }?.content
+    val summary =
+        state.goal?.let { "${goalStatusLabel(it.status)} · ${it.objective}" }
+            ?: buildString {
+                append("Plan · $complete/${state.plan.size} completed")
+                if (!inProgress.isNullOrBlank()) append(" · $inProgress")
+            }
+
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        modifier = modifier.fillMaxWidth().background(colors.toolCardBackground),
     ) {
-        Row(
-            modifier =
+        val bodyModifier =
+            if (scrollable) {
                 Modifier
                     .fillMaxWidth()
-                    .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .clickable(role = Role.Button, onClickLabel = "Show or hide goal and plan") { expanded = !expanded }
-                    .background(colors.toolCardBackground)
-                    .padding(Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        ) {
-            Icon(
-                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
-                tint = colors.textPrimary,
+                    .heightIn(max = detailMaxHeight + Dimensions.popupRowHeight.dp)
+                    .verticalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            }
+        Column(modifier = bodyModifier) {
+            DisclosureRow(
+                label = "Task details",
+                summary = summary,
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                onClickLabel = "Show or hide goal and plan",
+                modifier = Modifier.padding(vertical = Spacing.xxs.dp),
             )
-            Column(Modifier.weight(1f)) {
-                Text("Task details", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
-                val summary =
-                    state.goal?.let { "${goalStatusLabel(it.status)} · ${it.objective}" }
-                        ?: "Plan · $complete/${state.plan.size} completed"
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (expanded) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    state.goal?.let { goal ->
+                        GoalCard(
+                            goal = goal,
+                            onPause = { dispatch(AgentIntent.PauseGoal) },
+                            onResume = { dispatch(AgentIntent.ResumeGoal) },
+                            onReplace = { dispatch(AgentIntent.ReplaceGoal) },
+                            onClear = { dispatch(AgentIntent.ClearGoal) },
+                        )
+                    }
+                    PlanCard(state.plan)
+                }
             }
         }
-        if (expanded) {
-            state.goal?.let { goal ->
-                GoalCard(
-                    goal = goal,
-                    onPause = { dispatch(AgentIntent.PauseGoal) },
-                    onResume = { dispatch(AgentIntent.ResumeGoal) },
-                    onReplace = { dispatch(AgentIntent.ReplaceGoal) },
-                    onClear = { dispatch(AgentIntent.ClearGoal) },
-                )
-            }
-            PlanCard(state.plan)
-        }
+        Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     }
 }

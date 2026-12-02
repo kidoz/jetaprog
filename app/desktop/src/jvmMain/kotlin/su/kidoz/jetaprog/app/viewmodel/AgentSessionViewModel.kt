@@ -49,7 +49,6 @@ import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
 import su.kidoz.jetaprog.acp.protocol.PermissionOutcome
 import su.kidoz.jetaprog.acp.protocol.PermissionToolCall
 import su.kidoz.jetaprog.acp.protocol.PlanEntry
-import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileRequest
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileResponse
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionRequest
@@ -65,6 +64,7 @@ import su.kidoz.jetaprog.acp.protocol.SessionNotification
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.StopReason
 import su.kidoz.jetaprog.acp.protocol.ToolCallContent
+import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
 import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
 import su.kidoz.jetaprog.acp.protocol.ToolKind
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
@@ -630,6 +630,14 @@ public class AgentSessionViewModel(
 
             is AgentIntent.OpenFileLocation -> {
                 openFileLocation(intent.path, intent.line)
+            }
+
+            AgentIntent.OpenWorktree -> {
+                openWorktree(clearComposer = false)
+            }
+
+            AgentIntent.BringWorktreeChanges -> {
+                bringChanges(clearComposer = false)
             }
 
             is AgentIntent.RestoreCheckpoint -> {

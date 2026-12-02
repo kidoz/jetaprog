@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,17 +31,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
@@ -64,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -111,8 +121,10 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
 private const val CONVERSATION_MAX_WIDTH = 760
-private const val RAIL_WIDTH = 264
 private const val COMPOSER_MAX_LINES = 8
+private const val HEADER_COMPACT_BREAKPOINT = 340
+private const val HEADER_OVERFLOW_MIN_WIDTH = 220
+private const val MODEL_CHIP_MAX_WIDTH = 148
 private val EXAMPLE_PROMPTS =
     listOf(
         "Explain how this project is structured",
@@ -138,6 +150,8 @@ internal fun AgentCheckoutLoading(modifier: Modifier = Modifier) {
  * @param onSwitchCheckout Shows the other checkout without stopping this one.
  * @param layoutDocked The docked flag that controls the window, when it lives on another session.
  * @param mirrorLayout Receives dock and expand so the window follows the main session.
+ * @param workspaceSwitcher Combined main/worktree status for the workspace switcher pill and rail.
+ * @param workspaceSwitcherActions Callbacks for switching checkouts, creating a worktree, and bringing changes.
  */
 @Composable
 public fun AgentPerspective(
@@ -147,6 +161,8 @@ public fun AgentPerspective(
     onSwitchCheckout: (() -> Unit)? = null,
     layoutDocked: Boolean? = null,
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
+    workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
+    workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
     val state by viewModel.state.collectAsState()
     AgentSurfaceContent(
@@ -158,6 +174,8 @@ public fun AgentPerspective(
         onSwitchCheckout = onSwitchCheckout,
         layoutDocked = layoutDocked,
         mirrorLayout = mirrorLayout,
+        workspaceSwitcher = workspaceSwitcher,
+        workspaceSwitcherActions = workspaceSwitcherActions,
     )
 }
 
@@ -170,6 +188,8 @@ public fun AgentPerspective(
  * @param onSwitchCheckout Shows the other checkout without stopping this one.
  * @param layoutDocked The docked flag that controls the window, when it lives on another session.
  * @param mirrorLayout Receives dock and expand so the window follows the main session.
+ * @param workspaceSwitcher Combined main/worktree status for the workspace switcher pill and popover.
+ * @param workspaceSwitcherActions Callbacks for switching checkouts, creating a worktree, and bringing changes.
  */
 @Composable
 public fun AgentToolWindow(
@@ -179,6 +199,8 @@ public fun AgentToolWindow(
     onSwitchCheckout: (() -> Unit)? = null,
     layoutDocked: Boolean? = null,
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
+    workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
+    workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
     val state by viewModel.state.collectAsState()
     AgentSurfaceContent(
@@ -190,6 +212,8 @@ public fun AgentToolWindow(
         onSwitchCheckout = onSwitchCheckout,
         layoutDocked = layoutDocked,
         mirrorLayout = mirrorLayout,
+        workspaceSwitcher = workspaceSwitcher,
+        workspaceSwitcherActions = workspaceSwitcherActions,
     )
 }
 
@@ -205,6 +229,8 @@ internal fun AgentSurfaceContent(
     onSwitchCheckout: (() -> Unit)? = null,
     layoutDocked: Boolean? = null,
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
+    workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
+    workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
     LaunchedEffect(Unit) { dispatch(AgentIntent.EnsureConnected) }
     val checks = agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
@@ -214,6 +240,23 @@ internal fun AgentSurfaceContent(
     val workspaceReview = reviewing && state.reviewScope == ReviewScope.WORKSPACE
     val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
     var expandedPanel by remember(state.activeRecordId, attention.approval?.id) { mutableStateOf<TaskPanel?>(null) }
+    var annotationSeq by remember(state.activeRecordId) { mutableStateOf(0L) }
+    var pendingAnnotation by remember(state.activeRecordId) { mutableStateOf<ReviewAnnotationTarget?>(null) }
+    val requestAnnotation: (String, Int) -> Unit = { targetPath, line ->
+        annotationSeq += 1L
+        pendingAnnotation =
+            ReviewAnnotationTarget(
+                path = targetPath,
+                lines = formatReviewLineRange(line),
+                requestId = annotationSeq,
+            )
+        if (state.reviewScope != ReviewScope.AGENT) {
+            dispatch(AgentIntent.SetReviewScope(ReviewScope.AGENT))
+        }
+        if (!state.reviewVisible) {
+            dispatch(AgentIntent.ShowReview)
+        }
+    }
     // Checks stay reachable once a command has run, while a turn is active, or while their
     // drawer is open. An idle session with no command evidence no longer spends a row on "Not run".
     // Review hosts its own checks evidence, so the bottom band yields to keep one surface at a time.
@@ -223,7 +266,17 @@ internal fun AgentSurfaceContent(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val detailMaxHeight = maxHeight / 4
         Column(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
-            AgentHeader(state, dispatch, checkoutLabel, onSwitchCheckout, layoutDocked, mirrorLayout)
+            AgentHeader(
+                state = state,
+                dispatch = dispatch,
+                showRail = showRail,
+                checkoutLabel = checkoutLabel,
+                onSwitchCheckout = onSwitchCheckout,
+                layoutDocked = layoutDocked,
+                mirrorLayout = mirrorLayout,
+                workspaceSwitcher = workspaceSwitcher,
+                workspaceSwitcherActions = workspaceSwitcherActions,
+            )
             AgentWorkspaceContext(state.workspacePath)
             state.restoration?.let { restoration ->
                 AgentRestorationNotice(restoration) {
@@ -232,48 +285,72 @@ internal fun AgentSurfaceContent(
             }
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .weight(1f, fill = reviewing)
-                                .fillMaxWidth()
-                                .then(
-                                    if (workspaceReview) Modifier else Modifier.verticalScroll(rememberScrollState()),
-                                ),
-                    ) {
-                        // Session title, usage, notices and compactions are agent-reported metadata.
-                        // They surface in the header and task panel rather than as permanent rows here.
-                        val goalNotice = state.goalNotice
-                        if (!goalNotice.isNullOrBlank()) AgentStatusMessage(goalNotice)
-                        if (reviewing) {
+                    val notices =
+                        listOfNotNull(
+                            state.goalNotice?.takeIf { it.isNotBlank() },
+                            state.reviewNotice?.takeIf { it.isNotBlank() },
+                            state.worktreeNotice?.takeIf { it.isNotBlank() },
+                            state.agentNotice?.takeIf { it.isNotBlank() },
+                        )
+                    if (reviewing) {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (workspaceReview) {
+                                            Modifier
+                                        } else {
+                                            Modifier.verticalScroll(
+                                                rememberScrollState(),
+                                            )
+                                        },
+                                    ),
+                        ) {
+                            notices.forEach { AgentStatusMessage(it) }
                             AgentReviewPanel(
-                                state,
-                                dispatch,
-                                files,
-                                checks,
-                                modifier = if (workspaceReview) Modifier.weight(1f, fill = false) else Modifier,
+                                state = state,
+                                dispatch = dispatch,
+                                files = files,
+                                checks = checks,
+                                pendingAnnotation = pendingAnnotation,
+                                modifier = if (workspaceReview) Modifier.weight(1f) else Modifier,
                             )
+                            if (!workspaceReview) {
+                                AgentTaskDetails(state, dispatch, detailMaxHeight = detailMaxHeight)
+                            }
                         }
-                        val reviewNotice = state.reviewNotice
-                        if (!reviewNotice.isNullOrBlank()) AgentStatusMessage(reviewNotice)
-                        val worktreeNotice = state.worktreeNotice
-                        if (!worktreeNotice.isNullOrBlank()) AgentStatusMessage(worktreeNotice)
-                        val agentNotice = state.agentNotice
-                        if (!agentNotice.isNullOrBlank()) AgentStatusMessage(agentNotice)
-                        if (!workspaceReview) AgentTaskDetails(state, dispatch)
-                    }
-                    if (!reviewing) {
-                        Box(modifier = Modifier.weight(2f).fillMaxWidth()) {
+                    } else {
+                        if (notices.isNotEmpty() || state.goal != null || state.plan.isNotEmpty()) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = detailMaxHeight)
+                                        .verticalScroll(rememberScrollState()),
+                            ) {
+                                notices.forEach { AgentStatusMessage(it) }
+                                AgentTaskDetails(state, dispatch, scrollable = false)
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             if (state.turns.isEmpty()) {
                                 EmptyState(dispatch)
                             } else {
-                                Conversation(state, dispatch)
+                                Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
                             }
                         }
                     }
                 }
-                if (showRail && !reviewing) {
-                    SessionChangesRail(state, dispatch)
+                if (showRail && !reviewing && state.taskPanelVisible) {
+                    AgentTaskPanel(
+                        state = state,
+                        checks = checks,
+                        dispatch = dispatch,
+                        workspaceSwitcher = workspaceSwitcher,
+                        workspaceSwitcherActions = workspaceSwitcherActions,
+                    )
                 }
             }
             if (checksRelevant) {
@@ -302,7 +379,7 @@ internal fun AgentSurfaceContent(
                 requestExpanded = expandedPanel == TaskPanel.APPROVAL,
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
-            state.configError?.let { AgentStatusMessage(it) }
+            state.configError?.let { AgentStatusMessage(it, isError = true) }
             AgentComposer(state, dispatch)
         }
         if (state.contextVisible) AgentContextInspector(state, dispatch)
@@ -310,21 +387,31 @@ internal fun AgentSurfaceContent(
 }
 
 @Composable
-private fun AgentStatusMessage(message: String) {
-    Row(
+private fun AgentStatusMessage(
+    message: String,
+    isError: Boolean = false,
+) {
+    val colors = LocalIntelliJColors.current
+    Column(
         modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(LocalIntelliJColors.current.surface)
-                .padding(Spacing.md.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().background(
+                if (isError) colors.errorMuted.copy(alpha = 0.35f) else colors.surface,
+            ),
     ) {
-        Text(
-            text = message,
-            color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 12.sp,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            if (isError) StatusDot(colors.error)
+            Text(
+                text = message,
+                color = if (isError) colors.error else colors.textSecondary,
+                fontSize = 11.5.sp,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     }
 }
 
@@ -333,38 +420,53 @@ internal fun AgentRestorationNotice(
     restoration: SessionRestoration,
     onResume: () -> Unit = {},
 ) {
-    val message =
+    val colors = LocalIntelliJColors.current
+    val (message, dotColor) =
         when (restoration) {
             SessionRestoration.Pending -> {
-                "Saved conversation. Resume to reconnect the agent."
+                "Saved conversation. Resume to reconnect the agent." to colors.accent
             }
 
             SessionRestoration.Loading -> {
-                "Restoring conversation…"
+                "Restoring conversation…" to colors.accent
             }
 
             SessionRestoration.Resumed -> {
-                "Conversation resumed. The agent has the previous context."
+                "Conversation resumed. The agent has the previous context." to colors.success
             }
 
             is SessionRestoration.TranscriptOnly -> {
-                "Transcript only. ${restoration.reason} Your next message starts a new chat."
+                "Transcript only. ${restoration.reason} Your next message starts a new chat." to colors.warning
             }
         }
-    Column {
-        AgentStatusMessage(message)
-        if (restoration == SessionRestoration.Pending) {
-            IntelliJButton(
-                "Resume conversation",
-                onClick = onResume,
-                modifier =
-                    Modifier
-                        .padding(
-                            horizontal = Spacing.md.dp,
-                            vertical = Spacing.xs.dp,
-                        ).agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp)),
-            )
+    Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                StatusDot(dotColor)
+                Text(
+                    text = message,
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                )
+            }
+            if (restoration == SessionRestoration.Pending) {
+                IntelliJButton(
+                    "Resume conversation",
+                    onClick = onResume,
+                    style = ButtonStyle.PRIMARY,
+                    modifier = Modifier.agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp)),
+                )
+            }
         }
+        Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     }
 }
 
@@ -387,52 +489,137 @@ internal fun dockAgentToToolWindow(
 private fun AgentHeader(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    showRail: Boolean,
     checkoutLabel: String?,
     onSwitchCheckout: (() -> Unit)?,
     layoutDocked: Boolean?,
     mirrorLayout: ((AgentIntent) -> Unit)?,
+    workspaceSwitcher: AgentWorkspaceSwitcherState?,
+    workspaceSwitcherActions: AgentWorkspaceSwitcherActions?,
 ) {
     var headerHeightPx by remember { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<SessionListRow?>(null) }
-    Box(
-        modifier = Modifier.onSizeChanged { headerHeightPx = it.height },
+    val colors = LocalIntelliJColors.current
+    val docked = layoutDocked ?: state.docked
+    val title = state.telemetry.title?.takeIf { it.isNotBlank() } ?: "Agent"
+    val usageLabel = formatCompactUsage(state.telemetry)
+    val modelName = activeModelLabel(state)
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height },
     ) {
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = Dimensions.activityBarWidth.dp)
-                    .background(LocalIntelliJColors.current.background)
-                    .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-        ) {
-            AgentAvatar(tileSize = 26, iconSize = 16, cornerRadius = 7)
-            Column {
-                Text(
-                    "Agent",
-                    color = LocalIntelliJColors.current.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+        val compact = maxWidth < HEADER_COMPACT_BREAKPOINT.dp
+        val showOverflowInCompact = maxWidth >= HEADER_OVERFLOW_MIN_WIDTH.dp
+        Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Dimensions.mainToolbarHeightFilled.dp)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                AgentAvatar(
+                    tileSize = if (compact) 20 else 22,
+                    iconSize = if (compact) 12 else 14,
+                    cornerRadius = Dimensions.cornerRadius,
                 )
-                Text(subtitleFor(state), color = subtitleColor(state), fontSize = 10.sp, maxLines = 1)
-            }
-            ModelChip(state)
-            if (checkoutLabel != null && onSwitchCheckout != null) {
-                CheckoutChip(checkoutLabel, onSwitchCheckout)
-            }
-            HeaderIcon(Icons.AutoMirrored.Filled.CompareArrows, "Review changes") { dispatch(AgentIntent.ShowReview) }
-            HeaderIcon(Icons.Default.History, "History") { dispatch(AgentIntent.ShowHistory) }
-            HeaderIcon(Icons.Default.Add, "New chat") { dispatch(AgentIntent.NewChat) }
-            val docked = layoutDocked ?: state.docked
-            if (docked) {
-                HeaderIcon(Icons.Default.OpenInFull, "Expand") {
-                    dispatch(AgentIntent.ExpandToPerspective)
-                    mirrorLayout?.invoke(AgentIntent.ExpandToPerspective)
+                StatusDot(connectionDotColor(state.connection))
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!compact) {
+                    if (state.connection != AgentConnection.CONNECTED) {
+                        Text(
+                            text = connectionStatusWord(state.connection),
+                            color = subtitleColor(state),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    if (modelName != null) {
+                        ModelChip(modelName)
+                    }
+                    if (usageLabel != null) {
+                        StatusChip(
+                            text = usageLabel,
+                            tone = StatusTone.NEUTRAL,
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable(role = Role.Button) { dispatch(AgentIntent.ShowContext) },
+                        )
+                    }
+                    if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
+                        AgentCheckoutSwitcherChip(workspaceSwitcher, workspaceSwitcherActions)
+                    } else if (checkoutLabel != null && onSwitchCheckout != null) {
+                        CheckoutChip(checkoutLabel, onSwitchCheckout)
+                    }
+                    IconActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Review changes", {
+                        dispatch(AgentIntent.ShowReview)
+                    })
                 }
-            } else {
-                HeaderIcon(Icons.Default.CloseFullscreen, "Dock") {
-                    dockAgentToToolWindow(dispatch, mirrorLayout)
+                IconActionButton(Icons.Default.History, "History", { dispatch(AgentIntent.ShowHistory) })
+                IconActionButton(Icons.Default.Add, "New chat", { dispatch(AgentIntent.NewChat) })
+                if (showRail) {
+                    IconActionButton(
+                        icon = Icons.AutoMirrored.Filled.ViewSidebar,
+                        label = "Toggle task panel",
+                        onClick = { dispatch(AgentIntent.ToggleTaskPanel) },
+                        tint = if (state.taskPanelVisible) colors.accent else colors.textSecondary,
+                        selected = state.taskPanelVisible,
+                    )
+                } else if (!compact || showOverflowInCompact) {
+                    AgentOverflowMenu(state, dispatch)
+                }
+                if (docked) {
+                    IconActionButton(Icons.Default.OpenInFull, "Expand", {
+                        dispatch(AgentIntent.ExpandToPerspective)
+                        mirrorLayout?.invoke(AgentIntent.ExpandToPerspective)
+                    })
+                } else {
+                    IconActionButton(Icons.Default.CloseFullscreen, "Dock", {
+                        dockAgentToToolWindow(dispatch, mirrorLayout)
+                    })
+                }
+            }
+            val hasCompactChips =
+                (workspaceSwitcher != null && workspaceSwitcherActions != null) ||
+                    checkoutLabel != null ||
+                    modelName != null ||
+                    usageLabel != null
+            if (compact && hasCompactChips) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = Spacing.sm.dp)
+                            .padding(bottom = Spacing.xs.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
+                        AgentCheckoutSwitcherChip(workspaceSwitcher, workspaceSwitcherActions)
+                    } else if (checkoutLabel != null && onSwitchCheckout != null) {
+                        CheckoutChip(checkoutLabel, onSwitchCheckout)
+                    }
+                    if (modelName != null) {
+                        ModelChip(modelName)
+                    }
+                    if (usageLabel != null) {
+                        StatusChip(
+                            text = usageLabel,
+                            tone = StatusTone.NEUTRAL,
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable(role = Role.Button) { dispatch(AgentIntent.ShowContext) },
+                        )
+                    }
                 }
             }
         }
@@ -471,14 +658,14 @@ private fun AgentHeader(
                     Column(modifier = Modifier.padding(Spacing.lg.dp)) {
                         Text(
                             text = "Delete session?",
-                            color = LocalIntelliJColors.current.textPrimary,
+                            color = colors.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(Spacing.sm.dp))
                         Text(
                             text = "Delete \"${record.title}\"? This cannot be undone.",
-                            color = LocalIntelliJColors.current.textSecondary,
+                            color = colors.textSecondary,
                             fontSize = 13.sp,
                         )
                         Spacer(Modifier.height(Spacing.lg.dp))
@@ -507,32 +694,35 @@ private fun AgentHeader(
             }
         }
     }
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
+    Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
 }
 
 @Composable
-private fun HeaderIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
-    Box(
-        modifier =
-            Modifier
-                .size(Dimensions.toolbarIcon.dp)
-                .agentFocusRing(shape)
-                .clip(shape)
-                .semantics { contentDescription = label }
-                .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = LocalIntelliJColors.current.textSecondary,
-            modifier = Modifier.size(Dimensions.iconLg.dp),
-        )
+private fun connectionDotColor(connection: AgentConnection): Color =
+    when (connection) {
+        AgentConnection.CONNECTED -> LocalIntelliJColors.current.success
+        AgentConnection.CONNECTING -> LocalIntelliJColors.current.accent
+        AgentConnection.ERROR -> LocalIntelliJColors.current.error
+        AgentConnection.DISCONNECTED -> LocalIntelliJColors.current.textMuted
+    }
+
+private fun connectionStatusWord(connection: AgentConnection): String =
+    when (connection) {
+        AgentConnection.CONNECTED -> "connected"
+        AgentConnection.CONNECTING -> "connecting…"
+        AgentConnection.ERROR -> "failed"
+        AgentConnection.DISCONNECTED -> "idle"
+    }
+
+private fun activeModelLabel(state: AgentUiState): String? {
+    val config = state.configOptions?.firstOrNull { it.category == "model" && it.booleanValue == null }
+    return if (state.configOptions != null) {
+        config?.let { option ->
+            option.values.firstOrNull { it.value == option.currentValue }?.name
+                ?: option.currentValue
+        }
+    } else {
+        state.model?.shortName
     }
 }
 
@@ -546,6 +736,7 @@ private fun CheckoutChip(
         text = label,
         color = LocalIntelliJColors.current.accent,
         fontSize = 11.sp,
+        maxLines = 1,
         modifier =
             Modifier
                 .heightIn(min = Dimensions.popupRowHeightCompact.dp)
@@ -558,32 +749,27 @@ private fun CheckoutChip(
 }
 
 @Composable
-private fun ModelChip(state: AgentUiState) {
-    val config = state.configOptions?.firstOrNull { it.category == "model" && it.booleanValue == null }
-    val name =
-        if (state.configOptions != null) {
-            config?.let { option ->
-                option.values.firstOrNull { it.value == option.currentValue }?.name
-                    ?: option.currentValue
-            }
-        } else {
-            state.model?.shortName
-        } ?: return
+private fun ModelChip(name: String) {
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     Row(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                .widthIn(max = MODEL_CHIP_MAX_WIDTH.dp)
+                .clip(shape)
                 .background(LocalIntelliJColors.current.surface)
-                .border(
-                    1.dp,
-                    LocalIntelliJColors.current.agentCardBorder,
-                    RoundedCornerShape(Dimensions.cornerRadius.dp),
-                ).padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                .border(1.dp, LocalIntelliJColors.current.agentCardBorder, shape)
+                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp),
     ) {
         GradientDot()
-        Text(name, color = LocalIntelliJColors.current.textPrimary, fontSize = 11.sp)
+        Text(
+            name,
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -596,14 +782,16 @@ private fun GradientDot(diameter: Int = 8) {
 private fun Conversation(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    onAnnotateLine: (path: String, line: Int) -> Unit = { _, _ -> },
 ) {
-    RestoredConversationContent(state) { ConversationList(state, dispatch) }
+    RestoredConversationContent(state) { ConversationList(state, dispatch, onAnnotateLine) }
 }
 
 @Composable
 private fun ConversationList(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    onAnnotateLine: (path: String, line: Int) -> Unit,
 ) {
     val saved = state.taskNavigation.tasks[state.activeRecordId]?.view ?: AgentConversationView()
     val listState =
@@ -670,8 +858,8 @@ private fun ConversationList(
                         contentDescription = "Conversation"
                         stateDescription = if (followOutput) "Following output" else "Scroll paused"
                     },
-            contentPadding = PaddingValues(vertical = Spacing.lg.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
+            contentPadding = PaddingValues(vertical = Spacing.md.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
             items(state.turns, key = { it.id }) { turn ->
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -684,7 +872,7 @@ private fun ConversationList(
                     ) {
                         when (turn) {
                             is Turn.User -> UserTurnView(turn, state.isStreaming, dispatch)
-                            is Turn.Agent -> AgentTurnView(turn, dispatch)
+                            is Turn.Agent -> AgentTurnView(turn, dispatch, onAnnotateLine)
                         }
                     }
                 }
@@ -692,7 +880,7 @@ private fun ConversationList(
         }
         if (!followOutput) {
             Box(Modifier.align(Alignment.BottomEnd).padding(bottom = Spacing.sm.dp)) {
-                HeaderIcon(Icons.Default.ArrowDownward, "Jump to latest") { followOutput = true }
+                IconActionButton(Icons.Default.ArrowDownward, "Jump to latest", { followOutput = true })
             }
         }
     }
@@ -798,7 +986,9 @@ internal data class ToolGroup(
         get() = tools.sumOf { it.durationMillis ?: 0L }
 
     val label: String
-        get() = "${if (tools.size == 1) "Ran 1 tool" else "Ran ${tools.size} tools"}${formatDuration(totalDurationMillis)}"
+        get() = "${if (tools.size == 1) "Ran 1 tool" else "Ran ${tools.size} tools"}${formatDuration(
+            totalDurationMillis,
+        )}"
 }
 
 /**
@@ -826,8 +1016,13 @@ internal fun groupToolBlocks(blocks: List<Block>): List<BlockRun> {
 
 /** A transcript segment: either one block or a group of tool calls. */
 internal sealed interface BlockRun {
-    data class Tools(val group: ToolGroup) : BlockRun
-    data class Single(val block: Block) : BlockRun
+    data class Tools(
+        val group: ToolGroup,
+    ) : BlockRun
+
+    data class Single(
+        val block: Block,
+    ) : BlockRun
 }
 
 /** ` · 1.2s` for a non-zero total, or an empty string so callers can append it directly. */
@@ -844,6 +1039,7 @@ private const val MS_PER_SECOND: Long = 1_000
 private fun AgentTurnView(
     turn: Turn.Agent,
     dispatch: (AgentIntent) -> Unit,
+    onAnnotateLine: (path: String, line: Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         Row(
@@ -865,7 +1061,7 @@ private fun AgentTurnView(
         ) {
             groupToolBlocks(turn.blocks).forEach { run ->
                 when (run) {
-                    is BlockRun.Single -> BlockView(run.block, dispatch)
+                    is BlockRun.Single -> BlockView(run.block, dispatch, onAnnotateLine)
                     is BlockRun.Tools -> ToolGroupView(run.group, dispatch)
                 }
             }
@@ -900,7 +1096,11 @@ private fun ToolGroupView(
             Box(Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
             Column(modifier = Modifier.padding(vertical = Spacing.xs.dp)) {
                 group.tools.forEach { tool ->
-                    ToolLedgerRow(tool) { dispatch(AgentIntent.ToggleToolCall(tool.id)) }
+                    ToolLedgerRow(
+                        tool = tool,
+                        onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
+                        onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
+                    )
                 }
             }
         }
@@ -912,11 +1112,13 @@ private fun ToolGroupView(
 private fun ToolLedgerRow(
     tool: Block.Tool,
     onToggle: () -> Unit,
+    onOpenLocation: (path: String, line: Int?) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val location =
-        tool.locations.firstOrNull()?.let { loc ->
-            loc.path.substringAfterLast('/') + (loc.line?.let { ":$it" } ?: "")
+    val primaryLocation = tool.locations.firstOrNull()
+    val locationLabel =
+        primaryLocation?.let { loc ->
+            loc.path.substringAfterLast('/').substringAfterLast('\\') + (loc.line?.let { ":$it" } ?: "")
         }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -947,13 +1149,38 @@ private fun ToolLedgerRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (location != null) {
-                Text(location, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (primaryLocation != null && locationLabel != null) {
+                val chipShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+                Text(
+                    text = locationLabel,
+                    color = colors.accent,
+                    fontSize = 11.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .clip(chipShape)
+                            .background(colors.accentSubtle.copy(alpha = 0.25f))
+                            .agentFocusRing(chipShape)
+                            .semantics {
+                                contentDescription = "Open $locationLabel in editor"
+                                role = Role.Button
+                            }.clickable(role = Role.Button) {
+                                onOpenLocation(primaryLocation.path, primaryLocation.line)
+                            }.padding(horizontal = Spacing.xs.dp, vertical = 1.dp),
+                )
             }
             if (tool.exitCode != null && tool.exitCode != 0) {
                 Text("exit ${tool.exitCode}", color = colors.error, fontSize = 11.sp)
             }
-            tool.durationMillis?.let { Text(formatDuration(it).removePrefix(" · "), color = colors.textMuted, fontSize = 11.sp) }
+            tool.durationMillis?.let {
+                Text(
+                    formatDuration(it).removePrefix(" · "),
+                    color = colors.textMuted,
+                    fontSize = 11.sp,
+                )
+            }
             ToolStatusIndicator(tool.status)
         }
         if (tool.expanded && !tool.result.isNullOrBlank()) {
@@ -970,6 +1197,7 @@ private fun ToolLedgerRow(
 private fun BlockView(
     block: Block,
     dispatch: (AgentIntent) -> Unit,
+    onAnnotateLine: (path: String, line: Int) -> Unit,
 ) {
     when (block) {
         is Block.Text -> {
@@ -997,6 +1225,7 @@ private fun BlockView(
                 onAccept = { dispatch(AgentIntent.AcceptDiff(block.id)) },
                 onReject = { dispatch(AgentIntent.RejectDiff(block.id)) },
                 onOpen = { dispatch(AgentIntent.OpenDiff(block.id)) },
+                onAnnotateLine = { line -> onAnnotateLine(block.absolutePath, line) },
             )
         }
 
@@ -1035,7 +1264,12 @@ private fun ThinkingBlock(block: Block.Text) {
     LaunchedEffect(block.streaming) {
         if (block.streaming) expanded = true
     }
-    val summary = block.text.trim().lineSequence().firstOrNull().orEmpty()
+    val summary =
+        block.text
+            .trim()
+            .lineSequence()
+            .firstOrNull()
+            .orEmpty()
     Column(
         modifier =
             Modifier
@@ -1068,39 +1302,82 @@ private fun ThinkingBlock(block: Block.Text) {
 
 @Composable
 private fun EmptyState(dispatch: (AgentIntent) -> Unit) {
+    val colors = LocalIntelliJColors.current
+    val starterIcons =
+        listOf(
+            Icons.Default.AutoAwesome,
+            Icons.Default.Code,
+            Icons.Default.BugReport,
+            Icons.Default.CheckCircle,
+        )
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.xl.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AgentAvatar(tileSize = 48, iconSize = 26)
+        AgentAvatar(tileSize = 44, iconSize = 24)
         Text(
             text = "Ask the agent to build, refactor, or explain your project",
-            color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 14.sp,
+            color = colors.textSecondary,
+            fontSize = 13.5.sp,
         )
         Column(
-            modifier = Modifier.widthIn(max = 420.dp),
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            EXAMPLE_PROMPTS.forEach { prompt ->
-                Box(
+            EXAMPLE_PROMPTS.forEachIndexed { index, prompt ->
+                val interactionSource = remember { MutableInteractionSource() }
+                val hovered by interactionSource.collectIsHoveredAsState()
+                val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+                Row(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                            .background(LocalIntelliJColors.current.surface)
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(if (hovered) colors.surfaceHover else colors.surface)
                             .border(
-                                1.dp,
-                                LocalIntelliJColors.current.divider,
-                                RoundedCornerShape(Dimensions.cornerRadius.dp),
-                            ).clickable { dispatch(AgentIntent.Send(prompt)) }
+                                Dimensions.dividerThickness.dp,
+                                if (hovered) colors.border else colors.divider,
+                                shape,
+                            ).hoverable(interactionSource)
+                            .clickable(role = Role.Button) { dispatch(AgentIntent.Send(prompt)) }
                             .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
-                    Text(prompt, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
+                    Icon(
+                        imageVector = starterIcons[index % starterIcons.size],
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(Dimensions.iconSm.dp),
+                    )
+                    Text(prompt, color = colors.textPrimary, fontSize = 12.sp)
                 }
             }
         }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            ShortcutHintChip("@", "files")
+            ShortcutHintChip("/", "commands")
+            ShortcutHintChip("Shift+Tab", "mode")
+        }
+    }
+}
+
+@Composable
+private fun ShortcutHintChip(
+    key: String,
+    label: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        KeyHint(key)
+        Text(label, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
     }
 }
 
@@ -1109,6 +1386,7 @@ private fun AgentComposer(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     val selection = state.composerSelection.takeIf { state.composerSelectionText == state.composerInput }
     val editor =
         remember(state.workspacePath, state.activeRecordId) {
@@ -1117,70 +1395,133 @@ private fun AgentComposer(
     editor.synchronize(state.composerInput, selection, state.composerEditId)
     val input = editor.value.text
     val ready = state.restoration != SessionRestoration.Loading && state.restoration != SessionRestoration.Pending
+    var focused by remember { mutableStateOf(false) }
+    var historyCursor by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(-1) }
+    val userHistory =
+        remember(state.turns) {
+            state.turns
+                .filterIsInstance<Turn.User>()
+                .map { it.text }
+                .asReversed()
+        }
+    val mentionOpen = mentionQuery(input) != null
+    val slashMatches =
+        remember(input, state.commands) {
+            val q = slashCommandQuery(input)
+            if (q ==
+                null
+            ) {
+                emptyList()
+            } else {
+                slashCommands(state.commands).filter { it.name.startsWith(q, ignoreCase = true) }
+            }
+        }
+    val mentionItemCount = if (mentionOpen) 2 + state.mentionFiles.size else 0
+    val activeMenuCount = if (mentionOpen) mentionItemCount else slashMatches.size
+    var menuIndex by remember(input, mentionOpen, activeMenuCount) { mutableStateOf(0) }
+    var menuNavigated by remember(input, mentionOpen) { mutableStateOf(false) }
+    var menuDismissedFor by remember { mutableStateOf<String?>(null) }
+    val showingMention = mentionOpen && menuDismissedFor != input
+    val showingSlash = !mentionOpen && slashMatches.isNotEmpty() && menuDismissedFor != input
+
+    val applyMenuSelection: (Int) -> Unit = { idx ->
+        if (showingMention) {
+            when (idx) {
+                0 -> {
+                    dispatch(AgentIntent.AttachCurrentFile)
+                }
+
+                1 -> {
+                    dispatch(AgentIntent.AttachCurrentSelection)
+                }
+
+                else -> {
+                    state.mentionFiles.getOrNull(idx - 2)?.let { file ->
+                        dispatch(AgentIntent.AttachMention(path = file.path, label = file.label))
+                    }
+                }
+            }
+        } else if (showingSlash) {
+            slashMatches.getOrNull(idx)?.let { cmd ->
+                dispatch(AgentIntent.SetComposerInput("/${cmd.name} "))
+            }
+        }
+    }
     val send: () -> Unit = {
         val prompt = editor.value.text.trim()
-        if (ready && prompt.isNotEmpty()) dispatch(AgentIntent.Send(prompt))
+        if (ready && prompt.isNotEmpty()) {
+            historyCursor = -1
+            dispatch(AgentIntent.Send(prompt))
+        }
     }
     val steer: () -> Unit = {
         val prompt = editor.value.text.trim()
-        if (ready && prompt.isNotEmpty()) dispatch(AgentIntent.Steer(prompt))
+        if (ready && prompt.isNotEmpty()) {
+            historyCursor = -1
+            dispatch(AgentIntent.Steer(prompt))
+        }
     }
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
-    Column(modifier = Modifier.fillMaxWidth().padding(Spacing.md.dp)) {
+    Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp)) {
+        val wideComposer = maxWidth >= HEADER_COMPACT_BREAKPOINT.dp
+        val containerShape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
-                    .background(LocalIntelliJColors.current.surface)
+                    .clip(containerShape)
+                    .background(colors.surface)
                     .border(
-                        1.dp,
-                        LocalIntelliJColors.current.border,
-                        RoundedCornerShape(Dimensions.cornerRadiusLarge.dp),
-                    ).padding(Spacing.md.dp),
+                        Dimensions.dividerThickness.dp,
+                        if (focused) colors.inputBorderFocused else colors.border,
+                        containerShape,
+                    ).padding(if (wideComposer) Spacing.md.dp else Spacing.sm.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             AgentQueueSection(state.queuedPrompts, state.queuePaused, dispatch)
             if (state.composerAttachments.isNotEmpty()) {
                 AttachmentRow(state.composerAttachments, dispatch)
             }
-            if (mentionQuery(input) != null) {
-                MentionMenu(state.mentionFiles, dispatch)
-            } else {
-                SlashCommandMenu(input, slashCommands(state.commands), dispatch)
+            if (showingMention) {
+                MentionMenu(state.mentionFiles, highlightedIndex = menuIndex, dispatch = dispatch)
+            } else if (showingSlash) {
+                SlashCommandMenu(slashMatches, highlightedIndex = menuIndex, dispatch = dispatch)
             }
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (input.isEmpty()) {
                     Text(
                         text =
                             if (state.isStreaming || state.queuedPrompts.isNotEmpty()) {
-                                "Enter queues next. Ctrl/Cmd+Enter redirects after the current tool…"
+                                "Enter queues next · Ctrl/Cmd+Enter steers"
                             } else {
-                                "Ask the agent to build a feature, refactor, explain code, or run the project…"
+                                "Ask anything, @ to mention files, / for commands"
                             },
-                        color = LocalIntelliJColors.current.textMuted,
+                        color = colors.textMuted,
                         fontSize = 13.sp,
                     )
                 }
                 BasicTextField(
                     value = editor.value,
                     onValueChange = {
+                        menuDismissedFor = null
+                        historyCursor = -1
                         val editId = editor.edit(it)
                         dispatch(AgentIntent.SetComposerInput(it.text, it.selection.start, it.selection.end, editId))
                     },
                     textStyle =
                         TextStyle(
-                            color = LocalIntelliJColors.current.textPrimary,
+                            color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontFamily = JetaProgFonts.codeFont,
                         ),
-                    cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
+                    cursorBrush = SolidColor(colors.accent),
                     singleLine = false,
                     maxLines = COMPOSER_MAX_LINES,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = Dimensions.inputHeight.dp)
+                            .onFocusChanged { focused = it.isFocused }
                             .semantics { contentDescription = "Agent prompt" }
                             .onPreviewKeyEvent { event ->
                                 val nextMode = nextCycledModeId(state.mode?.id, state.availableModes)
@@ -1191,16 +1532,79 @@ private fun AgentComposer(
                                         !event.isCtrlPressed &&
                                         !event.isMetaPressed &&
                                         !event.isAltPressed
-                                if (cycleMode) {
-                                    if (event.type == KeyEventType.KeyDown) dispatch(AgentIntent.SetMode(nextMode))
-                                    true
-                                } else if (event.key != Key.Enter || event.isShiftPressed) {
-                                    false
-                                } else {
-                                    if (event.type == KeyEventType.KeyDown) {
-                                        if (event.isCtrlPressed || event.isMetaPressed) steer() else send()
+                                val menuOpen = showingMention || showingSlash
+                                when {
+                                    cycleMode -> {
+                                        if (event.type == KeyEventType.KeyDown) dispatch(AgentIntent.SetMode(nextMode))
+                                        true
                                     }
-                                    true
+
+                                    menuOpen && event.key == Key.Escape -> {
+                                        if (event.type == KeyEventType.KeyDown) menuDismissedFor = input
+                                        true
+                                    }
+
+                                    menuOpen && event.key == Key.DirectionDown -> {
+                                        if (event.type == KeyEventType.KeyDown && activeMenuCount > 0) {
+                                            menuIndex = (menuIndex + 1) % activeMenuCount
+                                            menuNavigated = true
+                                        }
+                                        true
+                                    }
+
+                                    menuOpen && event.key == Key.DirectionUp -> {
+                                        if (event.type == KeyEventType.KeyDown && activeMenuCount > 0) {
+                                            menuIndex = (menuIndex - 1 + activeMenuCount) % activeMenuCount
+                                            menuNavigated = true
+                                        }
+                                        true
+                                    }
+
+                                    menuOpen && event.key == Key.Tab && !event.isShiftPressed -> {
+                                        if (event.type == KeyEventType.KeyDown) applyMenuSelection(menuIndex)
+                                        true
+                                    }
+
+                                    menuOpen && menuNavigated && event.key == Key.Enter && !event.isShiftPressed &&
+                                        !event.isCtrlPressed && !event.isMetaPressed -> {
+                                        if (event.type == KeyEventType.KeyDown) applyMenuSelection(menuIndex)
+                                        true
+                                    }
+
+                                    !menuOpen && userHistory.isNotEmpty() &&
+                                        event.key == Key.DirectionUp &&
+                                        (input.isEmpty() || historyCursor >= 0) &&
+                                        !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            val next = (historyCursor + 1).coerceAtMost(userHistory.lastIndex)
+                                            historyCursor = next
+                                            dispatch(AgentIntent.SetComposerInput(userHistory[next]))
+                                        }
+                                        true
+                                    }
+
+                                    !menuOpen && historyCursor >= 0 &&
+                                        event.key == Key.DirectionDown &&
+                                        !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            val next = historyCursor - 1
+                                            historyCursor = next
+                                            val text = if (next < 0) "" else userHistory[next]
+                                            dispatch(AgentIntent.SetComposerInput(text))
+                                        }
+                                        true
+                                    }
+
+                                    event.key == Key.Enter && !event.isShiftPressed -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            if (event.isCtrlPressed || event.isMetaPressed) steer() else send()
+                                        }
+                                        true
+                                    }
+
+                                    else -> {
+                                        false
+                                    }
                                 }
                             },
                 )
@@ -1214,20 +1618,13 @@ private fun AgentComposer(
                             .fillMaxWidth()
                             .padding(end = (Dimensions.inputHeight + settingsWidth).dp)
                             .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Context",
-                        color = LocalIntelliJColors.current.textPrimary,
-                        fontSize = 11.sp,
-                        modifier =
-                            Modifier
-                                .heightIn(min = Dimensions.popupRowHeightCompact.dp)
-                                .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                .semantics { contentDescription = "Inspect next message context" }
-                                .clickable(role = Role.Button) { dispatch(AgentIntent.ShowContext) }
-                                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    AddContextMenuButton(input = input, dispatch = dispatch)
+                    ContextTriggerChip(
+                        attachmentCount = state.composerAttachments.size,
+                        onClick = { dispatch(AgentIntent.ShowContext) },
                     )
                     if (state.agent != null) {
                         AgentPickerChip(state, dispatch)
@@ -1262,48 +1659,151 @@ private fun AgentComposer(
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
+            if (wideComposer && (state.isStreaming || state.queuedPrompts.isNotEmpty())) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    ShortcutHintChip("Enter", "queue")
+                    ShortcutHintChip("Ctrl/Cmd+Enter", "steer")
+                    if (state.availableModes.size > 1) {
+                        ShortcutHintChip("Shift+Tab", "mode")
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SlashCommandMenu(
+private fun AddContextMenuButton(
     input: String,
-    commands: List<AgentCommand>,
     dispatch: (AgentIntent) -> Unit,
 ) {
-    val query = slashCommandQuery(input) ?: return
-    val matches = commands.filter { it.name.startsWith(query, ignoreCase = true) }
+    var open by remember { mutableStateOf(false) }
+    var anchorHeightPx by remember { mutableStateOf(0) }
+    val colors = LocalIntelliJColors.current
+    Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
+        IconActionButton(
+            icon = Icons.Default.Add,
+            label = "Add context",
+            onClick = { open = true },
+            expanded = open,
+        )
+        PopupChromeMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            offsetY = anchorHeightPx,
+        ) {
+            PopupListRow(
+                selected = false,
+                height = Dimensions.popupRowHeightCompact.dp,
+                onClick = {
+                    open = false
+                    dispatch(AgentIntent.AttachCurrentFile)
+                },
+            ) {
+                Text("Current file", color = colors.textPrimary, fontSize = 12.sp)
+            }
+            PopupListRow(
+                selected = false,
+                height = Dimensions.popupRowHeightCompact.dp,
+                onClick = {
+                    open = false
+                    dispatch(AgentIntent.AttachCurrentSelection)
+                },
+            ) {
+                Text("Current selection", color = colors.textPrimary, fontSize = 12.sp)
+            }
+            PopupListRow(
+                selected = false,
+                height = Dimensions.popupRowHeightCompact.dp,
+                onClick = {
+                    open = false
+                    val next = if (input.isEmpty() || input.endsWith(" ")) "$input@" else "$input @"
+                    dispatch(AgentIntent.SetComposerInput(next))
+                },
+            ) {
+                Text("Mention file (@)", color = colors.textPrimary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextTriggerChip(
+    attachmentCount: Int,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    Row(
+        modifier =
+            Modifier
+                .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                .agentFocusRing(shape)
+                .clip(shape)
+                .background(colors.background)
+                .border(Dimensions.dividerThickness.dp, colors.divider, shape)
+                .semantics { contentDescription = "Inspect next message context" }
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Description,
+            contentDescription = null,
+            tint = if (attachmentCount > 0) colors.accent else colors.textMuted,
+            modifier = Modifier.size(Dimensions.iconSm.dp),
+        )
+        Text(
+            text = if (attachmentCount > 0) "Context ($attachmentCount)" else "Context",
+            color = colors.textPrimary,
+            fontSize = 11.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SlashCommandMenu(
+    matches: List<AgentCommand>,
+    highlightedIndex: Int,
+    dispatch: (AgentIntent) -> Unit,
+) {
     if (matches.isEmpty()) return
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .clip(shape)
+                .background(colors.surfaceElevated)
+                .border(Dimensions.dividerThickness.dp, colors.border, shape)
                 .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = Spacing.xs.dp),
     ) {
-        matches.forEach { command ->
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(Dimensions.popupRowHeightCompact.dp)
-                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                        .clickable { dispatch(AgentIntent.SetComposerInput("/${command.name} ")) }
-                        .padding(horizontal = Spacing.sm.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        matches.forEachIndexed { index, command ->
+            PopupListRow(
+                selected = index == highlightedIndex,
+                height = Dimensions.popupRowHeightCompact.dp,
+                onClick = { dispatch(AgentIntent.SetComposerInput("/${command.name} ")) },
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
                 Text(
                     text = "/${command.name}",
-                    color = LocalIntelliJColors.current.textPrimary,
+                    color = colors.textPrimary,
                     fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                 )
                 val description = command.description
                 if (!description.isNullOrBlank()) {
                     Text(
                         text = description,
-                        color = LocalIntelliJColors.current.textMuted,
+                        color = colors.textMuted,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1317,23 +1817,45 @@ private fun SlashCommandMenu(
 @Composable
 private fun MentionMenu(
     files: List<MentionMatch>,
+    highlightedIndex: Int,
     dispatch: (AgentIntent) -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .clip(shape)
+                .background(colors.surfaceElevated)
+                .border(Dimensions.dividerThickness.dp, colors.border, shape)
                 .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = Spacing.xs.dp),
     ) {
-        MentionRow(title = "Current file", detail = "Attach the open file") {
+        MentionRow(
+            title = "Current file",
+            detail = "Attach the open file",
+            selected = highlightedIndex == 0,
+            fileBadge = null,
+        ) {
             dispatch(AgentIntent.AttachCurrentFile)
         }
-        MentionRow(title = "Current selection", detail = "Attach the selected text") {
+        MentionRow(
+            title = "Current selection",
+            detail = "Attach the selected text",
+            selected = highlightedIndex == 1,
+            fileBadge = null,
+        ) {
             dispatch(AgentIntent.AttachCurrentSelection)
         }
-        files.forEach { file ->
-            MentionRow(title = file.label, detail = file.path) {
+        files.forEachIndexed { idx, file ->
+            MentionRow(
+                title = file.label,
+                detail = file.path,
+                selected = highlightedIndex == idx + 2,
+                fileBadge = file.label,
+            ) {
                 dispatch(AgentIntent.AttachMention(path = file.path, label = file.label))
             }
         }
@@ -1344,19 +1866,19 @@ private fun MentionMenu(
 private fun MentionRow(
     title: String,
     detail: String,
+    selected: Boolean,
+    fileBadge: String?,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.popupRowHeightCompact.dp)
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PopupListRow(
+        selected = selected,
+        height = Dimensions.popupRowHeightCompact.dp,
+        onClick = onClick,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
+        if (fileBadge != null) {
+            FileBadge(fileBadge)
+        }
         Text(title, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp, maxLines = 1)
         Text(
             text = detail,
@@ -1689,205 +2211,8 @@ private fun ModelPickerChip(
 }
 
 @Composable
-private fun SessionChangesRail(
-    state: AgentUiState,
-    dispatch: (AgentIntent) -> Unit,
-) {
-    Column(
-        modifier =
-            Modifier
-                .width(RAIL_WIDTH.dp)
-                .fillMaxHeight()
-                .background(LocalIntelliJColors.current.surface)
-                .verticalScroll(rememberScrollState()),
-    ) {
-        Spacer(Modifier.height(Spacing.xs.dp))
-        RailLabel("THIS SESSION")
-        if (state.sessionChanges.isEmpty()) {
-            Text(
-                "No changes yet",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-            )
-        } else {
-            state.sessionChanges.forEach { SessionChangeRow(it) }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.md.dp),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                PillButton(
-                    text = "Keep all",
-                    icon = null,
-                    background = LocalIntelliJColors.current.buttonBackground,
-                    foreground = LocalIntelliJColors.current.textPrimary,
-                    onClick = { dispatch(AgentIntent.AcceptAll) },
-                    bordered = true,
-                )
-                PillButton(
-                    text = "Revert all",
-                    icon = null,
-                    background = LocalIntelliJColors.current.surface,
-                    foreground = LocalIntelliJColors.current.textSecondary,
-                    onClick = { dispatch(AgentIntent.RevertAll) },
-                    bordered = true,
-                )
-            }
-        }
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(
-                        1.dp,
-                    ).padding(horizontal = Spacing.md.dp)
-                    .background(LocalIntelliJColors.current.divider),
-        )
-        RailLabel("PERMISSIONS")
-        PermissionRow(PermissionKind.READ, "Read files", state, dispatch)
-        PermissionRow(PermissionKind.EDIT, "Edit files", state, dispatch)
-        PermissionRow(PermissionKind.RUN, "Run commands", state, dispatch)
-        Spacer(Modifier.height(Spacing.md.dp))
-    }
-}
-
-@Composable
-private fun RailLabel(text: String) {
-    Text(
-        text = text,
-        color = LocalIntelliJColors.current.textMuted,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
-    )
-}
-
-@Composable
-private fun SessionChangeRow(change: SessionFileChange) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(30.dp).padding(horizontal = Spacing.md.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        FileBadge(change.name)
-        Text(
-            change.name,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-            maxLines = 1,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Spacer(Modifier.weight(1f))
-        if ((change.added ?: 0) >
-            0
-        ) {
-            Text("+${change.added}", color = LocalIntelliJColors.current.diffAddedGutter, fontSize = 11.sp)
-        }
-        if ((change.removed ?: 0) >
-            0
-        ) {
-            Text("−${change.removed}", color = LocalIntelliJColors.current.diffRemovedText, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun PermissionRow(
-    kind: PermissionKind,
-    label: String,
-    state: AgentUiState,
-    dispatch: (AgentIntent) -> Unit,
-) {
-    val policy = state.permissions[kind] ?: PermissionPolicy.ASK
-    var open by remember { mutableStateOf(false) }
-    var anchorHeightPx by remember { mutableStateOf(0) }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(
-                    min = Dimensions.popupRowHeight.dp,
-                ).padding(horizontal = Spacing.md.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        Text(label, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
-            val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-            Row(
-                modifier =
-                    Modifier
-                        .heightIn(min = Dimensions.popupRowHeightCompact.dp)
-                        .agentFocusRing(shape)
-                        .clip(shape)
-                        .clickable(role = Role.DropdownList) { open = true }
-                        .semantics {
-                            contentDescription = "$label permission"
-                            stateDescription = "${permissionPolicyLabel(policy)} policy"
-                        }.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-            ) {
-                Text(permissionPolicyLabel(policy), color = LocalIntelliJColors.current.accent, fontSize = 11.sp)
-                Icon(
-                    Icons.Default.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = LocalIntelliJColors.current.textMuted,
-                    modifier = Modifier.size(Dimensions.iconSm.dp),
-                )
-            }
-            PopupChromeMenu(
-                expanded = open,
-                onDismissRequest = { open = false },
-                offsetY = anchorHeightPx,
-            ) {
-                PermissionPolicy.entries.forEach { option ->
-                    PopupListRow(
-                        selected = option == policy,
-                        height = Dimensions.popupRowHeightCompact.dp,
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = "$label permission: ${permissionPolicyLabel(option)}"
-                                role = Role.RadioButton
-                                selected = option == policy
-                            },
-                        onClick = {
-                            dispatch(AgentIntent.SetPermission(kind, option))
-                            open = false
-                        },
-                    ) {
-                        Text(
-                            permissionPolicyLabel(option),
-                            color = LocalIntelliJColors.current.textPrimary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun permissionPolicyLabel(policy: PermissionPolicy): String =
-    when (policy) {
-        PermissionPolicy.ASK -> "Ask"
-        PermissionPolicy.AUTO -> "Auto"
-        PermissionPolicy.NEVER -> "Never"
-    }
-
-private fun subtitleFor(state: AgentUiState): String =
-    when (state.connection) {
-        AgentConnection.CONNECTED -> "Agent · connected"
-        AgentConnection.CONNECTING -> "Agent · connecting…"
-        AgentConnection.ERROR -> "Agent · connection failed"
-        AgentConnection.DISCONNECTED -> "Agent · idle"
-    }
-
-@Composable
 private fun subtitleColor(state: AgentUiState): Color =
-    if (state.connection ==
-        AgentConnection.ERROR
-    ) {
+    if (state.connection == AgentConnection.ERROR) {
         LocalIntelliJColors.current.error
     } else {
         LocalIntelliJColors.current.textMuted
@@ -1916,6 +2241,7 @@ internal fun AgentHistoryPopup(
     var archived by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val visibleRows = remember(rows, query, archived) { filterSessionRows(rows, query, archived) }
+    val colors = LocalIntelliJColors.current
     PopupChromeMenu(
         expanded = true,
         onDismissRequest = onDismiss,
@@ -1940,30 +2266,19 @@ internal fun AgentHistoryPopup(
                         }
                     },
         )
+        val tabContainerShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
         Row(
-            modifier = Modifier.padding(horizontal = Spacing.sm.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            modifier =
+                Modifier
+                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp)
+                    .clip(tabContainerShape)
+                    .background(colors.surface)
+                    .border(Dimensions.dividerThickness.dp, colors.divider, tabContainerShape)
+                    .padding(Spacing.xxs.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
-            IntelliJButton(
-                "Recent",
-                onClick = { archived = false },
-                style = if (!archived) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
-                modifier =
-                    Modifier.semantics {
-                        selected = !archived
-                        role = Role.Tab
-                    },
-            )
-            IntelliJButton(
-                "Archived",
-                onClick = { archived = true },
-                style = if (archived) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
-                modifier =
-                    Modifier.semantics {
-                        selected = archived
-                        role = Role.Tab
-                    },
-            )
+            HistoryFilterTab("Recent", selected = !archived) { archived = false }
+            HistoryFilterTab("Archived", selected = archived) { archived = true }
         }
         if (visibleRows.isEmpty()) {
             Text(
@@ -1974,7 +2289,7 @@ internal fun AgentHistoryPopup(
                         rows.isEmpty() -> "No saved sessions yet."
                         else -> "No recent tasks."
                     },
-                color = LocalIntelliJColors.current.textMuted,
+                color = colors.textMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
             )
@@ -1984,6 +2299,37 @@ internal fun AgentHistoryPopup(
             }
         }
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    }
+}
+
+@Composable
+private fun HistoryFilterTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    Box(
+        modifier =
+            Modifier
+                .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                .agentFocusRing(shape)
+                .clip(shape)
+                .background(if (selected) colors.treeSelectionBackground else Color.Transparent)
+                .semantics {
+                    this.selected = selected
+                    role = Role.Tab
+                }.clickable(role = Role.Tab, onClick = onClick)
+                .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
     }
 }
 
@@ -2002,18 +2348,13 @@ private fun SessionListPopupRow(
         height = (Dimensions.popupRowHeight + Dimensions.popupRowHeightCompact).dp,
         onClick = { onRestore(row.id) },
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(Spacing.sm.dp)
-                    .clip(CircleShape)
-                    .background(SessionStatusColor(row.status)),
-        )
+        StatusDot(SessionStatusColor(row.status))
         Column(modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp)) {
             Text(
                 text = row.title,
                 color = colors.textPrimary,
                 fontSize = 12.sp,
+                fontWeight = if (row.current) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2026,8 +2367,13 @@ private fun SessionListPopupRow(
                 maxLines = 1,
             )
         }
-        sessionDiffCountLabel(row.addedLines, row.removedLines)?.let { counts ->
-            Text(counts, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1)
+        if (sessionDiffCountLabel(row.addedLines, row.removedLines) != null) {
+            Text(
+                text = coloredDiffCountText(row.addedLines, row.removedLines),
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(end = Spacing.xs.dp),
+            )
         }
         IconButton(
             onClick = { onPin(row.id, !row.pinned) },

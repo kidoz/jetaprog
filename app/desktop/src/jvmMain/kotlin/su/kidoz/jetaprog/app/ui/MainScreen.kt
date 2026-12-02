@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.FileActions
@@ -70,8 +71,12 @@ import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
@@ -958,6 +963,8 @@ private fun MainScreenContent(
                 val sidebarItem = selectedActivityItem
                 val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
                 val worktreeAgent by session.agentSessionHost.worktree.collectAsState()
+                val linkedWorktree by session.agentSessionHost.linkedWorktree.collectAsState()
+                val worktreeAgentState = worktreeAgent?.state?.collectAsState()?.value
                 val checkoutLabel =
                     when {
                         viewingWorktree -> "Main"
@@ -971,6 +978,43 @@ private fun MainScreenContent(
                         session.agentSessionHost.showWorktree()
                     }
                 }
+                val workspaceSwitcher =
+                    AgentWorkspaceSwitcherState(
+                        main =
+                            checkoutSummary(
+                                checkout = AgentCheckout.MAIN,
+                                state = mainAgentState,
+                                active = !viewingWorktree,
+                                branch = gitState.branch,
+                            ),
+                        worktree =
+                            worktreeAgentState?.let { wtState ->
+                                checkoutSummary(
+                                    checkout = AgentCheckout.WORKTREE,
+                                    state = wtState,
+                                    active = viewingWorktree,
+                                    branch = linkedWorktree?.branch,
+                                )
+                            },
+                        isGitRepository = gitState.isRepository,
+                    )
+                val workspaceSwitcherActions =
+                    AgentWorkspaceSwitcherActions(
+                        onSelectCheckout = { target ->
+                            if (target == AgentCheckout.MAIN) {
+                                session.agentSessionHost.showMain()
+                            } else {
+                                session.agentSessionHost.showWorktree()
+                            }
+                        },
+                        onCreateWorktree = {
+                            session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
+                        },
+                        onBringChanges = {
+                            session.agentSessionHost.worktree.value
+                                ?.dispatch(AgentIntent.BringWorktreeChanges)
+                        },
+                    )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
                     val minWidth = Dimensions.toolWindowMinWidth.dp
@@ -1036,6 +1080,8 @@ private fun MainScreenContent(
                                         onSwitchCheckout = onSwitchCheckout,
                                         layoutDocked = mainAgentState.docked,
                                         mirrorLayout = mirrorLayout,
+                                        workspaceSwitcher = workspaceSwitcher,
+                                        workspaceSwitcherActions = workspaceSwitcherActions,
                                     )
                                 }
                             }
@@ -1151,6 +1197,8 @@ private fun MainScreenContent(
                                     onSwitchCheckout = onSwitchCheckout,
                                     layoutDocked = mainAgentState.docked,
                                     mirrorLayout = mirrorLayout,
+                                    workspaceSwitcher = workspaceSwitcher,
+                                    workspaceSwitcherActions = workspaceSwitcherActions,
                                 )
                             }
                         }

@@ -901,6 +901,16 @@ public sealed interface AgentIntent {
     ) : AgentIntent
 
     /**
+     * Start or switch to the linked Git worktree session without altering the composer draft.
+     */
+    public data object OpenWorktree : AgentIntent
+
+    /**
+     * Copy undismissed worktree file changes into the main checkout for review without altering the draft.
+     */
+    public data object BringWorktreeChanges : AgentIntent
+
+    /**
      * Roll project files back to their state at the user message [turnId].
      *
      * The transcript stays. Files edited by hand after the agent wrote them, files

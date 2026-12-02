@@ -27,6 +27,7 @@ class AgentTranscriptLedgerUiTest {
     private companion object {
         const val THOUGHT = "I should check the parser first\nand then run the tests."
     }
+
     @Test
     fun consecutiveToolsFormOneGroupAndOtherBlocksKeepTheirPlace() {
         val read = tool("read", status = ToolStatus.OK)
@@ -52,7 +53,9 @@ class AgentTranscriptLedgerUiTest {
     fun groupOpensItselfWhileRunningOrAfterFailure() {
         assertFalse(ToolGroup(listOf(tool("a", status = ToolStatus.OK))).openByDefault)
         assertTrue(ToolGroup(listOf(tool("a", status = ToolStatus.RUNNING))).openByDefault)
-        assertTrue(ToolGroup(listOf(tool("a", status = ToolStatus.OK), tool("b", status = ToolStatus.FAILED))).openByDefault)
+        assertTrue(
+            ToolGroup(listOf(tool("a", status = ToolStatus.OK), tool("b", status = ToolStatus.FAILED))).openByDefault,
+        )
     }
 
     @Test
@@ -86,14 +89,20 @@ class AgentTranscriptLedgerUiTest {
                     }
                 }
                 // A group containing a failure opens by itself so the error is not hidden.
-                onNodeWithText("Ran 2 tools · 1.3s").performScrollTo().assertIsDisplayed().assert(hasStateDescription("Expanded"))
-                onNodeWithContentDescription("Read Reader.kt tool call").assertIsDisplayed().assert(hasStateDescription("Collapsed"))
+                onNodeWithText(
+                    "Ran 2 tools · 1.3s",
+                ).performScrollTo().assertIsDisplayed().assert(hasStateDescription("Expanded"))
+                onNodeWithContentDescription(
+                    "Read Reader.kt tool call",
+                ).assertIsDisplayed().assert(hasStateDescription("Collapsed"))
                 onNodeWithText("Reader.kt:12").assertIsDisplayed()
                 onNodeWithContentDescription("Running tests tool call").assertIsDisplayed()
                 onNodeWithText("exit 1").assertIsDisplayed()
 
                 // Reasoning is complete, so it starts collapsed: only its first line is the summary.
-                onNodeWithText("Thinking").performScrollTo().assertIsDisplayed().assert(hasStateDescription("Collapsed"))
+                onNodeWithText(
+                    "Thinking",
+                ).performScrollTo().assertIsDisplayed().assert(hasStateDescription("Collapsed"))
                 onNodeWithText("I should check the parser first").assertIsDisplayed()
                 onNodeWithText("and then run the tests.").assertDoesNotExist()
                 onNodeWithText("Thinking").performScrollTo().performClick()

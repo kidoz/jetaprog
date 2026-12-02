@@ -44,6 +44,7 @@ public class AgentSessionHost(
     private var closed = false
     private var worktreeSession: AgentSessionViewModel? = null
     private val worktreeFlow = MutableStateFlow<AgentSessionViewModel?>(null)
+    private val linkedWorktreeFlow = MutableStateFlow<AgentWorktree?>(null)
     private val activeFlow = MutableStateFlow(main)
     private val restoringFlow = MutableStateFlow(true)
 
@@ -52,6 +53,9 @@ public class AgentSessionHost(
 
     /** The linked session, after creation or restoration. */
     public val worktree: StateFlow<AgentSessionViewModel?> = worktreeFlow.asStateFlow()
+
+    /** The linked Git worktree metadata (path and branch), once attached or restored. */
+    public val linkedWorktree: StateFlow<AgentWorktree?> = linkedWorktreeFlow.asStateFlow()
 
     /** The session the agent surface should show. */
     public val active: StateFlow<AgentSessionViewModel> = activeFlow.asStateFlow()
@@ -76,6 +80,7 @@ public class AgentSessionHost(
                             } ?: return@async
                         val restoredTree = saved.worktree ?: return@async
                         tree = restoredTree
+                        linkedWorktreeFlow.value = restoredTree
                         main.rememberLinkedWorktree(restoredTree)
                         val session = openWorktree(restoredTree)
                         worktreeSession = session
@@ -102,6 +107,7 @@ public class AgentSessionHost(
             worktreeSession ?: openWorktree(tree).also {
                 worktreeSession = it
                 this.tree = tree
+                linkedWorktreeFlow.value = tree
                 main.rememberLinkedWorktree(tree)
             }
         worktreeFlow.value = session

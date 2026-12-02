@@ -36,7 +36,15 @@ internal fun AgentSessionTelemetry.applyTelemetry(update: SessionUpdate): AgentS
                         notices +
                             listOfNotNull("${update.severity}: ${update.title}", update.description).joinToString("\n")
                     ).takeLast(MAX_SESSION_NOTICES),
-                noticeItems = (noticeItems + AgentNotice(update.severity, update.title, update.description)).takeLast(MAX_SESSION_NOTICES),
+                noticeItems =
+                    (
+                        noticeItems +
+                            AgentNotice(
+                                update.severity,
+                                update.title,
+                                update.description,
+                            )
+                    ).takeLast(MAX_SESSION_NOTICES),
             )
         }
 
