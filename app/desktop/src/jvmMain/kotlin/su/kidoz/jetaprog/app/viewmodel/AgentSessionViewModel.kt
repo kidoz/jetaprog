@@ -220,6 +220,7 @@ import java.util.UUID
  * @param editorContext reads the active editor file and selection when the user attaches context.
  * @param mentionSearch finds project files for an `@` query. Blank queries are not passed.
  * @param openInIdeDiff opens an absolute project path in the version-control diff viewer.
+ * @param openInEditor opens an absolute project path in the code editor, optionally at a one-based line.
  * @param isEditorDirty reports an unsaved editor buffer for an absolute path. Those files are skipped
  *   by a checkpoint restore.
  * @param onWorkspaceFilesChanged tells the editor and Git panel that these absolute paths were rewritten.
@@ -246,6 +247,7 @@ public class AgentSessionViewModel(
     private val editorContext: () -> EditorSnippet? = { null },
     private val mentionSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
     private val openInIdeDiff: (String) -> Unit = {},
+    private val openInEditor: (path: String, line: Int?) -> Unit = { _, _ -> },
     private val isEditorDirty: (String) -> Boolean = { false },
     private val onWorkspaceFilesChanged: (List<String>) -> Unit = {},
     private val checkout: AgentCheckout = AgentCheckout.MAIN,
@@ -624,6 +626,10 @@ public class AgentSessionViewModel(
 
             is AgentIntent.OpenDiff -> {
                 openDiff(intent.blockId)
+            }
+
+            is AgentIntent.OpenFileLocation -> {
+                openFileLocation(intent.path, intent.line)
             }
 
             is AgentIntent.RestoreCheckpoint -> {
@@ -3342,6 +3348,25 @@ public class AgentSessionViewModel(
             return
         }
         openInIdeDiff(path)
+    }
+
+    /**
+     * Opens [rawPath] in the code editor at optional one-based [line]. Paths outside the checkout are refused.
+     */
+    private fun openFileLocation(
+        rawPath: String,
+        line: Int?,
+    ) {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) return
+        val resolved = runCatching { pathGuard.resolve(trimmed) }.getOrNull()
+        val rootCanonical = runCatching { File(projectPath).canonicalPath }.getOrNull()
+        if (resolved == null || resolved == rootCanonical) {
+            val label = fileName(trimmed).ifBlank { trimmed }
+            _state.update { it.copy(error = "Cannot open $label: the path is outside the project") }
+            return
+        }
+        openInEditor(resolved, line?.coerceAtLeast(1))
     }
 
     /**

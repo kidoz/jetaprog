@@ -668,6 +668,7 @@ public class ProjectSession(
             openInIdeDiff = { absolutePath ->
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
             },
+            openInEditor = { absolutePath, line -> openAgentFileLocation(absolutePath, line) },
             isEditorDirty = { absolutePath -> editorHasUnsavedBuffer(absolutePath) },
             onWorkspaceFilesChanged = { paths -> reloadWorkspaceFiles(paths) },
             checkout = AgentCheckout.MAIN,
@@ -1209,6 +1210,7 @@ public class ProjectSession(
             openInIdeDiff = { absolutePath ->
                 editorViewModel.dispatch(EditorIntent.OpenFile(absolutePath))
             },
+            openInEditor = { absolutePath, line -> openAgentFileLocation(absolutePath, line) },
             isEditorDirty = { absolutePath -> editorHasUnsavedBuffer(absolutePath) },
             onWorkspaceFilesChanged = { paths -> reloadWorkspaceFiles(paths) },
             checkout = AgentCheckout.WORKTREE,
@@ -1236,6 +1238,23 @@ public class ProjectSession(
                 }
             }
         }
+
+    /** Opens a project-contained file from the agent surface, jumping to a one-based [line] when present. */
+    private fun openAgentFileLocation(
+        absolutePath: String,
+        line: Int?,
+    ) {
+        if (line != null) {
+            editorViewModel.dispatch(
+                EditorIntent.NavigateTo(
+                    path = absolutePath,
+                    position = TextPosition(line = (line - 1).coerceAtLeast(0), column = 0),
+                ),
+            )
+        } else {
+            editorViewModel.dispatch(EditorIntent.OpenFile(path = absolutePath, requestFocus = true))
+        }
+    }
 
     /** Whether [absolutePath] is open with unsaved edits. */
     private fun editorHasUnsavedBuffer(absolutePath: String): Boolean {

@@ -891,6 +891,16 @@ public sealed interface AgentIntent {
     ) : AgentIntent
 
     /**
+     * Open [path] in the IDE code editor, optionally navigating to the one-based [line].
+     *
+     * Paths outside the active checkout are refused.
+     */
+    public data class OpenFileLocation(
+        val path: String,
+        val line: Int? = null,
+    ) : AgentIntent
+
+    /**
      * Roll project files back to their state at the user message [turnId].
      *
      * The transcript stays. Files edited by hand after the agent wrote them, files

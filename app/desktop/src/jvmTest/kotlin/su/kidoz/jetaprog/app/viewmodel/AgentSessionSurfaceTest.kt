@@ -27,6 +27,7 @@ import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.app.ui.agent.nextCycledModeId
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -257,6 +258,47 @@ class AgentSessionSurfaceTest {
                             .jsonPrimitive.content
                     },
             )
+        }
+
+    @Test
+    fun openingFileLocationStaysInsideTheProjectAndClampsTheLine() =
+        runTest {
+            val opened = mutableListOf<Pair<String, Int?>>()
+            val viewModel =
+                AgentSessionViewModel(
+                    "/project",
+                    fileSystem,
+                    transportFactory = { SurfaceAgentTransport() },
+                    openInEditor = { path, line -> opened += path to line },
+                ).also { viewModels += it }
+
+            // A relative path resolves against the project root; a one-based line passes through.
+            viewModel.dispatch(AgentIntent.OpenFileLocation("src/Reader.kt", 12))
+            runCurrent()
+            // An absolute path inside the root is accepted, and no line opens the file at its top.
+            viewModel.dispatch(AgentIntent.OpenFileLocation(File("/project/src/Reader.kt").canonicalPath, null))
+            runCurrent()
+            // Escapes are refused with a visible error and never reach the editor.
+            viewModel.dispatch(AgentIntent.OpenFileLocation("../outside.kt", 4))
+            runCurrent()
+            val escapeError = viewModel.state.value.error
+            viewModel.dispatch(AgentIntent.OpenFileLocation("", 1))
+            runCurrent()
+            // A line below one is clamped so the editor never receives a negative index.
+            viewModel.dispatch(AgentIntent.OpenFileLocation("src/Reader.kt", 0))
+            runCurrent()
+
+            val projectRoot = File("/project").canonicalPath
+            assertEquals(
+                listOf(
+                    "$projectRoot/src/Reader.kt" to 12,
+                    "$projectRoot/src/Reader.kt" to null,
+                    "$projectRoot/src/Reader.kt" to 1,
+                ),
+                opened,
+            )
+            // The refusal keeps its message until the next successful action clears it.
+            assertEquals("Cannot open outside.kt: the path is outside the project", escapeError)
         }
 
     private fun assertSameConversation(
