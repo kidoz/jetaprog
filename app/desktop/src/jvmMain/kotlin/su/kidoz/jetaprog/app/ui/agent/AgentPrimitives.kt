@@ -55,7 +55,10 @@ internal fun StatusTone.color(): Color =
 
 /** A small filled circle used to carry state without relying on color alone. */
 @Composable
-internal fun StatusDot(color: Color, modifier: Modifier = Modifier) {
+internal fun StatusDot(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
     Box(modifier.size(Spacing.sm.dp).clip(CircleShape).background(color))
 }
 
@@ -189,13 +192,16 @@ internal fun DisclosureRow(
     }
 }
 
-/** A bordered key glyph such as `⏎`, used in composer hint lines. */
+/** A compact key label such as `Enter` or `1`, used in composer hint lines and choice badges. */
 @Composable
-internal fun KeyHint(text: String, modifier: Modifier = Modifier) {
+internal fun KeyHint(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
     Text(
         text = text,
-        color = LocalIntelliJColors.current.textMuted,
+        color = LocalIntelliJColors.current.textSecondary,
         fontSize = 10.sp,
         modifier =
             modifier
