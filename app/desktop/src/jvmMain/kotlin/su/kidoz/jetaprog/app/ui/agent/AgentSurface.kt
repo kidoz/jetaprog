@@ -125,6 +125,8 @@ private const val COMPOSER_MAX_LINES = 8
 private const val HEADER_COMPACT_BREAKPOINT = 340
 private const val HEADER_OVERFLOW_MIN_WIDTH = 220
 private const val MODEL_CHIP_MAX_WIDTH = 148
+private const val CONFIRM_DIALOG_WIDTH = 420
+private const val FULL_ACCESS_CHIP_BG_ALPHA = 0.14f
 private val EXAMPLE_PROMPTS =
     listOf(
         "Explain how this project is structured",
@@ -240,6 +242,7 @@ internal fun AgentSurfaceContent(
     val workspaceReview = reviewing && state.reviewScope == ReviewScope.WORKSPACE
     val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
     var expandedPanel by remember(state.activeRecordId, attention.approval?.id) { mutableStateOf<TaskPanel?>(null) }
+    var confirmFullAccess by remember { mutableStateOf(false) }
     var annotationSeq by remember(state.activeRecordId) { mutableStateOf(0L) }
     var pendingAnnotation by remember(state.activeRecordId) { mutableStateOf<ReviewAnnotationTarget?>(null) }
     val requestAnnotation: (String, Int) -> Unit = { targetPath, line ->
@@ -276,6 +279,7 @@ internal fun AgentSurfaceContent(
                 mirrorLayout = mirrorLayout,
                 workspaceSwitcher = workspaceSwitcher,
                 workspaceSwitcherActions = workspaceSwitcherActions,
+                onRequestEnableFullAccess = { confirmFullAccess = true },
             )
             AgentWorkspaceContext(state.workspacePath)
             state.restoration?.let { restoration ->
@@ -350,6 +354,7 @@ internal fun AgentSurfaceContent(
                         dispatch = dispatch,
                         workspaceSwitcher = workspaceSwitcher,
                         workspaceSwitcherActions = workspaceSwitcherActions,
+                        onRequestEnableFullAccess = { confirmFullAccess = true },
                     )
                 }
             }
@@ -389,6 +394,15 @@ internal fun AgentSurfaceContent(
             AgentComposer(state, dispatch)
         }
         if (state.contextVisible) AgentContextInspector(state, dispatch)
+        if (confirmFullAccess) {
+            FullAccessConfirmDialog(
+                onCancel = { confirmFullAccess = false },
+                onConfirm = {
+                    confirmFullAccess = false
+                    dispatch(AgentIntent.SetFullAccess(true))
+                },
+            )
+        }
     }
 }
 
@@ -502,6 +516,7 @@ private fun AgentHeader(
     mirrorLayout: ((AgentIntent) -> Unit)?,
     workspaceSwitcher: AgentWorkspaceSwitcherState?,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions?,
+    onRequestEnableFullAccess: () -> Unit,
 ) {
     var headerHeightPx by remember { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<SessionListRow?>(null) }
@@ -581,7 +596,11 @@ private fun AgentHeader(
                         selected = state.taskPanelVisible,
                     )
                 } else if (!compact || showOverflowInCompact) {
-                    AgentOverflowMenu(state, dispatch)
+                    AgentOverflowMenu(
+                        state = state,
+                        dispatch = dispatch,
+                        onRequestEnableFullAccess = onRequestEnableFullAccess,
+                    )
                 }
                 if (docked) {
                     IconActionButton(Icons.Default.OpenInFull, "Expand", {
@@ -1641,6 +1660,12 @@ private fun AgentComposer(
                     if (state.configOptions == null && state.availableModels.isNotEmpty()) {
                         ModelPickerChip(state, dispatch)
                     }
+                    if (state.fullAccess) {
+                        FullAccessStatusChip(
+                            active = state.effectiveFullAccess,
+                            onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
+                        )
+                    }
                 }
                 if (hasConfig) {
                     androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
@@ -2210,6 +2235,100 @@ private fun ModelPickerChip(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullAccessStatusChip(
+    active: Boolean,
+    onDisable: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val toneColor = if (active) colors.warning else colors.textSecondary
+    val fill = if (active) colors.warning.copy(alpha = FULL_ACCESS_CHIP_BG_ALPHA) else colors.surfaceContainer
+    val borderColor = if (active) colors.warning else colors.agentCardBorder
+    val label = if (active) "Full access" else "Full access (Plan)"
+    Row(
+        modifier =
+            Modifier
+                .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                .agentFocusRing(shape)
+                .clip(shape)
+                .background(fill)
+                .border(1.dp, borderColor, shape)
+                .clickable(role = Role.Button, onClick = onDisable)
+                .semantics {
+                    contentDescription = "Disable full access"
+                    stateDescription = if (active) "Active" else "Paused in Plan mode"
+                }.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        StatusDot(toneColor)
+        Text(
+            text = label,
+            color = toneColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FullAccessConfirmDialog(
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    DialogOverlay(isVisible = true, onDismiss = onCancel) {
+        DialogContainer(modifier = Modifier.width(CONFIRM_DIALOG_WIDTH.dp)) {
+            Column(modifier = Modifier.padding(Spacing.lg.dp)) {
+                Text(
+                    text = "Enable Full access?",
+                    color = colors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(Spacing.sm.dp))
+                Text(
+                    text =
+                        "All agent tool calls (file reads, edits, shell commands, web/MCP tools) and " +
+                            "IDE MCP actions will run without prompting for this session. Supported agents " +
+                            "are also switched to their native full-access mode while enabled.",
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(Spacing.sm.dp))
+                Text(
+                    text =
+                        "Unsaved editor protection, workspace file guards, Plan mode, and agent questions " +
+                            "remain active. Full access resets when the project closes.",
+                    color = colors.textMuted,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(Spacing.lg.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IntelliJButton(
+                        text = "Cancel",
+                        onClick = onCancel,
+                        style = ButtonStyle.SECONDARY,
+                    )
+                    Spacer(Modifier.width(Spacing.sm.dp))
+                    IntelliJButton(
+                        text = "Enable Full access",
+                        onClick = onConfirm,
+                        style = ButtonStyle.DANGER,
+                    )
                 }
             }
         }

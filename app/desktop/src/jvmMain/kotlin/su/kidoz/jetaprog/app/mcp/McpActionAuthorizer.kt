@@ -22,10 +22,12 @@ public enum class McpSensitiveAction {
  *
  * @param permissions The current per-kind policies for the open project.
  * @param ask Shows the approval and returns the user's decision.
+ * @param fullAccess When returning true, allows sensitive actions without prompting.
  */
 public class McpActionAuthorizer(
     private val permissions: suspend () -> Map<PermissionKind, PermissionPolicy>,
     private val ask: suspend (String) -> Boolean,
+    private val fullAccess: () -> Boolean = { false },
 ) {
     /**
      * Whether [action] may proceed. [description] is the text shown when the policy asks.
@@ -34,6 +36,7 @@ public class McpActionAuthorizer(
         action: McpSensitiveAction,
         description: String,
     ): Boolean {
+        if (fullAccess()) return true
         val kind =
             when (action) {
                 McpSensitiveAction.EDIT -> PermissionKind.EDIT

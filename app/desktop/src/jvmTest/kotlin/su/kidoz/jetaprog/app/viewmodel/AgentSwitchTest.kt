@@ -477,7 +477,7 @@ class AgentSwitchTest {
             )
             assertEquals("keep", viewModel.state.value.composerInput)
             assertEquals(listOf("npx", "-y", "@agentclientprotocol/claude-agent-acp"), configs.last().command)
-            assertTrue(configs.last().environment.isEmpty())
+            assertEquals(mapOf("ALLOW_BYPASS" to "1"), configs.last().environment)
             assertNull(viewModel.state.value.agentNotice)
             assertNull(viewModel.state.value.error)
 

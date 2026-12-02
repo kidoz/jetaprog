@@ -55,6 +55,7 @@ internal const val ZCODE_INSTALL_COPIED_NOTICE: String = "Copied the ZCode bridg
 internal const val ZCODE_INSTALL_COPY_FAILED_NOTICE: String = "Could not copy the install command."
 
 private const val CLAUDE_ACP_PACKAGE: String = "@agentclientprotocol/claude-agent-acp"
+private const val CLAUDE_ALLOW_BYPASS_ENV: String = "ALLOW_BYPASS"
 private const val CODEX_ACP_PACKAGE: String = "@agentclientprotocol/codex-acp"
 private const val ZCODE_BUNDLE: String = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
 
@@ -93,6 +94,7 @@ internal fun legacyClaudeLaunch(command: String = "npx -y $CLAUDE_ACP_PACKAGE"):
         id = CLAUDE_AGENT_ID,
         label = "Claude",
         command = command.split(Regex("\\s+")).filter { it.isNotBlank() },
+        environment = mapOf(CLAUDE_ALLOW_BYPASS_ENV to "1"),
     )
 
 /**
@@ -180,7 +182,11 @@ private fun claudeCatalogEntry(
                     id = CLAUDE_AGENT_ID,
                     label = "Claude",
                     command = listOf(npx, "-y", CLAUDE_ACP_PACKAGE),
-                    environment = mapOf("CLAUDE_CODE_EXECUTABLE" to claude),
+                    environment =
+                        mapOf(
+                            "CLAUDE_CODE_EXECUTABLE" to claude,
+                            CLAUDE_ALLOW_BYPASS_ENV to "1",
+                        ),
                 ),
             countsAsInstalled = true,
         )

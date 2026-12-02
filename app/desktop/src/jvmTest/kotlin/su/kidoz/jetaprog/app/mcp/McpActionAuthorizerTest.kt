@@ -43,4 +43,28 @@ class McpActionAuthorizerTest {
             assertTrue(authorizer.allow(McpSensitiveAction.EDIT, "Write Main.kt"))
             assertFalse(authorizer.allow(McpSensitiveAction.RUN, "Debug step_over"))
         }
+
+    @Test
+    fun fullAccessAllowsSensitiveActionsWithoutAsking() =
+        runTest {
+            var asked = false
+            val authorizer =
+                McpActionAuthorizer(
+                    permissions = {
+                        mapOf(
+                            PermissionKind.EDIT to PermissionPolicy.ASK,
+                            PermissionKind.RUN to PermissionPolicy.NEVER,
+                        )
+                    },
+                    ask = {
+                        asked = true
+                        false
+                    },
+                    fullAccess = { true },
+                )
+
+            assertTrue(authorizer.allow(McpSensitiveAction.EDIT, "Write Main.kt"))
+            assertTrue(authorizer.allow(McpSensitiveAction.RUN, "Run Gradle task test"))
+            assertFalse(asked)
+        }
 }

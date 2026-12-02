@@ -38,6 +38,7 @@ internal fun AgentOverflowMenu(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
     modifier: Modifier = Modifier,
+    onRequestEnableFullAccess: () -> Unit = { dispatch(AgentIntent.SetFullAccess(true)) },
 ) {
     var open by remember { mutableStateOf(false) }
     var anchorHeightPx by remember { mutableStateOf(0) }
@@ -136,9 +137,18 @@ internal fun AgentOverflowMenu(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             )
-            AgentPermissionRow(PermissionKind.READ, "Read files", state, dispatch)
-            AgentPermissionRow(PermissionKind.EDIT, "Edit files", state, dispatch)
-            AgentPermissionRow(PermissionKind.RUN, "Run commands", state, dispatch)
+            AgentFullAccessRow(
+                state = state,
+                onRequestEnable = {
+                    open = false
+                    onRequestEnableFullAccess()
+                },
+                onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
+            )
+            val granularEnabled = !state.effectiveFullAccess
+            AgentPermissionRow(PermissionKind.READ, "Read files", state, dispatch, enabled = granularEnabled)
+            AgentPermissionRow(PermissionKind.EDIT, "Edit files", state, dispatch, enabled = granularEnabled)
+            AgentPermissionRow(PermissionKind.RUN, "Run commands", state, dispatch, enabled = granularEnabled)
         }
     }
 }

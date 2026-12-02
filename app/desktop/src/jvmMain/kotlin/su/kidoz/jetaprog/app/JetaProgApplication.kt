@@ -333,6 +333,7 @@ public class JetaProgApplication {
         return McpActionAuthorizer(
             permissions = { AgentPrefsStore(fileSystem, session.projectPath).load().permissions },
             ask = { message -> mcpApprovals.confirm(title = "Allow MCP action?", message = message) },
+            fullAccess = { session.agentSessionViewModel.state.value.effectiveFullAccess },
         ).allow(action, description)
     }
 

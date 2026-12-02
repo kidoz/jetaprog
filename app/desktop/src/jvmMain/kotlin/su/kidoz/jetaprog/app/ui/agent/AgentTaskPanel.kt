@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,10 +45,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
@@ -61,6 +65,7 @@ private const val USAGE_WARN_PERCENT = 80
 private const val USAGE_CRITICAL_PERCENT = 95
 private const val TOKENS_PER_K = 1_000L
 private const val TOKENS_PER_M = 1_000_000L
+private const val OVERRIDDEN_PERMISSION_ALPHA = 0.55f
 
 /**
  * Perspective right-side task panel replacing the minimal session rail.
@@ -76,6 +81,7 @@ internal fun AgentTaskPanel(
     modifier: Modifier = Modifier,
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
+    onRequestEnableFullAccess: () -> Unit = { dispatch(AgentIntent.SetFullAccess(true)) },
 ) {
     val colors = LocalIntelliJColors.current
     var workspacesOpen by remember { mutableStateOf(true) }
@@ -137,6 +143,7 @@ internal fun AgentTaskPanel(
                 expanded = permissionsOpen,
                 onToggle = { permissionsOpen = !permissionsOpen },
                 dispatch = dispatch,
+                onRequestEnableFullAccess = onRequestEnableFullAccess,
             )
             Spacer(Modifier.height(Spacing.sm.dp))
         }
@@ -494,19 +501,112 @@ internal fun TaskPanelPermissionsSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     dispatch: (AgentIntent) -> Unit,
+    onRequestEnableFullAccess: () -> Unit = { dispatch(AgentIntent.SetFullAccess(true)) },
 ) {
+    val trailingBadge: (@Composable () -> Unit)? =
+        if (state.fullAccess) {
+            {
+                StatusChip(
+                    text = if (state.effectiveFullAccess) "Full access" else "Plan",
+                    tone = if (state.effectiveFullAccess) StatusTone.WARNING else StatusTone.NEUTRAL,
+                    fontSize = 10.sp,
+                )
+            }
+        } else {
+            null
+        }
     DisclosureRow(
         label = "PERMISSIONS",
         expanded = expanded,
         onToggle = onToggle,
         onClickLabel = "Show or hide permissions",
+        trailing = trailingBadge,
         labelColor = LocalIntelliJColors.current.textMuted,
         modifier = Modifier.padding(horizontal = Spacing.xs.dp),
     )
     if (!expanded) return
-    AgentPermissionRow(PermissionKind.READ, "Read files", state, dispatch)
-    AgentPermissionRow(PermissionKind.EDIT, "Edit files", state, dispatch)
-    AgentPermissionRow(PermissionKind.RUN, "Run commands", state, dispatch)
+    AgentFullAccessRow(
+        state = state,
+        onRequestEnable = onRequestEnableFullAccess,
+        onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
+    )
+    val granularEnabled = !state.effectiveFullAccess
+    if (!granularEnabled) {
+        Text(
+            text = "Overridden by Full access",
+            color = LocalIntelliJColors.current.textMuted,
+            fontSize = 10.5.sp,
+            modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xxs.dp),
+        )
+    }
+    AgentPermissionRow(PermissionKind.READ, "Read files", state, dispatch, enabled = granularEnabled)
+    AgentPermissionRow(PermissionKind.EDIT, "Edit files", state, dispatch, enabled = granularEnabled)
+    AgentPermissionRow(PermissionKind.RUN, "Run commands", state, dispatch, enabled = granularEnabled)
+}
+
+/** Shared Full Access toggle row for both the perspective task panel and docked overflow menu. */
+@Composable
+internal fun AgentFullAccessRow(
+    state: AgentUiState,
+    onRequestEnable: () -> Unit,
+    onDisable: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val pausedInPlan = state.fullAccess && isPlanMode(state.mode)
+    val subtitle =
+        when {
+            pausedInPlan -> "Paused in Plan mode"
+            state.fullAccess -> "Auto-approving all tools & MCP"
+            else -> "Auto-approve all tools & MCP"
+        }
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = Dimensions.popupRowHeight.dp)
+                .padding(horizontal = Spacing.md.dp, vertical = Spacing.xxs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Full access",
+                color = if (state.effectiveFullAccess) colors.warning else colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (state.fullAccess) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = colors.textMuted,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IntelliJCheckbox(
+            checked = state.fullAccess,
+            onCheckedChange = { checked ->
+                if (checked) onRequestEnable() else onDisable()
+            },
+            modifier =
+                Modifier
+                    .agentFocusRing(shape)
+                    .semantics {
+                        contentDescription = "Full access"
+                        role = Role.Checkbox
+                        toggleableState = ToggleableState(state.fullAccess)
+                        stateDescription =
+                            when {
+                                pausedInPlan -> "Paused in Plan mode"
+                                state.fullAccess -> "Enabled"
+                                else -> "Disabled"
+                            }
+                    },
+        )
+    }
 }
 
 /** Shared permission policy row for both the perspective task panel and docked overflow menu. */
@@ -516,6 +616,7 @@ internal fun AgentPermissionRow(
     label: String,
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    enabled: Boolean = true,
 ) {
     val policy = state.permissions[kind] ?: PermissionPolicy.ASK
     var open by remember { mutableStateOf(false) }
@@ -525,6 +626,7 @@ internal fun AgentPermissionRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = Dimensions.popupRowHeight.dp)
+                .alpha(if (enabled) 1f else OVERRIDDEN_PERMISSION_ALPHA)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -544,7 +646,7 @@ internal fun AgentPermissionRow(
                         .heightIn(min = Dimensions.popupRowHeightCompact.dp)
                         .agentFocusRing(shape)
                         .clip(shape)
-                        .clickable(role = Role.DropdownList) { open = true }
+                        .clickable(enabled = enabled, role = Role.DropdownList) { open = true }
                         .semantics {
                             contentDescription = "$label permission"
                             stateDescription = "${permissionPolicyDisplayLabel(policy)} policy"
@@ -561,7 +663,7 @@ internal fun AgentPermissionRow(
                 )
             }
             PopupChromeMenu(
-                expanded = open,
+                expanded = open && enabled,
                 onDismissRequest = { open = false },
                 offsetY = anchorHeightPx,
             ) {

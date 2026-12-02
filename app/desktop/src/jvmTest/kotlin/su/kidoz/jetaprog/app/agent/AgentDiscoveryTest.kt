@@ -33,6 +33,8 @@ class AgentDiscoveryTest {
         val claude = found.first()
         assertEquals(listOf(file("/opt/bin", "npx"), "-y", "@agentclientprotocol/claude-agent-acp"), claude.command)
         assertEquals(file("/opt/bin", "claude"), claude.environment["CLAUDE_CODE_EXECUTABLE"])
+        assertEquals("1", claude.environment["ALLOW_BYPASS"])
+        assertEquals("1", legacyClaudeLaunch().environment["ALLOW_BYPASS"])
         assertEquals(file("/opt/bin", "codex"), found[1].environment["CODEX_PATH"])
         assertEquals(listOf(file("/opt/bin", "grok"), "agent", "stdio"), found[2].command)
         assertEquals(listOf(file("/opt/bin", "kimi"), "acp"), found[3].command)

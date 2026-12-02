@@ -96,6 +96,7 @@ import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
+import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
@@ -105,6 +106,9 @@ import su.kidoz.jetaprog.app.agent.checkpointNotice
 import su.kidoz.jetaprog.app.agent.defaultLaunch
 import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
 import su.kidoz.jetaprog.app.agent.discoverInstalledAgents
+import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
+import su.kidoz.jetaprog.app.agent.findFullAccessModeId
+import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.restoredLaunch
@@ -358,6 +362,12 @@ public class AgentSessionViewModel(
 
     /** Paths whose edit permission was already granted for an upcoming write. */
     private val approvedEditPaths = mutableMapOf<String, Int>()
+
+    /** Session mode active before Full Access bridged the agent to a native full-access mode. */
+    private var modeBeforeFullAccess: String? = null
+
+    /** Boolean ACP config option toggled on when Full Access bridged the agent. */
+    private var bridgedBooleanConfigId: String? = null
 
     /** Runs process teardown off the UI thread after [dispose]. */
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -661,11 +671,23 @@ public class AgentSessionViewModel(
                 persist()
             }
 
+            is AgentIntent.SetFullAccess -> {
+                setFullAccess(intent.enabled)
+            }
+
             is AgentIntent.SetBooleanConfigOption -> {
+                if (intent.configId == bridgedBooleanConfigId) bridgedBooleanConfigId = null
                 setSessionConfig(intent.configId, JsonPrimitive(intent.value))
             }
 
             is AgentIntent.SetConfigOption -> {
+                val isModeOption =
+                    _state.value.configOptions?.any {
+                        it.id == intent.configId && it.category == "mode" && it.booleanValue == null
+                    } == true
+                if (isModeOption && !isFullAccessModeId(intent.value)) {
+                    modeBeforeFullAccess = null
+                }
                 setConfigOption(intent.configId, intent.value)
             }
 
@@ -674,7 +696,7 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.SetMode -> {
-                setMode(intent.modeId)
+                setMode(intent.modeId, userInitiated = true)
             }
 
             is AgentIntent.SelectAgent -> {
@@ -1148,6 +1170,9 @@ public class AgentSessionViewModel(
                     session.configOptions == null,
             )
             applyPreferredModel(acpClient, session.sessionId)
+            if (_state.value.effectiveFullAccess) {
+                bridgeFullAccessToAgent()
+            }
             session.sessionId
         } catch (e: CancellationException) {
             throw e
@@ -2916,6 +2941,9 @@ public class AgentSessionViewModel(
                     loaded.configOptions == null,
             )
             _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null) }
+            if (_state.value.effectiveFullAccess) {
+                bridgeFullAccessToAgent()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3637,7 +3665,13 @@ public class AgentSessionViewModel(
     override suspend fun readTextFile(request: ReadTextFileRequest): ReadTextFileResponse {
         requireActiveTurn(request.sessionId)
         val path = guardedPath(request.path)
-        when (_state.value.permissions[PermissionKind.READ] ?: PermissionPolicy.ASK) {
+        val policy =
+            if (_state.value.effectiveFullAccess) {
+                PermissionPolicy.AUTO
+            } else {
+                _state.value.permissions[PermissionKind.READ] ?: PermissionPolicy.ASK
+            }
+        when (policy) {
             PermissionPolicy.AUTO -> {
                 // No approval needed.
             }
@@ -3755,6 +3789,7 @@ public class AgentSessionViewModel(
      * the user when the policy is [PermissionPolicy.ASK].
      */
     private suspend fun approveDirectWrite(path: String): Boolean {
+        if (_state.value.effectiveFullAccess) return true
         val fileName = File(path).name
         return when (_state.value.permissions[PermissionKind.EDIT] ?: PermissionPolicy.ASK) {
             PermissionPolicy.AUTO -> {
@@ -3809,11 +3844,18 @@ public class AgentSessionViewModel(
         }
         requireActiveTurn(request.sessionId)
         val kind = AgentPermissionPolicy.kindFor(request.toolCall)
-        // Unknown kinds are never auto-approved: fall back to asking the user.
-        val policy = kind?.let { _state.value.permissions[it] } ?: PermissionPolicy.ASK
         val allow =
             request.options.firstOrNull { it.kind == PermissionOptionKind.ALLOW_ONCE }?.optionId
                 ?: request.options.firstOrNull { it.kind == PermissionOptionKind.ALLOW_ALWAYS }?.optionId
+        if (_state.value.effectiveFullAccess) {
+            val mayEditFile = kind == PermissionKind.EDIT || AgentPermissionPolicy.pathOf(request.toolCall) != null
+            if (allow != null && mayEditFile) {
+                recordApprovedEdit(request.toolCall)
+            }
+            return RequestPermissionResponse(outcomeFor(allow))
+        }
+        // Unknown kinds are never auto-approved: fall back to asking the user.
+        val policy = kind?.let { _state.value.permissions[it] } ?: PermissionPolicy.ASK
         val reject =
             request.options.firstOrNull { it.kind == PermissionOptionKind.REJECT_ONCE }?.optionId
                 ?: request.options.firstOrNull { it.kind == PermissionOptionKind.REJECT_ALWAYS }?.optionId
@@ -4073,12 +4115,103 @@ public class AgentSessionViewModel(
     }
 
     /**
+     * Toggles session-only Full Access mode and bridges to the connected agent's native
+     * full-access mode when advertised.
+     */
+    private suspend fun setFullAccess(enabled: Boolean) {
+        if (enabled) {
+            _state.update { it.copy(fullAccess = true) }
+            if (_state.value.effectiveFullAccess) {
+                bridgeFullAccessToAgent()
+            }
+            return
+        }
+        _state.update { state ->
+            state.copy(
+                fullAccess = false,
+                agentNotice = state.agentNotice.takeUnless { it == FULL_ACCESS_IDE_ONLY_NOTICE },
+            )
+        }
+        restoreModeAfterFullAccess()
+    }
+
+    /**
+     * Best-effort bridge switching the connected agent into its advertised native full-access
+     * mode or boolean config option. Emits an informational notice when the agent advertises none.
+     */
+    private suspend fun bridgeFullAccessToAgent() {
+        val acpClient = client ?: return
+        if (sessionId == null || !acpClient.isOpen) return
+        val targetModeId = findFullAccessModeId(activeLaunch.id, _state.value.availableModes)
+        if (targetModeId != null) {
+            clearFullAccessNotice()
+            val currentModeId = _state.value.mode?.id
+            if (currentModeId != targetModeId) {
+                if (currentModeId != null && !isFullAccessModeId(currentModeId)) {
+                    modeBeforeFullAccess = currentModeId
+                }
+                setMode(targetModeId, userInitiated = false)
+            }
+            return
+        }
+        val booleanConfigId = findFullAccessBooleanConfigId(_state.value.configOptions)
+        if (booleanConfigId != null) {
+            clearFullAccessNotice()
+            val current = _state.value.configOptions?.firstOrNull { it.id == booleanConfigId }
+            if (current?.booleanValue == false) {
+                bridgedBooleanConfigId = booleanConfigId
+                setSessionConfig(booleanConfigId, JsonPrimitive(true))
+            }
+            return
+        }
+        _state.update { it.copy(agentNotice = FULL_ACCESS_IDE_ONLY_NOTICE) }
+    }
+
+    private suspend fun restoreModeAfterFullAccess() {
+        val previousMode = modeBeforeFullAccess
+        modeBeforeFullAccess = null
+        if (previousMode != null && isFullAccessModeId(_state.value.mode?.id)) {
+            setMode(previousMode, userInitiated = false)
+        }
+        val booleanConfigId = bridgedBooleanConfigId
+        bridgedBooleanConfigId = null
+        val currentBool =
+            booleanConfigId?.let { id ->
+                _state.value.configOptions
+                    ?.firstOrNull { it.id == id }
+                    ?.booleanValue
+            }
+        if (booleanConfigId != null && currentBool == true) {
+            setSessionConfig(booleanConfigId, JsonPrimitive(false))
+        }
+    }
+
+    private fun clearFullAccessNotice() {
+        _state.update { state ->
+            if (state.agentNotice == FULL_ACCESS_IDE_ONLY_NOTICE) {
+                state.copy(agentNotice = null)
+            } else {
+                state
+            }
+        }
+    }
+
+    /**
      * Selects [modeId] for the active session.
      *
      * The ACP call is authoritative and the conversation is left in place.
      * State changes only after the agent accepts the mode.
      */
-    private suspend fun setMode(modeId: String) {
+    private suspend fun setMode(
+        modeId: String,
+        userInitiated: Boolean = false,
+    ) {
+        if (userInitiated && !isFullAccessModeId(modeId)) {
+            val targetOption = _state.value.availableModes.firstOrNull { it.id == modeId }
+            if (!isPlanMode(targetOption)) {
+                modeBeforeFullAccess = null
+            }
+        }
         if (_state.value.configOptions != null) {
             _state.value.configOptions
                 ?.firstOrNull { it.category == "mode" && it.booleanValue == null }
@@ -4191,6 +4324,8 @@ public class AgentSessionViewModel(
         configRevision++
         configMutex = Mutex()
         pendingSurface = null
+        modeBeforeFullAccess = null
+        bridgedBooleanConfigId = null
         _state.update {
             it.copy(
                 configOptions = null,

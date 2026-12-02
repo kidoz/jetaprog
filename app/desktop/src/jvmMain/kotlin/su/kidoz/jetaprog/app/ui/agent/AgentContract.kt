@@ -688,6 +688,8 @@ public data class AgentUiState(
             PermissionKind.EDIT to PermissionPolicy.ASK,
             PermissionKind.RUN to PermissionPolicy.ASK,
         ),
+    /** Session-only opt-in that auto-approves all agent tool calls, fs callbacks, and MCP actions. */
+    val fullAccess: Boolean = false,
     /** Null selects legacy model/mode controls; an empty list is authoritative. */
     val configOptions: List<AgentConfigOption>? = null,
     /** Identifier of the configuration request awaiting confirmation. */
@@ -758,6 +760,10 @@ public data class AgentUiState(
     /** Whether the perspective shows its task panel beside the transcript. */
     val taskPanelVisible: Boolean = true,
 ) {
+    /** Whether Full Access is actively bypassing approval prompts (paused in Plan mode). */
+    public val effectiveFullAccess: Boolean
+        get() = fullAccess && !isPlanMode(mode)
+
     /** Files the agent changed in this session, for the session rail. */
     val sessionChanges: List<SessionFileChange>
         get() =
@@ -944,6 +950,19 @@ public sealed interface AgentIntent {
     public data class SetPermission(
         val kind: PermissionKind,
         val policy: PermissionPolicy,
+    ) : AgentIntent
+
+    /**
+     * Enable or disable session-only Full Access (YOLO) mode.
+     *
+     * When enabled outside Plan mode, all ACP permission requests, workspace file callbacks,
+     * and embedded MCP actions are auto-approved, and supported agents are switched to their
+     * advertised native full-access mode.
+     *
+     * @property enabled Whether Full Access should be active for this session.
+     */
+    public data class SetFullAccess(
+        val enabled: Boolean,
     ) : AgentIntent
 
     /** Select the agent-reported model with [modelId]. */
