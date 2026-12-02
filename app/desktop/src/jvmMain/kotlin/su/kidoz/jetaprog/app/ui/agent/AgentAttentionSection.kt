@@ -4,18 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +58,6 @@ internal fun AgentAttentionSection(
     detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
     requestExpanded: Boolean? = null,
     onRequestExpandedChange: ((Boolean) -> Unit)? = null,
-    checks: List<AgentCheck> = emptyList(),
-    onShowChecks: (() -> Unit)? = null,
 ) {
     if (attention.status == AgentSessionStatus.IDLE && !connectionFailed && !reviewVisible) return
     val approval = attention.approval
@@ -97,7 +91,12 @@ internal fun AgentAttentionSection(
         verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.popupRowHeightCompact.dp).padding(horizontal = Spacing.md.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        min = Dimensions.popupRowHeightCompact.dp,
+                    ).padding(horizontal = Spacing.md.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
@@ -110,7 +109,9 @@ internal fun AgentAttentionSection(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             // Activity detail stays quiet and yields space to the actions on a narrow dock.
-            if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null && !waitingForInput) {
+            if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null &&
+                !waitingForInput
+            ) {
                 TaskActivity(presence, Modifier.weight(1f))
             } else {
                 Spacer(Modifier.weight(1f))
@@ -195,7 +196,11 @@ internal fun AgentAttentionSection(
         }
         if (showingRequest && approval != null) {
             Column(
-                Modifier.heightIn(max = detailMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.sm.dp),
+                Modifier
+                    .heightIn(
+                        max = detailMaxHeight,
+                    ).verticalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.sm.dp),
             ) {
                 ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
             }
@@ -205,7 +210,10 @@ internal fun AgentAttentionSection(
 
 /** Quiet activity detail; the explicit lifecycle determines whether this is shown. */
 @Composable
-private fun TaskActivity(presence: Presence, modifier: Modifier = Modifier) {
+private fun TaskActivity(
+    presence: Presence,
+    modifier: Modifier = Modifier,
+) {
     var elapsed by remember(presence.startedAtEpochMillis) { mutableStateOf(0L) }
     LaunchedEffect(presence.startedAtEpochMillis) {
         while (true) {

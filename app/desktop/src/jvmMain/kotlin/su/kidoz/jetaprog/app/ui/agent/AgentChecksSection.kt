@@ -1,14 +1,18 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +21,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -29,13 +34,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import java.time.Instant
@@ -44,25 +53,39 @@ import java.time.Instant
 @Composable
 internal fun AgentWorkspaceContext(workspace: String) {
     val colors = LocalIntelliJColors.current
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Workspace", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-        SelectionContainer(Modifier.weight(1f)) {
-            Text(
-                workspace.ifBlank { "Workspace unavailable" },
-                modifier =
-                    Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .semantics { contentDescription = "Active workspace" },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textPrimary,
-                maxLines = 1,
-                softWrap = false,
+    val resolved = workspace.ifBlank { "Workspace unavailable" }
+    Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Dimensions.breadcrumbsHeight.dp)
+                    .padding(horizontal = Spacing.md.dp, vertical = Spacing.xxs.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Folder,
+                contentDescription = null,
+                tint = if (workspace.isBlank()) colors.textMuted else colors.iconFolder,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
             )
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(
+                    resolved,
+                    modifier =
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .semantics { contentDescription = "Active workspace" },
+                    fontSize = 11.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    color = if (workspace.isBlank()) colors.textMuted else colors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
+        Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     }
 }
 
@@ -78,12 +101,15 @@ internal fun AgentChecksSection(
 ) {
     var localExpanded by remember { mutableStateOf(false) }
     val showingDetails = expanded ?: localExpanded
-    CompositionLocalProvider(LocalContentColor provides LocalIntelliJColors.current.textPrimary) {
-        Column(modifier.fillMaxWidth().background(LocalIntelliJColors.current.toolCardBackground)) {
+    val colors = LocalIntelliJColors.current
+    CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
+        Column(modifier.fillMaxWidth().background(colors.toolCardBackground)) {
+            Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = Dimensions.popupRowHeight.dp)
                         .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
                         .semantics {
                             stateDescription = if (showingDetails) "Expanded" else "Collapsed"
@@ -93,27 +119,48 @@ internal fun AgentChecksSection(
                         ) {
                             localExpanded = !showingDetails
                             onExpandedChange?.invoke(localExpanded)
-                        }.padding(Spacing.sm.dp),
+                        }.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
                 Icon(
                     if (showingDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
                 )
-                Text("Checks", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                Text(checkSummary(checks), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "Checks",
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusChip(
+                    text = checkSummary(checks),
+                    tone = checkStatusTone(checks),
+                )
             }
             if (showingDetails) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(
+                                Dimensions.dividerThickness.dp,
+                            ).background(colors.divider),
+                )
                 LazyColumn(
-                    Modifier.heightIn(max = detailMaxHeight).padding(horizontal = Spacing.md.dp),
+                    Modifier
+                        .heightIn(max = detailMaxHeight)
+                        .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
                     item {
                         Text(
                             workspace,
                             style = MaterialTheme.typography.bodySmall,
-                            color = LocalIntelliJColors.current.textSecondary,
+                            color = colors.textSecondary,
                         )
                     }
                     if (checks.isEmpty()) {
@@ -121,6 +168,7 @@ internal fun AgentChecksSection(
                             Text(
                                 "No command evidence in this session.",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
                             )
                         }
                     }
@@ -133,23 +181,63 @@ internal fun AgentChecksSection(
 
 @Composable
 private fun CheckEvidence(check: AgentCheck) {
-    val color =
+    val colors = LocalIntelliJColors.current
+    val tone =
         when (check.status) {
-            CheckStatus.PASSED -> LocalIntelliJColors.current.success
-            CheckStatus.FAILED -> LocalIntelliJColors.current.error
-            CheckStatus.STALE, CheckStatus.UNVERIFIED -> LocalIntelliJColors.current.warning
-            CheckStatus.RUNNING -> LocalIntelliJColors.current.textSecondary
+            CheckStatus.PASSED -> StatusTone.SUCCESS
+            CheckStatus.FAILED -> StatusTone.ERROR
+            CheckStatus.STALE, CheckStatus.UNVERIFIED -> StatusTone.WARNING
+            CheckStatus.RUNNING -> StatusTone.ACCENT
         }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
-        Text("${check.status.label} · ${check.tool.name}", color = color, style = MaterialTheme.typography.labelLarge)
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.surface)
+                .border(Dimensions.dividerThickness.dp, colors.divider, shape)
+                .padding(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            StatusDot(tone.color())
+            Text(
+                "${check.status.label} · ${check.tool.name}",
+                color = tone.color(),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            check.tool.durationMillis?.let { ms ->
+                val text = formatDuration(ms).removePrefix(" · ")
+                if (text.isNotEmpty()) {
+                    Text(text, color = colors.textMuted, fontSize = 11.sp)
+                }
+            }
+        }
         check.tool.startedAtEpochMillis?.let { time ->
-            Text(Instant.ofEpochMilli(time).toString(), style = MaterialTheme.typography.bodySmall)
+            Text(Instant.ofEpochMilli(time).toString(), color = colors.textMuted, fontSize = 10.sp)
         }
         SelectionContainer {
-            Column {
-                Text(check.tool.command ?: check.tool.args, style = MaterialTheme.typography.bodyMedium)
-                Text(checkExplanation(check), style = MaterialTheme.typography.bodySmall)
-                check.tool.result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+                Text(
+                    check.tool.command ?: check.tool.args,
+                    fontFamily = JetaProgFonts.codeFont,
+                    fontSize = 12.sp,
+                    color = colors.textPrimary,
+                )
+                Text(checkExplanation(check), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                check.tool.result?.let { result ->
+                    CodeBlock(
+                        text = result,
+                        tint = if (check.status == CheckStatus.FAILED) colors.error else null,
+                    )
+                }
             }
         }
     }
