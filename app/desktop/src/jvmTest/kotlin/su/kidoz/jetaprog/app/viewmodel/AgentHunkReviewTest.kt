@@ -34,6 +34,9 @@ import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -41,6 +44,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** How long teardown waits for the IDE's off-thread client shutdown before it gives up on waiting. */
+private const val SHUTDOWN_TIMEOUT_SECONDS = 10L
 
 /**
  * A scripted peer whose `session/prompt` stays open until [finishTurn].
@@ -53,6 +59,11 @@ private class HunkReviewTransport : AcpTransport {
     private val promptGate = Channel<Unit>(Channel.UNLIMITED)
     override val incoming: Flow<String> = inbound.receiveAsFlow()
 
+    // `dispose` closes each connection on an IO thread, and that close reads the Main dispatcher.
+    // Teardown calls `awaitClosed` to wait for it before swapping that dispatcher out.
+    private val opened = AtomicInteger()
+    private val closures = Semaphore(0)
+
     fun finishTurn() {
         promptGate.trySend(Unit)
     }
@@ -62,6 +73,7 @@ private class HunkReviewTransport : AcpTransport {
         val id = request["id"] ?: return
         when (request.getValue("method").jsonPrimitive.content) {
             "initialize" -> {
+                opened.incrementAndGet()
                 inbound.send(
                     """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}}""",
                 )
@@ -78,9 +90,19 @@ private class HunkReviewTransport : AcpTransport {
         }
     }
 
+    /**
+     * Blocks until the IDE has closed every connection it opened here, for at most
+     * [SHUTDOWN_TIMEOUT_SECONDS]. Returns at once when no connection was opened.
+     */
+    fun awaitClosed() {
+        // The outcome is dropped on purpose: a timeout only keeps teardown from hanging.
+        closures.tryAcquire(opened.get(), SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
     override suspend fun close() {
         promptGate.close()
         inbound.close()
+        closures.release()
     }
 }
 
@@ -143,6 +165,9 @@ class AgentHunkReviewTest {
     @AfterTest
     fun tearDown() {
         viewModels.forEach { it.dispose() }
+        // `dispose` hands the client's close to an IO thread and returns at once. That close reads the
+        // Main dispatcher, so wait for it before the next line swaps the dispatcher out.
+        transport.awaitClosed()
         Dispatchers.resetMain()
         projectDir.deleteRecursively()
     }

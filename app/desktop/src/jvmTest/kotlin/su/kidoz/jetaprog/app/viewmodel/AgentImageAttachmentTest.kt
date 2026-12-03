@@ -35,6 +35,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -45,6 +48,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** How long teardown waits for the IDE's off-thread client shutdown before it gives up on waiting. */
+private const val SHUTDOWN_TIMEOUT_SECONDS = 10L
+
 private class ImagePromptTransport(
     private val imageSupported: Boolean,
 ) : AcpTransport {
@@ -52,11 +58,17 @@ private class ImagePromptTransport(
     val sentPrompts = mutableListOf<JsonArray>()
     override val incoming: Flow<String> = inbound.receiveAsFlow()
 
+    // `dispose` closes each connection on an IO thread, and that close reads the Main dispatcher.
+    // Teardown calls `awaitClosed` to wait for it before swapping that dispatcher out.
+    private val opened = AtomicInteger()
+    private val closures = Semaphore(0)
+
     override suspend fun send(line: String) {
         val request = AcpConnection.defaultJson.parseToJsonElement(line).jsonObject
         val id = request["id"] ?: return
         when (request.getValue("method").jsonPrimitive.content) {
             "initialize" -> {
+                opened.incrementAndGet()
                 inbound.send(
                     """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"promptCapabilities":{"image":$imageSupported,"embeddedContext":false}}}}""",
                 )
@@ -79,8 +91,18 @@ private class ImagePromptTransport(
         }
     }
 
+    /**
+     * Blocks until the IDE has closed every connection it opened here, for at most
+     * [SHUTDOWN_TIMEOUT_SECONDS]. Returns at once when no connection was opened.
+     */
+    fun awaitClosed() {
+        // The outcome is dropped on purpose: a timeout only keeps teardown from hanging.
+        closures.tryAcquire(opened.get(), SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
     override suspend fun close() {
         inbound.close()
+        closures.release()
     }
 }
 
@@ -90,6 +112,7 @@ class AgentImageAttachmentTest {
     private val fileSystem = mockk<FileSystem>()
     private val files = mutableMapOf<String, String>()
     private val viewModels = mutableListOf<AgentSessionViewModel>()
+    private val transports = mutableListOf<ImagePromptTransport>()
     private val tempDir: File = Files.createTempDirectory("agent-image-test").toFile()
 
     @BeforeTest
@@ -116,6 +139,9 @@ class AgentImageAttachmentTest {
     @AfterTest
     fun tearDown() {
         viewModels.forEach { it.dispose() }
+        // `dispose` hands the client's close to an IO thread and returns at once. That close reads the
+        // Main dispatcher, so wait for it before the next line swaps the dispatcher out.
+        transports.forEach { it.awaitClosed() }
         Dispatchers.resetMain()
         tempDir.deleteRecursively()
     }
@@ -318,7 +344,10 @@ class AgentImageAttachmentTest {
             projectPath = "/project",
             fileSystem = fileSystem,
             transportFactory = { transport },
-        ).also { viewModels += it }
+        ).also {
+            viewModels += it
+            transports += transport
+        }
 
     private fun samplePngBytes(): ByteArray {
         val img = BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB)
