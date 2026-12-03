@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PushPin
@@ -66,6 +68,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -86,6 +89,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -102,8 +106,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.agent.AgentConversationView
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.agent.clipboardHasImage
+import su.kidoz.jetaprog.app.agent.decodeImageThumbnail
+import su.kidoz.jetaprog.app.agent.formatImageByteSize
+import su.kidoz.jetaprog.app.agent.pickImageAttachmentFile
+import su.kidoz.jetaprog.app.agent.readClipboardImageAttachment
+import su.kidoz.jetaprog.app.agent.readImageAttachmentFile
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -1594,16 +1607,18 @@ private fun AgentComposer(
             }
         }
     }
+    val composerScope = rememberCoroutineScope()
+    val hasSendableContent = editor.value.text.isNotBlank() || state.composerImages.isNotEmpty()
     val send: () -> Unit = {
         val prompt = editor.value.text.trim()
-        if (ready && prompt.isNotEmpty()) {
+        if (ready && (prompt.isNotEmpty() || state.composerImages.isNotEmpty())) {
             historyCursor = -1
             dispatch(AgentIntent.Send(prompt))
         }
     }
     val steer: () -> Unit = {
         val prompt = editor.value.text.trim()
-        if (ready && prompt.isNotEmpty()) {
+        if (ready && (prompt.isNotEmpty() || state.composerImages.isNotEmpty())) {
             historyCursor = -1
             dispatch(AgentIntent.Steer(prompt))
         }
@@ -1626,8 +1641,8 @@ private fun AgentComposer(
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             AgentQueueSection(state.queuedPrompts, state.queuePaused, dispatch)
-            if (state.composerAttachments.isNotEmpty()) {
-                AttachmentRow(state.composerAttachments, dispatch)
+            if (state.composerAttachments.isNotEmpty() || state.composerImages.isNotEmpty()) {
+                AttachmentRow(state.composerAttachments, state.composerImages, dispatch)
             }
             if (showingMention) {
                 MentionMenu(state.mentionFiles, highlightedIndex = menuIndex, dispatch = dispatch)
@@ -1742,6 +1757,48 @@ private fun AgentComposer(
                                         true
                                     }
 
+                                    event.key == Key.V && (event.isCtrlPressed || event.isMetaPressed) &&
+                                        !event.isAltPressed -> {
+                                        if (event.type == KeyEventType.KeyDown && clipboardHasImage()) {
+                                            if (!state.imageAttachmentsSupported) {
+                                                dispatch(
+                                                    AgentIntent.ReportImageError(
+                                                        "The connected agent does not support image attachments.",
+                                                    ),
+                                                )
+                                            } else {
+                                                composerScope.launch {
+                                                    val result =
+                                                        withContext(Dispatchers.IO) { readClipboardImageAttachment() }
+                                                    result.fold(
+                                                        onSuccess = { image ->
+                                                            if (image != null) {
+                                                                dispatch(
+                                                                    AgentIntent.AttachImage(
+                                                                        label = image.label,
+                                                                        mimeType = image.mimeType,
+                                                                        base64Data = image.base64Data,
+                                                                        byteSize = image.byteSize,
+                                                                    ),
+                                                                )
+                                                            }
+                                                        },
+                                                        onFailure = { error ->
+                                                            dispatch(
+                                                                AgentIntent.ReportImageError(
+                                                                    error.message ?: "Could not paste image.",
+                                                                ),
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+
                                     event.key == Key.Enter && !event.isShiftPressed -> {
                                         if (event.type == KeyEventType.KeyDown) {
                                             if (event.isCtrlPressed || event.isMetaPressed) steer() else send()
@@ -1768,9 +1825,14 @@ private fun AgentComposer(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AddContextMenuButton(input = input, dispatch = dispatch)
+                    AddContextMenuButton(
+                        input = input,
+                        imageAttachmentsSupported = state.imageAttachmentsSupported,
+                        workspacePath = state.workspacePath,
+                        dispatch = dispatch,
+                    )
                     ContextTriggerChip(
-                        attachmentCount = state.composerAttachments.size,
+                        attachmentCount = state.composerAttachments.size + state.composerImages.size,
                         onClick = { dispatch(AgentIntent.ShowContext) },
                     )
                     if (state.agent != null) {
@@ -1804,7 +1866,7 @@ private fun AgentComposer(
                 }
                 SendButton(
                     enabled =
-                        input.isNotBlank() && state.connection != AgentConnection.CONNECTING &&
+                        hasSendableContent && state.connection != AgentConnection.CONNECTING &&
                             state.restoration != SessionRestoration.Loading &&
                             state.restoration != SessionRestoration.Pending,
                     onClick = send,
@@ -1831,10 +1893,13 @@ private fun AgentComposer(
 @Composable
 private fun AddContextMenuButton(
     input: String,
+    imageAttachmentsSupported: Boolean,
+    workspacePath: String,
     dispatch: (AgentIntent) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     var anchorHeightPx by remember { mutableStateOf(0) }
+    val menuScope = rememberCoroutineScope()
     val colors = LocalIntelliJColors.current
     Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
         IconActionButton(
@@ -1878,6 +1943,42 @@ private fun AddContextMenuButton(
                 },
             ) {
                 Text("Mention file (@)", color = colors.textPrimary, fontSize = 12.sp)
+            }
+            if (imageAttachmentsSupported) {
+                PopupListRow(
+                    selected = false,
+                    height = Dimensions.popupRowHeightCompact.dp,
+                    onClick = {
+                        open = false
+                        menuScope.launch {
+                            val selected = withContext(Dispatchers.IO) { pickImageAttachmentFile(workspacePath) }
+                            if (selected != null) {
+                                val loaded = withContext(Dispatchers.IO) { readImageAttachmentFile(selected) }
+                                loaded.fold(
+                                    onSuccess = { image ->
+                                        dispatch(
+                                            AgentIntent.AttachImage(
+                                                label = image.label,
+                                                mimeType = image.mimeType,
+                                                base64Data = image.base64Data,
+                                                byteSize = image.byteSize,
+                                            ),
+                                        )
+                                    },
+                                    onFailure = { error ->
+                                        dispatch(
+                                            AgentIntent.ReportImageError(
+                                                error.message ?: "Could not attach image.",
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text("Attach image…", color = colors.textPrimary, fontSize = 12.sp)
+                }
             }
         }
     }
@@ -2047,6 +2148,7 @@ private fun MentionRow(
 @Composable
 private fun AttachmentRow(
     attachments: List<ComposerAttachment>,
+    images: List<ComposerImageAttachment>,
     dispatch: (AgentIntent) -> Unit,
 ) {
     Row(
@@ -2062,6 +2164,70 @@ private fun AttachmentRow(
                     ),
                 )
             }
+        }
+        images.forEach { image ->
+            ImageAttachmentChip(image) {
+                dispatch(AgentIntent.RemoveImage(image.id))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageAttachmentChip(
+    image: ComposerImageAttachment,
+    onRemove: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val bitmap = remember(image.base64Data) { decodeImageThumbnail(image.base64Data) }
+    val sizeLabel = formatImageByteSize(image.byteSize)
+    Row(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                .background(colors.background)
+                .border(1.dp, colors.divider, RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(3.dp)),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Image,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
+        }
+        Text(
+            text = "${image.label} · $sizeLabel",
+            color = colors.textSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+        )
+        Box(
+            modifier =
+                Modifier
+                    .size(Dimensions.toolbarIcon.dp)
+                    .agentFocusRing(CircleShape)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Remove ${image.label}" }
+                    .clickable(role = Role.Button, onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
         }
     }
 }

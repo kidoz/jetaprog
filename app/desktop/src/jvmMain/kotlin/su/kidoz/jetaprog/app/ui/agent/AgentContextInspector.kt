@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,13 +9,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -31,6 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.agent.decodeImageThumbnail
+import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -124,10 +133,14 @@ internal fun AgentContextInspectorContent(
                     ContextText(state.workspacePath.ifBlank { "Workspace unavailable" })
                     ContextText("This is the current draft. Already queued messages keep their captured attachments.")
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
-                    ContextText("Attachments (${state.composerAttachments.size})", heading = true)
-                    if (state.composerAttachments.isEmpty()) ContextText("No files or selections attached.")
+                    val totalAttachments = state.composerAttachments.size + state.composerImages.size
+                    ContextText("Attachments ($totalAttachments)", heading = true)
+                    if (totalAttachments == 0) ContextText("No files or selections attached.")
                     for (attachment in state.composerAttachments) {
                         ContextAttachment(attachment, dispatch)
+                    }
+                    for (image in state.composerImages) {
+                        ContextImageAttachment(image, dispatch)
                     }
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
                     InstructionDetails(state.instructionPreview)
@@ -200,6 +213,49 @@ private fun ContextAttachment(
             ContextText("Selected text snapshot")
             ExpandableContextText(attachment.excerpt, "selection in ${attachment.path}")
         }
+    }
+}
+
+@Composable
+private fun ContextImageAttachment(
+    image: ComposerImageAttachment,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val bitmap = remember(image.base64Data) { decodeImageThumbnail(image.base64Data) }
+    val sizeLabel = formatImageByteSize(image.byteSize)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Image,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(Dimensions.iconLg.dp),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            ContextText(image.label, heading = true)
+            ContextText("${image.mimeType} · $sizeLabel · sent as ACP image block")
+        }
+        IntelliJButton(
+            "Remove",
+            onClick = { dispatch(AgentIntent.RemoveImage(image.id)) },
+            modifier =
+                contextActionFocus().semantics {
+                    contentDescription = "Remove ${image.label} from context"
+                },
+        )
     }
 }
 

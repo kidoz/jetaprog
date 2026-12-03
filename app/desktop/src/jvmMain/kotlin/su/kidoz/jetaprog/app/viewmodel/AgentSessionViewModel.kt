@@ -109,6 +109,8 @@ import su.kidoz.jetaprog.app.agent.CheckpointSkip
 import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
 import su.kidoz.jetaprog.app.agent.JvmAgentTerminalManager
+import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENTS_PER_MESSAGE
+import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENT_BYTES
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.agentLabel
@@ -119,10 +121,12 @@ import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
 import su.kidoz.jetaprog.app.agent.discoverInstalledAgents
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
+import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.formatTerminalCommand
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
+import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
@@ -146,6 +150,7 @@ import su.kidoz.jetaprog.app.ui.agent.BRING_PENDING_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.BRING_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.ComposerAttachment
+import su.kidoz.jetaprog.app.ui.agent.ComposerImageAttachment
 import su.kidoz.jetaprog.app.ui.agent.DiffDecision
 import su.kidoz.jetaprog.app.ui.agent.DiffLine
 import su.kidoz.jetaprog.app.ui.agent.DiffLineKind
@@ -805,6 +810,18 @@ public class AgentSessionViewModel(
                 removeAttachment(intent.path, intent.selection)
             }
 
+            is AgentIntent.AttachImage -> {
+                attachImage(intent.label, intent.mimeType, intent.base64Data, intent.byteSize)
+            }
+
+            is AgentIntent.RemoveImage -> {
+                removeImage(intent.id)
+            }
+
+            is AgentIntent.ReportImageError -> {
+                _state.update { it.copy(error = intent.message) }
+            }
+
             is AgentIntent.RemoveQueuedPrompt -> {
                 changeQueue { queue -> queue.filterNot { it.id == intent.id } }
             }
@@ -1137,16 +1154,18 @@ public class AgentSessionViewModel(
         val initialize =
             withTimeoutOrNull(CONNECT_TIMEOUT_MS) { acpClient.initialize() }
                 ?: throw IllegalStateException("The agent did not respond to initialize")
+        val supportsImages = initialize.agentCapabilities.promptCapabilities.image
         _state.update {
             it.copy(
                 connection = AgentConnection.CONNECTED,
                 agentName = initialize.agentInfo?.name,
                 protocolIssues = 0,
+                imageAttachmentsSupported = supportsImages,
                 capabilitySummary =
                     listOf(
                         "ACP v${initialize.protocolVersion}",
                         "Resume: ${if (initialize.agentCapabilities.loadSession) "supported" else "transcript only"}",
-                        "Attachments: text and file links",
+                        "Attachments: ${if (supportsImages) "text, file links, and images" else "text and file links"}",
                         "Embedded context: ${initialize.agentCapabilities.promptCapabilities.embeddedContext}",
                         "Structured questions: forms supported; URL mode unavailable",
                         "Notices and compaction: supported by JetaProg",
@@ -1232,7 +1251,9 @@ public class AgentSessionViewModel(
         steer: Boolean,
     ) {
         val text = prompt.trim()
-        if (text.isEmpty()) return
+        val clearComposer = _state.value.composerInput.trim() == text
+        val images = if (clearComposer) _state.value.composerImages else emptyList()
+        if (text.isEmpty() && images.isEmpty()) return
         if (_state.value.restoration is SessionRestoration.Loading ||
             _state.value.restoration == SessionRestoration.Pending
         ) {
@@ -1240,10 +1261,9 @@ public class AgentSessionViewModel(
         }
         val goalCommand = parseGoalCommand(text)
         if (goalCommand != null) {
-            applyGoalCommand(goalCommand, clearComposer = _state.value.composerInput.trim() == text)
+            applyGoalCommand(goalCommand, clearComposer = clearComposer)
             return
         }
-        val clearComposer = _state.value.composerInput.trim() == text
         if (parseReviewCommand(text)) {
             showReview(clearComposer)
             return
@@ -1257,7 +1277,7 @@ public class AgentSessionViewModel(
             return
         }
         val attachments = attachmentsFor(text, contextLabels)
-        queueFollowUp(text, attachments, steer, clearComposer)
+        queueFollowUp(text, attachments, images, steer, clearComposer)
     }
 
     private fun attachmentsFor(
@@ -1286,16 +1306,35 @@ public class AgentSessionViewModel(
         wirePrompt: String? = null,
         queuedId: String? = null,
         expectedQueueVersion: Long = 0,
+        images: List<ComposerImageAttachment> = emptyList(),
     ): Boolean {
         val text = prompt.trim()
-        if (text.isEmpty()) return false
+        if (text.isEmpty() && images.isEmpty()) return false
         val instructions = readProjectInstructions()
         val claim =
-            claimTurn(text, attachments, clearComposer, instructions != null, queuedId, expectedQueueVersion)
+            claimTurn(text, attachments, images, clearComposer, instructions != null, queuedId, expectedQueueVersion)
                 ?: return false
         try {
-            val body = wirePrompt ?: promptWithContext(text, attachments)
-            val result = claim.client.promptText(claim.sessionId, promptWithInstructions(instructions, body))
+            val body =
+                wirePrompt ?: if (text.isNotEmpty() || attachments.isNotEmpty()) {
+                    promptWithContext(text, attachments)
+                } else {
+                    ""
+                }
+            val wireText = promptWithInstructions(instructions, body)
+            val result =
+                if (images.isEmpty()) {
+                    claim.client.promptText(claim.sessionId, wireText)
+                } else {
+                    val blocks =
+                        buildList<ContentBlock> {
+                            if (wireText.isNotBlank()) add(ContentBlock.Text(wireText))
+                            images.forEach { image ->
+                                add(ContentBlock.Image(data = image.base64Data, mimeType = image.mimeType))
+                            }
+                        }
+                    claim.client.prompt(claim.sessionId, blocks)
+                }
             if (claim.generation == turnGeneration) {
                 if (result.stopReason != StopReason.END_TURN) {
                     _state.update { it.copy(interrupted = true) }
@@ -1359,6 +1398,7 @@ public class AgentSessionViewModel(
     private suspend fun claimTurn(
         text: String,
         attachments: List<ComposerAttachment>,
+        images: List<ComposerImageAttachment> = emptyList(),
         clearComposer: Boolean,
         includeInstructions: Boolean = false,
         queuedId: String? = null,
@@ -1380,15 +1420,20 @@ public class AgentSessionViewModel(
             val userId = nextId("usr")
             checkpoints.begin(userId)
             val activeId = recordId ?: UUID.randomUUID().toString().also { recordId = it }
+            val visibleText =
+                text.ifEmpty {
+                    if (images.size == 1) "Attached image" else "Attached ${images.size} images"
+                }
             val context =
                 attachments.map(::chipLabel) +
+                    images.map { it.label } +
                     listOfNotNull(instructionChip(attachments, includeInstructions))
             _state.update {
                 it.copy(
                     activeRecordId = activeId,
                     turns =
                         it.turns +
-                            Turn.User(userId, text, "now", context) +
+                            Turn.User(userId, visibleText, "now", context) +
                             Turn.Agent(nextId("agt"), "now", emptyList()),
                     isStreaming = true,
                     queuedPrompts = if (queuedId == null) it.queuedPrompts else it.queuedPrompts.drop(1),
@@ -1399,6 +1444,7 @@ public class AgentSessionViewModel(
                     presence = Presence(action = "Thinking", fileName = null, startedAtEpochMillis = now()),
                     composerInput = if (clearComposer) "" else it.composerInput,
                     composerAttachments = if (clearComposer) emptyList() else it.composerAttachments,
+                    composerImages = if (clearComposer) emptyList() else it.composerImages,
                     mentionFiles = if (clearComposer) emptyList() else it.mentionFiles,
                 )
             }
@@ -1610,13 +1656,17 @@ public class AgentSessionViewModel(
                             clearComposer = false,
                             queuedId = queued.id,
                             expectedQueueVersion = version,
+                            images = queued.images,
                         )
                     if (!sent && version == queueVersion) {
-                        if (queued.restoreComposerOnFailure && _state.value.composerInput.isBlank()) {
+                        if (queued.restoreComposerOnFailure && _state.value.composerInput.isBlank() &&
+                            _state.value.composerImages.isEmpty()
+                        ) {
                             _state.update {
                                 it.copy(
                                     composerInput = queued.prompt,
                                     composerAttachments = queued.attachments,
+                                    composerImages = queued.images,
                                     queuedPrompts =
                                         it.queuedPrompts.filterNot { item -> item.id == queued.id },
                                 )
@@ -1662,6 +1712,7 @@ public class AgentSessionViewModel(
     private suspend fun queueFollowUp(
         text: String,
         attachments: List<ComposerAttachment>,
+        images: List<ComposerImageAttachment>,
         steer: Boolean,
         clearComposer: Boolean,
     ) {
@@ -1672,6 +1723,7 @@ public class AgentSessionViewModel(
                 steer,
                 id = nextId("queued"),
                 restoreComposerOnFailure = clearComposer,
+                images = images,
             )
         val wasEmpty = _state.value.queuedPrompts.isEmpty()
         if (wasEmpty || steer) {
@@ -1694,6 +1746,7 @@ public class AgentSessionViewModel(
                     },
                 composerInput = if (clearComposer) "" else st.composerInput,
                 composerAttachments = if (clearComposer) emptyList() else st.composerAttachments,
+                composerImages = if (clearComposer) emptyList() else st.composerImages,
                 mentionFiles = if (clearComposer) emptyList() else st.mentionFiles,
             )
         }
@@ -2542,6 +2595,53 @@ public class AgentSessionViewModel(
         rememberDraft()
     }
 
+    private fun attachImage(
+        label: String,
+        mimeType: String,
+        base64Data: String,
+        byteSize: Int,
+    ) {
+        val current = _state.value
+        if (!current.imageAttachmentsSupported) {
+            _state.update { it.copy(error = "The connected agent does not support image attachments.") }
+            return
+        }
+        val normalizedMime = normalizeImageMimeType(mimeType)
+        if (normalizedMime == null) {
+            _state.update { it.copy(error = "Unsupported image type: $mimeType") }
+            return
+        }
+        if (byteSize <= 0 || base64Data.isBlank()) {
+            _state.update { it.copy(error = "Image attachment is empty.") }
+            return
+        }
+        if (byteSize > MAX_IMAGE_ATTACHMENT_BYTES) {
+            val limit = formatImageByteSize(MAX_IMAGE_ATTACHMENT_BYTES)
+            _state.update { it.copy(error = "Image exceeds the $limit limit.") }
+            return
+        }
+        if (current.composerImages.size >= MAX_IMAGE_ATTACHMENTS_PER_MESSAGE) {
+            _state.update {
+                it.copy(error = "Attach up to $MAX_IMAGE_ATTACHMENTS_PER_MESSAGE images per message.")
+            }
+            return
+        }
+        val cleanLabel = label.trim().ifEmpty { "Image" }
+        val item =
+            ComposerImageAttachment(
+                id = nextId("img"),
+                label = cleanLabel,
+                mimeType = normalizedMime,
+                base64Data = base64Data,
+                byteSize = byteSize,
+            )
+        _state.update { it.copy(composerImages = it.composerImages + item, error = null) }
+    }
+
+    private fun removeImage(id: String) {
+        _state.update { st -> st.copy(composerImages = st.composerImages.filterNot { it.id == id }) }
+    }
+
     private fun cancelPendingApprovals() {
         pendingQuestions.values.forEach { it.second.complete(CreateElicitationResponse("cancel")) }
         pendingQuestions.clear()
@@ -2616,6 +2716,7 @@ public class AgentSessionViewModel(
                     draft.attachments.map { item ->
                         ComposerAttachment(item.label, item.path, item.excerpt)
                     },
+                composerImages = emptyList(),
                 reviewComments =
                     draft.reviewComments.map {
                         ReviewComment(
@@ -4589,6 +4690,7 @@ public class AgentSessionViewModel(
         bridgedBooleanConfigId = null
         _state.update {
             it.copy(
+                imageAttachmentsSupported = false,
                 configOptions = null,
                 telemetry = AgentSessionTelemetry(),
                 changingConfigId = null,

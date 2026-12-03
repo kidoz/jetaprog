@@ -246,6 +246,27 @@ internal fun chipLabel(attachment: ComposerAttachment): String =
     if (attachment.excerpt == null) attachment.label else "${attachment.label} (selection)"
 
 /**
+ * An image or screenshot attached to the composer draft for ACP `ContentBlock.Image`.
+ *
+ * Kept in memory rather than written to disk drafts so megabytes of Base64 are never serialized into
+ * navigation preferences.
+ *
+ * @property id Stable identifier for removing this chip.
+ * @property label Display name such as `screenshot.png` or `Clipboard image.png`.
+ * @property mimeType Normalized MIME type (`image/png`, `image/jpeg`, `image/webp`, or `image/gif`).
+ * @property base64Data Base64-encoded image bytes ready for ACP `ContentBlock.Image`.
+ * @property byteSize Raw decoded byte length for size display and validation.
+ */
+@Immutable
+public data class ComposerImageAttachment(
+    val id: String,
+    val label: String,
+    val mimeType: String,
+    val base64Data: String,
+    val byteSize: Int,
+)
+
+/**
  * One project file that matches the `@` token being typed.
  *
  * @property label File name shown in the mention menu.
@@ -289,6 +310,8 @@ public data class QueuedFollowUp(
     val restoreComposerOnFailure: Boolean = false,
     /** Local delivery progress; never implies agent acknowledgement. */
     val delivery: FollowUpDelivery = FollowUpDelivery.QUEUED,
+    /** In-memory image attachments captured when this follow-up was queued. */
+    val images: List<ComposerImageAttachment> = emptyList(),
 )
 
 /** Local progress of an unsent follow-up. */
@@ -718,6 +741,10 @@ public data class AgentUiState(
     /** Transient native edit receipt; distinguishes delayed echoes even when text repeats. */
     val composerEditId: Long? = null,
     val composerAttachments: List<ComposerAttachment> = emptyList(),
+    /** In-memory image attachments ready to send with the next prompt. */
+    val composerImages: List<ComposerImageAttachment> = emptyList(),
+    /** Whether the connected agent advertised `promptCapabilities.image = true`. */
+    val imageAttachmentsSupported: Boolean = false,
     val queuedPrompts: List<QueuedFollowUp> = emptyList(),
     /** Delivery is paused after Stop, failure, or an explicit pause. */
     val queuePaused: Boolean = false,
@@ -927,6 +954,26 @@ public sealed interface AgentIntent {
      */
     public data class KillTerminal(
         val terminalId: String,
+    ) : AgentIntent
+
+    /**
+     * Attach a validated Base64 image to the composer draft for ACP `ContentBlock.Image`.
+     */
+    public data class AttachImage(
+        val label: String,
+        val mimeType: String,
+        val base64Data: String,
+        val byteSize: Int,
+    ) : AgentIntent
+
+    /** Remove a previously attached image chip from the composer draft by [id]. */
+    public data class RemoveImage(
+        val id: String,
+    ) : AgentIntent
+
+    /** Report a local image attachment error (unsupported format, size limit, or capability mismatch). */
+    public data class ReportImageError(
+        val message: String,
     ) : AgentIntent
 
     /**
