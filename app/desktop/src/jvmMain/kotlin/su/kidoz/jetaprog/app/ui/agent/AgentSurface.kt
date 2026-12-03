@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1005,7 +1006,7 @@ internal data class ToolGroup(
 ) {
     /** A group that is still receiving updates, or that contains a failure, opens by itself. */
     val openByDefault: Boolean
-        get() = tools.any { it.status == ToolStatus.RUNNING || it.status == ToolStatus.FAILED }
+        get() = tools.any { it.status == ToolStatus.RUNNING || it.status == ToolStatus.FAILED || it.terminalRunning }
 
     val totalDurationMillis: Long
         get() = tools.sumOf { it.durationMillis ?: 0L }
@@ -1125,6 +1126,7 @@ private fun ToolGroupView(
                         tool = tool,
                         onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
                         onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
+                        onKillTerminal = { terminalId -> dispatch(AgentIntent.KillTerminal(terminalId)) },
                     )
                 }
             }
@@ -1138,6 +1140,7 @@ private fun ToolLedgerRow(
     tool: Block.Tool,
     onToggle: () -> Unit,
     onOpenLocation: (path: String, line: Int?) -> Unit,
+    onKillTerminal: (terminalId: String) -> Unit = {},
 ) {
     val colors = LocalIntelliJColors.current
     val primaryLocation = tool.locations.firstOrNull()
@@ -1145,6 +1148,7 @@ private fun ToolLedgerRow(
         primaryLocation?.let { loc ->
             loc.path.substringAfterLast('/').substringAfterLast('\\') + (loc.line?.let { ":$it" } ?: "")
         }
+    val showingTerminal = tool.terminalId != null && (tool.terminalRunning || tool.expanded)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier =
@@ -1166,37 +1170,43 @@ private fun ToolLedgerRow(
                 tint = colors.iconFile,
                 modifier = Modifier.size(Dimensions.iconSm.dp),
             )
-            Text(
-                text = tool.name,
-                color = if (tool.status == ToolStatus.FAILED) colors.error else colors.editorIdentifier,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (primaryLocation != null && locationLabel != null) {
-                val chipShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
                 Text(
-                    text = locationLabel,
-                    color = colors.accent,
-                    fontSize = 11.sp,
-                    fontFamily = JetaProgFonts.codeFont,
+                    text = tool.name,
+                    color = if (tool.status == ToolStatus.FAILED) colors.error else colors.editorIdentifier,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .clip(chipShape)
-                            .background(colors.accentSubtle.copy(alpha = 0.25f))
-                            .agentFocusRing(chipShape)
-                            .semantics {
-                                contentDescription = "Open $locationLabel in editor"
-                                role = Role.Button
-                            }.clickable(role = Role.Button) {
-                                onOpenLocation(primaryLocation.path, primaryLocation.line)
-                            }.padding(horizontal = Spacing.xs.dp, vertical = 1.dp),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (primaryLocation != null && locationLabel != null) {
+                    val chipShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+                    Text(
+                        text = locationLabel,
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .clip(chipShape)
+                                .background(colors.accentSubtle.copy(alpha = 0.25f))
+                                .agentFocusRing(chipShape)
+                                .semantics {
+                                    contentDescription = "Open $locationLabel in editor"
+                                    role = Role.Button
+                                }.clickable(role = Role.Button) {
+                                    onOpenLocation(primaryLocation.path, primaryLocation.line)
+                                }.padding(horizontal = Spacing.xs.dp, vertical = 1.dp),
+                    )
+                }
             }
-            if (tool.exitCode != null && tool.exitCode != 0) {
+            if (!showingTerminal && tool.exitCode != null && tool.exitCode != 0) {
                 Text("exit ${tool.exitCode}", color = colors.error, fontSize = 11.sp)
             }
             tool.durationMillis?.let {
@@ -1206,14 +1216,126 @@ private fun ToolLedgerRow(
                     fontSize = 11.sp,
                 )
             }
+            if (tool.terminalId != null && tool.terminalRunning) {
+                IconActionButton(
+                    icon = Icons.Default.Stop,
+                    label = "Kill ${tool.name}",
+                    tint = colors.error,
+                    onClick = { onKillTerminal(tool.terminalId) },
+                )
+            }
             ToolStatusIndicator(tool.status)
         }
-        if (tool.expanded && !tool.result.isNullOrBlank()) {
+        if (showingTerminal) {
+            TerminalOutputBlock(
+                tool = tool,
+                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            )
+        } else if (tool.expanded && !tool.result.isNullOrBlank()) {
             CodeBlock(
                 tool.result,
                 tint = if (tool.status == ToolStatus.FAILED) colors.error else null,
                 modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
             )
+        }
+    }
+}
+
+private const val TERMINAL_OUTPUT_MAX_HEIGHT = 220
+
+@Composable
+private fun TerminalOutputBlock(
+    tool: Block.Tool,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val verticalScroll = rememberScrollState()
+    LaunchedEffect(tool.result?.length, tool.terminalRunning) {
+        if (tool.terminalRunning) {
+            verticalScroll.scrollTo(verticalScroll.maxValue)
+        }
+    }
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.codeBlockBackground)
+                .border(Dimensions.dividerThickness.dp, colors.divider, shape),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface)
+                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Text(
+                text = "$ ${tool.command ?: tool.name}",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontFamily = JetaProgFonts.codeFont,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (tool.terminalOutputTruncated) {
+                StatusChip(text = "Truncated", tone = StatusTone.WARNING, fontSize = 10.sp)
+            }
+            if (tool.terminalRunning) {
+                StatusChip(text = "Running", tone = StatusTone.ACCENT, fontSize = 10.sp)
+            } else if (tool.exitCode != null) {
+                StatusChip(
+                    text = "exit ${tool.exitCode}",
+                    tone = if (tool.exitCode == 0) StatusTone.SUCCESS else StatusTone.ERROR,
+                    fontSize = 10.sp,
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = TERMINAL_OUTPUT_MAX_HEIGHT.dp)
+                    .verticalScroll(verticalScroll)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(Spacing.sm.dp),
+        ) {
+            val output = tool.result
+            when {
+                !output.isNullOrEmpty() -> {
+                    SelectionContainer {
+                        Text(
+                            text = output,
+                            color = if (tool.status == ToolStatus.FAILED) colors.error else colors.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontFamily = JetaProgFonts.codeFont,
+                        )
+                    }
+                }
+
+                tool.terminalRunning -> {
+                    Text(
+                        text = "Waiting for output…",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                    )
+                }
+
+                else -> {
+                    Text(
+                        text = "No output.",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                    )
+                }
+            }
         }
     }
 }

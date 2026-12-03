@@ -429,6 +429,9 @@ public sealed interface Block {
      * @property locations Files the tool touched, as reported by the agent. Display only.
      * @property durationMillis Time from the first report to the first non-running status; null while
      *     still running or when the start time is unknown.
+     * @property terminalId Linked ACP managed terminal id when the tool streams terminal output.
+     * @property terminalRunning Whether the linked managed terminal process is still executing.
+     * @property terminalOutputTruncated Whether earlier terminal output bytes were discarded to stay within limit.
      */
     @Immutable
     public data class Tool(
@@ -445,6 +448,9 @@ public sealed interface Block {
         val startedAtEpochMillis: Long? = null,
         val locations: List<ToolLocation> = emptyList(),
         val durationMillis: Long? = null,
+        val terminalId: String? = null,
+        val terminalRunning: Boolean = false,
+        val terminalOutputTruncated: Boolean = false,
     ) : Block
 
     /**
@@ -915,6 +921,13 @@ public sealed interface AgentIntent {
      * Copy undismissed worktree file changes into the main checkout for review without altering the draft.
      */
     public data object BringWorktreeChanges : AgentIntent
+
+    /**
+     * Terminate a running ACP managed terminal process by its [terminalId].
+     */
+    public data class KillTerminal(
+        val terminalId: String,
+    ) : AgentIntent
 
     /**
      * Roll project files back to their state at the user message [turnId].

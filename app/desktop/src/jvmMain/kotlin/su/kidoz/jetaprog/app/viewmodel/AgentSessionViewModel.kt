@@ -39,10 +39,13 @@ import su.kidoz.jetaprog.acp.protocol.ClientSessionCapabilities
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationResponse
+import su.kidoz.jetaprog.acp.protocol.CreateTerminalRequest
+import su.kidoz.jetaprog.acp.protocol.CreateTerminalResponse
 import su.kidoz.jetaprog.acp.protocol.ElicitationCapabilities
 import su.kidoz.jetaprog.acp.protocol.FileSystemCapability
 import su.kidoz.jetaprog.acp.protocol.HttpHeader
 import su.kidoz.jetaprog.acp.protocol.Implementation
+import su.kidoz.jetaprog.acp.protocol.KillTerminalRequest
 import su.kidoz.jetaprog.acp.protocol.McpServer
 import su.kidoz.jetaprog.acp.protocol.PermissionOption
 import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
@@ -51,6 +54,7 @@ import su.kidoz.jetaprog.acp.protocol.PermissionToolCall
 import su.kidoz.jetaprog.acp.protocol.PlanEntry
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileRequest
 import su.kidoz.jetaprog.acp.protocol.ReadTextFileResponse
+import su.kidoz.jetaprog.acp.protocol.ReleaseTerminalRequest
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionRequest
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionResponse
 import su.kidoz.jetaprog.acp.protocol.SessionConfigBooleanCapability
@@ -63,10 +67,14 @@ import su.kidoz.jetaprog.acp.protocol.SessionModelState
 import su.kidoz.jetaprog.acp.protocol.SessionNotification
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.StopReason
+import su.kidoz.jetaprog.acp.protocol.TerminalOutputRequest
+import su.kidoz.jetaprog.acp.protocol.TerminalOutputResponse
 import su.kidoz.jetaprog.acp.protocol.ToolCallContent
 import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
 import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
 import su.kidoz.jetaprog.acp.protocol.ToolKind
+import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitRequest
+import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitResponse
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.agent.AGENT_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentBringOutcome
@@ -91,6 +99,8 @@ import su.kidoz.jetaprog.app.agent.AgentPrefs
 import su.kidoz.jetaprog.app.agent.AgentPrefsStore
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
+import su.kidoz.jetaprog.app.agent.AgentTerminalRunner
+import su.kidoz.jetaprog.app.agent.AgentTerminalSnapshot
 import su.kidoz.jetaprog.app.agent.AgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
@@ -98,6 +108,7 @@ import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
 import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
+import su.kidoz.jetaprog.app.agent.JvmAgentTerminalManager
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.agentLabel
@@ -108,6 +119,7 @@ import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
 import su.kidoz.jetaprog.app.agent.discoverInstalledAgents
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
+import su.kidoz.jetaprog.app.agent.formatTerminalCommand
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
@@ -206,6 +218,7 @@ import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Drives the AI agent surface from a single Agent Client Protocol session.
@@ -239,6 +252,7 @@ import java.util.UUID
  *   the change, or null when this chat may switch.
  * @param remembersAgentChoice When true, the selected agent is saved as the project default.
  * @param workspaceReviewSource Read-only Git inspection for this checkout; null reports unavailable.
+ * @param terminalRunner Manages ACP terminal commands; defaults to a JVM process runner.
  */
 public class AgentSessionViewModel(
     private val projectPath: String,
@@ -264,9 +278,13 @@ public class AgentSessionViewModel(
     private val onAgentSwitch: (suspend (AgentLaunch) -> String?)? = null,
     private val remembersAgentChoice: Boolean = true,
     private val workspaceReviewSource: AgentWorkspaceReviewSource? = null,
+    terminalRunner: AgentTerminalRunner? = null,
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val terminals: AgentTerminalRunner = terminalRunner ?: JvmAgentTerminalManager(scope)
+    private val pendingTerminalSnapshots = ConcurrentHashMap<String, AgentTerminalSnapshot>()
+    private var terminalFlushJob: Job? = null
     private val fallbackLaunch = legacyClaudeLaunch(defaultAgentCommand)
     private var activeLaunch: AgentLaunch = agentChoice.launch
     private var chosenAgentId: String? = null
@@ -362,6 +380,9 @@ public class AgentSessionViewModel(
 
     /** Paths whose edit permission was already granted for an upcoming write. */
     private val approvedEditPaths = mutableMapOf<String, Int>()
+
+    /** Remaining execute permissions already granted via `session/request_permission` for this turn. */
+    private var approvedExecuteCount = 0
 
     /** Session mode active before Full Access bridged the agent to a native full-access mode. */
     private var modeBeforeFullAccess: String? = null
@@ -648,6 +669,10 @@ public class AgentSessionViewModel(
 
             AgentIntent.BringWorktreeChanges -> {
                 bringChanges(clearComposer = false)
+            }
+
+            is AgentIntent.KillTerminal -> {
+                killUserTerminal(intent.terminalId)
             }
 
             is AgentIntent.RestoreCheckpoint -> {
@@ -1073,6 +1098,7 @@ public class AgentSessionViewModel(
         val openClient = client
         client = null
         sessionId = null
+        releaseTerminals()
         clearSessionSurface()
         if (openClient != null) runCatching { openClient.close() }
     }
@@ -1094,7 +1120,7 @@ public class AgentSessionViewModel(
                 capabilities =
                     ClientCapabilities(
                         fs = FileSystemCapability(readTextFile = true, writeTextFile = true),
-                        terminal = false,
+                        terminal = true,
                         elicitation = ElicitationCapabilities(form = SessionFeatureCapability),
                         session =
                             ClientSessionCapabilities(
@@ -1453,16 +1479,21 @@ public class AgentSessionViewModel(
         stopFallbackJob = null
         cancelPendingApprovals()
         approvedEditPaths.clear()
+        approvedExecuteCount = 0
+        releaseTerminals()
     }
 
     private suspend fun endTurn() {
         textBatcher.flush()
+        flushTerminalSnapshots()
         recoverySaveJob?.cancel()
         recoverySaveJob = null
         stopFallbackJob?.cancel()
         stopFallbackJob = null
         cancelPendingApprovals()
         approvedEditPaths.clear()
+        approvedExecuteCount = 0
+        releaseTerminals()
         val state = _state.value
         if (!state.error.isNullOrBlank() || (state.interrupted && state.queuedPrompts.firstOrNull()?.steer != true)) {
             disarmQueue()
@@ -1488,7 +1519,10 @@ public class AgentSessionViewModel(
                                                         } else {
                                                             ToolStatus.FAILED
                                                         },
+                                                    terminalRunning = false,
                                                 )
+                                            } else if (block.terminalRunning) {
+                                                block.copy(terminalRunning = false)
                                             } else {
                                                 block
                                             }
@@ -3091,6 +3125,11 @@ public class AgentSessionViewModel(
             locations
                 .filter { it.path.isNotBlank() }
                 .map { Block.ToolLocation(path = it.path, line = it.line) }
+        val linkedTerminalId =
+            content
+                .firstOrNull { it.type == "terminal" }
+                ?.terminalId
+                ?.takeIf { it.isNotBlank() }
         var createdExecute = false
         mutateAgentTurn { blocks ->
             val stopped = stopStreaming(blocks)
@@ -3099,6 +3138,11 @@ public class AgentSessionViewModel(
                 if (index >= 0) {
                     val existing = stopped[index] as Block.Tool
                     val finished = existing.status == ToolStatus.RUNNING && toolStatus != ToolStatus.RUNNING
+                    val effectiveTerminalId = linkedTerminalId ?: existing.terminalId
+                    val termSnap = effectiveTerminalId?.let(terminals::snapshot)
+                    val effectiveResult =
+                        termSnap?.output?.takeIf { it.isNotEmpty() }?.let(::trimTerminalDisplay)
+                            ?: mergeResult(existing.result, resultText)
                     stopped.toMutableList().also {
                         it[index] =
                             existing.copy(
@@ -3106,9 +3150,14 @@ public class AgentSessionViewModel(
                                 kind = kind?.value ?: existing.kind,
                                 args = rawInput?.let(::summarizeArgs) ?: existing.args,
                                 status = if (status == null) existing.status else toolStatus,
-                                command = stringField(rawInput, "command", "cmd") ?: existing.command,
-                                exitCode = commandExitCode(rawOutput) ?: existing.exitCode,
-                                result = mergeResult(existing.result, resultText),
+                                command =
+                                    stringField(
+                                        rawInput,
+                                        "command",
+                                        "cmd",
+                                    ) ?: termSnap?.commandLine ?: existing.command,
+                                exitCode = commandExitCode(rawOutput) ?: termSnap?.exitCode ?: existing.exitCode,
+                                result = effectiveResult,
                                 locations = reportedLocations.ifEmpty { existing.locations },
                                 durationMillis =
                                     when {
@@ -3116,23 +3165,32 @@ public class AgentSessionViewModel(
                                         existing.startedAtEpochMillis == null -> null
                                         else -> (now() - existing.startedAtEpochMillis).coerceAtLeast(0L)
                                     },
+                                terminalId = effectiveTerminalId,
+                                terminalRunning = termSnap?.running ?: (existing.terminalRunning && !finished),
+                                terminalOutputTruncated = termSnap?.truncated ?: existing.terminalOutputTruncated,
                             )
                     }
                 } else {
-                    if (kind == ToolKind.EXECUTE) createdExecute = true
+                    val effectiveKind =
+                        kind ?: if (linkedTerminalId != null) ToolKind.EXECUTE else ToolKind.OTHER
+                    if (effectiveKind == ToolKind.EXECUTE) createdExecute = true
+                    val termSnap = linkedTerminalId?.let(terminals::snapshot)
+                    val initialResult =
+                        termSnap?.output?.takeIf { it.isNotEmpty() }?.let(::trimTerminalDisplay)
+                            ?: resultText.ifBlank { null }
                     stopped +
                         Block.Tool(
                             id = id,
                             name = title ?: id,
-                            kind = kind?.value ?: ToolKind.OTHER.value,
+                            kind = effectiveKind.value,
                             args = summarizeArgs(rawInput),
                             status = toolStatus,
-                            result = resultText.ifBlank { null },
+                            result = initialResult,
                             expanded = false,
-                            command = stringField(rawInput, "command", "cmd"),
-                            exitCode = commandExitCode(rawOutput),
+                            command = stringField(rawInput, "command", "cmd") ?: termSnap?.commandLine,
+                            exitCode = commandExitCode(rawOutput) ?: termSnap?.exitCode,
                             checkRevision =
-                                if (kind == ToolKind.EXECUTE && toolStatus == ToolStatus.RUNNING &&
+                                if (effectiveKind == ToolKind.EXECUTE && toolStatus == ToolStatus.RUNNING &&
                                     _state.value.isStreaming && _state.value.restoration !is SessionRestoration.Loading
                                 ) {
                                     _state.value.workspaceRevision
@@ -3141,6 +3199,9 @@ public class AgentSessionViewModel(
                                 },
                             startedAtEpochMillis = now(),
                             locations = reportedLocations,
+                            terminalId = linkedTerminalId,
+                            terminalRunning = termSnap?.running ?: false,
+                            terminalOutputTruncated = termSnap?.truncated ?: false,
                         )
                 }
             content.filter { it.type == "diff" }.foldIndexed(updated) { index, acc, diff ->
@@ -3739,6 +3800,101 @@ public class AgentSessionViewModel(
         onWorkspaceFilesChanged(listOf(path))
     }
 
+    override suspend fun createTerminal(request: CreateTerminalRequest): CreateTerminalResponse {
+        requireActiveTurn(request.sessionId)
+        if (request.command.isBlank()) {
+            throw AcpRequestException(
+                code = AcpError.INVALID_PARAMS,
+                message = "Terminal command must not be blank",
+            )
+        }
+        val cwd = request.cwd?.takeIf { it.isNotBlank() }?.let(::guardedPath) ?: projectPath
+        val commandLine = formatTerminalCommand(request.command, request.args)
+        if (!consumeApprovedExecute() && !approveDirectExecute(commandLine)) {
+            throw AcpRequestException(
+                code = AcpError.INVALID_REQUEST,
+                message = "The user denied running $commandLine",
+            )
+        }
+        checkpoints.noteCommand()
+        val terminalId =
+            try {
+                terminals.create(
+                    sessionId = request.sessionId,
+                    command = request.command,
+                    args = request.args,
+                    cwd = cwd,
+                    env = request.env,
+                    outputByteLimit = request.outputByteLimit,
+                    onUpdate = ::onTerminalSnapshot,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw AcpRequestException(
+                    code = AcpError.INTERNAL_ERROR,
+                    message = e.message ?: "Could not start terminal command",
+                )
+            }
+        return CreateTerminalResponse(terminalId)
+    }
+
+    override suspend fun terminalOutput(request: TerminalOutputRequest): TerminalOutputResponse {
+        requireActiveSession(request.sessionId)
+        val response =
+            terminals.output(request.sessionId, request.terminalId)
+                ?: throw AcpRequestException(
+                    code = AcpError.INVALID_PARAMS,
+                    message = "Unknown terminal: ${request.terminalId}",
+                )
+        terminals.snapshot(request.terminalId)?.let(::applyTerminalSnapshot)
+        return response
+    }
+
+    override suspend fun waitForTerminalExit(request: WaitForTerminalExitRequest): WaitForTerminalExitResponse {
+        requireActiveSession(request.sessionId)
+        val response =
+            terminals.waitForExit(request.sessionId, request.terminalId)
+                ?: throw AcpRequestException(
+                    code = AcpError.INVALID_PARAMS,
+                    message = "Unknown terminal: ${request.terminalId}",
+                )
+        terminals.snapshot(request.terminalId)?.let(::applyTerminalSnapshot)
+        return response
+    }
+
+    override suspend fun killTerminal(request: KillTerminalRequest) {
+        requireActiveSession(request.sessionId)
+        if (!terminals.kill(request.sessionId, request.terminalId)) {
+            throw AcpRequestException(
+                code = AcpError.INVALID_PARAMS,
+                message = "Unknown terminal: ${request.terminalId}",
+            )
+        }
+        terminals.snapshot(request.terminalId)?.let(::applyTerminalSnapshot)
+    }
+
+    override suspend fun releaseTerminal(request: ReleaseTerminalRequest) {
+        requireActiveSession(request.sessionId)
+        val finalSnapshot = terminals.snapshot(request.terminalId)
+        if (!terminals.release(request.sessionId, request.terminalId)) {
+            throw AcpRequestException(
+                code = AcpError.INVALID_PARAMS,
+                message = "Unknown terminal: ${request.terminalId}",
+            )
+        }
+        finalSnapshot?.let { applyTerminalSnapshot(it.copy(running = false)) }
+    }
+
+    private fun requireActiveSession(requestSessionId: String) {
+        if (requestSessionId != sessionId) {
+            throw AcpRequestException(
+                code = AcpError.INVALID_REQUEST,
+                message = "The agent session is no longer active",
+            )
+        }
+    }
+
     private fun requireActiveTurn(requestSessionId: String) {
         if (requestSessionId != sessionId || !_state.value.isStreaming ||
             _state.value.stopState == AgentStopState.STOPPING
@@ -3810,6 +3966,92 @@ public class AgentSessionViewModel(
     private suspend fun approveDirectRead(path: String): Boolean =
         approveDirectAccess("read", "Read ${File(path).name}", path)
 
+    /** Applies the Execute permission policy to a direct `terminal/create` call. */
+    private suspend fun approveDirectExecute(commandLine: String): Boolean {
+        if (_state.value.effectiveFullAccess) return true
+        return when (_state.value.permissions[PermissionKind.RUN] ?: PermissionPolicy.ASK) {
+            PermissionPolicy.AUTO -> true
+            PermissionPolicy.NEVER -> false
+            PermissionPolicy.ASK -> approveDirectAccess("exec", "Run command", commandLine)
+        }
+    }
+
+    private fun killUserTerminal(terminalId: String) {
+        val activeSession = sessionId ?: return
+        if (terminals.kill(activeSession, terminalId)) {
+            terminals.snapshot(terminalId)?.let { applyTerminalSnapshot(it.copy(running = false)) }
+        }
+    }
+
+    private fun onTerminalSnapshot(snapshot: AgentTerminalSnapshot) {
+        pendingTerminalSnapshots[snapshot.terminalId] = snapshot
+        if (!snapshot.running) {
+            scope.launch { flushTerminalSnapshots() }
+        } else if (terminalFlushJob?.isActive != true) {
+            terminalFlushJob =
+                scope.launch {
+                    delay(TERMINAL_SYNC_INTERVAL_MS)
+                    flushTerminalSnapshots()
+                }
+        }
+    }
+
+    private fun flushTerminalSnapshots() {
+        terminalFlushJob?.cancel()
+        terminalFlushJob = null
+        if (pendingTerminalSnapshots.isEmpty()) return
+        val batch = pendingTerminalSnapshots.values.toList()
+        batch.forEach { pendingTerminalSnapshots.remove(it.terminalId, it) }
+        batch.forEach(::applyTerminalSnapshot)
+    }
+
+    private fun applyTerminalSnapshot(snapshot: AgentTerminalSnapshot) {
+        val display = snapshot.output.takeIf { it.isNotEmpty() }?.let(::trimTerminalDisplay)
+        _state.update { st ->
+            var changed = false
+            val turns =
+                st.turns.map { turn ->
+                    if (turn is Turn.Agent) {
+                        var turnChanged = false
+                        val blocks =
+                            turn.blocks.map { block ->
+                                if (block is Block.Tool && block.terminalId == snapshot.terminalId) {
+                                    turnChanged = true
+                                    changed = true
+                                    block.copy(
+                                        command = block.command ?: snapshot.commandLine,
+                                        result = display ?: block.result,
+                                        terminalRunning = snapshot.running,
+                                        terminalOutputTruncated = snapshot.truncated,
+                                        exitCode = snapshot.exitCode ?: block.exitCode,
+                                    )
+                                } else {
+                                    block
+                                }
+                            }
+                        if (turnChanged) turn.copy(blocks = blocks) else turn
+                    } else {
+                        turn
+                    }
+                }
+            if (changed) st.copy(turns = turns) else st
+        }
+    }
+
+    private fun releaseTerminals() {
+        terminalFlushJob?.cancel()
+        terminalFlushJob = null
+        pendingTerminalSnapshots.clear()
+        terminals.releaseAll()
+    }
+
+    private fun trimTerminalDisplay(output: String): String =
+        if (output.length <= MAX_TERMINAL_DISPLAY_CHARS) {
+            output
+        } else {
+            output.takeLast(MAX_TERMINAL_DISPLAY_CHARS)
+        }
+
     /**
      * Raises an approval card for an IDE-initiated file access and waits for it.
      */
@@ -3852,6 +4094,9 @@ public class AgentSessionViewModel(
             if (allow != null && mayEditFile) {
                 recordApprovedEdit(request.toolCall)
             }
+            if (allow != null && kind == PermissionKind.RUN) {
+                recordApprovedExecute()
+            }
             return RequestPermissionResponse(outcomeFor(allow))
         }
         // Unknown kinds are never auto-approved: fall back to asking the user.
@@ -3863,6 +4108,7 @@ public class AgentSessionViewModel(
         return when (policy) {
             PermissionPolicy.AUTO -> {
                 if (kind == PermissionKind.EDIT && allow != null) recordApprovedEdit(request.toolCall)
+                if (kind == PermissionKind.RUN && allow != null) recordApprovedExecute()
                 RequestPermissionResponse(outcomeFor(allow))
             }
 
@@ -3894,9 +4140,24 @@ public class AgentSessionViewModel(
                 if (kind == PermissionKind.EDIT && optionAllowsEdit(request.options, selected)) {
                     recordApprovedEdit(request.toolCall)
                 }
+                if (kind == PermissionKind.RUN && optionAllowsEdit(request.options, selected)) {
+                    recordApprovedExecute()
+                }
                 response
             }
         }
+    }
+
+    /** Records that the upcoming terminal command for this turn has already been approved. */
+    private fun recordApprovedExecute() {
+        approvedExecuteCount++
+    }
+
+    /** Consumes a previously granted execute approval for this turn, if one exists. */
+    private fun consumeApprovedExecute(): Boolean {
+        if (approvedExecuteCount <= 0) return false
+        approvedExecuteCount--
+        return true
     }
 
     /** Records that the upcoming write for this tool call has already been approved. */
@@ -4453,7 +4714,9 @@ public class AgentSessionViewModel(
 
     private companion object {
         private const val RECOVERY_SAVE_DELAY_MS = 1_000L
+        private const val TERMINAL_SYNC_INTERVAL_MS = 40L
         private const val MAX_RESULT_CHARS = 4000
+        private const val MAX_TERMINAL_DISPLAY_CHARS = 16_000
         private const val MAX_DIFF_BODY_LINES = 10
         private const val CONTEXT_LINES = 2
 
