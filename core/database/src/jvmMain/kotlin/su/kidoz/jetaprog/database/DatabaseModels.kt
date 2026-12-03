@@ -8,24 +8,160 @@ import java.util.UUID
 public enum class DatabaseDialect(
     /** Human-readable engine name. */
     public val displayName: String,
+    /** Short badge label used in compact tool-window lists. */
+    public val shortBadge: String,
     /** Default server port. */
     public val defaultPort: Int,
+    /** Recommended TLS policy when creating a new connection profile. */
+    public val defaultSslMode: DatabaseSslMode,
 ) {
     /** PostgreSQL database server. */
-    POSTGRESQL("PostgreSQL", 5432),
+    POSTGRESQL(
+        displayName = "PostgreSQL",
+        shortBadge = "PG",
+        defaultPort = 5432,
+        defaultSslMode = DatabaseSslMode.PREFER,
+    ),
 
     /** StarRocks analytics database server. */
-    STARROCKS("StarRocks", 9030),
+    STARROCKS(
+        displayName = "StarRocks",
+        shortBadge = "SR",
+        defaultPort = 9030,
+        defaultSslMode = DatabaseSslMode.DISABLE,
+    ),
+    ;
+
+    /** Quotes a single SQL identifier using this dialect's quoting rules. */
+    public fun quoteIdentifier(identifier: String): String =
+        when (this) {
+            POSTGRESQL -> "\"${identifier.replace("\"", "\"\"")}\""
+            STARROCKS -> "`${identifier.replace("`", "``")}`"
+        }
+
+    /** Formats a qualified table reference for SQL queries. */
+    public fun qualifyTableName(
+        schema: DatabaseSchema,
+        table: DatabaseTable,
+    ): String =
+        when (this) {
+            POSTGRESQL -> {
+                "${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
+            }
+
+            STARROCKS -> {
+                val catalogPart = schema.catalog?.takeIf { it.isNotBlank() }
+                if (catalogPart != null) {
+                    "${quoteIdentifier(catalogPart)}.${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
+                } else {
+                    "${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
+                }
+            }
+        }
+
+    /** Builds a bounded preview query for [table] in [schema]. */
+    public fun previewQuery(
+        schema: DatabaseSchema,
+        table: DatabaseTable,
+        limit: Int = DEFAULT_PREVIEW_LIMIT,
+    ): String = "SELECT * FROM ${qualifyTableName(schema, table)} LIMIT $limit;"
+
+    /** Builds a dialect-appropriate EXPLAIN query for [sql]. */
+    public fun explainQuery(sql: String): String {
+        val trimmed = sql.trim().trimEnd(';')
+        return when (this) {
+            POSTGRESQL -> "EXPLAIN (ANALYZE, BUFFERS)\n$trimmed;"
+            STARROCKS -> "EXPLAIN\n$trimmed;"
+        }
+    }
+
+    /** Builds a dialect-appropriate statement to inspect [table]'s DDL, or null if unsupported directly. */
+    public fun showDdlQuery(
+        schema: DatabaseSchema,
+        table: DatabaseTable,
+    ): String =
+        when (this) {
+            POSTGRESQL -> {
+                val escapedSchema = schema.name.replace("'", "''")
+                val escapedTable = table.name.replace("'", "''")
+                if (table.type.contains("VIEW", ignoreCase = true)) {
+                    "SELECT definition FROM pg_views WHERE schemaname = '$escapedSchema' " +
+                        "AND viewname = '$escapedTable';"
+                } else {
+                    "SELECT column_name, data_type, is_nullable, column_default " +
+                        "FROM information_schema.columns " +
+                        "WHERE table_schema = '$escapedSchema' AND table_name = '$escapedTable' " +
+                        "ORDER BY ordinal_position;"
+                }
+            }
+
+            STARROCKS -> {
+                if (table.type.contains("MATERIALIZED", ignoreCase = true)) {
+                    "SHOW CREATE MATERIALIZED VIEW ${qualifyTableName(schema, table)};"
+                } else if (table.type.contains("VIEW", ignoreCase = true)) {
+                    "SHOW CREATE VIEW ${qualifyTableName(schema, table)};"
+                } else {
+                    "SHOW CREATE TABLE ${qualifyTableName(schema, table)};"
+                }
+            }
+        }
+
+    private companion object {
+        const val DEFAULT_PREVIEW_LIMIT = 100
+    }
 }
 
 /** TLS policy for a database connection. */
 @Serializable
-public enum class DatabaseSslMode {
+public enum class DatabaseSslMode(
+    /** Human-readable label shown in the connection dialog. */
+    public val displayName: String,
+    /** Value passed to PostgreSQL JDBC `sslmode`. */
+    public val postgresValue: String,
+    /** Value passed to StarRocks / MySQL Connector/J `sslMode`. */
+    public val starRocksValue: String,
+) {
     /** Do not negotiate TLS. */
-    DISABLE,
+    DISABLE("Disable", "disable", "DISABLED"),
+
+    /** Use TLS when the server supports it, otherwise fall back to plaintext. */
+    PREFER("Prefer", "prefer", "PREFERRED"),
 
     /** Require a TLS-protected connection. */
-    REQUIRE,
+    REQUIRE("Require", "require", "REQUIRED"),
+
+    /** Require TLS and verify the server certificate against a trusted CA. */
+    VERIFY_CA("Verify CA", "verify-ca", "VERIFY_CA"),
+
+    /** Require TLS and verify both the CA chain and server hostname. */
+    VERIFY_FULL("Verify Full", "verify-full", "VERIFY_IDENTITY"),
+}
+
+/** Editable form field on [DatabaseConnectionProfile] for inline validation feedback. */
+public enum class DatabaseProfileField {
+    /** Connection display name. */
+    NAME,
+
+    /** Server host or IP address. */
+    HOST,
+
+    /** Server port number. */
+    PORT,
+
+    /** StarRocks catalog name. */
+    CATALOG,
+
+    /** Initial database name. */
+    DATABASE,
+
+    /** Optional PostgreSQL default schema (`search_path`). */
+    DEFAULT_SCHEMA,
+
+    /** Login username. */
+    USERNAME,
+
+    /** Connection timeout in seconds. */
+    CONNECT_TIMEOUT,
 }
 
 /**
@@ -44,8 +180,8 @@ public data class DatabaseConnectionProfile(
     /** Server port. */
     val port: Int,
     /** StarRocks catalog; ignored by PostgreSQL. */
-    val catalog: String = "default_catalog",
-    /** Initial database name. */
+    val catalog: String = DEFAULT_STARROCKS_CATALOG,
+    /** Initial database name (required for PostgreSQL, optional for StarRocks catalog-level connections). */
     val database: String,
     /** Login username. */
     val username: String,
@@ -53,28 +189,88 @@ public data class DatabaseConnectionProfile(
     val sslMode: DatabaseSslMode = DatabaseSslMode.DISABLE,
     /** Connection timeout in seconds. */
     val connectTimeoutSeconds: Int = 10,
+    /** Whether the JDBC connection should request read-only mode. */
+    val readOnly: Boolean = false,
+    /** Optional PostgreSQL initial schema (`currentSchema`); ignored by StarRocks. */
+    val defaultSchema: String = "",
 ) {
-    /** Returns validation messages, or an empty list when the profile is usable. */
-    public fun validationErrors(): List<String> =
-        buildList {
-            if (name.isBlank()) add("Connection name is required")
-            if (host.isBlank()) add("Host is required")
-            if (host.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' }) {
-                add("Host contains unsupported URL characters")
+    /** Returns field-keyed validation errors, or an empty map when the profile is usable. */
+    public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
+        buildMap {
+            if (name.isBlank()) put(DatabaseProfileField.NAME, "Connection name is required")
+            if (host.isBlank()) {
+                put(DatabaseProfileField.HOST, "Host is required")
+            } else if (host.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' }) {
+                put(DatabaseProfileField.HOST, "Host contains unsupported URL characters")
             }
-            if (port !in MIN_PORT..MAX_PORT) add("Port must be between $MIN_PORT and $MAX_PORT")
-            if (database.isBlank()) add("Database is required")
-            if (database.hasUnsupportedPathCharacters()) add("Database contains unsupported URL characters")
-            if (dialect == DatabaseDialect.STARROCKS && catalog.isBlank()) add("Catalog is required")
-            if (catalog.hasUnsupportedPathCharacters()) add("Catalog contains unsupported URL characters")
-            if (username.isBlank()) add("Username is required")
+            if (port !in MIN_PORT..MAX_PORT) {
+                put(DatabaseProfileField.PORT, "Port must be between $MIN_PORT and $MAX_PORT")
+            }
+            if (dialect == DatabaseDialect.POSTGRESQL && database.isBlank()) {
+                put(DatabaseProfileField.DATABASE, "Database is required")
+            } else if (database.hasUnsupportedPathCharacters()) {
+                put(DatabaseProfileField.DATABASE, "Database contains unsupported URL characters")
+            }
+            if (dialect == DatabaseDialect.STARROCKS) {
+                if (catalog.isBlank()) {
+                    put(DatabaseProfileField.CATALOG, "Catalog is required")
+                } else if (catalog.hasUnsupportedPathCharacters()) {
+                    put(DatabaseProfileField.CATALOG, "Catalog contains unsupported URL characters")
+                }
+            } else if (catalog.hasUnsupportedPathCharacters()) {
+                put(DatabaseProfileField.CATALOG, "Catalog contains unsupported URL characters")
+            }
+            if (dialect == DatabaseDialect.POSTGRESQL && defaultSchema.hasUnsupportedPathCharacters()) {
+                put(DatabaseProfileField.DEFAULT_SCHEMA, "Default schema contains unsupported URL characters")
+            }
+            if (username.isBlank()) put(DatabaseProfileField.USERNAME, "Username is required")
             if (connectTimeoutSeconds !in MIN_TIMEOUT_SECONDS..MAX_TIMEOUT_SECONDS) {
-                add("Connection timeout must be between $MIN_TIMEOUT_SECONDS and $MAX_TIMEOUT_SECONDS seconds")
+                put(
+                    DatabaseProfileField.CONNECT_TIMEOUT,
+                    "Connection timeout must be between $MIN_TIMEOUT_SECONDS and $MAX_TIMEOUT_SECONDS seconds",
+                )
+            }
+        }
+
+    /** Returns validation messages, or an empty list when the profile is usable. */
+    public fun validationErrors(): List<String> = fieldValidationErrors().values.toList()
+
+    /** Builds the JDBC URL for this profile without credentials. */
+    public fun jdbcUrl(): String =
+        when (dialect) {
+            DatabaseDialect.POSTGRESQL -> {
+                "jdbc:postgresql://$host:$port/$database"
+            }
+
+            DatabaseDialect.STARROCKS -> {
+                val target =
+                    if (database.isNotBlank()) {
+                        "$catalog.$database"
+                    } else {
+                        catalog
+                    }
+                "jdbc:starrocks://$host:$port/$target"
+            }
+        }
+
+    /** Compact target summary displayed beneath the connection name. */
+    public fun targetSummary(): String =
+        when (dialect) {
+            DatabaseDialect.POSTGRESQL -> {
+                "$host:$port/$database"
+            }
+
+            DatabaseDialect.STARROCKS -> {
+                val scope = if (database.isNotBlank()) "$catalog.$database" else catalog
+                "$host:$port/$scope"
             }
         }
 
     /** Creates a new profile populated with defaults for [dialect]. */
     public companion object {
+        /** Default StarRocks internal catalog name. */
+        public const val DEFAULT_STARROCKS_CATALOG: String = "default_catalog"
+
         /** Creates a profile suitable for editing in the connection dialog. */
         public fun create(dialect: DatabaseDialect = DatabaseDialect.POSTGRESQL): DatabaseConnectionProfile =
             DatabaseConnectionProfile(
@@ -83,8 +279,9 @@ public data class DatabaseConnectionProfile(
                 dialect = dialect,
                 host = "localhost",
                 port = dialect.defaultPort,
-                database = "",
+                database = if (dialect == DatabaseDialect.POSTGRESQL) "postgres" else "",
                 username = "",
+                sslMode = dialect.defaultSslMode,
             )
 
         private const val MIN_PORT = 1
@@ -136,20 +333,22 @@ public data class DatabaseColumn(
 public data class DatabaseTable(
     /** Table name. */
     val name: String,
-    /** JDBC table type, such as TABLE or VIEW. */
+    /** JDBC table type, such as TABLE, VIEW, MATERIALIZED VIEW, or PARTITIONED TABLE. */
     val type: String,
     /** Columns ordered by their ordinal position. */
     val columns: List<DatabaseColumn>,
 )
 
-/** A schema and its tables discovered through JDBC metadata. */
+/** A schema (PostgreSQL) or database within a catalog (StarRocks) and its tables. */
 public data class DatabaseSchema(
-    /** Catalog containing the schema, when reported by the driver. */
+    /** Catalog containing the schema/database, when reported by the driver or profile. */
     val catalog: String?,
-    /** Schema name. */
+    /** Schema name (PostgreSQL) or database name (StarRocks). */
     val name: String,
     /** Tables and views in the schema. */
     val tables: List<DatabaseTable>,
+    /** Whether this schema is a built-in engine system schema (`pg_catalog`, `information_schema`, etc.). */
+    val isSystem: Boolean = false,
 )
 
 /** A result-set column displayed in the query results grid. */

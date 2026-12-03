@@ -342,9 +342,3 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
 
     private const val MILLIS_PER_SECOND = 1_000
 }
-
-internal fun DatabaseConnectionProfile.jdbcUrl(): String =
-    when (dialect) {
-        DatabaseDialect.POSTGRESQL -> "jdbc:postgresql://$host:$port/$database"
-        DatabaseDialect.STARROCKS -> "jdbc:starrocks://$host:$port/$catalog.$database"
-    }
