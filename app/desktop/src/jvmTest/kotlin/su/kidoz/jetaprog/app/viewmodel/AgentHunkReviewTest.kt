@@ -1,0 +1,397 @@
+package su.kidoz.jetaprog.app.viewmodel
+
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import su.kidoz.jetaprog.acp.protocol.AcpConnection
+import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.acp.protocol.SessionNotification
+import su.kidoz.jetaprog.acp.protocol.SessionUpdate
+import su.kidoz.jetaprog.acp.protocol.ToolCallContent
+import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
+import su.kidoz.jetaprog.acp.protocol.ToolKind
+import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
+import su.kidoz.jetaprog.app.ui.agent.Block
+import su.kidoz.jetaprog.app.ui.agent.DiffDecision
+import su.kidoz.jetaprog.app.ui.agent.PermissionKind
+import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
+import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.platform.filesystem.FileEntry
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A scripted peer whose `session/prompt` stays open until [finishTurn].
+ *
+ * Holding the prompt open keeps the turn streaming, the only state in which the IDE accepts an
+ * agent's `fs/write_text_file`, so the pending baseline is recorded exactly as a real edit records it.
+ */
+private class HunkReviewTransport : AcpTransport {
+    val inbound = Channel<String>(Channel.UNLIMITED)
+    private val promptGate = Channel<Unit>(Channel.UNLIMITED)
+    override val incoming: Flow<String> = inbound.receiveAsFlow()
+
+    fun finishTurn() {
+        promptGate.trySend(Unit)
+    }
+
+    override suspend fun send(line: String) {
+        val request = AcpConnection.defaultJson.parseToJsonElement(line).jsonObject
+        val id = request["id"] ?: return
+        when (request.getValue("method").jsonPrimitive.content) {
+            "initialize" -> {
+                inbound.send(
+                    """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}}""",
+                )
+            }
+
+            "session/new" -> {
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{"sessionId":"s1"}}""")
+            }
+
+            "session/prompt" -> {
+                promptGate.receive()
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"end_turn"}}""")
+            }
+        }
+    }
+
+    override suspend fun close() {
+        promptGate.close()
+        inbound.close()
+    }
+}
+
+/**
+ * Per-hunk Keep / Revert, exercising the real `fs/write_text_file` handler.
+ *
+ * Project files live in a real temp directory so every assertion reads genuine bytes from disk.
+ * Session bookkeeping (preferences and history) uses an in-memory file system, because those loads
+ * run off the main dispatcher and must not block the virtual clock.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AgentHunkReviewTest {
+    private val projectDir = Files.createTempDirectory("agent-hunk-review").toFile()
+
+    // The IDE resolves agent paths canonically (on macOS `/var` is a symlink to `/private/var`),
+    // so the file under test must use the canonical path to match the review map's keys.
+    private val projectPath = projectDir.canonicalPath
+    private val target = File(projectPath, "src/Reader.kt")
+    private val fileSystem = mockk<FileSystem>()
+    private val viewModels = mutableListOf<AgentSessionViewModel>()
+    private val transport = HunkReviewTransport()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+        target.parentFile.mkdirs()
+        // Preferences and history are answered from memory; project writes reach the real disk.
+        coEvery { fileSystem.exists(any()) } answers {
+            val path = firstArg<String>()
+            path.endsWith("agent-history") || File(path).exists()
+        }
+        coEvery { fileSystem.createDirectory(any()) } answers {
+            File(firstArg<String>()).mkdirs()
+            Result.success(Unit)
+        }
+        coEvery { fileSystem.readText(any(), any()) } answers {
+            val file = File(firstArg<String>())
+            if (file.exists()) Result.success(file.readText()) else Result.failure(IllegalStateException("missing"))
+        }
+        coEvery { fileSystem.writeText(any(), any(), any()) } answers {
+            val file = File(firstArg<String>())
+            file.parentFile?.mkdirs()
+            file.writeText(secondArg())
+            Result.success(Unit)
+        }
+        coEvery { fileSystem.delete(any()) } answers {
+            File(firstArg<String>()).delete()
+            Result.success(Unit)
+        }
+        coEvery { fileSystem.listDirectory(any()) } answers {
+            val directory = File(firstArg<String>())
+            Result.success(
+                directory.listFiles().orEmpty().map { child ->
+                    FileEntry(child.name, child.path, child.isDirectory, child.isFile, false, 0, 0, false)
+                },
+            )
+        }
+    }
+
+    @AfterTest
+    fun tearDown() {
+        viewModels.forEach { it.dispose() }
+        Dispatchers.resetMain()
+        projectDir.deleteRecursively()
+    }
+
+    @Test
+    fun revertingOneHunkRestoresOnlyItsLinesAndKeepsSiblingsPending() =
+        runTest {
+            val vm = connectedViewModel()
+            val before = "header\nkeep-a\ndrop-me\nkeep-b\ntweak-me\nfooter\n"
+            val after = "header\nkeep-a\nDROPPED\nkeep-b\nTWEAKED\nfooter\n"
+            editAsAgent(vm, before, after)
+
+            val hunks =
+                vm.state.value.reviewFileHunks
+                    .getValue(target.path)
+            assertEquals(2, hunks.size)
+            assertEquals("@@ -3 +3 @@", hunks[0].header)
+            assertEquals("@@ -5 +5 @@", hunks[1].header)
+
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            // Only the first hunk is restored; the second edit survives on disk.
+            assertEquals("header\nkeep-a\ndrop-me\nkeep-b\nTWEAKED\nfooter\n", target.readText())
+            assertNull(vm.state.value.reviewConflicts[target.path])
+
+            // Hunks are recomputed against the new contents: one remains, now at index 0.
+            val remaining =
+                vm.state.value.reviewFileHunks
+                    .getValue(target.path)
+            assertEquals(1, remaining.size)
+            assertEquals(listOf("TWEAKED"), remaining.single().newLines)
+            assertEquals(listOf("tweak-me"), remaining.single().oldLines)
+        }
+
+    @Test
+    fun transcriptDiffCardTracksAPartialRevert() =
+        runTest {
+            val vm = connectedViewModel()
+            val before = "header\ndrop-me\nmiddle\ntweak-me\nfooter\n"
+            val after = "header\nDROPPED\nmiddle\nTWEAKED\nfooter\n"
+            editAsAgent(vm, before, after) { vm ->
+                // A real agent edit reports the change as a tool-call diff, which draws the card.
+                reportToolDiff(vm, oldText = before, newText = after)
+            }
+
+            fun diffCard(): Block.Diff? =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.Agent>()
+                    .flatMap { it.blocks }
+                    .filterIsInstance<Block.Diff>()
+                    .firstOrNull { it.absolutePath == target.path }
+
+            // Before any decision the card shows both changes.
+            val original = diffCard()
+            assertNotNull(original)
+            assertTrue(original.lines.any { it.text == "DROPPED" })
+            assertTrue(original.lines.any { it.text == "TWEAKED" })
+
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            // The reverted change leaves the card; the change still on disk stays on it.
+            val partial = assertNotNull(diffCard())
+            assertTrue(partial.lines.none { it.text == "DROPPED" }, "reverted line should leave the preview")
+            assertTrue(partial.lines.any { it.text == "TWEAKED" }, "surviving change should stay in the preview")
+            // The card is still pending, so it keeps offering a decision.
+            assertEquals(DiffDecision.PROPOSED, partial.decision)
+        }
+
+    @Test
+    fun keepingEachHunkCompletesTheFileAsKeptWithoutWritingToDisk() =
+        runTest {
+            val vm = connectedViewModel()
+            val before = "a\nold1\nb\nold2\nc\n"
+            val after = "a\nnew1\nb\nnew2\nc\n"
+            editAsAgent(vm, before, after)
+            assertEquals(
+                2,
+                vm.state.value.reviewFileHunks
+                    .getValue(target.path)
+                    .size,
+            )
+
+            vm.dispatch(AgentIntent.KeepReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+            // Keep never writes: the edited contents stay exactly as the agent left them.
+            assertEquals(after, target.readText())
+            assertEquals(
+                1,
+                vm.state.value.reviewFileHunks
+                    .getValue(target.path)
+                    .size,
+            )
+
+            vm.dispatch(AgentIntent.KeepReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+            // The last hunk completes the file, so it no longer offers per-hunk controls.
+            assertTrue(
+                vm.state.value.reviewFileHunks[target.path]
+                    .isNullOrEmpty(),
+            )
+            assertEquals(after, target.readText())
+        }
+
+    @Test
+    fun revertingEveryHunkCompletesTheFileAsReverted() =
+        runTest {
+            val vm = connectedViewModel()
+            val before = "one\ntwo\nthree\n"
+            val after = "ONE\ntwo\nTHREE\n"
+            editAsAgent(vm, before, after)
+
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 1))
+            runCurrent()
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            assertEquals(before, target.readText())
+            assertTrue(
+                vm.state.value.reviewFileHunks[target.path]
+                    .isNullOrEmpty(),
+            )
+        }
+
+    @Test
+    fun aStaleIndexIsRefusedWithoutTouchingTheFile() =
+        runTest {
+            val vm = connectedViewModel()
+            val after = "a\nNEW\nb\n"
+            editAsAgent(vm, "a\nold\nb\n", after)
+
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 7))
+            runCurrent()
+            assertEquals(after, target.readText())
+            assertTrue(
+                vm.state.value.reviewConflicts[target.path]
+                    .orEmpty()
+                    .contains("no longer pending"),
+            )
+        }
+
+    @Test
+    fun anOutsideEditBlocksHunkRevertsAndLeavesTheFileAlone() =
+        runTest {
+            val vm = connectedViewModel()
+            editAsAgent(vm, "a\nold\nb\n", "a\nNEW\nb\n")
+
+            val diverged = "a\nNEW\nb\nedited-by-user\n"
+            target.writeText(diverged)
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            assertEquals(diverged, target.readText())
+            assertTrue(
+                vm.state.value.reviewConflicts[target.path]
+                    .orEmpty()
+                    .contains("changed outside"),
+            )
+        }
+
+    @Test
+    fun aFileTheAgentCreatedNeverOffersHunks() =
+        runTest {
+            val vm = connectedViewModel()
+            val created = File(projectDir, "Generated.kt")
+            // The file does not exist beforehand, so there are no pre-edit lines to restore.
+            startTurn(vm) { vm.writeTextFile(WriteTextFileRequest("s1", created.path, "brand new\n")) }
+
+            assertTrue(
+                vm.state.value.reviewFileHunks[created.path]
+                    .isNullOrEmpty(),
+            )
+        }
+
+    @Test
+    fun trailingNewlineConventionIsPreservedAcrossHunkReverts() =
+        runTest {
+            val vm = connectedViewModel()
+            // Neither version ends with a newline.
+            editAsAgent(vm, "x\nold", "x\nnew")
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+            assertEquals("x\nold", target.readText())
+        }
+
+    private fun connectedViewModel(): AgentSessionViewModel =
+        AgentSessionViewModel(
+            projectPath = projectPath,
+            fileSystem = fileSystem,
+            transportFactory = { transport },
+        ).also { viewModels += it }
+
+    /** Places [before] on disk, then lets the agent overwrite it with [after] through the real handler. */
+    private suspend fun kotlinx.coroutines.test.TestScope.editAsAgent(
+        vm: AgentSessionViewModel,
+        before: String?,
+        after: String,
+        duringTurn: suspend (AgentSessionViewModel) -> Unit = {},
+    ) {
+        if (before != null) target.writeText(before)
+        startTurn(vm) {
+            vm.writeTextFile(WriteTextFileRequest("s1", target.path, after))
+            duringTurn(vm)
+        }
+    }
+
+    /** Reports the edit as a tool-call diff, the update that draws a diff card in the transcript. */
+    private suspend fun reportToolDiff(
+        vm: AgentSessionViewModel,
+        oldText: String,
+        newText: String,
+    ) {
+        vm.sessionUpdate(
+            SessionNotification(
+                sessionId = "s1",
+                update =
+                    SessionUpdate.ToolCallStart(
+                        toolCallId = "call-edit",
+                        title = "Edit Reader.kt",
+                        kind = ToolKind.EDIT,
+                        status = ToolCallStatus.IN_PROGRESS,
+                        content =
+                            listOf(
+                                ToolCallContent(
+                                    type = "diff",
+                                    path = target.path,
+                                    oldText = oldText,
+                                    newText = newText,
+                                ),
+                            ),
+                    ),
+            ),
+        )
+    }
+
+    /** Opens a streaming turn, the only state in which an agent file write is accepted, then ends it. */
+    private suspend fun kotlinx.coroutines.test.TestScope.startTurn(
+        vm: AgentSessionViewModel,
+        edit: suspend () -> Unit,
+    ) {
+        vm.dispatch(AgentIntent.EnsureConnected)
+        runCurrent()
+        vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
+        runCurrent()
+        vm.dispatch(AgentIntent.Send("Edit the file"))
+        runCurrent()
+        edit()
+        runCurrent()
+        // Review decisions are refused while the agent is running, so finish the turn first.
+        transport.finishTurn()
+        runCurrent()
+    }
+}

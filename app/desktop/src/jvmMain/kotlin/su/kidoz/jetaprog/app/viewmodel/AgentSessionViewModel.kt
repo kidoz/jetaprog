@@ -135,6 +135,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentMenuRow
 import su.kidoz.jetaprog.app.ui.agent.AgentOption
+import su.kidoz.jetaprog.app.ui.agent.AgentReviewHunk
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTelemetry
 import su.kidoz.jetaprog.app.ui.agent.AgentStopState
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
@@ -886,8 +887,104 @@ public class AgentSessionViewModel(
             is AgentIntent.DismissReviewFile -> {
                 decideReviewFile(intent.key, accept = false)
             }
+
+            is AgentIntent.KeepReviewHunk -> {
+                keepReviewHunk(intent.path, intent.hunkIndex)
+            }
+
+            is AgentIntent.RevertReviewHunk -> {
+                revertReviewHunk(intent.path, intent.hunkIndex)
+            }
         }
         rememberDraft()
+    }
+
+    /**
+     * Accepts a single hunk by folding it into the file's pending baseline. No disk write happens.
+     *
+     * When that was the last pending hunk the file completes as kept.
+     */
+    private suspend fun keepReviewHunk(
+        rawPath: String,
+        hunkIndex: Int,
+    ) {
+        if (_state.value.isStreaming) {
+            _state.update { it.copy(reviewNotice = REVIEW_BUSY_NOTICE) }
+            return
+        }
+        val path = runCatching { pathGuard.resolve(rawPath) }.getOrNull()
+        if (path == null) {
+            reviewConflict(rawPath, "Cannot review this path outside the project.")
+            return
+        }
+        if (!fileReview.keepHunk(path, hunkIndex)) {
+            reviewConflict(path, "This change is no longer pending. Refresh review and try again.")
+            return
+        }
+        invalidateCheckEvidence()
+        if (!fileReview.hasHunks(path)) {
+            fileReview.keep(path)
+            finishFileReview(path, DiffDecision.ACCEPTED)
+        } else {
+            refreshDiffPreview(path)
+            publishReviewCounts()
+            persistReviewDecision()
+        }
+    }
+
+    /**
+     * Restores a single hunk to its pre-edit lines, leaving the file's other hunks pending.
+     *
+     * The same guards as a file-level revert apply: the agent must be idle, the editor must have no
+     * unsaved buffer, and the file on disk must still match the recorded snapshot.
+     */
+    private suspend fun revertReviewHunk(
+        rawPath: String,
+        hunkIndex: Int,
+    ) {
+        if (_state.value.isStreaming) {
+            _state.update { it.copy(reviewNotice = REVIEW_BUSY_NOTICE) }
+            return
+        }
+        val path = runCatching { pathGuard.resolve(rawPath) }.getOrNull()
+        if (path == null) {
+            reviewConflict(rawPath, "Cannot review this path outside the project.")
+            return
+        }
+        if (isEditorDirty(path)) {
+            reviewConflict(path, "Revert blocked: this file has unsaved editor changes.")
+            return
+        }
+        val current = currentSnapshot(path)
+        if (current == null || !fileReview.matchesRecorded(path, current)) {
+            reviewConflict(
+                path,
+                "Revert blocked: this file changed outside the pending agent edits. Review it manually.",
+            )
+            return
+        }
+        val restored = fileReview.revertedHunkText(path, hunkIndex)
+        if (restored == null) {
+            reviewConflict(path, "This change is no longer pending. Refresh review and try again.")
+            return
+        }
+        val result = fileSystem.writeText(path, restored)
+        if (result.isFailure) {
+            reviewConflict(path, "Revert failed: ${result.exceptionOrNull()?.message ?: "file operation failed"}")
+            return
+        }
+        fileReview.revertedHunk(path, restored)
+        checkpoints.noteDisk(path, FileSnapshot(existed = true, content = restored))
+        invalidateCheckEvidence()
+        if (!fileReview.hasHunks(path)) {
+            fileReview.keep(path)
+            finishFileReview(path, DiffDecision.REJECTED)
+        } else {
+            refreshDiffPreview(path)
+            publishReviewCounts()
+            persistReviewDecision()
+        }
+        onWorkspaceFilesChanged(listOf(path))
     }
 
     // ------------------------------------------------------------------------
@@ -3458,6 +3555,36 @@ public class AgentSessionViewModel(
         _state.update { it.copy(reviewVisible = true, reviewConflicts = it.reviewConflicts + (path to notice)) }
     }
 
+    /**
+     * Refreshes a pending diff card's preview so the transcript shows what is still unreviewed.
+     *
+     * After a single-hunk decision the file on disk is partly reverted or partly accepted, while the
+     * agent's original diff would still show every change. Recomputing the preview from the remaining
+     * IDE-observed hunks keeps the card in step with the file. Only the display lines change:
+     * [Block.Diff.oldText] and [Block.Diff.newText] drive decision continuity and are left alone.
+     */
+    private fun refreshDiffPreview(path: String) {
+        val remaining = fileReview.hunks(path)
+        val (lines, added, removed) =
+            if (remaining.isEmpty()) {
+                Triple(emptyList(), 0, 0)
+            } else {
+                computeDiff(
+                    remaining.flatMap { it.oldLines }.joinToString("\n"),
+                    remaining.flatMap { it.newLines }.joinToString("\n"),
+                )
+            }
+        mutateBlocks { block ->
+            if (block is Block.Diff && block.decision == DiffDecision.PROPOSED &&
+                resolvedPath(block.absolutePath) == path
+            ) {
+                block.copy(lines = lines, added = added, removed = removed)
+            } else {
+                block
+            }
+        }
+    }
+
     private fun finishFileReview(
         path: String,
         decision: DiffDecision,
@@ -3532,7 +3659,18 @@ public class AgentSessionViewModel(
                         .netReviewDelta(contents.first, contents.second)
                         ?.let { path to it }
                 }.toMap()
-        _state.update { it.copy(reviewCounts = counts) }
+        val hunks =
+            fileReview.reviewableHunks().mapValues { (_, fileHunks) ->
+                fileHunks.map { hunk ->
+                    AgentReviewHunk(
+                        index = hunk.index,
+                        header = hunk.header,
+                        oldLines = hunk.oldLines,
+                        newLines = hunk.newLines,
+                    )
+                }
+            }
+        _state.update { it.copy(reviewCounts = counts, reviewFileHunks = hunks) }
     }
 
     /**

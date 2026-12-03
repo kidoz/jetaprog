@@ -743,6 +743,10 @@ internal fun SendButton(
  * @param modifier Layout modifier for the card.
  * @param verification Optional command evidence shown before file decisions.
  * @param showHeader Whether to show the standalone header when not hosted in a review scope panel.
+ * @param fileHunks Per-hunk review keyed by file path. A file appears only while its current contents
+ *     match the IDE-recorded snapshot, so partial decisions stay safe.
+ * @param onKeepHunk Accepts a single hunk, leaving the file's other hunks pending.
+ * @param onRevertHunk Restores a single hunk to its pre-edit lines.
  */
 @Composable
 internal fun ReviewCard(
@@ -754,6 +758,9 @@ internal fun ReviewCard(
     onOpen: ((String) -> Unit)? = null,
     verification: (@Composable () -> Unit)? = null,
     showHeader: Boolean = true,
+    fileHunks: Map<String, List<AgentReviewHunk>> = emptyMap(),
+    onKeepHunk: ((path: String, hunkIndex: Int) -> Unit)? = null,
+    onRevertHunk: ((path: String, hunkIndex: Int) -> Unit)? = null,
 ) {
     if (files.isEmpty()) return
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
@@ -904,7 +911,128 @@ internal fun ReviewCard(
                         )
                     }
                 }
+                // Partial decisions are offered only for an undecided file whose contents still match
+                // the snapshot the IDE recorded, so each hunk maps to real lines on disk.
+                val pendingHunks = fileHunks[file.key].orEmpty()
+                if (file.statusLabel == null && pendingHunks.isNotEmpty() &&
+                    onKeepHunk != null && onRevertHunk != null
+                ) {
+                    ReviewHunkDrawer(
+                        hunks = pendingHunks,
+                        onKeep = { hunkIndex -> onKeepHunk(file.key, hunkIndex) },
+                        onRevert = { hunkIndex -> onRevertHunk(file.key, hunkIndex) },
+                    )
+                }
             }
+        }
+    }
+}
+
+private const val HUNK_PREVIEW_LINES = 12
+
+/** An expandable list of a file's hunks, each with its own Keep and Revert actions. */
+@Composable
+private fun ReviewHunkDrawer(
+    hunks: List<AgentReviewHunk>,
+    onKeep: (Int) -> Unit,
+    onRevert: (Int) -> Unit,
+) {
+    var expanded by remember(hunks.size) { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        DisclosureRow(
+            label = "${hunks.size} ${if (hunks.size == 1) "hunk" else "hunks"}",
+            summary = "Review individually",
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            onClickLabel = "Show or hide individual hunks",
+        )
+        if (expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                hunks.forEach { hunk ->
+                    ReviewHunkCard(hunk = hunk, onKeep = { onKeep(hunk.index) }, onRevert = { onRevert(hunk.index) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewHunkCard(
+    hunk: AgentReviewHunk,
+    onKeep: () -> Unit,
+    onRevert: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val preview =
+        remember(hunk) {
+            buildList {
+                hunk.oldLines.forEach { add(false to it) }
+                hunk.newLines.forEach { add(true to it) }
+            }
+        }
+    val shown = preview.take(HUNK_PREVIEW_LINES)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.codeBlockBackground)
+                .border(Dimensions.dividerThickness.dp, colors.divider, shape),
+    ) {
+        Text(
+            text = hunk.header,
+            color = colors.accent,
+            fontSize = 11.sp,
+            fontFamily = JetaProgFonts.codeFont,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        )
+        shown.forEach { (isAddition, line) ->
+            Text(
+                text = (if (isAddition) "+" else "-") + line,
+                color = if (isAddition) colors.diffAddedText else colors.diffRemovedText,
+                fontSize = 11.5.sp,
+                fontFamily = JetaProgFonts.codeFont,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (isAddition) colors.diffAddedBackground else colors.diffRemovedBackground)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp),
+            )
+        }
+        if (preview.size > shown.size) {
+            Text(
+                text = "… ${preview.size - shown.size} more lines",
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            PillButton(
+                text = "Keep hunk",
+                icon = Icons.Filled.Check,
+                background = colors.success.copy(alpha = 0.16f),
+                foreground = colors.success,
+                onClick = onKeep,
+                bordered = true,
+            )
+            PillButton(
+                text = "Revert hunk",
+                icon = Icons.Filled.Close,
+                background = colors.buttonBackground,
+                foreground = colors.textPrimary,
+                onClick = onRevert,
+                bordered = true,
+            )
         }
     }
 }

@@ -142,6 +142,9 @@ internal fun AgentReviewPanel(
                         .firstOrNull { it.absolutePath == path }
                         ?.let { dispatch(AgentIntent.OpenDiff(it.id)) }
                 },
+                fileHunks = state.reviewFileHunks,
+                onKeepHunk = { path, hunkIndex -> dispatch(AgentIntent.KeepReviewHunk(path, hunkIndex)) },
+                onRevertHunk = { path, hunkIndex -> dispatch(AgentIntent.RevertReviewHunk(path, hunkIndex)) },
                 verification = { AgentChecksSection(checks, state.workspacePath) },
             )
         } else {

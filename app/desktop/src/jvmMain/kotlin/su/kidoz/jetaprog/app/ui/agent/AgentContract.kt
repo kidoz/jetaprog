@@ -776,6 +776,13 @@ public data class AgentUiState(
     val workspaceReview: WorkspaceReviewState = WorkspaceReviewState(),
     /** Exact net counts for files with complete IDE-observed baselines. */
     val reviewCounts: Map<String, ReviewDelta> = emptyMap(),
+    /**
+     * Per-hunk review for pending files, keyed by absolute path.
+     *
+     * A file appears here only while it is an uninterrupted chain of existing text files whose
+     * current contents match what the IDE last recorded; otherwise it offers file-level review only.
+     */
+    val reviewFileHunks: Map<String, List<AgentReviewHunk>> = emptyMap(),
     /** File-specific reasons a revert could not safely proceed. */
     val reviewConflicts: Map<String, String> = emptyMap(),
     /** A short explanation for a refused review command or action. */
@@ -815,6 +822,25 @@ public data class AgentUiState(
                 )
             }
 }
+
+/**
+ * One reviewable change in a pending file, offered for per-hunk Keep / Revert.
+ *
+ * Derived only from full-file snapshots the IDE observed around agent writes, never from
+ * agent-supplied diff text.
+ *
+ * @property index Stable position within the file's hunk list, used by hunk decisions.
+ * @property header Unified-diff hunk header, for example `@@ -10,3 +10,4 @@`.
+ * @property oldLines Lines this hunk replaced; a revert restores them.
+ * @property newLines Lines this hunk currently holds; a keep accepts them.
+ */
+@Immutable
+public data class AgentReviewHunk(
+    val index: Int,
+    val header: String,
+    val oldLines: List<String>,
+    val newLines: List<String>,
+)
 
 /** User intents for the agent surface. */
 public sealed interface AgentIntent {
@@ -974,6 +1000,27 @@ public sealed interface AgentIntent {
     /** Report a local image attachment error (unsupported format, size limit, or capability mismatch). */
     public data class ReportImageError(
         val message: String,
+    ) : AgentIntent
+
+    /**
+     * Accept a single hunk in the pending file at [path], leaving its other hunks pending.
+     *
+     * No disk write happens; the hunk is folded into the file's pending baseline.
+     */
+    public data class KeepReviewHunk(
+        val path: String,
+        val hunkIndex: Int,
+    ) : AgentIntent
+
+    /**
+     * Restore a single hunk in the pending file at [path] to its pre-edit lines.
+     *
+     * Refused while the agent is running, when the file has unsaved editor changes, or when the
+     * file on disk no longer matches the snapshot the hunk was computed from.
+     */
+    public data class RevertReviewHunk(
+        val path: String,
+        val hunkIndex: Int,
     ) : AgentIntent
 
     /**
