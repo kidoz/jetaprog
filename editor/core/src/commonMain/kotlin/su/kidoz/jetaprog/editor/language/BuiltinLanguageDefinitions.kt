@@ -37,7 +37,7 @@ internal object BuiltinLanguageDefinitions {
             ),
             LanguageDefinition(
                 id = LanguageId.PYTHON,
-                extensions = listOf("py", "pyi"),
+                extensions = listOf("py", "pyi", "pyw"),
                 aliases = listOf("Python"),
                 lexerId = "python",
             ),

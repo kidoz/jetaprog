@@ -1,0 +1,128 @@
+package su.kidoz.jetaprog.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
+
+/** A compact language badge for display alongside a file name. */
+@Composable
+public fun FileIcon(
+    fileName: String,
+    modifier: Modifier = Modifier,
+    isIgnored: Boolean = false,
+) {
+    val palette = LocalIntelliJColors.current
+    val (typeColor, label) = fileBadgeFor(fileName, palette)
+    val color = if (isIgnored) palette.treeForegroundIgnored else typeColor
+    Box(
+        modifier =
+            modifier
+                .size(Dimensions.iconMd.dp)
+                .background(color, RoundedCornerShape(Dimensions.gitFileBadgeCornerRadius.dp))
+                .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (color.luminance() > BLACK_WHITE_CROSSOVER) Color.Black else Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            fontSize = if (label.length > 2) 8.sp else MaterialTheme.typography.labelSmall.fontSize,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+// Relative luminance at which black and white have equal contrast against a solid fill.
+private const val BLACK_WHITE_CROSSOVER = 0.179f
+
+internal fun fileBadgeFor(
+    fileName: String,
+    palette: IntelliJPalette,
+): Pair<Color, String> {
+    val name = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase()
+    if (name.endsWith(".gradle.kts")) return palette.fileIconGradle to "Gr"
+    return when (LanguageDefinitionRegistry.detect(name)) {
+        LanguageId.KOTLIN -> palette.iconKotlin to "K"
+        LanguageId.JAVA -> palette.iconJava to "J"
+        LanguageId.JAVASCRIPT -> palette.fileIconJavascript to "JS"
+        LanguageId.TYPESCRIPT -> palette.fileIconTypescript to "TS"
+        LanguageId.PYTHON -> palette.iconPython to "Py"
+        LanguageId.C -> palette.iconCpp to "C"
+        LanguageId.CPP -> palette.iconCpp to "C++"
+        LanguageId.CSHARP -> palette.iconVala to "C#"
+        LanguageId.MSBUILD -> palette.fileIconGradle to "MS"
+        LanguageId.DOTPROLOG -> palette.iconRust to "PL"
+        LanguageId.RUST -> palette.iconRust to "Rs"
+        LanguageId.GO, LanguageId.GO_MOD, LanguageId.GO_WORK, LanguageId.GO_SUM -> palette.info to "Go"
+        LanguageId.VALA, LanguageId.VAPI -> palette.iconVala to "V"
+        LanguageId.SQL -> palette.fileIconData to "SQL"
+        LanguageId.POSTGRESQL -> palette.fileIconTypescript to "Pg"
+        LanguageId.STARROCKS -> palette.iconJava to "SR"
+        LanguageId.JSON -> palette.fileIconData to "{}"
+        LanguageId.XML -> palette.fileIconMarkup to "X"
+        LanguageId.HTML -> palette.fileIconMarkup to "<>"
+        LanguageId.CSS -> palette.fileIconTypescript to "#"
+        LanguageId.MARKDOWN -> palette.fileIconMarkdown to "Md"
+        LanguageId.YAML -> palette.fileIconMarkup to "Y"
+        LanguageId.TOML -> palette.fileIconToml to "T"
+        LanguageId.CMAKE -> palette.fileIconGradle to "CM"
+        LanguageId.MESON -> palette.fileIconGradle to "Me"
+        LanguageId.GITIGNORE -> palette.iconGit to "G"
+        else -> otherFileBadge(name, palette)
+    }
+}
+
+private fun otherFileBadge(
+    name: String,
+    palette: IntelliJPalette,
+): Pair<Color, String> =
+    when (name) {
+        ".gitattributes", ".gitmodules" -> {
+            palette.iconGit to "G"
+        }
+
+        ".editorconfig" -> {
+            palette.fileIconData to "C"
+        }
+
+        ".env", ".env.local" -> {
+            palette.fileIconData to "E"
+        }
+
+        "dockerfile" -> {
+            palette.info to "D"
+        }
+
+        "makefile", "justfile" -> {
+            palette.fileIconGradle to "M"
+        }
+
+        else -> {
+            when (name.substringAfterLast('.', "")) {
+                "gradle" -> palette.fileIconGradle to "Gr"
+                "properties" -> palette.fileIconData to "P"
+                "sh", "zsh", "bash" -> palette.success to "$"
+                "txt" -> palette.textSecondary to "T"
+                else -> palette.iconFile to (name.trimStart('.').firstOrNull()?.uppercase() ?: "?")
+            }
+        }
+    }

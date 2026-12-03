@@ -69,6 +69,7 @@ import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.project.FileActionResult
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
+import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileNameDialog
@@ -723,10 +724,10 @@ private fun ProjectTreeNode(
                     modifier = Modifier.size(18.dp).padding(end = Spacing.xs.dp),
                 )
             } else {
-                FileTypeIcon(
+                FileIcon(
                     fileName = file.name,
                     isIgnored = isIgnored,
-                    modifier = Modifier.size(18.dp).padding(end = Spacing.xs.dp),
+                    modifier = Modifier.padding(end = Spacing.xs.dp),
                 )
             }
 
@@ -871,55 +872,6 @@ private fun IndentGuide() {
                     .width(1.dp)
                     .fillMaxHeight()
                     .background(LocalIntelliJColors.current.treeIndentGuide),
-        )
-    }
-}
-
-@Composable
-private fun FileTypeIcon(
-    fileName: String,
-    isIgnored: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-
-    val (typeColor, label) =
-        when (extension) {
-            "kt" -> LocalIntelliJColors.current.iconKotlin to "K"
-            "kts" -> LocalIntelliJColors.current.iconKotlin to "K"
-            "java" -> LocalIntelliJColors.current.iconJava to "J"
-            "rs" -> LocalIntelliJColors.current.iconRust to "R"
-            "cpp", "cc", "cxx", "c", "h", "hpp" -> LocalIntelliJColors.current.iconCpp to "C"
-            "vala", "vapi" -> LocalIntelliJColors.current.iconVala to "V"
-            "xml" -> LocalIntelliJColors.current.fileIconMarkup to "X"
-            "json" -> LocalIntelliJColors.current.fileIconData to "{"
-            "md" -> LocalIntelliJColors.current.fileIconMarkdown to "M"
-            "gradle" -> LocalIntelliJColors.current.fileIconGradle to "G"
-            "yaml", "yml" -> LocalIntelliJColors.current.fileIconMarkup to "Y"
-            "toml" -> LocalIntelliJColors.current.fileIconToml to "T"
-            "properties" -> LocalIntelliJColors.current.fileIconData to "P"
-            "txt" -> LocalIntelliJColors.current.textSecondary to "T"
-            "py" -> LocalIntelliJColors.current.iconPython to "P"
-            "js", "jsx" -> LocalIntelliJColors.current.fileIconJavascript to "J"
-            "ts", "tsx" -> LocalIntelliJColors.current.fileIconTypescript to "T"
-            "gitignore" -> LocalIntelliJColors.current.iconGit to "G"
-            else -> LocalIntelliJColors.current.iconFile to ""
-        }
-
-    val color = if (isIgnored) LocalIntelliJColors.current.treeForegroundIgnored else typeColor
-
-    Box(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                .background(color.copy(alpha = 0.15f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = color,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
         )
     }
 }

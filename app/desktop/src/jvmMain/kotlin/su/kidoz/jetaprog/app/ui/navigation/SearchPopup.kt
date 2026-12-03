@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -378,13 +379,16 @@ private fun SearchResultItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            // Icon
-            Icon(
-                imageVector = result.target.kind.toIcon(),
-                contentDescription = null,
-                tint = result.target.kind.toColor(),
-                modifier = Modifier.size(16.dp),
-            )
+            if (result.target.kind == NavigationSymbolKind.FILE) {
+                FileIcon(fileName = result.target.name)
+            } else {
+                Icon(
+                    imageVector = result.target.kind.toIcon(),
+                    contentDescription = null,
+                    tint = result.target.kind.toColor(),
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
+                )
+            }
 
             // Name with highlighted matches
             Text(

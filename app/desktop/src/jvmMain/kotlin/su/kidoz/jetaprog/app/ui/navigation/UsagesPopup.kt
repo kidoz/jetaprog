@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -282,12 +282,7 @@ private fun UsageGroupHeaderRow(
             )
 
             // File icon
-            Icon(
-                imageVector = Icons.Default.Description,
-                contentDescription = null,
-                tint = LocalIntelliJColors.current.iconFile,
-                modifier = Modifier.size(16.dp),
-            )
+            FileIcon(fileName = group.fileName)
 
             // File name
             Text(

@@ -45,6 +45,7 @@ import su.kidoz.jetaprog.app.ui.agent.ReviewScope
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -52,7 +53,6 @@ import su.kidoz.jetaprog.app.ui.components.JetaProgLogo
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.panels.Avatar
-import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -353,18 +353,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             }
         }
 
-        GallerySection("File badges · FileBadge") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
-                listOf("Main.kt", "App.java", "lib.rs", "script.py", "README", "data.json").forEach { name ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-                    ) {
-                        FileBadge(fileName = name)
-                        Text(text = name, color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
-                    }
-                }
-            }
+        GallerySection("File icons · FileIcon") {
+            FileIconSamples()
         }
 
         GallerySection("Popup chrome · popupChrome + PopupListRow") {
@@ -473,5 +463,47 @@ private fun SwatchCard(swatch: Swatch) {
             fontFamily = JetaProgFonts.codeFont,
             modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         )
+    }
+}
+
+@Composable
+internal fun FileIconSamples() {
+    val names =
+        listOf(
+            "Main.kt",
+            "App.java",
+            "lib.rs",
+            "main.go",
+            "stub.pyi",
+            "view.jsx",
+            "app.mts",
+            "io.h",
+            "lib.hpp",
+            "App.cs",
+            "window.vala",
+            "rules.pl",
+            "build.gradle.kts",
+            "query.sql",
+            "query.postgres.sql",
+            "query.sr.sql",
+            "go.mod",
+            "CMakeLists.txt",
+            "data.json",
+            ".gitignore",
+            "README",
+        )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        names.forEach { name ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                FileIcon(fileName = name)
+                Text(text = name, color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
+            }
+        }
     }
 }

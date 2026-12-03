@@ -198,10 +198,7 @@ private fun IntelliJTab(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             // File icon
-            FileIcon(
-                fileName = tab.name,
-                modifier = Modifier.size(16.dp),
-            )
+            FileIcon(fileName = tab.name)
 
             // File name
             Text(
@@ -277,53 +274,3 @@ private fun CloseButton(onClick: () -> Unit) {
         )
     }
 }
-
-/**
- * File icon based on file extension.
- */
-@Composable
-public fun FileIcon(
-    fileName: String,
-    modifier: Modifier = Modifier,
-) {
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    val color = getFileIconColor(extension)
-
-    // Simple colored square as icon placeholder
-    Box(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                .background(color.copy(alpha = 0.15f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = extension.take(2).uppercase(),
-            color = color,
-            fontSize = 7.sp,
-        )
-    }
-}
-
-/**
- * Returns the icon color for a file extension.
- */
-@Composable
-private fun getFileIconColor(extension: String): Color =
-    when (extension) {
-        "kt", "kts" -> LocalIntelliJColors.current.iconKotlin
-        "java" -> LocalIntelliJColors.current.iconJava
-        "rs" -> LocalIntelliJColors.current.iconRust
-        "cpp", "cc", "cxx", "c", "h", "hpp" -> LocalIntelliJColors.current.iconCpp
-        "vala", "vapi" -> LocalIntelliJColors.current.iconVala
-        "xml", "html", "htm" -> LocalIntelliJColors.current.fileIconMarkup
-        "json" -> LocalIntelliJColors.current.fileIconData
-        "md", "markdown" -> LocalIntelliJColors.current.fileIconMarkdown
-        "gradle", "gradle.kts" -> LocalIntelliJColors.current.fileIconGradle
-        "yaml", "yml" -> LocalIntelliJColors.current.fileIconMarkup
-        "toml" -> LocalIntelliJColors.current.fileIconToml
-        "py" -> LocalIntelliJColors.current.iconPython
-        "js", "jsx" -> LocalIntelliJColors.current.fileIconJavascript
-        "ts", "tsx" -> LocalIntelliJColors.current.fileIconTypescript
-        else -> LocalIntelliJColors.current.iconFile
-    }

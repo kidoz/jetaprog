@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -15,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.vcs.GitChange
@@ -62,66 +62,10 @@ internal fun Avatar(
     }
 }
 
-/** A small colored file-type badge with a single letter. */
+/** Compact file icon used alongside changed paths. */
 @Composable
 internal fun FileBadge(fileName: String) {
-    val (color, label) = badgeFor(fileName)
-    Box(
-        modifier =
-            Modifier
-                .size(Dimensions.gitFileBadgeSize.dp)
-                .clip(RoundedCornerShape(Dimensions.gitFileBadgeCornerRadius.dp))
-                .background(color),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-internal fun badgeFor(fileName: String): Pair<Color, String> {
-    val palette = LocalIntelliJColors.current
-    return when (fileName.lowercase()) {
-        ".gitignore", ".gitattributes", ".gitmodules" -> palette.iconGit to "G"
-        ".editorconfig" -> palette.fileIconData to "C"
-        ".env", ".env.local" -> palette.fileIconData to "E"
-        "dockerfile" -> palette.info to "D"
-        "makefile", "justfile" -> palette.fileIconGradle to "M"
-        else -> extensionBadgeFor(fileName, palette)
-    }
-}
-
-private fun extensionBadgeFor(
-    fileName: String,
-    palette: su.kidoz.jetaprog.app.ui.theme.IntelliJPalette,
-): Pair<Color, String> {
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    val fallbackLetter =
-        fileName
-            .trimStart('.')
-            .firstOrNull()
-            ?.uppercase()
-            ?: "•"
-    return when (extension) {
-        "kt", "kts" -> palette.iconKotlin to "K"
-        "java" -> palette.iconJava to "J"
-        "rs" -> palette.iconRust to "R"
-        "py" -> palette.iconPython to "P"
-        "cpp", "cc", "cxx", "c", "h", "hpp" -> palette.iconCpp to "C"
-        "vala", "vapi" -> palette.iconVala to "V"
-        "xml", "html", "htm" -> palette.fileIconMarkup to "X"
-        "json" -> palette.fileIconData to "{"
-        "md", "markdown" -> palette.fileIconMarkdown to "M"
-        "gradle" -> palette.fileIconGradle to "G"
-        "yaml", "yml" -> palette.fileIconMarkup to "Y"
-        "toml" -> palette.fileIconToml to "T"
-        "properties" -> palette.fileIconData to "P"
-        "js", "jsx" -> palette.fileIconJavascript to "J"
-        "ts", "tsx" -> palette.fileIconTypescript to "T"
-        "sh", "zsh", "bash" -> palette.success to "$"
-        "txt" -> palette.textSecondary to "T"
-        else -> palette.iconFile to fallbackLetter
-    }
+    FileIcon(fileName, Modifier.size(Dimensions.gitFileBadgeSize.dp))
 }
 
 internal fun GitChangeType.statusLabel(): String =
