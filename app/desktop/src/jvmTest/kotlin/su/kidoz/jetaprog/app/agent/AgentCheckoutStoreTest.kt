@@ -29,14 +29,21 @@ class AgentCheckoutStoreTest {
     fun reopensExistingWorktreeAndTracksItsCurrentBranchAndActiveTab() =
         runTest {
             initializePair()
-            val saved = AgentCheckoutState(AgentWorktree(linked.path, "task"), true)
+            val tree = AgentWorktree(linked.path, "task")
+            val saved =
+                AgentCheckoutState(
+                    worktree = tree,
+                    worktreeActive = true,
+                    worktrees = listOf(tree),
+                    activeWorktreePath = tree.path,
+                )
             store.save(saved)
             assertEquals(saved, store.load().getOrThrow())
             git(linked, "switch", "-c", "renamed-task")
             val restored = store.load().getOrThrow()!!
             assertEquals("renamed-task", restored.worktree!!.branch)
             assertTrue(restored.worktreeActive)
-            store.save(restored.copy(worktreeActive = false))
+            store.save(restored.copy(worktreeActive = false, activeWorktreePath = null))
             assertFalse(store.load().getOrThrow()!!.worktreeActive)
             git(linked, "switch", "--detach")
             assertEquals(
@@ -84,9 +91,16 @@ class AgentCheckoutStoreTest {
         runTest {
             assertNull(store.load().getOrThrow())
             initializePair()
-            val previous = AgentCheckoutState(AgentWorktree(linked.path, "task"), true)
+            val tree = AgentWorktree(linked.path, "task")
+            val previous =
+                AgentCheckoutState(
+                    worktree = tree,
+                    worktreeActive = true,
+                    worktrees = listOf(tree),
+                    activeWorktreePath = tree.path,
+                )
             store.save(previous)
-            store.save(previous.copy(worktreeActive = false))
+            store.save(previous.copy(worktreeActive = false, activeWorktreePath = null))
             File(main, ".jetaprog/agent-checkouts.json").writeText("{broken")
             assertEquals(previous, store.load().getOrThrow())
             File(main, ".jetaprog/agent-checkouts.json.bak").writeText("{broken")

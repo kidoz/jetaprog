@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -27,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.adapter.EditorServiceBridge
-import su.kidoz.jetaprog.app.agent.AGENT_OTHER_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentCheckoutStore
 import su.kidoz.jetaprog.app.agent.AgentChoice
@@ -643,7 +643,7 @@ public class ProjectSession(
      */
     private var agentHostSlot: AgentSessionHost? = null
 
-    /** The agent a new chat launches. The worktree session uses the same choice. */
+    /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
     private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch())
 
     /**
@@ -675,25 +675,18 @@ public class ProjectSession(
             worktreeLauncher = GitAgentWorktreeLauncher(processExecutor, fileSystem),
             onWorktreeReady = { tree -> agentHostSlot?.attach(tree) },
             agentChoice = agentChoice,
-            onAgentSwitch = { launch ->
-                val other = agentHostSlot?.worktree?.value
-                if (other != null && other.state.value.isStreaming) {
-                    AGENT_OTHER_BUSY_NOTICE
-                } else {
-                    other?.applySharedAgent(launch)
-                    null
-                }
-            },
         )
 
     private val agentCheckoutStore = AgentCheckoutStore(fileSystem, processExecutor, projectPath)
+    private val worktreeWatchers = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
-    /** The main agent session and the created or restored linked checkout session. */
+    /** The main agent session and any created or restored linked checkout sessions. */
     public val agentSessionHost: AgentSessionHost =
         AgentSessionHost(
             main = agentSessionViewModel,
             loadCheckouts = agentCheckoutStore::load,
             saveCheckouts = agentCheckoutStore::save,
+            onWorktreeClosed = { path -> worktreeWatchers.remove(path)?.cancel() },
             openWorktree = ::worktreeAgent,
         ).also { agentHostSlot = it }
 
@@ -1219,24 +1212,18 @@ public class ProjectSession(
                 if (outcome.imported > 0) agentHostSlot?.showMain()
                 outcome
             },
-            agentChoice = agentChoice,
+            agentChoice = AgentChoice(agentChoice.launch),
             remembersAgentChoice = false,
-            onAgentSwitch = { launch ->
-                if (agentSessionViewModel.state.value.isStreaming) {
-                    AGENT_OTHER_BUSY_NOTICE
-                } else {
-                    agentSessionViewModel.acceptSharedAgent(launch)
-                    null
-                }
-            },
         ).also { agent ->
-            sessionScope.launch {
-                fileSystem.watch(tree.path, recursive = true).collect { event ->
-                    if (!event.isDirectory && isCheckInput(tree.path, event.path)) {
-                        agent.invalidateCheckEvidence()
+            val watchJob =
+                sessionScope.launch {
+                    fileSystem.watch(tree.path, recursive = true).collect { event ->
+                        if (!event.isDirectory && isCheckInput(tree.path, event.path)) {
+                            agent.invalidateCheckEvidence()
+                        }
                     }
                 }
-            }
+            worktreeWatchers.put(tree.path, watchJob)?.cancel()
         }
 
     /** Opens a project-contained file from the agent surface, jumping to a one-based [line] when present. */

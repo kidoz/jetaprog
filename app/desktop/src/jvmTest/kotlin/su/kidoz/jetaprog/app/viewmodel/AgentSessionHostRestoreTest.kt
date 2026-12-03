@@ -22,7 +22,6 @@ import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
-import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -82,14 +81,21 @@ class AgentSessionHostRestoreTest {
             assertEquals("Main draft", host.main.state.value.composerInput)
             assertEquals("Linked draft", linked.state.value.composerInput)
             host.showMain()
-            host.main.dispatch(AgentIntent.Send("/worktree"))
-            runCurrent()
+            host.showWorktree(tree.path)
             assertSame(linked, host.active.value)
             assertEquals(0, creations)
             assertEquals(0, launches)
             host.showMain()
             host.shutdown()
-            assertEquals(AgentCheckoutState(tree, false), saved.last())
+            assertEquals(
+                AgentCheckoutState(
+                    worktree = tree,
+                    worktreeActive = false,
+                    worktrees = listOf(tree),
+                    activeWorktreePath = null,
+                ),
+                saved.last(),
+            )
 
             val reopened = host(load = { Result.success(saved.last()) })
             reopened.restore()
@@ -174,7 +180,15 @@ class AgentSessionHostRestoreTest {
             release.complete(Unit)
             advanceUntilIdle()
             assertTrue(restore.isCancelled)
-            assertEquals(AgentCheckoutState(tree, true), saved.last())
+            assertEquals(
+                AgentCheckoutState(
+                    worktree = tree,
+                    worktreeActive = true,
+                    worktrees = listOf(tree),
+                    activeWorktreePath = tree.path,
+                ),
+                saved.last(),
+            )
             assertEquals(0, launches)
         }
 
@@ -233,6 +247,39 @@ class AgentSessionHostRestoreTest {
             assertEquals("Main draft", reopened.main.state.value.composerInput)
             assertEquals("Linked draft", reopened.active.value.state.value.composerInput)
             assertEquals(0, launches)
+        }
+
+    @Test
+    fun hostsMultipleConcurrentWorktreesAndClosesIndividually() =
+        runTest {
+            val secondTree = AgentWorktree(File(directory, "linked-two").apply { mkdirs() }.path, "task-two")
+            val closedPaths = mutableListOf<String>()
+            val saved = mutableListOf<AgentCheckoutState>()
+            val main = model(mainPath)
+            val host =
+                AgentSessionHost(
+                    main = main,
+                    saveCheckouts = { saved += it },
+                    onWorktreeClosed = { closedPaths += it },
+                    openWorktree = { model(it.path) },
+                ).also { hosts += it }
+
+            host.attach(tree)
+            host.attach(secondTree)
+            assertEquals(2, host.worktrees.value.size)
+            assertEquals(secondTree.path, host.active.value.state.value.workspacePath)
+
+            host.showWorktree(tree.path)
+            assertEquals(tree.path, host.active.value.state.value.workspacePath)
+
+            host.closeWorktree(tree.path)
+            assertEquals(listOf(tree.path), closedPaths)
+            assertEquals(listOf(secondTree), host.worktrees.value.map { it.tree })
+            assertSame(host.main, host.active.value)
+
+            host.shutdown()
+            assertEquals(listOf(tree.path, secondTree.path), closedPaths)
+            assertEquals(listOf(secondTree), saved.last().allWorktrees())
         }
 
     private fun host(

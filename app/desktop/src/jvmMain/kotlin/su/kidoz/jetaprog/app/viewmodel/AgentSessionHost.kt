@@ -20,29 +20,42 @@ import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.common.Disposable
 
 /**
- * The main agent session and, once opened, one worktree session.
+ * One open linked Git worktree session hosted alongside the main checkout.
  *
- * Both stay alive so a turn in the hidden checkout can keep running. The surface shows [active].
+ * @property tree Git worktree metadata (path and branch).
+ * @property session Live [AgentSessionViewModel] editing [tree].
+ */
+public data class AgentWorktreeSession(
+    val tree: AgentWorktree,
+    val session: AgentSessionViewModel,
+)
+
+/**
+ * The main agent session and any number of open worktree sessions.
+ *
+ * All open sessions stay alive so turns in hidden checkouts can keep running. The surface shows [active].
  *
  * @param main The session for the project the user opened.
- * @param loadCheckouts Loads and validates the saved pair without creating a checkout.
+ * @param loadCheckouts Loads and validates saved checkouts without creating new ones.
  * @param saveCheckouts Persists tab changes for this project.
- * @param openWorktree Builds the session that edits [AgentWorktree.path]. Called once.
+ * @param onWorktreeClosed Optional cleanup hook invoked when a worktree session is closed or shut down.
+ * @param openWorktree Builds the session that edits [AgentWorktree.path].
  */
 public class AgentSessionHost(
     public val main: AgentSessionViewModel,
     private val loadCheckouts: suspend () -> Result<AgentCheckoutState?> = { Result.success(null) },
     private val saveCheckouts: suspend (AgentCheckoutState) -> Unit = {},
+    private val onWorktreeClosed: (String) -> Unit = {},
     private val openWorktree: (AgentWorktree) -> AgentSessionViewModel,
 ) : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val saveMutex = Mutex()
     private var restoreJob: Deferred<Unit>? = null
-    private var tree: AgentWorktree? = null
     private var revision = 0L
     private var changed = false
     private var closed = false
-    private var worktreeSession: AgentSessionViewModel? = null
+    private val worktreeEntries = mutableListOf<AgentWorktreeSession>()
+    private val worktreesFlow = MutableStateFlow<List<AgentWorktreeSession>>(emptyList())
     private val worktreeFlow = MutableStateFlow<AgentSessionViewModel?>(null)
     private val linkedWorktreeFlow = MutableStateFlow<AgentWorktree?>(null)
     private val activeFlow = MutableStateFlow(main)
@@ -51,10 +64,13 @@ public class AgentSessionHost(
     /** Prevents the agent surface from connecting the wrong checkout during restoration. */
     public val restoring: StateFlow<Boolean> = restoringFlow.asStateFlow()
 
-    /** The linked session, after creation or restoration. */
+    /** All open linked worktree sessions, in creation/restoration order. */
+    public val worktrees: StateFlow<List<AgentWorktreeSession>> = worktreesFlow.asStateFlow()
+
+    /** The first linked session, after creation or restoration. */
     public val worktree: StateFlow<AgentSessionViewModel?> = worktreeFlow.asStateFlow()
 
-    /** The linked Git worktree metadata (path and branch), once attached or restored. */
+    /** The first linked Git worktree metadata (path and branch), once attached or restored. */
     public val linkedWorktree: StateFlow<AgentWorktree?> = linkedWorktreeFlow.asStateFlow()
 
     /** The session the agent surface should show. */
@@ -78,16 +94,30 @@ public class AgentSessionHost(
                                 )
                                 return@async
                             } ?: return@async
-                        val restoredTree = saved.worktree ?: return@async
-                        tree = restoredTree
-                        linkedWorktreeFlow.value = restoredTree
-                        main.rememberLinkedWorktree(restoredTree)
-                        val session = openWorktree(restoredTree)
-                        worktreeSession = session
-                        session.awaitInitialization()
-                        if (closed || startedAt != revision) return@async
-                        worktreeFlow.value = session
-                        if (saved.worktreeActive) show(session)
+                        val restoredTrees = saved.allWorktrees()
+                        if (restoredTrees.isEmpty()) return@async
+                        val opened = mutableListOf<AgentWorktreeSession>()
+                        for (restoredTree in restoredTrees) {
+                            val session = openWorktree(restoredTree)
+                            opened += AgentWorktreeSession(restoredTree, session)
+                        }
+                        for (entry in opened) {
+                            entry.session.awaitInitialization()
+                        }
+                        if (closed || startedAt != revision) {
+                            opened.forEach {
+                                it.session.dispose()
+                                onWorktreeClosed(it.tree.path)
+                            }
+                            return@async
+                        }
+                        worktreeEntries.clear()
+                        worktreeEntries.addAll(opened)
+                        publishWorktrees()
+                        val activePath = saved.resolvedActiveWorktreePath()
+                        if (activePath != null) {
+                            worktreeEntries.firstOrNull { it.tree.path == activePath }?.let { show(it.session) }
+                        }
                     } finally {
                         restoringFlow.value = false
                     }
@@ -98,24 +128,22 @@ public class AgentSessionHost(
     /**
      * Opens [tree] as the visible session.
      *
-     * A later call switches back to the session already created for the first tree.
+     * If a session for [tree.path] is already open, switches to it; otherwise creates and attaches a new session.
      */
     public fun attach(tree: AgentWorktree) {
         if (closed) return
         revision++
-        val session =
-            worktreeSession ?: openWorktree(tree).also {
-                worktreeSession = it
-                this.tree = tree
-                linkedWorktreeFlow.value = tree
-                main.rememberLinkedWorktree(tree)
+        val existing = worktreeEntries.firstOrNull { it.tree.path == tree.path }
+        val entry =
+            existing ?: AgentWorktreeSession(tree, openWorktree(tree)).also {
+                worktreeEntries += it
+                publishWorktrees()
             }
-        worktreeFlow.value = session
-        show(session)
+        show(entry.session)
         persistTabs()
     }
 
-    /** Shows the main checkout without stopping the worktree session. */
+    /** Shows the main checkout without stopping any worktree sessions. */
     public fun showMain() {
         if (closed) return
         revision++
@@ -123,29 +151,60 @@ public class AgentSessionHost(
         persistTabs()
     }
 
-    /** Shows the worktree session when one is open. */
+    /** Shows the first open worktree session, when one is open. */
     public fun showWorktree() {
+        worktreeEntries.firstOrNull()?.let { showWorktree(it.tree.path) }
+    }
+
+    /** Shows the open worktree session at [path], when present. */
+    public fun showWorktree(path: String) {
         if (closed) return
-        worktreeSession?.let {
+        worktreeEntries.firstOrNull { it.tree.path == path }?.let {
             revision++
-            show(it)
+            show(it.session)
             persistTabs()
         }
     }
 
-    /** Saves both checkouts' active conversations before project shutdown completes. */
+    /** Shuts down and removes the worktree session at [path], returning to [main] if it was active. */
+    public suspend fun closeWorktree(path: String) {
+        if (closed) return
+        val index = worktreeEntries.indexOfFirst { it.tree.path == path }
+        if (index < 0) return
+        revision++
+        val entry = worktreeEntries.removeAt(index)
+        publishWorktrees()
+        if (activeFlow.value === entry.session) {
+            show(main)
+        }
+        persistTabs()
+        try {
+            entry.session.shutdown()
+        } finally {
+            onWorktreeClosed(entry.tree.path)
+        }
+    }
+
+    /** Saves all open checkouts' active conversations before project shutdown completes. */
     public suspend fun shutdown() {
         if (closed) return
         closed = true
         val snapshot = checkoutState()
+        val entries = worktreeEntries.toList()
+        worktreeEntries.clear()
         scope.cancel()
         try {
             if (changed) withContext(NonCancellable) { saveMutex.withLock { saveCheckouts(snapshot) } }
         } finally {
             try {
-                worktreeSession?.shutdown()
+                for (entry in entries) {
+                    try {
+                        entry.session.shutdown()
+                    } finally {
+                        onWorktreeClosed(entry.tree.path)
+                    }
+                }
             } finally {
-                worktreeSession = null
                 main.shutdown()
             }
         }
@@ -153,13 +212,37 @@ public class AgentSessionHost(
 
     override fun dispose() {
         closed = true
+        val entries = worktreeEntries.toList()
+        worktreeEntries.clear()
         scope.cancel()
-        worktreeSession?.dispose()
-        worktreeSession = null
+        for (entry in entries) {
+            try {
+                entry.session.dispose()
+            } finally {
+                onWorktreeClosed(entry.tree.path)
+            }
+        }
         main.dispose()
     }
 
-    private fun checkoutState(): AgentCheckoutState = AgentCheckoutState(tree, activeFlow.value !== main)
+    private fun publishWorktrees() {
+        val snapshot = worktreeEntries.toList()
+        worktreesFlow.value = snapshot
+        val first = snapshot.firstOrNull()
+        worktreeFlow.value = first?.session
+        linkedWorktreeFlow.value = first?.tree
+    }
+
+    private fun checkoutState(): AgentCheckoutState {
+        val trees = worktreeEntries.map { it.tree }
+        val activeEntry = worktreeEntries.firstOrNull { it.session === activeFlow.value }
+        return AgentCheckoutState(
+            worktree = trees.firstOrNull(),
+            worktreeActive = activeEntry != null && activeEntry.tree.path == trees.firstOrNull()?.path,
+            worktrees = trees,
+            activeWorktreePath = activeEntry?.tree?.path,
+        )
+    }
 
     private fun persistTabs() {
         changed = true

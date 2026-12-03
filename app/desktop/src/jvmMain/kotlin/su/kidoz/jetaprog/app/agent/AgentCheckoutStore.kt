@@ -10,14 +10,25 @@ import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import java.nio.file.Path
 
-/** The linked checkout and selected agent tab for a project. */
+/** The linked checkouts and selected agent tab for a project. */
 @Serializable
 public data class AgentCheckoutState(
-    /** Existing linked checkout; restoring never creates one. */
+    /** Legacy single linked checkout; migrated into [worktrees] on load. */
     val worktree: AgentWorktree? = null,
-    /** Whether the linked checkout was visible instead of main. */
+    /** Legacy active flag; migrated into [activeWorktreePath] on load. */
     val worktreeActive: Boolean = false,
-)
+    /** Existing linked checkouts; restoring never creates one. */
+    val worktrees: List<AgentWorktree> = emptyList(),
+    /** Path of the active linked checkout, or null when main is active. */
+    val activeWorktreePath: String? = null,
+) {
+    /** All linked worktrees, combining [worktrees] and legacy [worktree] without duplicates. */
+    public fun allWorktrees(): List<AgentWorktree> = (worktrees + listOfNotNull(worktree)).distinctBy { it.path }
+
+    /** Resolved active worktree path, honoring legacy [worktreeActive] when [activeWorktreePath] is unset. */
+    public fun resolvedActiveWorktreePath(): String? =
+        activeWorktreePath ?: if (worktreeActive) worktree?.path else null
+}
 
 @Serializable
 private data class SavedAgentCheckouts(
@@ -44,8 +55,38 @@ internal class AgentCheckoutStore(
                 check(
                     saved.projectPath == realPath(projectPath),
                 ) { "Saved checkout tabs belong to another project location." }
-                val tree = saved.state.worktree
-                Result.success(if (tree == null) AgentCheckoutState() else saved.state.copy(worktree = validate(tree)))
+                val candidates = saved.state.allWorktrees()
+                if (candidates.isEmpty()) {
+                    Result.success(AgentCheckoutState())
+                } else {
+                    val validated = mutableListOf<AgentWorktree>()
+                    var firstError: Exception? = null
+                    for (candidate in candidates) {
+                        try {
+                            validated += validate(candidate)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            if (firstError == null) firstError = error
+                        }
+                    }
+                    if (validated.isEmpty()) {
+                        throw firstError ?: IllegalStateException("Saved worktree is unavailable.")
+                    }
+                    val activePath =
+                        saved.state
+                            .resolvedActiveWorktreePath()
+                            ?.let { path -> validated.firstOrNull { it.path == path }?.path }
+                            ?: if (saved.state.worktreeActive && validated.size == 1) validated.first().path else null
+                    Result.success(
+                        AgentCheckoutState(
+                            worktree = validated.firstOrNull(),
+                            worktreeActive = activePath != null && activePath == validated.firstOrNull()?.path,
+                            worktrees = validated,
+                            activeWorktreePath = activePath,
+                        ),
+                    )
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
