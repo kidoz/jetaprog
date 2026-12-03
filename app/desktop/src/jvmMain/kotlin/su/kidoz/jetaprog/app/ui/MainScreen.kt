@@ -1041,6 +1041,11 @@ private fun MainScreenContent(
                                 ?.session
                                 ?.dispatch(AgentIntent.ShowReview)
                         },
+                        onCloseWorktree = { path ->
+                            coroutineScope.launch {
+                                session.agentSessionHost.closeWorktree(path)
+                            }
+                        },
                     )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
