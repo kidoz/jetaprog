@@ -230,7 +230,7 @@ class AgentSessionWorktreeReviewTest {
         }
 
     @Test
-    fun worktreeIsCreatedOnceAndReopenedByTheSameCommand() =
+    fun worktreeCommandCanCreateMultipleWorktrees() =
         runTest {
             val launcher = FakeLauncher(Result.success(AgentWorktree("/repo.worktrees/abc12345", "jetaprog/abc12345")))
             val opened = mutableListOf<String>()
@@ -244,7 +244,7 @@ class AgentSessionWorktreeReviewTest {
             viewModel.dispatch(AgentIntent.Send("/worktree"))
             runCurrent()
 
-            assertEquals(1, launcher.calls)
+            assertEquals(2, launcher.calls)
             assertEquals(listOf("/repo.worktrees/abc12345", "/repo.worktrees/abc12345"), opened)
             assertNull(viewModel.state.value.worktreeNotice)
             assertTrue(agentPrompts(viewModel).isEmpty())

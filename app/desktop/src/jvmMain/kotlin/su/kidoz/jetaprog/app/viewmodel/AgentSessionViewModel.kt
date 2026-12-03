@@ -2106,17 +2106,6 @@ public class AgentSessionViewModel(
             notice(WORKTREE_UNAVAILABLE_NOTICE)
             return
         }
-        val existing = linkedWorktree
-        if (existing != null) {
-            _state.update {
-                it.copy(
-                    worktreeNotice = null,
-                    composerInput = if (clearComposer) "" else it.composerInput,
-                )
-            }
-            onWorktreeReady(existing)
-            return
-        }
         if (worktreeOpening) {
             notice(WORKTREE_OPENING_NOTICE)
             return
