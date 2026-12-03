@@ -139,6 +139,21 @@ class AgentParallelRunUiTest {
         assertTrue(reviewBanner.opensReview)
         assertTrue(reviewBanner.canBring)
         assertFalse(reviewBanner.blocking)
+
+        val secondRunning =
+            runningSummary.copy(path = "/wt-2", branch = "jetaprog/wt-2")
+        val multiBanner =
+            assertNotNull(
+                backgroundCheckoutBanner(
+                    AgentWorkspaceSwitcherState(
+                        main = mainIdle,
+                        worktrees = listOf(secondRunning, approvalSummary),
+                    ),
+                ),
+            )
+        assertEquals(approvalSummary.path, multiBanner.path)
+        assertEquals("Worktree needs approval", multiBanner.title)
+        assertEquals(1, multiBanner.otherActiveCount)
     }
 
     @Test

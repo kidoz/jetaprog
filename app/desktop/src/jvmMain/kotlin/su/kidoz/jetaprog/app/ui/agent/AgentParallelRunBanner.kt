@@ -77,6 +77,7 @@ internal data class BackgroundCheckoutBanner(
     val opensReview: Boolean,
     val blocking: Boolean,
     val canBring: Boolean,
+    val otherActiveCount: Int = 0,
     val dismissKey: String,
 )
 
@@ -86,6 +87,16 @@ internal data class BackgroundCheckoutBanner(
  */
 internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): BackgroundCheckoutBanner? {
     val other = switcher.background ?: return null
+    val otherActiveCount =
+        switcher.backgrounds.count { candidate ->
+            candidate.path != other.path &&
+                (
+                    candidate.needsAttention ||
+                        candidate.isRunning ||
+                        candidate.status == AgentSessionStatus.REVIEW_READY ||
+                        candidate.pendingFiles > 0
+                )
+        }
     val canBring = switcher.canBring(other)
     return when {
         other.status == AgentSessionStatus.WAITING_APPROVAL -> {
@@ -99,6 +110,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = false,
+                otherActiveCount = otherActiveCount,
                 dismissKey = "${other.path}:approval:${other.activitySummary}",
             )
         }
@@ -114,6 +126,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = false,
+                otherActiveCount = otherActiveCount,
                 dismissKey = "${other.path}:question:${other.activitySummary}",
             )
         }
@@ -129,6 +142,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = canBring,
+                otherActiveCount = otherActiveCount,
                 dismissKey = "${other.path}:failed:${other.activitySummary}",
             )
         }
@@ -144,6 +158,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = false,
                 canBring = false,
+                otherActiveCount = otherActiveCount,
                 dismissKey = "${other.path}:running:${other.title}",
             )
         }
@@ -160,6 +175,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = true,
                 blocking = false,
                 canBring = canBring,
+                otherActiveCount = otherActiveCount,
                 dismissKey = "${other.path}:review:${other.pendingFiles}:${other.bringableFiles}",
             )
         }
@@ -216,6 +232,13 @@ internal fun AgentBackgroundCheckoutBanner(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
+                if (banner.otherActiveCount > 0) {
+                    StatusChip(
+                        text = "+${banner.otherActiveCount} more",
+                        tone = StatusTone.NEUTRAL,
+                        fontSize = 10.sp,
+                    )
+                }
                 val detailText = banner.detail?.takeIf { showDetail && it.isNotBlank() }
                 if (detailText != null) {
                     Text(
