@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
@@ -104,54 +105,84 @@ public data class AgentCheckoutSummary(
 }
 
 /**
- * Combined workspace switcher model spanning the main checkout and optional linked worktree.
+ * Combined workspace switcher model spanning the main checkout and any open linked worktrees.
  *
  * @property main Summary of the main project checkout.
- * @property worktree Summary of the linked Git worktree, or null when none is open.
+ * @property worktree Legacy single linked worktree summary; included in [worktrees] by default.
+ * @property worktrees Summaries of all open linked Git worktrees.
  * @property isGitRepository Whether the project is a Git repository capable of creating worktrees.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherState(
     val main: AgentCheckoutSummary,
     val worktree: AgentCheckoutSummary? = null,
+    val worktrees: List<AgentCheckoutSummary> = listOfNotNull(worktree),
     val isGitRepository: Boolean = true,
 ) {
+    /** All open linked Git worktrees, combining [worktrees] and legacy [worktree] without duplicates. */
+    public val allWorktrees: List<AgentCheckoutSummary>
+        get() = (worktrees + listOfNotNull(worktree)).distinctBy { it.path }
+
     /** The checkout currently shown in the agent surface. */
     public val active: AgentCheckoutSummary
-        get() = if (worktree?.active == true) worktree else main
+        get() = allWorktrees.firstOrNull { it.active } ?: main
 
-    /** The background checkout, if a linked worktree exists. */
+    /** All non-active checkouts (main and/or hidden worktrees). */
+    public val backgrounds: List<AgentCheckoutSummary>
+        get() = (listOf(main) + allWorktrees).filter { !it.active }
+
+    /** Highest-priority background checkout, if any other checkout is open. */
     public val background: AgentCheckoutSummary?
         get() =
-            when {
-                worktree == null -> null
-                worktree.active -> main
-                else -> worktree
+            backgrounds.maxByOrNull { other ->
+                when {
+                    other.status == AgentSessionStatus.WAITING_APPROVAL -> 5
+                    other.waitingForInput -> 4
+                    other.status == AgentSessionStatus.FAILED -> 3
+                    other.isRunning -> 2
+                    other.pendingFiles > 0 -> 1
+                    else -> 0
+                }
             }
 
     /** Whether a new worktree can be started right now. */
     public val canStartWorktree: Boolean
-        get() = worktree == null && isGitRepository && !main.isRunning
+        get() = isGitRepository && !main.isRunning
 
-    /** Whether worktree changes can be copied back into main right now. */
+    /** Whether [summary] can copy its changes back into main right now. */
+    public fun canBring(summary: AgentCheckoutSummary): Boolean =
+        summary.checkout == AgentCheckout.WORKTREE &&
+            summary.bringableFiles > 0 &&
+            !summary.isRunning &&
+            !main.isRunning
+
+    /** Whether the primary (or active) worktree can copy changes back into main right now. */
     public val canBringWorktreeChanges: Boolean
-        get() = worktree != null && worktree.bringableFiles > 0 && !worktree.isRunning && !main.isRunning
+        get() = allWorktrees.any(::canBring)
 }
 
 /**
  * Actions supported by the workspace switcher controls.
  *
- * @property onSelectCheckout Switches the visible agent surface to [AgentCheckout.MAIN] or [AgentCheckout.WORKTREE].
- * @property onCreateWorktree Creates (or reopens) the linked Git worktree session from the main checkout.
- * @property onBringChanges Copies undismissed worktree files back into main for review.
+ * @property onSelectCheckout Switches the visible agent surface to [AgentCheckout.MAIN] or the primary worktree.
+ * @property onSelectWorktree Switches the visible agent surface to the worktree at the given path.
+ * @property onCreateWorktree Creates a linked Git worktree session from the main checkout.
+ * @property onBringChanges Copies undismissed primary worktree files back into main for review.
+ * @property onBringWorktreeChanges Copies undismissed files from the worktree at the given path back into main.
  * @property onReviewCheckout Switches to the checkout and opens its Review panel in one step.
+ * @property onReviewWorktree Switches to the worktree at the given path and opens its Review panel.
+ * @property onCloseWorktree Closes the open worktree session at the given path.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherActions(
     val onSelectCheckout: (AgentCheckout) -> Unit,
+    val onSelectWorktree: (String) -> Unit = { onSelectCheckout(AgentCheckout.WORKTREE) },
     val onCreateWorktree: () -> Unit = {},
     val onBringChanges: () -> Unit = {},
+    val onBringWorktreeChanges: (String) -> Unit = { onBringChanges() },
     val onReviewCheckout: ((AgentCheckout) -> Unit)? = null,
+    val onReviewWorktree: ((String) -> Unit)? = null,
+    val onCloseWorktree: ((String) -> Unit)? = null,
 )
 
 /** Derives a pure [AgentCheckoutSummary] from one checkout's live [AgentUiState]. */
@@ -332,6 +363,10 @@ internal fun AgentCheckoutSwitcherChip(
                                 menuOpen = false
                                 actions.onSelectCheckout(target)
                             },
+                            onSelectWorktree = { path ->
+                                menuOpen = false
+                                actions.onSelectWorktree(path)
+                            },
                             onCreateWorktree = {
                                 menuOpen = false
                                 actions.onCreateWorktree()
@@ -340,6 +375,17 @@ internal fun AgentCheckoutSwitcherChip(
                                 menuOpen = false
                                 actions.onBringChanges()
                             },
+                            onBringWorktreeChanges = { path ->
+                                menuOpen = false
+                                actions.onBringWorktreeChanges(path)
+                            },
+                            onCloseWorktree =
+                                actions.onCloseWorktree?.let { close ->
+                                    { path ->
+                                        menuOpen = false
+                                        close(path)
+                                    }
+                                },
                         ),
                 )
             }
@@ -359,7 +405,7 @@ internal fun TaskPanelWorkspacesSection(
     onToggle: () -> Unit,
 ) {
     val summary =
-        if (switcher.worktree != null) {
+        if (switcher.allWorktrees.isNotEmpty()) {
             switcher.active.branch ?: switcher.active.label
         } else {
             switcher.main.branch ?: "Main"
@@ -388,57 +434,60 @@ private fun WorkspaceSwitcherCards(
     switcher: AgentWorkspaceSwitcherState,
     actions: AgentWorkspaceSwitcherActions,
 ) {
-    val worktree = switcher.worktree
-    var previewingBring by remember(worktree?.bringablePaths) { mutableStateOf(false) }
+    var previewingBringPath by remember(switcher.allWorktrees) { mutableStateOf<String?>(null) }
 
     CheckoutSwitcherCard(
         summary = switcher.main,
         onClick = { actions.onSelectCheckout(AgentCheckout.MAIN) },
     )
-    if (worktree != null) {
+    switcher.allWorktrees.forEach { worktree ->
         CheckoutSwitcherCard(
             summary = worktree,
-            onClick = { actions.onSelectCheckout(AgentCheckout.WORKTREE) },
+            onClick = { actions.onSelectWorktree(worktree.path) },
+            onClose =
+                actions.onCloseWorktree?.let { close ->
+                    { close(worktree.path) }
+                },
         )
-        if (switcher.canBringWorktreeChanges) {
-            if (previewingBring && worktree.bringablePaths.isNotEmpty()) {
+        if (switcher.canBring(worktree)) {
+            if (previewingBringPath == worktree.path && worktree.bringablePaths.isNotEmpty()) {
                 BringSummaryCard(
                     worktreeBranch = worktree.branch,
                     mainBranch = switcher.main.branch,
                     paths = worktree.bringablePaths,
                     onConfirm = {
-                        previewingBring = false
-                        actions.onBringChanges()
+                        previewingBringPath = null
+                        actions.onBringWorktreeChanges(worktree.path)
                     },
-                    onCancel = { previewingBring = false },
+                    onCancel = { previewingBringPath = null },
                 )
             } else {
                 BringWorktreeActionRow(
                     fileCount = worktree.bringableFiles,
                     onClick = {
                         if (worktree.bringablePaths.isNotEmpty()) {
-                            previewingBring = true
+                            previewingBringPath = worktree.path
                         } else {
-                            actions.onBringChanges()
+                            actions.onBringWorktreeChanges(worktree.path)
                         }
                     },
                 )
             }
         }
-    } else {
-        StartWorktreeActionRow(
-            enabled = switcher.canStartWorktree,
-            isGitRepository = switcher.isGitRepository,
-            mainRunning = switcher.main.isRunning,
-            onClick = actions.onCreateWorktree,
-        )
     }
+    StartWorktreeActionRow(
+        enabled = switcher.canStartWorktree,
+        isGitRepository = switcher.isGitRepository,
+        mainRunning = switcher.main.isRunning,
+        onClick = actions.onCreateWorktree,
+    )
 }
 
 @Composable
 private fun CheckoutSwitcherCard(
     summary: AgentCheckoutSummary,
     onClick: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val interaction = remember { MutableInteractionSource() }
@@ -513,6 +562,13 @@ private fun CheckoutSwitcherCard(
                     contentDescription = "Active checkout",
                     tint = colors.accent,
                     modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+            }
+            if (onClose != null && !summary.isRunning) {
+                IconActionButton(
+                    icon = Icons.Default.Close,
+                    label = "Close ${summary.branch ?: summary.label} worktree",
+                    onClick = onClose,
                 )
             }
         }

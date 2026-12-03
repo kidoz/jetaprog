@@ -962,13 +962,21 @@ private fun MainScreenContent(
                 // Left tool window (resizable) — content switches with the activity bar
                 val sidebarItem = selectedActivityItem
                 val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
-                val worktreeAgent by session.agentSessionHost.worktree.collectAsState()
-                val linkedWorktree by session.agentSessionHost.linkedWorktree.collectAsState()
-                val worktreeAgentState = worktreeAgent?.state?.collectAsState()?.value
+                val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
+                val worktreeSummaries =
+                    worktreeEntries.map { entry ->
+                        val wtState by entry.session.state.collectAsState()
+                        checkoutSummary(
+                            checkout = AgentCheckout.WORKTREE,
+                            state = wtState,
+                            active = agentViewModel === entry.session,
+                            branch = entry.tree.branch,
+                        )
+                    }
                 val checkoutLabel =
                     when {
                         viewingWorktree -> "Main"
-                        worktreeAgent != null -> "Worktree"
+                        worktreeEntries.isNotEmpty() -> "Worktree"
                         else -> null
                     }
                 val onSwitchCheckout = {
@@ -987,15 +995,8 @@ private fun MainScreenContent(
                                 active = !viewingWorktree,
                                 branch = gitState.branch,
                             ),
-                        worktree =
-                            worktreeAgentState?.let { wtState ->
-                                checkoutSummary(
-                                    checkout = AgentCheckout.WORKTREE,
-                                    state = wtState,
-                                    active = viewingWorktree,
-                                    branch = linkedWorktree?.branch,
-                                )
-                            },
+                        worktree = worktreeSummaries.firstOrNull(),
+                        worktrees = worktreeSummaries,
                         isGitRepository = gitState.isRepository,
                     )
                 val workspaceSwitcherActions =
@@ -1007,11 +1008,20 @@ private fun MainScreenContent(
                                 session.agentSessionHost.showWorktree()
                             }
                         },
+                        onSelectWorktree = { path ->
+                            session.agentSessionHost.showWorktree(path)
+                        },
                         onCreateWorktree = {
                             session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
                         },
                         onBringChanges = {
                             session.agentSessionHost.worktree.value
+                                ?.dispatch(AgentIntent.BringWorktreeChanges)
+                        },
+                        onBringWorktreeChanges = { path ->
+                            session.agentSessionHost.worktrees.value
+                                .firstOrNull { it.tree.path == path }
+                                ?.session
                                 ?.dispatch(AgentIntent.BringWorktreeChanges)
                         },
                         onReviewCheckout = { target ->
@@ -1023,6 +1033,13 @@ private fun MainScreenContent(
                                 session.agentSessionHost.worktree.value
                                     ?.dispatch(AgentIntent.ShowReview)
                             }
+                        },
+                        onReviewWorktree = { path ->
+                            session.agentSessionHost.showWorktree(path)
+                            session.agentSessionHost.worktrees.value
+                                .firstOrNull { it.tree.path == path }
+                                ?.session
+                                ?.dispatch(AgentIntent.ShowReview)
                         },
                     )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked

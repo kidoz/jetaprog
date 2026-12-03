@@ -69,6 +69,7 @@ private const val BANNER_MULTI_ACTION_DETAIL_MIN_WIDTH = 520
 @Immutable
 internal data class BackgroundCheckoutBanner(
     val checkout: AgentCheckout,
+    val path: String,
     val title: String,
     val detail: String?,
     val tone: StatusTone,
@@ -80,16 +81,17 @@ internal data class BackgroundCheckoutBanner(
 )
 
 /**
- * Derives a compact banner when the hidden checkout is running, waiting on the user, failed, or
- * has unreviewed edits. Returns null when the background checkout is idle and quiet.
+ * Derives a compact banner when any hidden checkout is running, waiting on the user, failed, or
+ * has unreviewed edits. Returns null when all background checkouts are idle and quiet.
  */
 internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): BackgroundCheckoutBanner? {
     val other = switcher.background ?: return null
-    val canBring = other.checkout == AgentCheckout.WORKTREE && switcher.canBringWorktreeChanges
+    val canBring = switcher.canBring(other)
     return when {
         other.status == AgentSessionStatus.WAITING_APPROVAL -> {
             BackgroundCheckoutBanner(
                 checkout = other.checkout,
+                path = other.path,
                 title = "${other.label} needs approval",
                 detail = other.activitySummary ?: other.title,
                 tone = StatusTone.WARNING,
@@ -97,13 +99,14 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = false,
-                dismissKey = "${other.checkout}:approval:${other.activitySummary}",
+                dismissKey = "${other.path}:approval:${other.activitySummary}",
             )
         }
 
         other.waitingForInput -> {
             BackgroundCheckoutBanner(
                 checkout = other.checkout,
+                path = other.path,
                 title = "${other.label} needs your input",
                 detail = other.activitySummary ?: other.title,
                 tone = StatusTone.WARNING,
@@ -111,13 +114,14 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = false,
-                dismissKey = "${other.checkout}:question:${other.activitySummary}",
+                dismissKey = "${other.path}:question:${other.activitySummary}",
             )
         }
 
         other.status == AgentSessionStatus.FAILED -> {
             BackgroundCheckoutBanner(
                 checkout = other.checkout,
+                path = other.path,
                 title = "${other.label} failed",
                 detail = other.activitySummary ?: other.title,
                 tone = StatusTone.ERROR,
@@ -125,13 +129,14 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = true,
                 canBring = canBring,
-                dismissKey = "${other.checkout}:failed:${other.activitySummary}",
+                dismissKey = "${other.path}:failed:${other.activitySummary}",
             )
         }
 
         other.isRunning -> {
             BackgroundCheckoutBanner(
                 checkout = other.checkout,
+                path = other.path,
                 title = "${other.label} is working",
                 detail = other.activitySummary ?: other.title ?: other.branch,
                 tone = StatusTone.ACCENT,
@@ -139,7 +144,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = false,
                 blocking = false,
                 canBring = false,
-                dismissKey = "${other.checkout}:running:${other.title}",
+                dismissKey = "${other.path}:running:${other.title}",
             )
         }
 
@@ -147,6 +152,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
             val fileWord = if (other.pendingFiles == 1) "file" else "files"
             BackgroundCheckoutBanner(
                 checkout = other.checkout,
+                path = other.path,
                 title = "${other.label} ready · ${other.pendingFiles} $fileWord",
                 detail = other.title ?: other.branch,
                 tone = StatusTone.ACCENT,
@@ -154,7 +160,7 @@ internal fun backgroundCheckoutBanner(switcher: AgentWorkspaceSwitcherState): Ba
                 opensReview = true,
                 blocking = false,
                 canBring = canBring,
-                dismissKey = "${other.checkout}:review:${other.pendingFiles}:${other.bringableFiles}",
+                dismissKey = "${other.path}:review:${other.pendingFiles}:${other.bringableFiles}",
             )
         }
 
@@ -187,7 +193,7 @@ internal fun AgentBackgroundCheckoutBanner(
             StatusTone.ACCENT -> colors.accentSubtle.copy(alpha = 0.22f)
             else -> colors.toolCardBackground
         }
-    val worktree = switcher.worktree
+    val worktree = switcher.allWorktrees.firstOrNull { it.path == banner.path }
 
     Column(modifier = modifier.fillMaxWidth().background(stripBackground)) {
         Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
@@ -232,7 +238,7 @@ internal fun AgentBackgroundCheckoutBanner(
                             if (worktree.bringablePaths.isNotEmpty()) {
                                 showingBringSummary = !showingBringSummary
                             } else {
-                                actions.onBringChanges()
+                                actions.onBringWorktreeChanges(worktree.path)
                             }
                         },
                     )
@@ -247,11 +253,21 @@ internal fun AgentBackgroundCheckoutBanner(
                         },
                     accent = true,
                     onClick = {
-                        val reviewHandler = actions.onReviewCheckout
-                        if (banner.opensReview && reviewHandler != null) {
-                            reviewHandler(banner.checkout)
+                        if (banner.checkout == AgentCheckout.WORKTREE) {
+                            val reviewWorktree = actions.onReviewWorktree
+                            val reviewHandler = actions.onReviewCheckout
+                            when {
+                                banner.opensReview && reviewWorktree != null -> reviewWorktree(banner.path)
+                                banner.opensReview && reviewHandler != null -> reviewHandler(banner.checkout)
+                                else -> actions.onSelectWorktree(banner.path)
+                            }
                         } else {
-                            actions.onSelectCheckout(banner.checkout)
+                            val reviewHandler = actions.onReviewCheckout
+                            if (banner.opensReview && reviewHandler != null) {
+                                reviewHandler(banner.checkout)
+                            } else {
+                                actions.onSelectCheckout(banner.checkout)
+                            }
                         }
                     },
                 )
@@ -271,7 +287,7 @@ internal fun AgentBackgroundCheckoutBanner(
                 paths = worktree.bringablePaths,
                 onConfirm = {
                     showingBringSummary = false
-                    actions.onBringChanges()
+                    actions.onBringWorktreeChanges(worktree.path)
                 },
                 onCancel = { showingBringSummary = false },
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
