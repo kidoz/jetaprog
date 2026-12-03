@@ -25,6 +25,8 @@ import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.DiffDecision
+import su.kidoz.jetaprog.app.ui.agent.DiffLine
+import su.kidoz.jetaprog.app.ui.agent.DiffLineKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
@@ -209,6 +211,75 @@ class AgentHunkReviewTest {
             assertTrue(partial.lines.any { it.text == "TWEAKED" }, "surviving change should stay in the preview")
             // The card is still pending, so it keeps offering a decision.
             assertEquals(DiffDecision.PROPOSED, partial.decision)
+        }
+
+    @Test
+    fun refreshedDiffCardKeepsEachHunkSeparateAndCarriesTrueLineNumbers() =
+        runTest {
+            val vm = connectedViewModel()
+            // Two independent one-line replacements separated by unchanged lines. Hunk two's new
+            // line equals hunk one's old line, so re-diffing the concatenated text would pair them.
+            val before = "header\nshared\nmiddle\ntwo\nfooter\n"
+            val after = "header\nuno\nmiddle\nshared\nfooter\n"
+            editAsAgent(vm, before, after) { vm -> reportToolDiff(vm, oldText = before, newText = after) }
+
+            // Decide the first hunk so the card is rebuilt from the one hunk that remains.
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            val card =
+                assertNotNull(
+                    vm.state.value.turns
+                        .filterIsInstance<Turn.Agent>()
+                        .flatMap { it.blocks }
+                        .filterIsInstance<Block.Diff>()
+                        .firstOrNull { it.absolutePath == target.path },
+                )
+            // The surviving hunk renders removed-then-added, each line numbered by its real position.
+            // The reverted hunk's lines are gone, and "shared" is not mistaken for an unchanged line.
+            assertEquals(
+                listOf(
+                    DiffLine(4, '-', "two", DiffLineKind.REMOVED),
+                    DiffLine(4, '+', "shared", DiffLineKind.ADDED),
+                ),
+                card.lines,
+            )
+            assertEquals(1, card.added)
+            assertEquals(1, card.removed)
+            // The card is still pending while one hunk is undecided.
+            assertEquals(DiffDecision.PROPOSED, card.decision)
+        }
+
+    @Test
+    fun refreshedDiffCardKeepsTheSamePreviewCapAsAFreshCard() =
+        runTest {
+            val vm = connectedViewModel()
+            // A one-line change, then a block of twelve replacements: two hunks, and the larger one
+            // runs past the ten-line preview cap.
+            val before = "a\nx\n" + (1..12).joinToString("\n") { "r$it" } + "\n"
+            val after = "b\nx\n" + (1..12).joinToString("\n") { "s$it" } + "\n"
+            editAsAgent(vm, before, after) { vm -> reportToolDiff(vm, oldText = before, newText = after) }
+
+            // Decide the first hunk so the card is rebuilt from the oversized one.
+            vm.dispatch(AgentIntent.RevertReviewHunk(target.path, hunkIndex = 0))
+            runCurrent()
+
+            val card =
+                assertNotNull(
+                    vm.state.value.turns
+                        .filterIsInstance<Turn.Agent>()
+                        .flatMap { it.blocks }
+                        .filterIsInstance<Block.Diff>()
+                        .firstOrNull { it.absolutePath == target.path },
+                )
+            // Ten lines of each kind are shown, as on a fresh card, while the counts cover all twelve.
+            assertEquals(
+                (1..10).map { DiffLine(it + 2, '-', "r$it", DiffLineKind.REMOVED) } +
+                    (1..10).map { DiffLine(it + 2, '+', "s$it", DiffLineKind.ADDED) },
+                card.lines,
+            )
+            assertEquals(12, card.added)
+            assertEquals(12, card.removed)
         }
 
     @Test

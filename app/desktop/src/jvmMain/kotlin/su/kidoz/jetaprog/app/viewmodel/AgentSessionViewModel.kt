@@ -2732,7 +2732,9 @@ public class AgentSessionViewModel(
                 base64Data = base64Data,
                 byteSize = byteSize,
             )
-        _state.update { it.copy(composerImages = it.composerImages + item, error = null) }
+        // A successful attach leaves any existing error alone: `error` is shared across the surface,
+        // so clearing it here would hide an unread failure that has nothing to do with this image.
+        _state.update { it.copy(composerImages = it.composerImages + item) }
     }
 
     private fun removeImage(id: String) {
@@ -3559,21 +3561,36 @@ public class AgentSessionViewModel(
      * Refreshes a pending diff card's preview so the transcript shows what is still unreviewed.
      *
      * After a single-hunk decision the file on disk is partly reverted or partly accepted, while the
-     * agent's original diff would still show every change. Recomputing the preview from the remaining
-     * IDE-observed hunks keeps the card in step with the file. Only the display lines change:
-     * [Block.Diff.oldText] and [Block.Diff.newText] drive decision continuity and are left alone.
+     * agent's original diff would still show every change. Rebuilding the preview from the remaining
+     * IDE-observed hunks keeps the card in step with the file.
+     *
+     * The lines come straight from each hunk's own old and new lines rather than from a fresh diff of
+     * the concatenated text, which would pair lines that were never counterparts and could invent a
+     * change that is not on disk. Only the display lines change: [Block.Diff.oldText] and
+     * [Block.Diff.newText] drive decision continuity and are left alone.
+     *
+     * The preview is capped like [computeDiff] caps a fresh one, at [MAX_DIFF_BODY_LINES] lines of
+     * each kind, while `added` and `removed` keep counting every remaining line.
      */
     private fun refreshDiffPreview(path: String) {
         val remaining = fileReview.hunks(path)
-        val (lines, added, removed) =
-            if (remaining.isEmpty()) {
-                Triple(emptyList(), 0, 0)
-            } else {
-                computeDiff(
-                    remaining.flatMap { it.oldLines }.joinToString("\n"),
-                    remaining.flatMap { it.newLines }.joinToString("\n"),
-                )
+        val lines = mutableListOf<DiffLine>()
+        var added = 0
+        var removed = 0
+        remaining.forEach { hunk ->
+            hunk.oldLines.forEachIndexed { offset, text ->
+                removed++
+                if (removed <= MAX_DIFF_BODY_LINES) {
+                    lines += DiffLine(hunk.oldStart + offset, '-', text, DiffLineKind.REMOVED)
+                }
             }
+            hunk.newLines.forEachIndexed { offset, text ->
+                added++
+                if (added <= MAX_DIFF_BODY_LINES) {
+                    lines += DiffLine(hunk.newStart + offset, '+', text, DiffLineKind.ADDED)
+                }
+            }
+        }
         mutateBlocks { block ->
             if (block is Block.Diff && block.decision == DiffDecision.PROPOSED &&
                 resolvedPath(block.absolutePath) == path

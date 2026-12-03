@@ -174,6 +174,36 @@ class AgentImageAttachmentTest {
         }
 
     @Test
+    fun attachingAnImageLeavesAnUnrelatedErrorVisible() =
+        runTest {
+            val transport = ImagePromptTransport(imageSupported = true)
+            val vm = createViewModel(transport)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+
+            // A failure the user has not yet seen, unrelated to images.
+            val unread = "Revert blocked: this file has unsaved editor changes."
+            vm.dispatch(AgentIntent.ReportImageError(unread))
+            runCurrent()
+            assertEquals(unread, vm.state.value.error)
+
+            val pngBytes = samplePngBytes()
+            vm.dispatch(
+                AgentIntent.AttachImage(
+                    "shot.png",
+                    "image/png",
+                    Base64.getEncoder().encodeToString(pngBytes),
+                    pngBytes.size,
+                ),
+            )
+            runCurrent()
+
+            // The image attaches, and the earlier error stays on screen.
+            assertEquals(1, vm.state.value.composerImages.size)
+            assertEquals(unread, vm.state.value.error)
+        }
+
+    @Test
     fun sendsTextAndImageBlocksAndImageOnlyPromptsWhenSupported() =
         runTest {
             val transport = ImagePromptTransport(imageSupported = true)
