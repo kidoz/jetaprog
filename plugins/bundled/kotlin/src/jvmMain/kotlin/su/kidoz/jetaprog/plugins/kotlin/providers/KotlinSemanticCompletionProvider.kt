@@ -45,6 +45,9 @@ public class KotlinSemanticCompletionProvider(
                         label = declaration.name,
                         kind = declaration.kind.toCompletionKind(),
                         insertText = declaration.name,
+                        typeText = declaration.typeName,
+                        tailText = declaration.signature,
+                        returnTypeName = declaration.typeName,
                     )
                 }
         return CompletionList(items = items, isIncomplete = false)

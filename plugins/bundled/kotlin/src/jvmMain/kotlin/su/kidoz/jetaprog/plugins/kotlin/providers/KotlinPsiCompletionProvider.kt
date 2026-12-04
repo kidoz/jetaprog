@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.kotlin.providers
 
+import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionItemKind
@@ -28,26 +29,37 @@ public class KotlinPsiCompletionProvider(
     ): CompletionList {
         val text = document.getText()
         val prefix = extractPrefix(text, position)
-        if (prefix.isEmpty()) return CompletionList(items = emptyList(), isIncomplete = false)
+        if (prefix.isEmpty() && context.triggerKind != CompletionTriggerKind.Invoked) {
+            return CompletionList(items = emptyList(), isIncomplete = false)
+        }
 
+        // Declarations carry their declared type so smart completion can filter by it.
         val declarationItems =
             analyzer
                 .declarations(text)
-                .filter { it.name.startsWith(prefix) }
+                .filter { prefix.isEmpty() || it.name.startsWith(prefix) }
                 .map { declaration ->
                     CompletionItem(
                         label = declaration.name,
                         kind = declaration.kind.toCompletionKind(),
                         insertText = declaration.name,
+                        typeText = declaration.typeName,
+                        tailText = declaration.signature,
+                        returnTypeName = declaration.typeName,
                     )
                 }
 
+        // Keywords only narrow a typed prefix; with none they would swamp the declarations.
         val keywordItems =
-            KOTLIN_KEYWORDS
-                .filter { it.startsWith(prefix) }
-                .map { keyword ->
-                    CompletionItem(label = keyword, kind = CompletionItemKind.Keyword, insertText = keyword)
-                }
+            if (prefix.isNotEmpty()) {
+                KOTLIN_KEYWORDS
+                    .filter { it.startsWith(prefix) }
+                    .map { keyword ->
+                        CompletionItem(label = keyword, kind = CompletionItemKind.Keyword, insertText = keyword)
+                    }
+            } else {
+                emptyList()
+            }
 
         val items = (declarationItems + keywordItems).distinctBy { it.label to it.kind }
         return CompletionList(items = items, isIncomplete = false)

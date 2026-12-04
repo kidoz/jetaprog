@@ -98,8 +98,10 @@ class KotlinSemanticAnalyzerTest {
         val source = "val length = \"hello\".length"
         val offset = source.length // cursor at the end of `.length`
 
-        val members = analyzer.memberCompletions(source, offset).map { it.name }
+        val members = analyzer.memberCompletions(source, offset)
+        val byName = members.associateBy { it.name }
 
-        assertTrue("length" in members, "expected String members from the classpath, got $members")
+        assertTrue("length" in byName, "expected String members from the classpath, got ${byName.keys}")
+        assertEquals("Int", byName["length"]?.typeName)
     }
 }

@@ -33,6 +33,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtReferenceExpression
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.DescriptorToSourceUtils
+import org.jetbrains.kotlin.types.KotlinType
 import su.kidoz.jetaprog.common.Disposable
 import java.io.File
 import java.nio.file.Files
@@ -366,14 +367,62 @@ public class KotlinSemanticAnalyzer(
 
     private fun DeclarationDescriptor.toDeclaration(): KotlinDeclaration? {
         val simpleName = name.takeUnless { it.isSpecial }?.asString() ?: return null
-        val kind =
-            when (this) {
-                is FunctionDescriptor -> KotlinSymbolKind.FUNCTION
-                is PropertyDescriptor -> KotlinSymbolKind.PROPERTY
-                is ClassDescriptor -> KotlinSymbolKind.CLASS
-                else -> return null
+        return when (this) {
+            is FunctionDescriptor -> {
+                KotlinDeclaration(
+                    name = simpleName,
+                    kind = KotlinSymbolKind.FUNCTION,
+                    typeName = returnType?.renderSimpleType(),
+                    signature = renderSignature(),
+                )
             }
-        return KotlinDeclaration(simpleName, kind)
+
+            is PropertyDescriptor -> {
+                KotlinDeclaration(
+                    name = simpleName,
+                    kind = KotlinSymbolKind.PROPERTY,
+                    typeName = type.renderSimpleType(),
+                )
+            }
+
+            is ClassDescriptor -> {
+                KotlinDeclaration(
+                    name = simpleName,
+                    kind = KotlinSymbolKind.CLASS,
+                    typeName = simpleName,
+                )
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
+    private fun FunctionDescriptor.renderSignature(): String =
+        valueParameters.joinToString(prefix = "(", postfix = ")") { param ->
+            val paramType = param.type.renderSimpleType()
+            if (paramType != null) "${param.name.asString()}: $paramType" else param.name.asString()
+        }
+
+    private fun KotlinType.renderSimpleType(): String? {
+        val typeName =
+            constructor.declarationDescriptor
+                ?.name
+                ?.takeUnless { it.isSpecial }
+                ?.asString() ?: return null
+        val typeArgs =
+            arguments
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(prefix = "<", postfix = ">") { projection ->
+                    if (projection.isStarProjection) {
+                        "*"
+                    } else {
+                        projection.type.renderSimpleType() ?: "*"
+                    }
+                }.orEmpty()
+        val nullability = if (isMarkedNullable) "?" else ""
+        return "$typeName$typeArgs$nullability"
     }
 
     private fun Diagnostic.toSemanticDiagnostic(textLength: Int): KotlinSemanticDiagnostic? {

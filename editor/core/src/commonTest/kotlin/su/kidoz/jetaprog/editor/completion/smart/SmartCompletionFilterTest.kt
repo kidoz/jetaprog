@@ -101,4 +101,85 @@ class SmartCompletionFilterTest {
 
         assertTrue(SmartCompletionFilter.apply(items, expecting("int")).narrowed)
     }
+
+    @Test
+    fun matchesTypesFromKotlinRustGoAndJavaDetails() {
+        val kotlinItems =
+            listOf(
+                item("length", detail = "val length: Int"),
+                item("name", detail = "val name: String"),
+                item("hashCode", detail = "fun hashCode(): Int"),
+            )
+        val kotlinResult = SmartCompletionFilter.apply(kotlinItems, expecting("Int"))
+        assertEquals(listOf("hashCode", "length"), kotlinResult.items.map { it.label })
+
+        val rustItems =
+            listOf(
+                item("len", detail = "fn len(&self) -> usize"),
+                item("is_empty", detail = "fn is_empty(&self) -> bool"),
+            )
+        val rustResult = SmartCompletionFilter.apply(rustItems, expecting("usize"))
+        assertEquals(listOf("len"), rustResult.items.map { it.label })
+
+        // A server reports platform and project types fully qualified, while the
+        // source spells them by simple name.
+        val javaItems =
+            listOf(
+                item("title", detail = "java.lang.String"),
+                item("customer", detail = "com.example.Customer"),
+            )
+        assertEquals(
+            listOf("title"),
+            SmartCompletionFilter.apply(javaItems, expecting("String")).items.map { it.label },
+        )
+        assertEquals(
+            listOf("customer"),
+            SmartCompletionFilter.apply(javaItems, expecting("Customer")).items.map { it.label },
+        )
+    }
+
+    @Test
+    fun genericParameterisationsMustAgree() {
+        val items =
+            listOf(
+                item("names", returnTypeName = "List<String>"),
+                item("counts", returnTypeName = "List<Int>"),
+                item("raw", returnTypeName = "kotlin.collections.List"),
+            )
+
+        val result = SmartCompletionFilter.apply(items, expecting("List<String>"))
+
+        assertEquals(listOf("names", "raw"), result.items.map { it.label })
+    }
+
+    @Test
+    fun respectsNullabilityAndSubtypes() {
+        val expectedNonNull =
+            ExpectedTypeContext(
+                expectedType = TypeInfo.parse("String"),
+                contextKind = TypeContextKind.Assignment,
+                allowsNull = false,
+            )
+        val items =
+            listOf(
+                item("nullableName", returnTypeName = "String?"),
+                item("solidName", returnTypeName = "String"),
+            )
+        val result = SmartCompletionFilter.apply(items, expectedNonNull)
+        assertEquals(listOf("solidName"), result.items.map { it.label })
+
+        val throwExpected =
+            ExpectedTypeContext(
+                expectedType = TypeInfo.Throwable,
+                contextKind = TypeContextKind.Throw,
+                allowsNull = false,
+            )
+        val exceptions =
+            listOf(
+                item("IllegalArgumentException", returnTypeName = "IllegalArgumentException"),
+                item("String", returnTypeName = "String"),
+            )
+        val throwResult = SmartCompletionFilter.apply(exceptions, throwExpected)
+        assertEquals(listOf("IllegalArgumentException"), throwResult.items.map { it.label })
+    }
 }

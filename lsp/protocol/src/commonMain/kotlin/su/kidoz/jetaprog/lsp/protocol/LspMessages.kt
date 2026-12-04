@@ -140,6 +140,8 @@ public data class CompletionItemCapabilities(
     val documentationFormat: List<String>? = null,
     val deprecatedSupport: Boolean? = null,
     val preselectSupport: Boolean? = null,
+    /** Whether the client supports `CompletionItem.labelDetails` (LSP 3.17). */
+    val labelDetailsSupport: Boolean? = null,
     /** Item properties the client is prepared to receive lazily via `completionItem/resolve`. */
     val resolveSupport: CompletionItemResolveSupport? = null,
 )

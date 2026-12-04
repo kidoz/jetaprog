@@ -48,8 +48,7 @@ public data class TypeInfo(
      * - Basic subtype relationships for common types
      */
     public fun isAssignableTo(target: TypeInfo): Boolean {
-        // Exact match
-        if (qualifiedName == target.qualifiedName) {
+        if (isSameTypeAs(target)) {
             // Check nullability
             if (target.isNullable || !isNullable) {
                 return checkTypeParameters(target)
@@ -57,7 +56,7 @@ public data class TypeInfo(
         }
 
         // Any type accepts everything
-        if (target.qualifiedName == "kotlin.Any" || target.qualifiedName == "java.lang.Object") {
+        if (target.qualifiedName == "kotlin.Any") {
             return true
         }
 
@@ -72,10 +71,35 @@ public data class TypeInfo(
         return isKnownSubtype(target)
     }
 
+    /**
+     * The last segment of [name], without package or namespace qualifiers.
+     */
+    public val simpleName: String
+        get() = name.substringAfterLast('.').substringAfterLast("::")
+
+    /**
+     * Whether this and [other] name the same type.
+     *
+     * Well-known platform types compare by their canonical id; any other type compares
+     * by simple name, so a server's `com.example.User` still matches the `User` that is
+     * written in the source.
+     */
+    public fun isSameTypeAs(other: TypeInfo): Boolean {
+        if (qualifiedName == other.qualifiedName) return true
+        if (simpleName != other.simpleName) return false
+        return !isPlatformType || !other.isPlatformType
+    }
+
+    private val isPlatformType: Boolean
+        get() = qualifiedName.startsWith("kotlin.") || qualifiedName.startsWith("java.")
+
     private fun checkTypeParameters(target: TypeInfo): Boolean {
+        // A raw type (no arguments listed) fits any parameterisation.
+        if (typeParameters.isEmpty() || target.typeParameters.isEmpty()) {
+            return true
+        }
         if (typeParameters.size != target.typeParameters.size) {
-            // Allow raw types
-            return target.typeParameters.isEmpty()
+            return false
         }
         return typeParameters.zip(target.typeParameters).all { (a, b) ->
             a.isAssignableTo(b)
@@ -92,19 +116,52 @@ public data class TypeInfo(
                 "kotlin.Short" to setOf("kotlin.Number", "kotlin.Comparable"),
                 "kotlin.Byte" to setOf("kotlin.Number", "kotlin.Comparable"),
                 "kotlin.String" to setOf("kotlin.CharSequence", "kotlin.Comparable"),
-                "java.lang.Integer" to setOf("java.lang.Number", "java.lang.Comparable"),
-                "java.lang.Long" to setOf("java.lang.Number", "java.lang.Comparable"),
-                "java.lang.String" to setOf("java.lang.CharSequence", "java.lang.Comparable"),
+                "StringBuilder" to setOf("kotlin.CharSequence"),
+                "StringBuffer" to setOf("kotlin.CharSequence"),
                 "kotlin.collections.List" to setOf("kotlin.collections.Collection", "kotlin.collections.Iterable"),
                 "kotlin.collections.Set" to setOf("kotlin.collections.Collection", "kotlin.collections.Iterable"),
                 "kotlin.collections.MutableList" to
                     setOf(
                         "kotlin.collections.List",
+                        "kotlin.collections.Collection",
+                        "kotlin.collections.Iterable",
                         "kotlin.collections.MutableCollection",
                     ),
+                "kotlin.collections.MutableSet" to
+                    setOf(
+                        "kotlin.collections.Set",
+                        "kotlin.collections.Collection",
+                        "kotlin.collections.Iterable",
+                        "kotlin.collections.MutableCollection",
+                    ),
+                "kotlin.collections.MutableMap" to setOf("kotlin.collections.Map"),
+                "java.util.ArrayList" to
+                    setOf(
+                        "kotlin.collections.List",
+                        "kotlin.collections.MutableList",
+                        "kotlin.collections.Collection",
+                        "kotlin.collections.Iterable",
+                    ),
+                "java.util.HashSet" to
+                    setOf(
+                        "kotlin.collections.Set",
+                        "kotlin.collections.MutableSet",
+                        "kotlin.collections.Collection",
+                        "kotlin.collections.Iterable",
+                    ),
+                "java.util.HashMap" to setOf("kotlin.collections.Map", "kotlin.collections.MutableMap"),
+                "kotlin.Exception" to setOf("kotlin.Throwable"),
+                "kotlin.RuntimeException" to setOf("kotlin.Exception", "kotlin.Throwable"),
+                "kotlin.Error" to setOf("kotlin.Throwable"),
             )
 
-        return subtypeMap[qualifiedName]?.contains(target.qualifiedName) == true
+        if (subtypeMap[qualifiedName]?.contains(target.qualifiedName) == true) return true
+        if (target.qualifiedName == "kotlin.Throwable" &&
+            (name.endsWith("Exception") || name.endsWith("Error") || name.endsWith("Throwable"))
+        ) {
+            return true
+        }
+        return false
     }
 
     override fun toString(): String =
@@ -140,19 +197,22 @@ public data class TypeInfo(
         /** Any type. */
         public val Any: TypeInfo = TypeInfo("Any", "kotlin.Any")
 
+        /** Throwable type. */
+        public val Throwable: TypeInfo = TypeInfo("Throwable", "kotlin.Throwable")
+
         /**
-         * Parse a simple type string into TypeInfo.
+         * Parse a simple or generic type string into TypeInfo.
          */
         public fun parse(typeString: String): TypeInfo {
             val trimmed = typeString.trim()
             val isNullable = trimmed.endsWith("?")
-            val base = if (isNullable) trimmed.dropLast(1) else trimmed
+            val base = if (isNullable) trimmed.dropLast(1).trim() else trimmed
 
-            // Check for generic types
             val genericStart = base.indexOf('<')
-            return if (genericStart > 0) {
-                val name = base.substring(0, genericStart)
-                val paramsStr = base.substring(genericStart + 1, base.length - 1)
+            val genericEnd = base.lastIndexOf('>')
+            return if (genericStart > 0 && genericEnd > genericStart) {
+                val name = base.substring(0, genericStart).trim()
+                val paramsStr = base.substring(genericStart + 1, genericEnd)
                 val params = parseTypeParameters(paramsStr)
                 TypeInfo(
                     name = name,
@@ -170,32 +230,76 @@ public data class TypeInfo(
         }
 
         private fun parseTypeParameters(paramsStr: String): List<TypeInfo> {
-            // Simple parsing - doesn't handle nested generics perfectly
-            return paramsStr.split(',').map { parse(it.trim()) }
+            val parts = mutableListOf<String>()
+            var depth = 0
+            var start = 0
+            for (i in paramsStr.indices) {
+                when (paramsStr[i]) {
+                    '<' -> {
+                        depth++
+                    }
+
+                    '>' -> {
+                        if (depth > 0) depth--
+                    }
+
+                    ',' -> {
+                        if (depth == 0) {
+                            parts += paramsStr.substring(start, i)
+                            start = i + 1
+                        }
+                    }
+                }
+            }
+            parts += paramsStr.substring(start)
+            return parts.mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() }?.let(::parse) }
         }
 
-        private fun resolveQualifiedName(simpleName: String): String =
-            when (simpleName) {
+        /** Package prefixes stripped before a type name is canonicalised. */
+        private val PLATFORM_PACKAGES = listOf("java.lang.", "java.util.", "kotlin.collections.", "kotlin.")
+
+        private fun resolveQualifiedName(rawName: String): String {
+            val simpleName =
+                PLATFORM_PACKAGES
+                    .firstOrNull { rawName.startsWith(it) }
+                    ?.let { rawName.removePrefix(it) }
+                    ?: rawName
+            return when (simpleName) {
                 "Int" -> "kotlin.Int"
                 "Long" -> "kotlin.Long"
                 "Short" -> "kotlin.Short"
                 "Byte" -> "kotlin.Byte"
                 "Float" -> "kotlin.Float"
                 "Double" -> "kotlin.Double"
-                "Boolean" -> "kotlin.Boolean"
+                "Integer" -> "kotlin.Int"
+                "Boolean", "boolean", "bool" -> "kotlin.Boolean"
                 "Char" -> "kotlin.Char"
+                "Character" -> "kotlin.Char"
                 "String" -> "kotlin.String"
                 "Unit" -> "kotlin.Unit"
-                "Any" -> "kotlin.Any"
+                "Any", "Object" -> "kotlin.Any"
                 "Nothing" -> "kotlin.Nothing"
+                "Number" -> "kotlin.Number"
+                "CharSequence" -> "kotlin.CharSequence"
+                "Comparable" -> "kotlin.Comparable"
+                "Throwable" -> "kotlin.Throwable"
+                "Exception" -> "kotlin.Exception"
+                "RuntimeException" -> "kotlin.RuntimeException"
+                "Error" -> "kotlin.Error"
+                "Iterable" -> "kotlin.collections.Iterable"
+                "Collection" -> "kotlin.collections.Collection"
                 "List" -> "kotlin.collections.List"
                 "Set" -> "kotlin.collections.Set"
                 "Map" -> "kotlin.collections.Map"
                 "MutableList" -> "kotlin.collections.MutableList"
                 "MutableSet" -> "kotlin.collections.MutableSet"
                 "MutableMap" -> "kotlin.collections.MutableMap"
+                "ArrayList" -> "java.util.ArrayList"
+                "HashSet" -> "java.util.HashSet"
+                "HashMap" -> "java.util.HashMap"
                 else -> simpleName
             }
+        }
     }
 }
 
@@ -252,9 +356,10 @@ public data class ExpectedTypeContext(
      */
     public fun compatibilityScore(type: TypeInfo): Int {
         if (expectedType == null) return 0
+        if (!allowsNull && type.isNullable) return 0
 
-        // Exact match
-        if (type.qualifiedName == expectedType.qualifiedName) {
+        // Exact match (respecting nullability)
+        if (type.isSameTypeAs(expectedType) && type.isAssignableTo(expectedType)) {
             return 100
         }
 
@@ -265,7 +370,7 @@ public data class ExpectedTypeContext(
 
         // Check alternatives
         for (alt in alternativeTypes) {
-            if (type.qualifiedName == alt.qualifiedName) {
+            if (type.isSameTypeAs(alt) && type.isAssignableTo(alt)) {
                 return 80
             }
             if (type.isAssignableTo(alt)) {

@@ -1,7 +1,11 @@
 package su.kidoz.jetaprog.plugins.support
 
+import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.lsp.protocol.LspCompletionItem
+import su.kidoz.jetaprog.lsp.protocol.LspCompletionItemKind
+import su.kidoz.jetaprog.lsp.protocol.LspCompletionItemLabelDetails
 import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
@@ -45,5 +49,52 @@ class LspTypeConvertersTest {
 
         assertEquals(TextPosition(18, 9), converted.range.start)
         assertEquals(TextPosition(18, 13), converted.range.end)
+    }
+
+    @Test
+    fun completionItemCarriesItsTypeAndLabelDetails() {
+        val lspItem =
+            LspCompletionItem(
+                label = "parse",
+                labelDetails = LspCompletionItemLabelDetails(detail = "(input: String)", description = "Parser"),
+                kind = LspCompletionItemKind.Method,
+                detail = "fun parse(input: String): Int",
+            )
+
+        val converted = lspItem.toCompletionItem(providerId = "kotlin-ls")
+
+        // The type comes from `detail`; `description` is the owning symbol and is not a type.
+        assertEquals("Int", converted.returnTypeName)
+        assertEquals("(input: String)", converted.tailText)
+        assertEquals("kotlin-ls", converted.providerId)
+    }
+
+    @Test
+    fun completionItemWithoutAParseableDetailHasNoType() {
+        val converted =
+            LspCompletionItem(
+                label = "size",
+                labelDetails = LspCompletionItemLabelDetails(detail = "()", description = "usize"),
+                kind = LspCompletionItemKind.Method,
+            ).toCompletionItem()
+
+        assertEquals(null, converted.returnTypeName)
+        assertEquals("()", converted.tailText)
+    }
+
+    @Test
+    fun completionItemLabelDetailsSurviveTheResolveRoundTrip() {
+        val lspItem =
+            LspCompletionItem(
+                label = "len",
+                labelDetails = LspCompletionItemLabelDetails(detail = "()", description = "Foo"),
+                kind = LspCompletionItemKind.Method,
+                detail = "fn len(&self) -> usize",
+                data = JsonPrimitive(7),
+            )
+
+        val roundTripped = lspItem.toCompletionItem(providerId = "rust-analyzer").toLspCompletionItem()
+
+        assertEquals(lspItem, roundTripped)
     }
 }

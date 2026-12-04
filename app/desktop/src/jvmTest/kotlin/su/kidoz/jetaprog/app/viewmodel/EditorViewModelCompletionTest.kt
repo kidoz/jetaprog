@@ -15,15 +15,22 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.completion.TextEditData
+import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.plugins.api.language.Hover
+import su.kidoz.jetaprog.plugins.api.language.Location
+import su.kidoz.jetaprog.plugins.api.language.ParameterInformation
+import su.kidoz.jetaprog.plugins.api.language.SignatureHelp
+import su.kidoz.jetaprog.plugins.api.language.SignatureInformation
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -207,6 +214,183 @@ class EditorViewModelCompletionTest {
             advanceUntilIdle()
 
             coVerify(timeout = 2_000, exactly = 1) { languageRegistry.provideSignatureHelp(any(), any(), any()) }
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionNarrowsCallArgumentsViaSignatureHelp() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            coEvery { languageRegistry.provideSignatureHelp(any(), any(), any()) } returns
+                SignatureHelp(
+                    signatures =
+                        listOf(
+                            SignatureInformation(
+                                label = "render(title: String, count: Int)",
+                                parameters =
+                                    listOf(
+                                        ParameterInformation("title: String"),
+                                        ParameterInformation("count: Int"),
+                                    ),
+                            ),
+                        ),
+                    activeSignature = 0,
+                    activeParameter = 1,
+                )
+            val viewModel = editorViewModel()
+            viewModel.dispatch(EditorIntent.UpdateContent("render(label, "))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(0, 14)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("count"), items.map { it.label })
+            assertEquals("Int", viewModel.state.value.completionState.smartTypeName)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionNarrowsBareAssignmentViaHover() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            coEvery { languageRegistry.provideHover(any(), TextPosition(0, 0)) } returns
+                Hover(contents = listOf(MarkedString.Code("kotlin", "var total: Int")))
+            val viewModel = editorViewModel()
+            viewModel.dispatch(EditorIntent.UpdateContent("total = "))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(0, 8)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("count"), items.map { it.label })
+            assertEquals("Int", viewModel.state.value.completionState.smartTypeName)
+            coVerify(exactly = 0) { languageRegistry.provideDefinition(any(), any()) }
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionFallsBackToTheTargetDefinitionWhenHoverDeclaresNoType() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            // The embedded Kotlin server answers a hover with null for a variable.
+            coEvery { languageRegistry.provideHover(any(), any()) } returns null
+            var documentUri: String? = null
+            coEvery { languageRegistry.provideDefinition(any(), TextPosition(1, 0)) } answers {
+                // The name `total` in the declaration on line 0
+                listOf(Location(requireNotNull(documentUri), TextRange(TextPosition(0, 8), TextPosition(0, 13))))
+            }
+            val viewModel = editorViewModel()
+            viewModel.dispatch(EditorIntent.UpdateContent("var total: Int = 0\ntotal = "))
+            // The definition is only followed within the document being edited.
+            documentUri = TextDocumentAdapter(viewModel.state.value).uri.value
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 7)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("count"), items.map { it.label })
+            assertEquals("Int", viewModel.state.value.completionState.smartTypeName)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionIgnoresADefinitionInAnotherDocument() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            coEvery { languageRegistry.provideHover(any(), any()) } returns null
+            coEvery { languageRegistry.provideDefinition(any(), any()) } returns
+                listOf(Location("file:///elsewhere/Other.kt", TextRange(TextPosition(0, 0), TextPosition(0, 5))))
+            val viewModel = editorViewModel()
+            viewModel.dispatch(EditorIntent.UpdateContent("var total: Int = 0\ntotal = "))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 7)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            // Nothing was learned, so nothing is filtered.
+            assertEquals(listOf("count", "title"), items.map { it.label })
+            assertEquals(null, viewModel.state.value.completionState.smartTypeName)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionNarrowsReturnStatementSyntactically() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            val viewModel = editorViewModel()
+            val code = "fun label(): String {\n    return "
+            viewModel.dispatch(EditorIntent.UpdateContent(code))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 11)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("title"), items.map { it.label })
+            assertEquals("String", viewModel.state.value.completionState.smartTypeName)
+            coVerify(exactly = 0) { languageRegistry.provideHover(any(), any()) }
+            coVerify(exactly = 0) { languageRegistry.provideSignatureHelp(any(), any(), any()) }
+            viewModel.dispose()
+        }
+
+    @Test
+    fun typingFilterPreservesSmartCompletionNarrowing() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "color", returnTypeName = "String"),
+                        CompletionItem(label = "counter", returnTypeName = "Int"),
+                    ),
+                    isIncomplete = false,
+                )
+            val viewModel = editorViewModel()
+            val code = "fun f() {\n    val n: Int = "
+            viewModel.dispatch(EditorIntent.UpdateContent(code))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 17)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            assertEquals(listOf("count", "counter"), viewModel.awaitCompletionItems().map { it.label })
+
+            viewModel.dispatch(EditorIntent.UpdateCompletionFilter("co"))
+            val state = viewModel.state.value.completionState
+            assertEquals(listOf("count", "counter"), state.items.map { it.label })
+            assertEquals("Int", state.smartTypeName)
             viewModel.dispose()
         }
 

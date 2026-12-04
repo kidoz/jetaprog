@@ -62,5 +62,12 @@ class KotlinPsiAnalyzerTest {
         assertEquals(KotlinSymbolKind.FUNCTION, byName["compute"])
         assertEquals(KotlinSymbolKind.PROPERTY, byName["constant"])
         assertEquals(KotlinSymbolKind.PARAMETER, byName["value"])
+
+        val byDecl = declarations.associateBy { it.name }
+        assertEquals("Int", byDecl["compute"]?.typeName)
+        assertEquals("(value: Int)", byDecl["compute"]?.signature)
+        assertEquals("Int", byDecl["constant"]?.typeName)
+        assertEquals("Int", byDecl["value"]?.typeName)
+        assertEquals("Registry", byDecl["Registry"]?.typeName)
     }
 }

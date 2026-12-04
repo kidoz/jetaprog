@@ -4,6 +4,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +26,7 @@ import su.kidoz.jetaprog.editor.completion.SnippetExpander
 import su.kidoz.jetaprog.editor.completion.smart.ExpectedTypeContext
 import su.kidoz.jetaprog.editor.completion.smart.ExpectedTypeInference
 import su.kidoz.jetaprog.editor.completion.smart.SmartCompletionFilter
+import su.kidoz.jetaprog.editor.completion.smart.TypeContextKind
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -139,6 +142,7 @@ public class EditorViewModel(
      * backspacing could never widen the popup again.
      */
     private var unfilteredCompletionItems: List<CompletionItem> = emptyList()
+    private var activeSmartExpectedType: ExpectedTypeContext? = null
     private var completionJob: Job? = null
     private var resolveJob: Job? = null
     private var hoverJob: Job? = null
@@ -1232,6 +1236,7 @@ public class EditorViewModel(
         layeredHighlighter.clearSemanticTokens()
         val tokens = tokenize(session.content, session.languageId, documentKey = tab.uri.value)
 
+        activeSmartExpectedType = null
         updateState {
             copy(
                 tabs = updatedTabs,
@@ -2281,9 +2286,16 @@ public class EditorViewModel(
             }
 
             character.isLetterOrDigit() || character == '_' -> {
+                val keepSmart = currentState.completionState.isVisible && activeSmartExpectedType != null
                 updateCompletionFilter(prefix)
                 if (prefix.length >= AUTO_COMPLETION_MIN_PREFIX) {
-                    requestCompletion(CompletionTriggerKind.Invoked, null, prefix, automatic = true)
+                    requestCompletion(
+                        CompletionTriggerKind.Invoked,
+                        null,
+                        prefix,
+                        smart = keepSmart,
+                        automatic = true,
+                    )
                 }
             }
         }
@@ -2310,6 +2322,9 @@ public class EditorViewModel(
     ) {
         // Cancel any pending completion request
         completionJob?.cancel()
+        if (!smart) {
+            activeSmartExpectedType = null
+        }
 
         // Prefer override from UI to avoid stale content during async updates
         val filterText =
@@ -2325,12 +2340,23 @@ public class EditorViewModel(
         // provider answers. A trigger character starts a new context, so nothing carries
         // over; otherwise a popup that empties on every keystroke is unreadable.
         val previous = currentState.completionState
-        val provisional =
+        val reusableSmartType =
+            if (smart && (automatic || triggerKind == CompletionTriggerKind.TriggerForIncompleteCompletions)) {
+                activeSmartExpectedType
+            } else {
+                null
+            }
+        val provisionalFiltered =
             if (previous.isVisible && triggerKind != CompletionTriggerKind.TriggerCharacter) {
                 completionController.filterItems(unfilteredCompletionItems, filterText)
             } else {
                 emptyList()
             }
+        val provisionalSmart =
+            reusableSmartType?.let { expected ->
+                SmartCompletionFilter.apply(provisionalFiltered, expected)
+            }
+        val provisional = provisionalSmart?.items ?: provisionalFiltered
 
         updateState {
             copy(
@@ -2342,6 +2368,7 @@ public class EditorViewModel(
                         isLoading = provisional.isEmpty() && !debounced,
                         items = provisional,
                         isIncomplete = previous.isIncomplete,
+                        smartTypeName = provisionalSmart?.takeIf { it.narrowed }?.expectedTypeName,
                         triggerPosition = cursor.position,
                         triggerKind = triggerKind,
                         triggerCharacter = triggerCharacter,
@@ -2365,7 +2392,26 @@ public class EditorViewModel(
                         )
                     }
                 }
-                val completionList = getCompletionItems()
+                // A fresh smart request infers the expected type alongside the provider
+                // round trip; a follow-up request in the same popup reuses what was inferred.
+                val (completionList, expectedType) =
+                    when {
+                        !smart -> {
+                            getCompletionItems() to null
+                        }
+
+                        reusableSmartType != null -> {
+                            getCompletionItems() to reusableSmartType
+                        }
+
+                        else -> {
+                            coroutineScope {
+                                val completionsDeferred = async { getCompletionItems() }
+                                val expectedTypeDeferred = async { inferExpectedType() }
+                                completionsDeferred.await() to expectedTypeDeferred.await()
+                            }
+                        }
+                    }
                 val completionItems = completionList.items
                 unfilteredCompletionItems = completionItems
                 // Apply latest filter to the items (may have updated while request was in flight)
@@ -2380,8 +2426,14 @@ public class EditorViewModel(
                 // Smart mode narrows what the provider already ranked, rather than
                 // sourcing separately, so the server's semantic ordering is preserved.
                 val smartResult =
-                    if (smart) {
-                        SmartCompletionFilter.apply(filteredItems, inferExpectedType())
+                    if (smart && expectedType != null) {
+                        SmartCompletionFilter.apply(filteredItems, expectedType)
+                    } else {
+                        null
+                    }
+                activeSmartExpectedType =
+                    if (smart && smartResult?.narrowed == true) {
+                        expectedType
                     } else {
                         null
                     }
@@ -2407,12 +2459,138 @@ public class EditorViewModel(
     }
 
     /**
-     * Infers the type expected at the caret, for smart completion.
+     * Infers the type expected at the caret for smart completion, combining fast
+     * syntactic inference with semantic signature-help (call arguments) and hover
+     * (bare assignments) lookups when needed.
      */
-    private fun inferExpectedType(): ExpectedTypeContext {
-        val content = currentState.content
-        val position = currentState.cursor.position
-        return ExpectedTypeInference.inferAt(content, positionToOffset(content, position.line, position.column))
+    private suspend fun inferExpectedType(): ExpectedTypeContext {
+        val state = currentState
+        val content = state.content
+        val position = state.cursor.position
+        val offset = positionToOffset(content, position.line, position.column)
+        val syntactic = ExpectedTypeInference.inferAt(content, offset)
+        if (syntactic.expectedType != null) return syntactic
+
+        val registry = languageRegistry ?: return syntactic
+        val document = TextDocumentAdapter(state)
+
+        if (syntactic.contextKind == TypeContextKind.Assignment) {
+            inferAssignmentExpectedType(registry, document, content, offset)?.let { return it }
+        }
+
+        if (ExpectedTypeInference.isInCallArguments(content, offset)) {
+            inferArgumentExpectedTypeFromSignatureHelp(registry, document, position)?.let { return it }
+        }
+
+        return syntactic
+    }
+
+    /**
+     * Resolves what a bare assignment assigns to. Servers that describe a symbol in
+     * hover answer there; the embedded Kotlin server declares nothing in hover, so its
+     * target is followed to the declaration line go-to-definition lands on.
+     */
+    private suspend fun inferAssignmentExpectedType(
+        registry: LanguageRegistry,
+        document: TextDocumentAdapter,
+        content: String,
+        offset: Int,
+    ): ExpectedTypeContext? {
+        val target = ExpectedTypeInference.findAssignmentTarget(content, offset) ?: return null
+        val targetPosition = offsetToPosition(content, target.offset)
+
+        val hover =
+            try {
+                withTimeoutOrNull(SMART_TYPE_INFERENCE_TIMEOUT_MS) {
+                    registry.provideHover(document, targetPosition)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.debug { "Smart completion hover lookup failed: ${e.message}" }
+                null
+            }
+        if (hover != null) {
+            val hoverText =
+                hover.contents.joinToString("\n") { entry ->
+                    when (entry) {
+                        is MarkedString.Code -> entry.value
+                        is MarkedString.Markdown -> entry.value
+                    }
+                }
+            val context = ExpectedTypeInference.fromHover(hoverText, target.name)
+            if (context.expectedType != null) return context
+        }
+
+        val declarationLine = declarationLineOf(registry, document, content, targetPosition) ?: return null
+        return ExpectedTypeInference
+            .fromDeclarationLine(declarationLine, target.name)
+            .takeIf { it.expectedType != null }
+    }
+
+    /**
+     * The line of [content] on which the declaration of the symbol at [position] starts,
+     * or null when the symbol is not declared in this document.
+     */
+    private suspend fun declarationLineOf(
+        registry: LanguageRegistry,
+        document: TextDocumentAdapter,
+        content: String,
+        position: TextPosition,
+    ): String? {
+        val definitions =
+            try {
+                withTimeoutOrNull(SMART_TYPE_INFERENCE_TIMEOUT_MS) {
+                    registry.provideDefinition(document, position)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.debug { "Smart completion definition lookup failed: ${e.message}" }
+                null
+            } ?: return null
+
+        val declaration = definitions.firstOrNull { it.uri == document.uri.value } ?: return null
+        return content.lines().getOrNull(declaration.range.start.line)
+    }
+
+    private suspend fun inferArgumentExpectedTypeFromSignatureHelp(
+        registry: LanguageRegistry,
+        document: TextDocumentAdapter,
+        position: TextPosition,
+    ): ExpectedTypeContext? {
+        val signatureHelp =
+            try {
+                withTimeoutOrNull(SMART_TYPE_INFERENCE_TIMEOUT_MS) {
+                    registry.provideSignatureHelp(
+                        document,
+                        position,
+                        SignatureHelpContext(triggerKind = SignatureHelpTriggerKind.Invoked),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.debug { "Smart completion signature-help lookup failed: ${e.message}" }
+                null
+            } ?: return null
+
+        if (signatureHelp.signatures.isEmpty()) return null
+        val activeIndex = signatureHelp.activeSignature.coerceIn(0, signatureHelp.signatures.lastIndex)
+        val paramIndex = signatureHelp.activeParameter.coerceAtLeast(0)
+        val activeSignature = signatureHelp.signatures[activeIndex]
+        val activeParamLabel = activeSignature.parameters.getOrNull(paramIndex)?.label
+        val alternativeLabels =
+            signatureHelp.signatures
+                .filterIndexed { index, _ -> index != activeIndex }
+                .mapNotNull { sig -> sig.parameters.getOrNull(paramIndex)?.label }
+
+        return ExpectedTypeInference
+            .fromSignatureHelp(
+                activeParameterLabel = activeParamLabel,
+                alternativeParameterLabels = alternativeLabels,
+                parameterIndex = paramIndex,
+            ).takeIf { it.expectedType != null }
     }
 
     /**
@@ -2596,6 +2774,7 @@ public class EditorViewModel(
     private fun dismissCompletion() {
         completionJob?.cancel()
         completionJob = null
+        activeSmartExpectedType = null
         updateState {
             copy(completionState = CompletionState())
         }
@@ -2668,21 +2847,30 @@ public class EditorViewModel(
     }
 
     private fun updateCompletionFilter(filterText: String) {
+        val smartExpected = activeSmartExpectedType
         // The server truncated its answer, so the items it withheld can only be obtained by
         // asking again with the longer prefix - filtering locally would hide them forever.
         if (currentState.completionState.isIncomplete) {
-            requestCompletion(CompletionTriggerKind.TriggerForIncompleteCompletions, null, filterText)
+            requestCompletion(
+                CompletionTriggerKind.TriggerForIncompleteCompletions,
+                null,
+                filterText,
+                smart = smartExpected != null,
+            )
             return
         }
 
         val filtered = completionController.filterItems(unfilteredCompletionItems, filterText)
+        val smartResult = smartExpected?.let { SmartCompletionFilter.apply(filtered, it) }
+        val itemsToShow = smartResult?.items ?: filtered
         updateState {
             copy(
                 completionState =
                     completionState.copy(
                         filterText = filterText,
-                        items = filtered,
+                        items = itemsToShow,
                         selectedIndex = 0,
+                        smartTypeName = smartResult?.takeIf { it.narrowed }?.expectedTypeName,
                     ),
             )
         }
@@ -3373,6 +3561,9 @@ public class EditorViewModel(
 
         /** Upper bound on waiting for `completionItem/resolve` before accepting an item as is. */
         const val COMPLETION_RESOLVE_TIMEOUT_MS = 1_000L
+
+        /** Upper bound on semantic hover/signature-help queries used by smart completion. */
+        const val SMART_TYPE_INFERENCE_TIMEOUT_MS = 300L
 
         /**
          * Documents larger than this (in characters) are not syntax

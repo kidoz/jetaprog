@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.completion.smart
 
 import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionTypeExtractor
 
 /**
  * Narrows a completion list to the items whose type fits the position being completed.
@@ -46,21 +47,18 @@ public object SmartCompletionFilter {
     /**
      * The type an item would contribute if accepted.
      *
-     * Language servers report this in different fields; clangd puts a function's return
-     * type or a variable's type in `detail`.
+     * Prefers explicit [CompletionItem.returnTypeName] / [CompletionItem.typeText] when
+     * provided, and falls back to parsing language-server [CompletionItem.detail] strings.
      */
     private fun typeOf(item: CompletionItem): TypeInfo? {
         val raw =
             item.returnTypeName?.takeIf { it.isNotBlank() }
                 ?: item.typeText?.takeIf { it.isNotBlank() }
-                ?: item.detail?.takeIf { it.isNotBlank() }
+                ?: CompletionTypeExtractor.extractFromDetail(item.detail)
                 ?: return null
 
-        // clangd's detail for a function is just the return type, but for some kinds it is
-        // a whole signature; take the leading type token in that case.
         val cleaned =
             raw
-                .substringBefore('(')
                 .trim()
                 .removePrefix("const ")
                 .trim()

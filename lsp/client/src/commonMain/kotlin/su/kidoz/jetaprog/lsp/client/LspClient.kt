@@ -248,6 +248,7 @@ public class LspClient(
                                     documentationFormat = listOf("markdown", "plaintext"),
                                     deprecatedSupport = true,
                                     preselectSupport = true,
+                                    labelDetailsSupport = true,
                                     resolveSupport =
                                         CompletionItemResolveSupport(
                                             listOf("documentation", "detail", "additionalTextEdits"),

@@ -11,6 +11,8 @@ import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtConstantExpression
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -18,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import su.kidoz.jetaprog.common.Disposable
 
 /** The kind of a Kotlin declaration surfaced by the analyzer. */
@@ -37,6 +40,10 @@ public data class KotlinDeclaration(
     val name: String,
     /** The declaration kind. */
     val kind: KotlinSymbolKind,
+    /** Declared or trivially inferred type name (e.g. `Int`, `String?`), or null when unknown. */
+    val typeName: String? = null,
+    /** Parameter list for functions (e.g. `(a: Int, b: Int)`), or null for non-functions. */
+    val signature: String? = null,
 )
 
 /** A syntax error reported by the Kotlin parser, with character offsets. */
@@ -106,11 +113,58 @@ public class KotlinPsiAnalyzer : Disposable {
                 .collectElementsOfType(file, KtNamedDeclaration::class.java)
                 .mapNotNull { declaration ->
                     val name = declaration.name ?: return@mapNotNull null
-                    KotlinDeclaration(name, declaration.symbolKind())
+                    KotlinDeclaration(
+                        name = name,
+                        kind = declaration.symbolKind(),
+                        typeName = declaration.declaredTypeName(),
+                        signature = (declaration as? KtNamedFunction)?.valueParameterList?.text?.trim(),
+                    )
                 }.distinctBy { it.name to it.kind }
         }
 
     private fun parse(text: String): KtFile = psiFactory.createFile("analysis.kt", text)
+
+    private fun KtNamedDeclaration.declaredTypeName(): String? =
+        when (this) {
+            is KtProperty -> {
+                typeReference?.text?.trim() ?: initializer?.inferLiteralType()
+            }
+
+            is KtParameter -> {
+                typeReference?.text?.trim()
+            }
+
+            is KtNamedFunction -> {
+                typeReference?.text?.trim()
+                    ?: if (!hasBlockBody()) bodyExpression?.inferLiteralType() else null
+            }
+
+            is KtObjectDeclaration -> {
+                name
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    private fun KtExpression.inferLiteralType(): String? =
+        when (this) {
+            is KtStringTemplateExpression -> "String"
+            is KtConstantExpression -> inferConstantLiteralType(text.trim())
+            else -> null
+        }
+
+    private fun inferConstantLiteralType(literal: String): String? =
+        when {
+            literal == "true" || literal == "false" -> "Boolean"
+            literal.startsWith('\'') && literal.endsWith('\'') -> "Char"
+            literal.endsWith('L') || literal.endsWith('l') -> "Long"
+            literal.endsWith('F') || literal.endsWith('f') -> "Float"
+            literal.contains('.') && literal.replace("_", "").toDoubleOrNull() != null -> "Double"
+            literal.replace("_", "").toIntOrNull() != null -> "Int"
+            else -> null
+        }
 
     private fun KtNamedDeclaration.symbolKind(): KotlinSymbolKind =
         when (this) {

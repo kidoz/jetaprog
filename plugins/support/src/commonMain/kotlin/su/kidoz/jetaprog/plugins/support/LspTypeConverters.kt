@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.support
 
 import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.common.completion.CompletionTypeExtractor
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
@@ -159,8 +160,11 @@ private val resolveJson =
  *
  * @param providerId name of the server that can resolve the item lazily, when it can.
  */
-public fun LspCompletionItem.toCompletionItem(providerId: String? = null): CompletionItem =
-    CompletionItem(
+public fun LspCompletionItem.toCompletionItem(providerId: String? = null): CompletionItem {
+    // Servers spell an item's type into `detail` in language-specific shapes; read it
+    // once here so smart completion can filter by the expected type.
+    val typeName = CompletionTypeExtractor.extractFromDetail(detail)
+    return CompletionItem(
         label = label,
         kind = kind?.toCompletionItemKind() ?: CompletionItemKind.Text,
         detail = detail,
@@ -175,9 +179,12 @@ public fun LspCompletionItem.toCompletionItem(providerId: String? = null): Compl
         range = textEdit?.insert?.toTextRange(),
         replaceRange = textEdit?.replace?.toTextRange(),
         additionalTextEdits = additionalTextEdits?.map { it.toTextEditData() } ?: emptyList(),
+        tailText = labelDetails?.detail?.takeIf { it.isNotBlank() },
+        returnTypeName = typeName,
         providerId = providerId,
         resolveData = providerId?.let { resolveJson.encodeToString(LspCompletionItem.serializer(), this) },
     )
+}
 
 /** Restores the item a server sent, for `completionItem/resolve`. */
 public fun CompletionItem.toLspCompletionItem(): LspCompletionItem? =

@@ -287,4 +287,62 @@ class KotlinEmbeddedServerTest {
             assertEquals(1, locations.size)
             assertEquals(uriOf("Greeter.kt"), locations.first().uri)
         }
+
+    /**
+     * Smart completion reads an assignment target's declared type from the line its
+     * definition lands on: a hover here describes only indexed symbols.
+     */
+    @Test
+    fun `definition leads from an assignment target to its declaration`() =
+        runBlocking {
+            val stdlibPath =
+                File(
+                    Unit::class.java.protectionDomain.codeSource.location
+                        .toURI(),
+                ).absolutePath
+            val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(stdlibPath) })
+            val semanticServer = KotlinEmbeddedServer(symbolIndex, analyzer)
+            try {
+                val uri = uriOf("Order.kt")
+                val text =
+                    "class Order(val id: String) {\n" +
+                        "    var total: Int = 0\n" +
+                        "    fun add(amount: Int): Int {\n" +
+                        "        val count: Int = 1\n" +
+                        "        total = amount\n" +
+                        "        return count + id.length\n" +
+                        "    }\n" +
+                        "}\n"
+                semanticServer.didOpen(
+                    DidOpenTextDocumentParams(
+                        textDocument = TextDocumentItem(uri, "kotlin", 1, text),
+                    ),
+                )
+
+                // Each use, and the name of the declaration it should lead to
+                val targets =
+                    listOf(
+                        LspPosition(4, 8) to LspPosition(1, 8), // property `total`
+                        LspPosition(4, 16) to LspPosition(2, 12), // parameter `amount`
+                        LspPosition(5, 16) to LspPosition(3, 12), // local `count`
+                        LspPosition(5, 24) to LspPosition(0, 16), // constructor property `id`
+                    )
+                for ((use, declaration) in targets) {
+                    val locations =
+                        semanticServer.definition(
+                            TextDocumentPositionParams(TextDocumentIdentifier(uri), use),
+                        )
+
+                    assertEquals(1, locations.size, "definition at ${use.line}:${use.character}")
+                    assertEquals(uri, locations.first().uri)
+                    assertEquals(
+                        declaration,
+                        locations.first().range.start,
+                        "definition at ${use.line}:${use.character}",
+                    )
+                }
+            } finally {
+                analyzer.dispose()
+            }
+        }
 }

@@ -208,11 +208,23 @@ public enum class LspCompletionItemKind {
 }
 
 /**
+ * Additional details for a completion item label (LSP 3.17 `CompletionItemLabelDetails`).
+ */
+@Serializable
+public data class LspCompletionItemLabelDetails(
+    /** An optional string rendered less prominently right after the label (e.g., parameter signature). */
+    val detail: String? = null,
+    /** An optional string rendered less prominently after [detail] (e.g., type or package). */
+    val description: String? = null,
+)
+
+/**
  * LSP Completion Item.
  */
 @Serializable
 public data class LspCompletionItem(
     val label: String,
+    val labelDetails: LspCompletionItemLabelDetails? = null,
     @Serializable(with = CompletionItemKindSerializer::class)
     val kind: LspCompletionItemKind? = null,
     val detail: String? = null,
