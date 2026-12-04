@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.lsp.protocol.DidSaveTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
 import su.kidoz.jetaprog.lsp.protocol.IncrementalTextChange
+import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspFormattingOptions
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
@@ -352,6 +353,15 @@ public class LspLanguageServer(
     ): List<LspLocation> {
         if (!isRunning) return emptyList()
         return client.implementation(positionParams(uri, position)).orEmpty()
+    }
+
+    /** Usages of the symbol at [position] within the document at [uri], per the server; empty when unknown. */
+    public suspend fun documentHighlights(
+        uri: String,
+        position: TextPosition,
+    ): List<LspDocumentHighlight> {
+        if (!isRunning) return emptyList()
+        return client.documentHighlight(positionParams(uri, position)).orEmpty()
     }
 
     private fun positionParams(

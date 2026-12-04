@@ -122,6 +122,7 @@ import su.kidoz.jetaprog.app.ui.editor.CodeEditor
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
+import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
@@ -1454,6 +1455,14 @@ private fun MainScreenContent(
                                         onIntent = { intent ->
                                             session.editorViewModel.dispatch(intent)
                                         },
+                                        usageHighlights =
+                                            navigationState.toEditorUsageHighlights {
+                                                coroutineScope.launch {
+                                                    session.navigationViewModel.processIntent(
+                                                        NavigationIntent.ClearUsageHighlights,
+                                                    )
+                                                }
+                                            },
                                         indentUnit =
                                             if (editorSettings.editor.useTabs) {
                                                 "\t"

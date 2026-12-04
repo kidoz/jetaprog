@@ -27,6 +27,7 @@ import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentHighlightParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlightKind
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
@@ -403,24 +404,14 @@ public class DefaultNavigationService(
                     position = LspPosition(position.line, position.column),
                 )
             val highlights = server.documentHighlight(params)
-            if (highlights.isNotEmpty()) {
-                return highlights.map { highlight ->
-                    val range = highlight.range
-                    UsageHighlight(
-                        startLine = range.start.line,
-                        startColumn = range.start.character,
-                        endLine = range.end.line,
-                        endColumn = range.end.character,
-                        kind =
-                            when (highlight.kind) {
-                                LspDocumentHighlightKind.Write -> UsageKind.WRITE
-                                LspDocumentHighlightKind.Read -> UsageKind.READ
-                                else -> UsageKind.UNKNOWN
-                            },
-                    )
-                }
-            }
+            if (highlights.isNotEmpty()) return toUsageHighlights(highlights)
         }
+
+        // External language servers (gopls, jdtls, ...) registered through the registry.
+        languageRegistryProvider()
+            ?.provideDocumentHighlights(languageId, pathToUri(filePath), position)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { return toUsageHighlights(it) }
 
         // Fall back to external LSP client
         val client = lspClient ?: return emptyList()
@@ -431,8 +422,12 @@ public class DefaultNavigationService(
                 position = LspPosition(position.line, position.column),
             )
 
-        val highlights = client.documentHighlight(params) ?: return emptyList()
-        return highlights.map { highlight ->
+        return toUsageHighlights(client.documentHighlight(params) ?: return emptyList())
+    }
+
+    /** The server's highlights as the editor paints them, keeping its read/write distinction. */
+    private fun toUsageHighlights(highlights: List<LspDocumentHighlight>): List<UsageHighlight> =
+        highlights.map { highlight ->
             val range = highlight.range
             UsageHighlight(
                 startLine = range.start.line,
@@ -447,7 +442,6 @@ public class DefaultNavigationService(
                     },
             )
         }
-    }
 
     // ========================================================================
     // Structure Navigation

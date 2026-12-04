@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
+import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.editing.CommentSyntax
 import su.kidoz.jetaprog.editor.editing.EditResult
 import su.kidoz.jetaprog.editor.editing.TextEditingOps
@@ -129,6 +130,8 @@ import kotlin.math.roundToInt
  * next to the context-menu item.
  * @param findUsagesShortcut How the menus print the Find Usages shortcut, shown next to
  * the context-menu item.
+ * @param usageHighlights Usages of a symbol in the active document, painted as IntelliJ IDEA
+ * marks them after Highlight Usages in File; F3 / Shift+F3 step through them. Null paints none.
  * @param focusRequest Incremented by the shell whenever the editor was revealed (a file
  * was opened or navigated to). The editor then takes the keyboard, as IntelliJ does
  * after navigation.
@@ -163,6 +166,7 @@ public fun CodeEditor(
     modifier: Modifier = Modifier,
     syntaxTheme: SyntaxTheme? = null,
     debug: EditorDebugInfo? = null,
+    usageHighlights: EditorUsageHighlights? = null,
     focusRequest: Int = 0,
     onFocusRequestHandled: () -> Unit = {},
 ) {
@@ -277,6 +281,26 @@ public fun CodeEditor(
         ).visualLine(line)
     }
 
+    // Usages of the highlighted symbol, as offsets into this document's text. Highlights that
+    // belong to another file, or no longer fall inside the text, are ignored.
+    val usageMatches =
+        remember(
+            textFieldValue.text,
+            state.activeDocumentUri,
+            usageHighlights?.filePath,
+            usageHighlights?.ranges,
+        ) {
+            usageHighlights
+                ?.takeIf { DocumentUri.file(it.filePath) == state.activeDocumentUri }
+                ?.ranges
+                .orEmpty()
+                .mapNotNull { range ->
+                    val start = positionToOffset(textFieldValue.text, TextPosition(range.startLine, range.startColumn))
+                    val end = positionToOffset(textFieldValue.text, TextPosition(range.endLine, range.endColumn))
+                    FindMatch(start, end).takeIf { start < end }
+                }
+        }
+
     // Track last known content to detect external changes (file reload, undo from outside, etc.)
     var lastKnownContent by remember(state.activeDocumentUri) { mutableStateOf(state.content) }
 
@@ -344,6 +368,14 @@ public fun CodeEditor(
         verticalScrollState.animateScrollTo(jumpScrollTarget(revealedLine(line) * lineHeight, viewportHeight))
     }
 
+    /** Whether [line] lies wholly inside the viewport. */
+    val lineOnScreen: (Int) -> Boolean = { line ->
+        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
+        val top = revealedLine(line) * lineHeight
+        val viewportTop = verticalScrollState.value
+        top >= viewportTop && top + lineHeight <= viewportTop + verticalScrollState.viewportSize
+    }
+
     // Programmatic navigation (go-to-definition, search result, restored session)
     // explicitly signals the field so normal cursor updates do not collapse selections.
     LaunchedEffect(state.activeDocumentUri, state.caretSyncVersion) {
@@ -351,7 +383,33 @@ public fun CodeEditor(
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
-        scrollToLine(state.cursor.position.line)
+        // Stepping between highlighted usages selects each in turn. One that is already on screen
+        // stays where it is; only a jump (go to definition, search result) is placed a third down.
+        val currentUsage = usageMatches.getOrNull(usageHighlights?.currentIndex ?: -1)
+        val steppedToUsage = currentUsage != null && TextRange(currentUsage.start, currentUsage.end) == selection
+        if (!steppedToUsage || !lineOnScreen(state.cursor.position.line)) {
+            scrollToLine(state.cursor.position.line)
+        }
+    }
+
+    // Stepping between highlighted usages selects the one reached. The view model records the
+    // selection, and the caret sync above applies it to the field.
+    LaunchedEffect(usageMatches, usageHighlights?.currentIndex, usageHighlights?.stepVersion) {
+        val usage = usageMatches.getOrNull(usageHighlights?.currentIndex ?: -1) ?: return@LaunchedEffect
+        revealRange(usage.start, usage.end)
+        onIntent(
+            EditorIntent.Select(
+                su.kidoz.jetaprog.common.text.TextRange(
+                    offsetToPosition(textFieldValue.text, usage.start),
+                    offsetToPosition(textFieldValue.text, usage.end),
+                ),
+            ),
+        )
+    }
+
+    // An edit or a file switch moves the text that highlighted usages point at, so they are dropped.
+    LaunchedEffect(state.activeDocumentUri, state.content) {
+        usageHighlights?.onCleared()
     }
 
     // Select and reveal the current find match
@@ -402,17 +460,20 @@ public fun CodeEditor(
             state.findReplaceState.currentMatchIndex,
             diagnosticSpans,
             settings.showWhitespace,
+            usageMatches,
         ) {
-            buildHighlightedText(
-                textFieldValue.text,
-                state.tokens,
-                effectiveSyntaxTheme,
-                palette,
-                state.findReplaceState.matches,
-                state.findReplaceState.currentMatchIndex,
-                diagnosticSpans,
-                settings.showWhitespace,
-            )
+            val highlighted =
+                buildHighlightedText(
+                    textFieldValue.text,
+                    state.tokens,
+                    effectiveSyntaxTheme,
+                    palette,
+                    state.findReplaceState.matches,
+                    state.findReplaceState.currentMatchIndex,
+                    diagnosticSpans,
+                    settings.showWhitespace,
+                )
+            withUsageHighlights(highlighted, usageMatches, palette.accentMuted)
         }
 
     // Matching bracket pair at the caret
@@ -1162,6 +1223,12 @@ public fun CodeEditor(
                                                 true
                                             }
 
+                                            // Drop highlighted usages with Escape, as IntelliJ does
+                                            keyEvent.key == Key.Escape && usageHighlights != null -> {
+                                                usageHighlights.onCleared()
+                                                true
+                                            }
+
                                             else -> {
                                                 false
                                             }
@@ -1626,6 +1693,28 @@ private fun buildHighlightedText(
                     match.start,
                     match.end.coerceAtMost(text.length),
                 )
+            }
+        }
+    }
+
+/**
+ * [text] with a wash behind each usage in [usages], the way IntelliJ IDEA marks them after
+ * Highlight Usages in File. Usages outside the text are ignored.
+ */
+internal fun withUsageHighlights(
+    text: AnnotatedString,
+    usages: List<FindMatch>,
+    color: Color,
+): AnnotatedString =
+    if (usages.isEmpty()) {
+        text
+    } else {
+        buildAnnotatedString {
+            append(text)
+            usages.forEach { usage ->
+                if (usage.start < text.length) {
+                    addStyle(SpanStyle(background = color), usage.start, usage.end.coerceAtMost(text.length))
+                }
             }
         }
     }

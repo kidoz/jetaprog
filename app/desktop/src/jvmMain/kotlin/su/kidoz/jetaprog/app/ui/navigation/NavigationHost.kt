@@ -294,6 +294,30 @@ public fun handleNavigationKeyEvent(
             return true
         }
 
+        NavigationActions.HIGHLIGHT_USAGES -> {
+            scope.launch {
+                viewModel.processIntent(
+                    NavigationIntent.HighlightUsages(currentFilePath, currentLine, currentColumn),
+                )
+            }
+            return true
+        }
+
+        // F3 / Shift+F3 step through highlighted usages; with none they are left to the focused component.
+        NavigationActions.NEXT_HIGHLIGHTED, NavigationActions.PREV_HIGHLIGHTED -> {
+            if (viewModel.state.value.usageHighlights.isEmpty()) return false
+            scope.launch {
+                viewModel.processIntent(
+                    NavigationIntent.StepHighlightedUsage(
+                        forward = action == NavigationActions.NEXT_HIGHLIGHTED,
+                        caretLine = currentLine,
+                        caretColumn = currentColumn,
+                    ),
+                )
+            }
+            return true
+        }
+
         NavigationActions.NEXT_METHOD -> {
             scope.launch { viewModel.processIntent(NavigationIntent.GoToNextMethod(currentFilePath, currentLine)) }
             return true

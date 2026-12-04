@@ -7,6 +7,7 @@ import su.kidoz.jetaprog.editor.navigation.NavigationHistoryEntry
 import su.kidoz.jetaprog.editor.navigation.NavigationSearchResult
 import su.kidoz.jetaprog.editor.navigation.QuickInfo
 import su.kidoz.jetaprog.editor.navigation.StructureItem
+import su.kidoz.jetaprog.editor.navigation.UsageHighlight
 
 /**
  * What the usages popup is listing. Besides Find Usages it doubles as the chooser
@@ -52,6 +53,15 @@ public data class NavigationState(
     val usagesResult: FindUsagesResult? = null,
     /** What the usages popup is listing; drives its heading. */
     val usagesPopupMode: UsagesPopupMode = UsagesPopupMode.USAGES,
+    // Usages of a symbol, highlighted in the editor (Highlight Usages in File)
+    /** The highlighted usages, in document order. */
+    val usageHighlights: List<UsageHighlight> = emptyList(),
+    /** Index in [usageHighlights] that stepping has reached, or -1 before the first step. */
+    val currentUsageHighlightIndex: Int = -1,
+    /** Counts the steps taken, so a step that reaches the same usage again still selects it. */
+    val usageHighlightStepVersion: Int = 0,
+    /** Path of the file whose usages are highlighted; null when none are. */
+    val usageHighlightsFile: String? = null,
     // Recent files/locations popup
     val isRecentFilesVisible: Boolean = false,
     val recentFiles: List<NavigationHistoryEntry> = emptyList(),
@@ -136,6 +146,28 @@ public sealed interface NavigationIntent {
         val line: Int,
         val column: Int,
     ) : NavigationIntent
+
+    // Highlighted usages
+
+    /** Highlight every usage in [filePath] of the symbol at the given position. */
+    public data class HighlightUsages(
+        val filePath: String,
+        val line: Int,
+        val column: Int,
+    ) : NavigationIntent
+
+    /**
+     * Select the highlighted usage after (or before) the caret, wrapping around the file.
+     * The caret is where the editor left it: at the end of the usage selected last.
+     */
+    public data class StepHighlightedUsage(
+        val forward: Boolean,
+        val caretLine: Int,
+        val caretColumn: Int,
+    ) : NavigationIntent
+
+    /** Drop the highlighted usages. */
+    public data object ClearUsageHighlights : NavigationIntent
 
     // Recent files
 

@@ -11,6 +11,7 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
+import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
@@ -319,6 +320,14 @@ public class LanguageRegistry(
         position: TextPosition,
     ): List<LspLocation> =
         firstNonEmptyFromServers(languageId, "implementation") { implementationLocations(uri, position) }
+
+    /** Usages of the symbol at [position] within the document at [uri], from external servers. */
+    public suspend fun provideDocumentHighlights(
+        languageId: String,
+        uri: String,
+        position: TextPosition,
+    ): List<LspDocumentHighlight> =
+        firstNonEmptyFromServers(languageId, "documentHighlight") { documentHighlights(uri, position) }
 
     private suspend fun <T> firstNonEmptyFromServers(
         languageId: String,

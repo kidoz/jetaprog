@@ -19,6 +19,7 @@ import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.navigation.UsageGroup
+import su.kidoz.jetaprog.editor.navigation.UsageHighlight
 import su.kidoz.jetaprog.editor.navigation.UsageInfo
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 
@@ -111,6 +112,18 @@ public class NavigationViewModel(
 
             is NavigationIntent.GoToDeclaration -> {
                 goToDeclaration(intent.filePath, intent.line, intent.column)
+            }
+
+            is NavigationIntent.HighlightUsages -> {
+                highlightUsages(intent.filePath, intent.line, intent.column)
+            }
+
+            is NavigationIntent.StepHighlightedUsage -> {
+                stepHighlightedUsage(intent.forward, intent.caretLine, intent.caretColumn)
+            }
+
+            NavigationIntent.ClearUsageHighlights -> {
+                clearUsageHighlights()
             }
 
             is NavigationIntent.GoToTypeDeclaration -> {
@@ -449,6 +462,70 @@ public class NavigationViewModel(
         }
     }
 
+    // Highlighted usages
+    private suspend fun highlightUsages(
+        filePath: String,
+        line: Int,
+        column: Int,
+    ) {
+        val highlights =
+            navigationService
+                ?.getUsageHighlights(filePath, TextPosition(line, column))
+                .orEmpty()
+                .sortedWith(compareBy({ it.startLine }, { it.startColumn }))
+        // A new request replaces what was highlighted before, with nothing when it finds no usage.
+        clearUsageHighlights()
+        if (highlights.isEmpty()) {
+            _effects.send(NavigationEffect.ShowNotification("No usages found"))
+            return
+        }
+        _state.update {
+            it.copy(
+                usageHighlights = highlights,
+                usageHighlightsFile = filePath,
+                currentUsageHighlightIndex = -1,
+            )
+        }
+    }
+
+    /**
+     * Selects the usage after (or before) the caret, wrapping around the file. Stepping back
+     * counts from the caret, which sits at the end of the usage selected last, so that usage
+     * does not count as one before it.
+     */
+    private fun stepHighlightedUsage(
+        forward: Boolean,
+        caretLine: Int,
+        caretColumn: Int,
+    ) {
+        val highlights = _state.value.usageHighlights
+        if (highlights.isEmpty()) return
+        val caret = TextPosition(caretLine, caretColumn)
+        // Forward takes the first usage that starts after the caret, backward the last one that
+        // ends before it; each wraps around when the caret is past its last candidate.
+        val index =
+            if (forward) {
+                val next = highlights.indexOfFirst { caret < it.start }
+                if (next >= 0) next else 0
+            } else {
+                val previous = highlights.indexOfLast { it.end < caret }
+                if (previous >= 0) previous else highlights.lastIndex
+            }
+        _state.update {
+            it.copy(currentUsageHighlightIndex = index, usageHighlightStepVersion = it.usageHighlightStepVersion + 1)
+        }
+    }
+
+    private fun clearUsageHighlights() {
+        _state.update {
+            it.copy(
+                usageHighlights = emptyList(),
+                usageHighlightsFile = null,
+                currentUsageHighlightIndex = -1,
+            )
+        }
+    }
+
     private suspend fun goToTypeDeclaration(
         filePath: String,
         line: Int,
@@ -537,6 +614,12 @@ public class NavigationViewModel(
 
     private fun List<StructureItem>.flattenStructure(): List<StructureItem> =
         flatMap { listOf(it) + it.children.flattenStructure() }
+
+    private val UsageHighlight.start: TextPosition
+        get() = TextPosition(startLine, startColumn)
+
+    private val UsageHighlight.end: TextPosition
+        get() = TextPosition(endLine, endColumn)
 
     // Breadcrumbs
     private suspend fun updateBreadcrumbs(
