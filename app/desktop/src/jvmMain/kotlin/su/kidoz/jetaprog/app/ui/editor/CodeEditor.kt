@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
@@ -332,6 +334,16 @@ public fun CodeEditor(
         lastKnownContent = newContent
     }
 
+    // Jumps land their line a third of the way down the viewport, the way IntelliJ IDEA
+    // places a navigation target, so the declaration keeps the context above it. The
+    // viewport belongs to the scroll state, which is recreated for every document: a
+    // freshly opened file has none until its first layout.
+    val scrollToLine: suspend (Int) -> Unit = { line ->
+        val viewportHeight = snapshotFlow { verticalScrollState.viewportSize }.first { it > 0 }
+        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
+        verticalScrollState.animateScrollTo(jumpScrollTarget(revealedLine(line) * lineHeight, viewportHeight))
+    }
+
     // Programmatic navigation (go-to-definition, search result, restored session)
     // explicitly signals the field so normal cursor updates do not collapse selections.
     LaunchedEffect(state.activeDocumentUri, state.caretSyncVersion) {
@@ -339,9 +351,7 @@ public fun CodeEditor(
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
-        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
-        val target = (revealedLine(state.cursor.position.line) * lineHeight).coerceAtLeast(0)
-        verticalScrollState.animateScrollTo(target)
+        scrollToLine(state.cursor.position.line)
     }
 
     // Select and reveal the current find match
@@ -353,11 +363,7 @@ public fun CodeEditor(
         revealRange(match.start, match.end)
         textFieldValue = textFieldValue.copy(selection = TextRange(match.start, match.end))
 
-        // Scroll the match into view, roughly centered
-        val matchLine = offsetToPosition(textFieldValue.text, match.start).line
-        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
-        val target = (revealedLine(matchLine) * lineHeight - verticalScrollState.viewportSize / 2).coerceAtLeast(0)
-        verticalScrollState.animateScrollTo(target)
+        scrollToLine(offsetToPosition(textFieldValue.text, match.start).line)
     }
 
     LaunchedEffect(state.activeDocumentUri, debug?.executionLine) {
@@ -1426,6 +1432,19 @@ private fun computeInlineHints(
 
 /** Frames to keep caret reveals muted after the text field gains focus. */
 private const val FOCUS_REVEAL_GRACE_FRAMES = 2
+
+/** Divisor of the viewport height kept above the line a jump lands on. */
+private const val JUMP_TOP_DIVISOR = 3
+
+/**
+ * Scroll offset that lands a jump on the line starting [lineTop] px into the document:
+ * a third of the viewport stays above it, as IntelliJ IDEA places a navigation target.
+ * The start of the document bounds it; the scroll state applies the end.
+ */
+private fun jumpScrollTarget(
+    lineTop: Int,
+    viewportHeight: Int,
+): Int = (lineTop - viewportHeight / JUMP_TOP_DIVISOR).coerceAtLeast(0)
 
 /** Alpha for the selection wash, which overlays the highlighted text layer. */
 private const val SELECTION_OVERLAY_ALPHA = 0.55f
