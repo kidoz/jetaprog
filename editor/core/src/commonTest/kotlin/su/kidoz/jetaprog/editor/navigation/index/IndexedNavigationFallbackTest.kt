@@ -75,6 +75,16 @@ class IndexedNavigationFallbackTest {
         }
 
     @Test
+    fun getDefinitionsOffersTheFallbackTarget() =
+        runTest {
+            val column = main.split('\n')[1].indexOf("greet(")
+
+            val targets = service().getDefinitions("/w/Main.java", TextPosition(1, column))
+
+            assertEquals("greet", targets.single().name)
+        }
+
+    @Test
     fun findUsagesListsOccurrencesAcrossIndexedFiles() =
         runTest {
             val column = greeter.split('\n')[1].indexOf("greet(")

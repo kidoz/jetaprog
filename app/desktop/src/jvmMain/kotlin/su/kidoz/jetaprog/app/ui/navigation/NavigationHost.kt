@@ -140,6 +140,7 @@ public fun NavigationHost(
     UsagesPopup(
         isVisible = state.isUsagesPopupVisible,
         result = state.usagesResult,
+        mode = state.usagesPopupMode,
         onUsageSelect = { usage ->
             scope.launch {
                 viewModel.processIntent(NavigationIntent.SelectUsage(usage))

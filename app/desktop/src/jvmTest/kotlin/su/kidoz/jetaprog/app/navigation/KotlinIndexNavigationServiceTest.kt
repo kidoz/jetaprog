@@ -1,8 +1,12 @@
 package su.kidoz.jetaprog.app.navigation
 
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.lsp.server.DefaultServerRegistry
 import su.kidoz.jetaprog.lsp.server.EmbeddedServerConfig
@@ -148,6 +152,38 @@ class KotlinIndexNavigationServiceTest {
             assertNotNull(target, "expected a definition for Greeter reference")
             assertEquals(greeterFile, target.filePath)
             assertEquals("Greeter", target.name)
+        }
+
+    @Test
+    fun `getDefinitions keeps every delegate target and names each from the index`() =
+        runTest {
+            symbolIndex.indexDirectory(projectDir.absolutePath)
+            val greeterFile = File(projectDir, "Greeter.kt").absolutePath
+            val caret = TextPosition(3, 19)
+            val delegate = mockk<NavigationService>()
+            // An LSP location carries no name, so its target is named after the file.
+            coEvery { delegate.getDefinitions("/w/Main.kt", caret) } returns
+                listOf(TextPosition(2, 6), TextPosition(3, 8)).map { point ->
+                    NavigationTarget(
+                        name = "Greeter.kt",
+                        qualifiedName = greeterFile,
+                        kind = NavigationSymbolKind.UNKNOWN,
+                        filePath = greeterFile,
+                        position = point,
+                    )
+                }
+            val layered =
+                KotlinIndexNavigationService(
+                    delegate = delegate,
+                    symbolIndex = symbolIndex,
+                    fileSystem = JvmFileSystem(),
+                    workspacePath = projectDir.absolutePath,
+                )
+
+            val targets = layered.getDefinitions("/w/Main.kt", caret)
+
+            assertEquals(listOf("Greeter", "greet"), targets.map { it.name })
+            assertEquals("Greeter", layered.getDefinition("/w/Main.kt", caret)?.name)
         }
 
     @Test

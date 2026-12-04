@@ -7,10 +7,13 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.app.ui.navigation.NavigationEffect
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
+import su.kidoz.jetaprog.app.ui.navigation.UsagesPopupMode
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
+import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,7 +21,8 @@ import kotlin.test.assertTrue
 
 /**
  * Alt+Down / Alt+Up, Go to Implementation and Go to Type Declaration had default
- * shortcuts but no handler, so pressing them did nothing.
+ * shortcuts but no handler, so pressing them did nothing. Go to Declaration used to
+ * jump to the first of several targets without offering the others.
  */
 class NavigationViewModelShortcutsTest {
     private val navigationService = mockk<NavigationService>()
@@ -89,9 +93,43 @@ class NavigationViewModelShortcutsTest {
                 viewModel.state.value.usagesResult
                     ?.totalCount,
             )
+            assertEquals(UsagesPopupMode.IMPLEMENTATION_CHOOSER, viewModel.state.value.usagesPopupMode)
 
             viewModel.processIntent(NavigationIntent.GoToImplementation(file, 5, 0))
             assertTrue(viewModel.effects.first() is NavigationEffect.ShowNotification)
+        }
+
+    @Test
+    fun goToDeclarationJumpsToTheOnlyTargetAndLetsTheUserChooseBetweenSeveral() =
+        runTest {
+            coEvery { navigationService.getDefinitions(file, TextPosition(3, 0)) } returns
+                listOf(target("Greeter", 12, NavigationSymbolKind.CLASS))
+            coEvery { navigationService.getDefinitions(file, TextPosition(4, 0)) } returns
+                listOf(target("A", 2, path = "/w/A.kt"), target("B", 9, path = "/w/B.kt"))
+            coEvery { navigationService.getDefinitions(file, TextPosition(5, 0)) } returns emptyList()
+            coEvery { navigationService.findUsages(file, TextPosition(6, 0), SearchScope.PROJECT) } returns
+                FindUsagesResult(symbol = target("greet", 3), groups = emptyList(), totalCount = 1)
+            val viewModel = NavigationViewModel(navigationService)
+
+            viewModel.processIntent(NavigationIntent.GoToDeclaration(file, 3, 0))
+            val jump = viewModel.effects.first() as NavigationEffect.NavigateTo
+            assertEquals(12, jump.line)
+
+            viewModel.processIntent(NavigationIntent.GoToDeclaration(file, 4, 0))
+            assertTrue(viewModel.state.value.isUsagesPopupVisible)
+            assertEquals(
+                2,
+                viewModel.state.value.usagesResult
+                    ?.totalCount,
+            )
+            assertEquals(UsagesPopupMode.DECLARATION_CHOOSER, viewModel.state.value.usagesPopupMode)
+
+            viewModel.processIntent(NavigationIntent.GoToDeclaration(file, 5, 0))
+            assertTrue(viewModel.effects.first() is NavigationEffect.ShowNotification)
+
+            // Find Usages afterwards lists usages again rather than candidates.
+            viewModel.processIntent(NavigationIntent.ShowUsages(file, 6, 0))
+            assertEquals(UsagesPopupMode.USAGES, viewModel.state.value.usagesPopupMode)
         }
 
     @Test

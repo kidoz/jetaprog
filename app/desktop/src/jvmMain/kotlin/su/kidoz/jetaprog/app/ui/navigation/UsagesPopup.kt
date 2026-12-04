@@ -60,6 +60,9 @@ import su.kidoz.jetaprog.editor.navigation.UsageKind
 
 /**
  * Usages popup for showing all usages of a symbol (Ctrl+Alt+F7).
+ *
+ * Doubles as the chooser when a navigation step has several destinations; [mode]
+ * selects the heading.
  */
 @Composable
 public fun UsagesPopup(
@@ -67,6 +70,7 @@ public fun UsagesPopup(
     result: FindUsagesResult?,
     onUsageSelect: (UsageInfo) -> Unit,
     onDismiss: () -> Unit,
+    mode: UsagesPopupMode = UsagesPopupMode.USAGES,
     modifier: Modifier = Modifier,
 ) {
     if (!isVisible || result == null) return
@@ -150,7 +154,7 @@ public fun UsagesPopup(
                     },
         ) {
             // Header
-            UsagesHeader(result = result)
+            UsagesHeader(result = result, mode = mode)
 
             // Usages list
             if (visibleItems.isNotEmpty()) {
@@ -227,7 +231,18 @@ public fun UsagesPopup(
 }
 
 @Composable
-private fun UsagesHeader(result: FindUsagesResult) {
+private fun UsagesHeader(
+    result: FindUsagesResult,
+    mode: UsagesPopupMode,
+) {
+    // A chooser lists destinations rather than usages of one symbol, so it names no symbol.
+    val chooserLabel =
+        when (mode) {
+            UsagesPopupMode.USAGES -> null
+            UsagesPopupMode.DECLARATION_CHOOSER -> "Choose declaration"
+            UsagesPopupMode.IMPLEMENTATION_CHOOSER -> "Choose implementation"
+        }
+    val countNoun = if (chooserLabel == null) "usages" else "candidates"
     Row(
         modifier =
             Modifier
@@ -238,18 +253,20 @@ private fun UsagesHeader(result: FindUsagesResult) {
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
         Text(
-            text = "Usages of",
+            text = chooserLabel ?: "Usages of",
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 13.sp,
         )
+        if (chooserLabel == null) {
+            Text(
+                text = result.symbol.name,
+                color = LocalIntelliJColors.current.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         Text(
-            text = result.symbol.name,
-            color = LocalIntelliJColors.current.accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            text = "(${result.totalCount} usages in ${result.groups.size} files)",
+            text = "(${result.totalCount} $countNoun in ${result.groups.size} files)",
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
         )

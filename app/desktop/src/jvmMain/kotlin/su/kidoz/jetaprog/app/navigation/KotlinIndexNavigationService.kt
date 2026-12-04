@@ -105,22 +105,30 @@ public class KotlinIndexNavigationService(
     override suspend fun getDefinition(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? {
-        delegate.getDefinition(filePath, position)?.let { return enrichWithIndexedSymbol(it) }
-        if (!isKotlinFile(filePath)) return null
+    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
 
-        val content = contentOf(filePath) ?: return null
-        val location = navigationProvider.goToDefinition(filePath, position, content) ?: return null
+    override suspend fun getDefinitions(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
+        val targets = delegate.getDefinitions(filePath, position)
+        if (targets.isNotEmpty()) return targets.map { enrichWithIndexedSymbol(it) }
+        if (!isKotlinFile(filePath)) return emptyList()
+
+        val content = contentOf(filePath) ?: return emptyList()
+        val location = navigationProvider.goToDefinition(filePath, position, content) ?: return emptyList()
         val symbol = symbolIndex.getSymbolAt(location.filePath, location.position)
-        return symbol?.toNavigationTarget()
-            ?: NavigationTarget(
-                name = File(location.filePath).name,
-                qualifiedName = location.filePath,
-                kind = NavigationSymbolKind.UNKNOWN,
-                filePath = location.filePath,
-                position = location.position,
-                languageId = KOTLIN_LANGUAGE_ID,
-            )
+        return listOf(
+            symbol?.toNavigationTarget()
+                ?: NavigationTarget(
+                    name = File(location.filePath).name,
+                    qualifiedName = location.filePath,
+                    kind = NavigationSymbolKind.UNKNOWN,
+                    filePath = location.filePath,
+                    position = location.position,
+                    languageId = KOTLIN_LANGUAGE_ID,
+                ),
+        )
     }
 
     override suspend fun getTypeDefinition(

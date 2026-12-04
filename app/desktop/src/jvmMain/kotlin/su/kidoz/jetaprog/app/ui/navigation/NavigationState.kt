@@ -9,6 +9,21 @@ import su.kidoz.jetaprog.editor.navigation.QuickInfo
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 
 /**
+ * What the usages popup is listing. Besides Find Usages it doubles as the chooser
+ * shown when a navigation step has several destinations.
+ */
+public enum class UsagesPopupMode {
+    /** Usages of the symbol under the caret. */
+    USAGES,
+
+    /** Declarations a Go to Declaration request could mean. */
+    DECLARATION_CHOOSER,
+
+    /** Implementations of the symbol under the caret. */
+    IMPLEMENTATION_CHOOSER,
+}
+
+/**
  * State for navigation popups and features.
  */
 @Immutable
@@ -35,6 +50,8 @@ public data class NavigationState(
     // Usages popup
     val isUsagesPopupVisible: Boolean = false,
     val usagesResult: FindUsagesResult? = null,
+    /** What the usages popup is listing; drives its heading. */
+    val usagesPopupMode: UsagesPopupMode = UsagesPopupMode.USAGES,
     // Recent files/locations popup
     val isRecentFilesVisible: Boolean = false,
     val recentFiles: List<NavigationHistoryEntry> = emptyList(),

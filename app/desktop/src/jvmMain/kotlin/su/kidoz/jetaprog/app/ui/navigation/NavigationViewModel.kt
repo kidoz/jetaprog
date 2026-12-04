@@ -98,7 +98,7 @@ public class NavigationViewModel(
             }
 
             is NavigationIntent.ShowUsagesResult -> {
-                showUsagesResult(intent.result)
+                showUsagesResult(intent.result, UsagesPopupMode.USAGES)
             }
 
             is NavigationIntent.HideUsages -> {
@@ -348,6 +348,7 @@ public class NavigationViewModel(
                 it.copy(
                     isUsagesPopupVisible = true,
                     usagesResult = result,
+                    usagesPopupMode = UsagesPopupMode.USAGES,
                 )
             }
         } else {
@@ -355,11 +356,15 @@ public class NavigationViewModel(
         }
     }
 
-    private fun showUsagesResult(result: FindUsagesResult) {
+    private fun showUsagesResult(
+        result: FindUsagesResult,
+        mode: UsagesPopupMode,
+    ) {
         _state.update {
             it.copy(
                 isUsagesPopupVisible = true,
                 usagesResult = result,
+                usagesPopupMode = mode,
             )
         }
     }
@@ -433,15 +438,14 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
     ) {
-        val target = navigationService?.getDefinition(filePath, TextPosition(line, column))
-        if (target != null) {
-            navigateTo(
-                target.filePath,
-                target.position.line,
-                target.position.column,
-            )
-        } else {
-            _effects.send(NavigationEffect.ShowNotification("No declaration found"))
+        val targets = navigationService?.getDefinitions(filePath, TextPosition(line, column)).orEmpty()
+        when (targets.size) {
+            0 -> _effects.send(NavigationEffect.ShowNotification("No declaration found"))
+
+            1 -> targets.single().let { navigateTo(it.filePath, it.position.line, it.position.column) }
+
+            // Several candidates: let the user pick from the usages popup.
+            else -> showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.DECLARATION_CHOOSER)
         }
     }
 
@@ -470,7 +474,7 @@ public class NavigationViewModel(
             1 -> targets.single().let { navigateTo(it.filePath, it.position.line, it.position.column) }
 
             // Several candidates: let the user pick from the usages popup.
-            else -> showUsagesResult(targets.toUsagesResult())
+            else -> showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.IMPLEMENTATION_CHOOSER)
         }
     }
 

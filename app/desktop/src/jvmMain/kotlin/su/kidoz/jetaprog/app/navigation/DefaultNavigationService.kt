@@ -179,36 +179,38 @@ public class DefaultNavigationService(
     override suspend fun getDefinition(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? {
-        // Try embedded server first (faster, zero-latency)
-        val languageId = detectLanguageId(filePath)
-        embeddedServerRegistry?.getServer(languageId)?.let { server ->
-            val params =
-                TextDocumentPositionParams(
-                    textDocument = TextDocumentIdentifier(pathToUri(filePath)),
-                    position = LspPosition(position.line, position.column),
-                )
-            val locations = server.definition(params)
-            locations.firstNotNullOfOrNull { adapter.toNavigationTarget(it) }?.let { return it }
-        }
+    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
 
-        // Ask the language registry next: it aggregates native providers and external
-        // LSP servers behind the hybrid per-language routing rules.
-        registryLocations(filePath, position) { document, pos ->
-            provideDefinition(document, pos)
-        }.firstNotNullOfOrNull { adapter.toNavigationTarget(it) }?.let { return it }
-
-        // Fall back to external LSP client
-        val client = lspClient ?: return null
-
+    override suspend fun getDefinitions(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
         val params =
             TextDocumentPositionParams(
                 textDocument = TextDocumentIdentifier(pathToUri(filePath)),
                 position = LspPosition(position.line, position.column),
             )
 
-        val locations = client.definition(params) ?: return null
-        return locations.firstNotNullOfOrNull { adapter.toNavigationTarget(it) }
+        // Try embedded server first (faster, zero-latency)
+        val languageId = detectLanguageId(filePath)
+        embeddedServerRegistry?.getServer(languageId)?.let { server ->
+            val targets = adapter.toNavigationTargets(server.definition(params))
+            if (targets.isNotEmpty()) return targets
+        }
+
+        // Ask the language registry next: it aggregates native providers and external
+        // LSP servers behind the hybrid per-language routing rules.
+        val registryTargets =
+            adapter.toNavigationTargets(
+                registryLocations(filePath, position) { document, pos ->
+                    provideDefinition(document, pos)
+                },
+            )
+        if (registryTargets.isNotEmpty()) return registryTargets
+
+        // Fall back to external LSP client
+        val client = lspClient ?: return emptyList()
+        return adapter.toNavigationTargets(client.definition(params) ?: return emptyList())
     }
 
     override suspend fun getTypeDefinition(

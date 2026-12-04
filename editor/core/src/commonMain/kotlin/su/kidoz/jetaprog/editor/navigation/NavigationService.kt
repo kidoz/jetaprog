@@ -78,6 +78,8 @@ public interface NavigationService {
     /**
      * Get the declaration/definition of a symbol at the given position.
      *
+     * When several apply, this is the first of [getDefinitions].
+     *
      * @param filePath The file path
      * @param position The cursor position
      * @return The definition target, or null if not found
@@ -86,6 +88,21 @@ public interface NavigationService {
         filePath: String,
         position: TextPosition,
     ): NavigationTarget?
+
+    /**
+     * Get every declaration/definition the symbol at the given position can mean.
+     *
+     * A language server reports several when the reference is ambiguous; the caller
+     * chooses between them. By default a service offers just its [getDefinition].
+     *
+     * @param filePath The file path
+     * @param position The cursor position
+     * @return All definition targets in the order the language reported them, or empty if not found
+     */
+    public suspend fun getDefinitions(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> = listOfNotNull(getDefinition(filePath, position))
 
     /**
      * Get the type declaration of a symbol at the given position.
