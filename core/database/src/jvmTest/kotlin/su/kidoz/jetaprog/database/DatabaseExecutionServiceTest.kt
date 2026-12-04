@@ -59,7 +59,7 @@ internal class DatabaseExecutionServiceTest {
         }
 
     @Test
-    fun `loads schema table and column metadata`() =
+    fun `loads PostgreSQL schema metadata using batched columns and hides system schemas by default`() =
         runTest {
             val connection = mockk<Connection>()
             val metadata = mockk<DatabaseMetaData>()
@@ -70,17 +70,18 @@ internal class DatabaseExecutionServiceTest {
             every { connection.close() } just runs
             every { metadata.schemas } returns schemas
             every { schemas.close() } just runs
-            every { schemas.next() } returnsMany listOf(true, false)
+            every { schemas.next() } returnsMany listOf(true, true, false)
             every { schemas.getString("TABLE_CATALOG") } returns "demo"
-            every { schemas.getString("TABLE_SCHEM") } returns "public"
+            every { schemas.getString("TABLE_SCHEM") } returnsMany listOf("pg_catalog", "public")
             every { metadata.getTables("demo", "public", "%", any()) } returns tables
             every { tables.close() } just runs
             every { tables.next() } returnsMany listOf(true, false)
             every { tables.getString("TABLE_NAME") } returns "customers"
             every { tables.getString("TABLE_TYPE") } returns "TABLE"
-            every { metadata.getColumns("demo", "public", "customers", "%") } returns columns
+            every { metadata.getColumns("demo", "public", "%", "%") } returns columns
             every { columns.close() } just runs
             every { columns.next() } returnsMany listOf(true, false)
+            every { columns.getString("TABLE_NAME") } returns "customers"
             every { columns.getString("COLUMN_NAME") } returns "id"
             every { columns.getString("TYPE_NAME") } returns "int8"
             every { columns.getInt("NULLABLE") } returns DatabaseMetaData.columnNoNulls
@@ -89,7 +90,7 @@ internal class DatabaseExecutionServiceTest {
 
             val result = service.introspect(profile(DatabaseDialect.POSTGRESQL), DatabaseCredential.Empty)
 
-            assertEquals("public", result.single().name)
+            assertEquals(listOf("public"), result.map { it.name })
             assertEquals(
                 "customers",
                 result
@@ -108,6 +109,90 @@ internal class DatabaseExecutionServiceTest {
                     .single()
                     .name,
             )
+            verify(exactly = 1) { metadata.getColumns("demo", "public", "%", "%") }
+        }
+
+    @Test
+    fun `loads StarRocks catalog databases using SHOW DATABASES and JDBC catalog mapping`() =
+        runTest {
+            val connection = mockk<Connection>()
+            val metadata = mockk<DatabaseMetaData>()
+            val showDbStmt = mockk<Statement>()
+            val dbRows = mockk<ResultSet>()
+            val tables = mockk<ResultSet>()
+            val columns = mockk<ResultSet>()
+            every { connection.metaData } returns metadata
+            every { connection.close() } just runs
+            every { connection.createStatement() } returns showDbStmt
+            every { showDbStmt.close() } just runs
+            every { showDbStmt.executeQuery("SHOW DATABASES FROM `iceberg_cat`") } returns dbRows
+            every { dbRows.close() } just runs
+            every { dbRows.next() } returnsMany listOf(true, true, false)
+            every { dbRows.getString(1) } returnsMany listOf("information_schema", "sales")
+            every { metadata.getTables("sales", null, "%", any()) } returns tables
+            every { tables.close() } just runs
+            every { tables.next() } returnsMany listOf(true, false)
+            every { tables.getString("TABLE_NAME") } returns "orders"
+            every { tables.getString("TABLE_TYPE") } returns "TABLE"
+            every { metadata.getColumns("sales", null, "%", "%") } returns columns
+            every { columns.close() } just runs
+            every { columns.next() } returnsMany listOf(true, false)
+            every { columns.getString("TABLE_NAME") } returns "orders"
+            every { columns.getString("COLUMN_NAME") } returns "order_id"
+            every { columns.getString("TYPE_NAME") } returns "BIGINT"
+            every { columns.getInt("NULLABLE") } returns DatabaseMetaData.columnNoNulls
+            every { columns.getInt("ORDINAL_POSITION") } returns 1
+            val service = JvmDatabaseExecutionService { _, _ -> connection }
+            val srProfile =
+                profile(DatabaseDialect.STARROCKS).copy(
+                    catalog = "iceberg_cat",
+                    database = "",
+                )
+
+            val result = service.introspect(srProfile, DatabaseCredential.Empty)
+
+            assertEquals(1, result.size)
+            assertEquals("iceberg_cat", result.single().catalog)
+            assertEquals("sales", result.single().name)
+            assertEquals(
+                "orders",
+                result
+                    .single()
+                    .tables
+                    .single()
+                    .name,
+            )
+            assertEquals(
+                "order_id",
+                result
+                    .single()
+                    .tables
+                    .single()
+                    .columns
+                    .single()
+                    .name,
+            )
+        }
+
+    @Test
+    fun `applies readOnly flag on JDBC connection`() =
+        runTest {
+            val connection = mockk<Connection>()
+            val metadata = mockk<DatabaseMetaData>()
+            every { connection.isReadOnly = true } just runs
+            every { connection.metaData } returns metadata
+            every { connection.close() } just runs
+            every { metadata.databaseProductName } returns "PostgreSQL"
+            every { metadata.databaseProductVersion } returns "16.4"
+            every { metadata.driverName } returns "PostgreSQL JDBC Driver"
+            val service = JvmDatabaseExecutionService { _, _ -> connection }
+
+            service.testConnection(
+                profile(DatabaseDialect.POSTGRESQL).copy(readOnly = true),
+                DatabaseCredential.Empty,
+            )
+
+            verify { connection.isReadOnly = true }
         }
 
     @Test

@@ -27,10 +27,11 @@ public interface DatabaseExecutionService : Disposable {
         credential: DatabaseCredential,
     ): DatabaseConnectionInfo
 
-    /** Loads schemas, tables, views, and columns visible to the connection. */
+    /** Loads schemas (PostgreSQL) or catalog databases (StarRocks), tables, views, and columns. */
     public suspend fun introspect(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
+        includeSystemSchemas: Boolean = false,
     ): List<DatabaseSchema>
 
     /** Executes one SQL statement and materializes at most [rowLimit] result rows. */
@@ -77,9 +78,18 @@ public class JvmDatabaseExecutionService internal constructor(
     override suspend fun introspect(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
+        includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> =
         withConnection(profile, credential) { connection ->
-            introspectMetadata(connection.metaData, profile)
+            when (profile.dialect) {
+                DatabaseDialect.POSTGRESQL -> {
+                    introspectPostgres(connection.metaData, profile, includeSystemSchemas)
+                }
+
+                DatabaseDialect.STARROCKS -> {
+                    introspectStarRocks(connection, profile, includeSystemSchemas)
+                }
+            }
         }
 
     override suspend fun execute(
@@ -102,10 +112,13 @@ public class JvmDatabaseExecutionService internal constructor(
                             materializeResult(statement, resultSet, rowLimit, startedAt)
                         }
                     } else {
+                        val updated =
+                            runCatching { statement.largeUpdateCount }
+                                .getOrElse { statement.updateCount.toLong() }
                         DatabaseQueryResult(
                             columns = emptyList(),
                             rows = emptyList(),
-                            affectedRows = statement.largeUpdateCount.takeIf { it >= 0L },
+                            affectedRows = updated.takeIf { it >= 0L },
                             elapsedMillis = elapsedMillis(startedAt),
                             truncated = false,
                             warnings = statement.collectWarnings(),
@@ -140,6 +153,9 @@ public class JvmDatabaseExecutionService internal constructor(
                 val connection = runInterruptible { connectionFactory.open(profile, credential) }
                 activeConnection.set(connection)
                 try {
+                    if (profile.readOnly) {
+                        runCatching { connection.isReadOnly = true }
+                    }
                     block(connection)
                 } catch (error: SQLException) {
                     if (!currentCoroutineContext().isActive) {
@@ -155,87 +171,231 @@ public class JvmDatabaseExecutionService internal constructor(
         }
     }
 
-    private suspend fun introspectMetadata(
+    private suspend fun introspectPostgres(
         metadata: DatabaseMetaData,
         profile: DatabaseConnectionProfile,
+        includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> {
-        val schemas = readSchemas(metadata, profile)
+        val schemas = readPostgresSchemas(metadata, profile, includeSystemSchemas)
         var remainingTableCount = MAX_TOTAL_TABLES
         return schemas.map { schema ->
             currentCoroutineContext().ensureActive()
-            val tables = readTables(metadata, schema, remainingTableCount)
+            val tables =
+                readTablesWithBatchedColumns(
+                    metadata = metadata,
+                    jdbcCatalog = schema.catalog,
+                    jdbcSchemaPattern = schema.name,
+                    tableTypes = POSTGRES_TABLE_TYPES,
+                    remainingTableCount = remainingTableCount,
+                )
             remainingTableCount -= tables.size
             schema.copy(tables = tables)
         }
     }
 
-    private fun readSchemas(
+    private suspend fun introspectStarRocks(
+        connection: Connection,
+        profile: DatabaseConnectionProfile,
+        includeSystemSchemas: Boolean,
+    ): List<DatabaseSchema> {
+        val metadata = connection.metaData
+        val databases = readStarRocksDatabases(connection, metadata, profile, includeSystemSchemas)
+        var remainingTableCount = MAX_TOTAL_TABLES
+        return databases.map { databaseSchema ->
+            currentCoroutineContext().ensureActive()
+            // MySQL/StarRocks Connector/J maps the database name to the JDBC catalog argument.
+            val tables =
+                readTablesWithBatchedColumns(
+                    metadata = metadata,
+                    jdbcCatalog = databaseSchema.name,
+                    jdbcSchemaPattern = null,
+                    tableTypes = STARROCKS_TABLE_TYPES,
+                    remainingTableCount = remainingTableCount,
+                )
+            remainingTableCount -= tables.size
+            databaseSchema.copy(tables = tables)
+        }
+    }
+
+    private fun readPostgresSchemas(
         metadata: DatabaseMetaData,
         profile: DatabaseConnectionProfile,
+        includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> {
         val schemas = mutableListOf<DatabaseSchema>()
         metadata.schemas.use { resultSet ->
             while (resultSet.next() && schemas.size < MAX_SCHEMAS) {
+                val name = resultSet.getString("TABLE_SCHEM") ?: profile.database
+                val isSystem = isPostgresSystemSchema(name)
+                if (!includeSystemSchemas && isSystem) continue
                 schemas +=
                     DatabaseSchema(
                         catalog = resultSet.getString("TABLE_CATALOG"),
-                        name = resultSet.getString("TABLE_SCHEM") ?: profile.database,
+                        name = name,
                         tables = emptyList(),
+                        isSystem = isSystem,
                     )
             }
         }
         if (schemas.isEmpty()) {
+            val fallbackName = profile.defaultSchema.ifBlank { "public" }
             schemas +=
                 DatabaseSchema(
-                    catalog = if (profile.dialect == DatabaseDialect.STARROCKS) profile.catalog else profile.database,
-                    name = profile.database,
+                    catalog = profile.database,
+                    name = fallbackName,
                     tables = emptyList(),
+                    isSystem = isPostgresSystemSchema(fallbackName),
                 )
         }
-        return schemas.distinctBy { it.catalog to it.name }.sortedBy { it.name.lowercase() }
+        return schemas
+            .distinctBy { it.catalog to it.name }
+            .sortedWith(
+                compareBy<DatabaseSchema> { it.isSystem }
+                    .thenBy { it.name != profile.defaultSchema.ifBlank { "public" } }
+                    .thenBy { it.name.lowercase() },
+            )
     }
 
-    private suspend fun readTables(
+    private fun readStarRocksDatabases(
+        connection: Connection,
         metadata: DatabaseMetaData,
-        schema: DatabaseSchema,
+        profile: DatabaseConnectionProfile,
+        includeSystemSchemas: Boolean,
+    ): List<DatabaseSchema> {
+        val catalogName = profile.catalog.ifBlank { DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG }
+        val names =
+            if (profile.database.isNotBlank()) {
+                listOf(profile.database)
+            } else {
+                queryStarRocksDatabases(connection, catalogName)
+                    .ifEmpty { readJdbcCatalogNames(metadata) }
+            }
+        return names
+            .distinct()
+            .map { dbName ->
+                DatabaseSchema(
+                    catalog = catalogName,
+                    name = dbName,
+                    tables = emptyList(),
+                    isSystem = isStarRocksSystemDatabase(dbName),
+                )
+            }.filter { includeSystemSchemas || !it.isSystem || it.name == profile.database }
+            .take(MAX_SCHEMAS)
+            .sortedWith(compareBy<DatabaseSchema> { it.isSystem }.thenBy { it.name.lowercase() })
+    }
+
+    private fun queryStarRocksDatabases(
+        connection: Connection,
+        catalogName: String,
+    ): List<String> =
+        runCatching {
+            val quotedCatalog = DatabaseDialect.STARROCKS.quoteIdentifier(catalogName)
+            connection.createStatement().use { statement ->
+                activeStatement.set(statement)
+                try {
+                    statement.executeQuery("SHOW DATABASES FROM $quotedCatalog").use { resultSet ->
+                        buildList {
+                            while (resultSet.next() && size < MAX_SCHEMAS) {
+                                resultSet.getString(1)?.takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }
+                } finally {
+                    activeStatement.compareAndSet(statement, null)
+                }
+            }
+        }.getOrElse { emptyList() }
+
+    private fun readJdbcCatalogNames(metadata: DatabaseMetaData): List<String> =
+        runCatching {
+            metadata.catalogs.use { resultSet ->
+                buildList {
+                    while (resultSet.next() && size < MAX_SCHEMAS) {
+                        resultSet.getString("TABLE_CAT")?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }
+        }.getOrElse { emptyList() }
+
+    private suspend fun readTablesWithBatchedColumns(
+        metadata: DatabaseMetaData,
+        jdbcCatalog: String?,
+        jdbcSchemaPattern: String?,
+        tableTypes: Array<String>,
         remainingTableCount: Int,
     ): List<DatabaseTable> {
-        val tables = mutableListOf<DatabaseTable>()
+        if (remainingTableCount <= 0) return emptyList()
         val tableLimit = minOf(MAX_TABLES_PER_SCHEMA, remainingTableCount)
-        metadata.getTables(schema.catalog, schema.name, "%", TABLE_TYPES).use { resultSet ->
-            while (resultSet.next() && tables.size < tableLimit) {
+        val rawTables = mutableListOf<Pair<String, String>>()
+        metadata.getTables(jdbcCatalog, jdbcSchemaPattern, "%", tableTypes).use { resultSet ->
+            while (resultSet.next() && rawTables.size < tableLimit) {
                 currentCoroutineContext().ensureActive()
                 val tableName = resultSet.getString("TABLE_NAME") ?: continue
-                tables +=
-                    DatabaseTable(
-                        name = tableName,
-                        type = resultSet.getString("TABLE_TYPE") ?: "TABLE",
-                        columns = readColumns(metadata, schema, tableName),
-                    )
+                val tableType = resultSet.getString("TABLE_TYPE") ?: "TABLE"
+                rawTables += tableName to tableType
             }
         }
-        return tables.sortedWith(compareBy<DatabaseTable> { it.type }.thenBy { it.name.lowercase() })
+        if (rawTables.isEmpty()) return emptyList()
+        val columnsByTable = readColumnsBatched(metadata, jdbcCatalog, jdbcSchemaPattern)
+        return rawTables
+            .map { (tableName, tableType) ->
+                val cols =
+                    columnsByTable[tableName]
+                        ?: readColumnsForTable(metadata, jdbcCatalog, jdbcSchemaPattern, tableName)
+                DatabaseTable(
+                    name = tableName,
+                    type = tableType,
+                    columns = cols.sortedBy { it.ordinal },
+                )
+            }.sortedWith(compareBy<DatabaseTable> { it.type }.thenBy { it.name.lowercase() })
     }
 
-    private fun readColumns(
+    private suspend fun readColumnsBatched(
         metadata: DatabaseMetaData,
-        schema: DatabaseSchema,
-        tableName: String,
-    ): List<DatabaseColumn> {
-        val columns = mutableListOf<DatabaseColumn>()
-        metadata.getColumns(schema.catalog, schema.name, tableName, "%").use { resultSet ->
-            while (resultSet.next() && columns.size < MAX_COLUMNS_PER_TABLE) {
-                columns +=
-                    DatabaseColumn(
-                        name = resultSet.getString("COLUMN_NAME") ?: continue,
-                        typeName = resultSet.getString("TYPE_NAME") ?: "unknown",
-                        nullable = resultSet.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
-                        ordinal = resultSet.getInt("ORDINAL_POSITION"),
-                    )
+        jdbcCatalog: String?,
+        jdbcSchemaPattern: String?,
+    ): Map<String, List<DatabaseColumn>> =
+        runCatching {
+            val grouped = LinkedHashMap<String, MutableList<DatabaseColumn>>()
+            metadata.getColumns(jdbcCatalog, jdbcSchemaPattern, "%", "%").use { resultSet ->
+                while (resultSet.next()) {
+                    currentCoroutineContext().ensureActive()
+                    val tableName = resultSet.getString("TABLE_NAME") ?: continue
+                    val list = grouped.getOrPut(tableName) { mutableListOf() }
+                    if (list.size >= MAX_COLUMNS_PER_TABLE) continue
+                    list +=
+                        DatabaseColumn(
+                            name = resultSet.getString("COLUMN_NAME") ?: continue,
+                            typeName = resultSet.getString("TYPE_NAME") ?: "unknown",
+                            nullable = resultSet.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
+                            ordinal = resultSet.getInt("ORDINAL_POSITION"),
+                        )
+                }
             }
-        }
-        return columns.sortedBy { it.ordinal }
-    }
+            grouped
+        }.getOrElse { emptyMap() }
+
+    private fun readColumnsForTable(
+        metadata: DatabaseMetaData,
+        jdbcCatalog: String?,
+        jdbcSchemaPattern: String?,
+        tableName: String,
+    ): List<DatabaseColumn> =
+        runCatching {
+            val columns = mutableListOf<DatabaseColumn>()
+            metadata.getColumns(jdbcCatalog, jdbcSchemaPattern, tableName, "%").use { resultSet ->
+                while (resultSet.next() && columns.size < MAX_COLUMNS_PER_TABLE) {
+                    columns +=
+                        DatabaseColumn(
+                            name = resultSet.getString("COLUMN_NAME") ?: continue,
+                            typeName = resultSet.getString("TYPE_NAME") ?: "unknown",
+                            nullable = resultSet.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
+                            ordinal = resultSet.getInt("ORDINAL_POSITION"),
+                        )
+                }
+            }
+            columns
+        }.getOrElse { emptyList() }
 
     private suspend fun materializeResult(
         statement: Statement,
@@ -272,12 +432,30 @@ public class JvmDatabaseExecutionService internal constructor(
     }
 
     private companion object {
-        val TABLE_TYPES = arrayOf("TABLE", "VIEW", "MATERIALIZED VIEW")
+        val POSTGRES_TABLE_TYPES =
+            arrayOf("TABLE", "PARTITIONED TABLE", "VIEW", "MATERIALIZED VIEW", "FOREIGN TABLE")
+        val STARROCKS_TABLE_TYPES = arrayOf("TABLE", "VIEW", "MATERIALIZED VIEW")
         const val MAX_SCHEMAS = 100
         const val MAX_TABLES_PER_SCHEMA = 500
         const val MAX_TOTAL_TABLES = 2_000
         const val MAX_COLUMNS_PER_TABLE = 500
         const val MAX_CELL_LENGTH = 10_000
+
+        fun isPostgresSystemSchema(name: String): Boolean {
+            val normalized = name.lowercase()
+            return normalized == "pg_catalog" ||
+                normalized == "information_schema" ||
+                normalized == "pg_toast" ||
+                normalized.startsWith("pg_temp_") ||
+                normalized.startsWith("pg_toast_temp_")
+        }
+
+        fun isStarRocksSystemDatabase(name: String): Boolean {
+            val normalized = name.lowercase()
+            return normalized == "information_schema" ||
+                normalized == "_statistics_" ||
+                normalized == "sys"
+        }
 
         fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000L
 
@@ -329,11 +507,18 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
                 when (profile.dialect) {
                     DatabaseDialect.POSTGRESQL -> {
                         setProperty("connectTimeout", profile.connectTimeoutSeconds.toString())
-                        setProperty("sslmode", profile.sslMode.name.lowercase())
+                        setProperty("sslmode", profile.sslMode.postgresValue)
+                        if (profile.defaultSchema.isNotBlank()) {
+                            setProperty("currentSchema", profile.defaultSchema)
+                        }
+                        if (profile.readOnly) {
+                            setProperty("readOnly", "true")
+                        }
                     }
 
                     DatabaseDialect.STARROCKS -> {
                         setProperty("connectTimeout", (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString())
+                        setProperty("sslMode", profile.sslMode.starRocksValue)
                     }
                 }
             }
