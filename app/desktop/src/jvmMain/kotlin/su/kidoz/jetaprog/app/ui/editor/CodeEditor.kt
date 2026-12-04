@@ -169,6 +169,7 @@ public fun CodeEditor(
     usageHighlights: EditorUsageHighlights? = null,
     focusRequest: Int = 0,
     onFocusRequestHandled: () -> Unit = {},
+    onRunAction: (() -> Unit)? = null,
 ) {
     val palette = LocalIntelliJColors.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
@@ -1150,6 +1151,16 @@ public fun CodeEditor(
                                                         false
                                                     }
                                                 }
+                                            }
+
+                                            // Run action (e.g. execute SQL statement at caret/selection): Cmd/Ctrl+Enter
+                                            keyEvent.key == Key.Enter &&
+                                                ctrlOrMeta &&
+                                                !keyEvent.isAltPressed &&
+                                                !keyEvent.isShiftPressed &&
+                                                onRunAction != null -> {
+                                                onRunAction()
+                                                true
                                             }
 
                                             // Smart Enter with auto-indent

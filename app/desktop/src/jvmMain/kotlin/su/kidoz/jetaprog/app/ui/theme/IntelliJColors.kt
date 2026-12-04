@@ -462,15 +462,30 @@ public object Dimensions {
     public const val toolWindowMinBottomHeight: Int = 80
 
     // Database tools
-    public const val databaseConnectionListHeight: Int = 120
+    public const val databaseConnectionListHeight: Int = 128
+    public const val databaseConnectionListMinHeight: Int = 72
+    public const val databaseConnectionListMaxHeight: Int = 240
+    public const val databaseConnectionRowHeight: Int = 40
+    public const val databaseConnectionAccentWidth: Int = 2
+    public const val databaseDialectBadgeWidth: Int = 24
+    public const val databaseDialectBadgeHeight: Int = 18
+    public const val databaseStatusDotSize: Int = 7
     public const val databaseSchemaRowHeight: Int = 24
-    public const val databaseQueryEditorHeight: Int = 72
+    public const val databaseQueryEditorHeight: Int = 88
     public const val databaseResultCellWidth: Int = 180
-    public const val databaseResultHeaderHeight: Int = 42
+    public const val databaseResultCellMinWidth: Int = 110
+    public const val databaseResultCellMaxWidth: Int = 360
+    public const val databaseResultRowNumberWidth: Int = 44
+    public const val databaseResultHeaderHeight: Int = 40
     public const val databaseResultRowHeight: Int = 26
-    public const val databaseConnectionDialogMinWidth: Int = 520
-    public const val databaseConnectionDialogMaxWidth: Int = 620
+    public const val databaseCellInspectorHeight: Int = 88
+    public const val databaseConnectionDialogMinWidth: Int = 540
+    public const val databaseConnectionDialogMaxWidth: Int = 640
+    public const val databasePasswordDialogWidth: Int = 440
     public const val databasePortFieldWidth: Int = 110
+    public const val databaseTimeoutFieldWidth: Int = 110
+    public const val databaseRowLimitDropdownWidth: Int = 104
+    public const val databaseProfilePickerWidth: Int = 220
 
     // Git tools
     public const val gitChangesHeaderHeight: Int = 26

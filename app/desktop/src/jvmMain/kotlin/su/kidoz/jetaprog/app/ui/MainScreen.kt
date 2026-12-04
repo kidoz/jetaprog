@@ -61,6 +61,8 @@ import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.database.DatabaseEffect
+import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
@@ -95,8 +97,13 @@ import su.kidoz.jetaprog.app.ui.components.VerticalDragHandle
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
+import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
+import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
 import su.kidoz.jetaprog.app.ui.database.DatabaseToolWindow
+import su.kidoz.jetaprog.app.ui.database.extractEditorSqlStatement
+import su.kidoz.jetaprog.app.ui.database.isSqlDocument
+import su.kidoz.jetaprog.app.ui.database.languageIdForDialect
 import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
@@ -154,6 +161,9 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorEffect
@@ -541,6 +551,18 @@ private fun MainScreenContent(
             when (effect) {
                 DatabaseEffect.OpenQueryResults -> {
                     openDatabaseTab()
+                }
+
+                is DatabaseEffect.OpenSqlConsole -> {
+                    session.editorViewModel.dispatch(
+                        EditorIntent.OpenVirtualDocument(
+                            uri = DocumentUri(effect.uri),
+                            name = effect.title,
+                            content = effect.content,
+                            languageId = languageIdForDialect(effect.dialect),
+                            requestFocus = true,
+                        ),
+                    )
                 }
 
                 is DatabaseEffect.ShowMessage -> {
@@ -1276,7 +1298,11 @@ private fun MainScreenContent(
                         // Breadcrumbs navigation: file path plus the symbols containing the cursor
                         var breadcrumbPopupDirectory by remember { mutableStateOf<String?>(null) }
                         val activeTab = editorState.activeTab
-                        if (activeTab != null) {
+                        val isVirtualSqlConsole =
+                            activeTab?.uri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
+                        val isSqlTab =
+                            activeTab != null && isSqlDocument(activeTab.uri, editorState.languageId)
+                        if (activeTab != null && !isVirtualSqlConsole) {
                             val projectName = currentProjectPath.substringAfterLast('/')
                             val filePath = activeTab.uri.value.removePrefix("file://")
                             val pathBreadcrumbs =
@@ -1335,6 +1361,71 @@ private fun MainScreenContent(
                                     onDismiss = { breadcrumbPopupDirectory = null },
                                 )
                             }
+                        }
+
+                        val attachedSqlProfile =
+                            activeTab?.let { tab -> databaseState.profileForDocument(tab.uri.value) }
+                        val sqlDialect =
+                            attachedSqlProfile?.dialect
+                                ?: if (editorState.languageId == LanguageId.STARROCKS) {
+                                    DatabaseDialect.STARROCKS
+                                } else {
+                                    DatabaseDialect.POSTGRESQL
+                                }
+                        val runActiveSql: () -> Unit = {
+                            val extracted = extractEditorSqlStatement(editorState, sqlDialect)
+                            if (extracted != null) {
+                                session.databaseViewModel.dispatch(
+                                    DatabaseIntent.ExecuteSql(
+                                        sql = extracted.sql,
+                                        profileId = attachedSqlProfile?.id,
+                                    ),
+                                )
+                            } else {
+                                notificationCenter.info(
+                                    title = "Database",
+                                    message = "No SQL statement found at caret or selection.",
+                                )
+                            }
+                        }
+                        val explainActiveSql: () -> Unit = {
+                            val extracted = extractEditorSqlStatement(editorState, sqlDialect)
+                            if (extracted != null) {
+                                session.databaseViewModel.dispatch(
+                                    DatabaseIntent.ExplainSql(
+                                        sql = extracted.sql,
+                                        profileId = attachedSqlProfile?.id,
+                                    ),
+                                )
+                            }
+                        }
+
+                        if (activeTab != null && isSqlDocument(activeTab.uri, editorState.languageId)) {
+                            DatabaseConsoleBar(
+                                databaseState = databaseState,
+                                attachedProfile = attachedSqlProfile,
+                                hasSelection = editorState.cursor.hasSelection,
+                                onSelectProfile = { profile ->
+                                    session.databaseViewModel.dispatch(
+                                        DatabaseIntent.BindDocumentProfile(activeTab.uri.value, profile.id),
+                                    )
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.SetActiveLanguage(languageIdForDialect(profile.dialect)),
+                                    )
+                                },
+                                onRowLimitChange = { limit ->
+                                    session.databaseViewModel.dispatch(DatabaseIntent.UpdateRowLimit(limit))
+                                },
+                                onRun = runActiveSql,
+                                onExplain = explainActiveSql,
+                                onStop = {
+                                    session.databaseViewModel.dispatch(DatabaseIntent.CancelOperation)
+                                },
+                                onOpenResults = openDatabaseTab,
+                                onOpenDatabasePanel = {
+                                    onSelectedActivityItemChange(ActivityBarItem.DATABASE)
+                                },
+                            )
                         }
 
                         // Editor content
@@ -1497,6 +1588,7 @@ private fun MainScreenContent(
                                         modifier = Modifier.fillMaxSize(),
                                         focusRequest = editorFocusRequest,
                                         onFocusRequestHandled = { editorFocusRequest = 0 },
+                                        onRunAction = if (isSqlTab) runActiveSql else null,
                                     )
                                 }
                             } else {
@@ -1733,6 +1825,12 @@ private fun MainScreenContent(
                 onDismiss = { showBreakpointsDialog = false },
             )
         }
+
+        // Session-level, so it also opens while the Database tool window is hidden.
+        DatabasePasswordPromptHost(
+            state = databaseState,
+            dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+        )
 
         editorConfirmation?.let { confirmation ->
             ConfirmationDialog(

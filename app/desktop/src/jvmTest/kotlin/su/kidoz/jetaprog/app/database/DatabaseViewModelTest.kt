@@ -1,0 +1,402 @@
+package su.kidoz.jetaprog.app.database
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
+import su.kidoz.jetaprog.app.ui.database.extractEditorSqlStatement
+import su.kidoz.jetaprog.app.ui.database.isSqlDocument
+import su.kidoz.jetaprog.app.ui.database.resultToCsv
+import su.kidoz.jetaprog.common.completion.CompletionContext
+import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.database.DatabaseColumn
+import su.kidoz.jetaprog.database.DatabaseConnectionInfo
+import su.kidoz.jetaprog.database.DatabaseConnectionProfile
+import su.kidoz.jetaprog.database.DatabaseCredential
+import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.database.DatabaseExecutionService
+import su.kidoz.jetaprog.database.DatabaseProfileStore
+import su.kidoz.jetaprog.database.DatabaseQueryResult
+import su.kidoz.jetaprog.database.DatabaseResultColumn
+import su.kidoz.jetaprog.database.DatabaseSchema
+import su.kidoz.jetaprog.database.DatabaseTable
+import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
+import su.kidoz.jetaprog.editor.cursor.Cursor
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.EditorTab
+import java.sql.SQLException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+internal class DatabaseViewModelTest {
+    @Test
+    fun `preserves cached schemas when switching between PostgreSQL and StarRocks profiles`() =
+        runBlocking {
+            val pgProfile =
+                DatabaseConnectionProfile(
+                    id = "pg-1",
+                    name = "Prod PG",
+                    dialect = DatabaseDialect.POSTGRESQL,
+                    host = "localhost",
+                    port = 5432,
+                    database = "app",
+                    username = "postgres",
+                )
+            val srProfile =
+                DatabaseConnectionProfile(
+                    id = "sr-1",
+                    name = "Analytics SR",
+                    dialect = DatabaseDialect.STARROCKS,
+                    host = "localhost",
+                    port = 9030,
+                    catalog = "default_catalog",
+                    database = "bi",
+                    username = "root",
+                )
+            val pgSchema = DatabaseSchema("app", "public", listOf(DatabaseTable("users", "TABLE", emptyList())))
+            val srSchema =
+                DatabaseSchema("default_catalog", "bi", listOf(DatabaseTable("events", "TABLE", emptyList())))
+            val store = InMemoryProfileStore(listOf(pgProfile, srProfile))
+            val service =
+                FakeExecutionService(
+                    onIntrospect = { profile, _, _ ->
+                        if (profile.dialect == DatabaseDialect.POSTGRESQL) listOf(pgSchema) else listOf(srSchema)
+                    },
+                )
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+
+            vm.dispatch(DatabaseIntent.SelectProfile(pgProfile.id))
+            vm.dispatch(DatabaseIntent.RefreshSchema)
+            awaitCondition { vm.state.value.schemas == listOf(pgSchema) }
+
+            vm.dispatch(DatabaseIntent.SelectProfile(srProfile.id))
+            vm.dispatch(DatabaseIntent.RefreshSchema)
+            awaitCondition { vm.state.value.schemas == listOf(srSchema) }
+
+            vm.dispatch(DatabaseIntent.SelectProfile(pgProfile.id))
+            awaitCondition { vm.state.value.selectedProfileId == pgProfile.id }
+            assertEquals(listOf(pgSchema), vm.state.value.schemas)
+            vm.dispose()
+        }
+
+    @Test
+    fun `tests draft profile in dialog without modifying saved profiles`() =
+        runBlocking {
+            val store = InMemoryProfileStore(emptyList())
+            val service =
+                FakeExecutionService(
+                    onTest = { _, _ -> DatabaseConnectionInfo("StarRocks", "3.3.0", "StarRocks JDBC") },
+                )
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+            val draft = DatabaseConnectionProfile.create(DatabaseDialect.STARROCKS).copy(username = "root")
+
+            vm.dispatch(DatabaseIntent.TestProfileDraft(draft, DatabaseCredential.Empty))
+            awaitCondition { vm.state.value.dialogTestState is ConnectionTestState.Success }
+
+            val success = assertIs<ConnectionTestState.Success>(vm.state.value.dialogTestState)
+            assertEquals("StarRocks", success.info.productName)
+            assertTrue(
+                vm.state.value.profiles
+                    .isEmpty(),
+            )
+            vm.dispose()
+        }
+
+    @Test
+    fun `prompts for password on auth failure without cached credential and retries after submit`() =
+        runBlocking {
+            val pgProfile =
+                DatabaseConnectionProfile(
+                    id = "pg-auth",
+                    name = "Protected PG",
+                    dialect = DatabaseDialect.POSTGRESQL,
+                    host = "localhost",
+                    port = 5432,
+                    database = "app",
+                    username = "postgres",
+                )
+            var attempts = 0
+            val service =
+                FakeExecutionService(
+                    onTest = { _, credential ->
+                        attempts += 1
+                        if (attempts == 1) {
+                            throw SQLException("FATAL: password authentication failed", "28P01")
+                        }
+                        assertFalse(credential === DatabaseCredential.Empty)
+                        DatabaseConnectionInfo("PostgreSQL", "16.4", "pgJDBC")
+                    },
+                )
+            val vm =
+                DatabaseViewModel(InMemoryProfileStore(listOf(pgProfile)), SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+
+            vm.dispatch(DatabaseIntent.TestConnection)
+            awaitCondition { vm.state.value.pendingPasswordPrompt != null }
+            assertTrue(vm.state.value.isAuthError)
+            assertEquals(
+                PendingDatabaseAction.TEST,
+                vm.state.value.pendingPasswordPrompt
+                    ?.action,
+            )
+
+            vm.dispatch(
+                DatabaseIntent.SubmitSessionPassword(
+                    profileId = pgProfile.id,
+                    credential = DatabaseCredential.fromPassword("secret"),
+                ),
+            )
+            awaitCondition {
+                vm.state.value.connectionInfo
+                    ?.productName == "PostgreSQL"
+            }
+            assertNull(vm.state.value.pendingPasswordPrompt)
+            assertTrue(vm.state.value.hasSessionCredential(pgProfile.id))
+            vm.dispose()
+        }
+
+    @Test
+    fun `preview and explain execute dialect-specific SQL and record query history`() =
+        runBlocking {
+            val srProfile =
+                DatabaseConnectionProfile(
+                    id = "sr-1",
+                    name = "SR",
+                    dialect = DatabaseDialect.STARROCKS,
+                    host = "localhost",
+                    port = 9030,
+                    catalog = "default_catalog",
+                    database = "sales",
+                    username = "root",
+                )
+            val executed = mutableListOf<Pair<String, Int>>()
+            val service =
+                FakeExecutionService(
+                    onExecute = { _, _, sql, limit ->
+                        executed += sql to limit
+                        DatabaseQueryResult(
+                            columns = listOf(DatabaseResultColumn("id", "BIGINT")),
+                            rows = listOf(listOf("1")),
+                            affectedRows = null,
+                            elapsedMillis = 5L,
+                            truncated = false,
+                            warnings = emptyList(),
+                        )
+                    },
+                )
+            val vm =
+                DatabaseViewModel(InMemoryProfileStore(listOf(srProfile)), SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+
+            val schema = DatabaseSchema("default_catalog", "sales", emptyList())
+            val table = DatabaseTable("orders", "TABLE", listOf(DatabaseColumn("id", "BIGINT", false, 1)))
+            vm.dispatch(DatabaseIntent.UpdateRowLimit(1_000))
+            vm.dispatch(DatabaseIntent.PreviewTable(schema, table))
+            awaitCondition { executed.size == 1 && !vm.state.value.isBusy }
+
+            assertEquals("SELECT * FROM `default_catalog`.`sales`.`orders` LIMIT 100;", executed.first().first)
+            assertEquals(1_000, executed.first().second)
+            assertEquals(
+                listOf("SELECT * FROM `default_catalog`.`sales`.`orders` LIMIT 100;"),
+                vm.state.value.queryHistory,
+            )
+
+            vm.dispatch(DatabaseIntent.ExplainQuery)
+            awaitCondition { executed.size == 2 && !vm.state.value.isBusy }
+            assertTrue(executed[1].first.startsWith("EXPLAIN\nSELECT * FROM `default_catalog`.`sales`.`orders`"))
+            assertNotNull(vm.state.value.result)
+            vm.dispose()
+        }
+
+    @Test
+    fun `exports query results to RFC-4180 CSV with quoting and null cells`() {
+        val result =
+            DatabaseQueryResult(
+                columns = listOf(DatabaseResultColumn("name", "text"), DatabaseResultColumn("note", "text")),
+                rows =
+                    listOf(
+                        listOf("Alice", "hello, \"world\""),
+                        listOf("Bob", null),
+                    ),
+                affectedRows = null,
+                elapsedMillis = 3L,
+                truncated = false,
+                warnings = emptyList(),
+            )
+
+        assertEquals("name,note\nAlice,\"hello, \"\"world\"\"\"\nBob,", resultToCsv(result))
+    }
+
+    @Test
+    fun `opens dialect-bound SQL console tab and binds document to profile`() =
+        runBlocking {
+            val srProfile =
+                DatabaseConnectionProfile(
+                    id = "sr-console",
+                    name = "Warehouse",
+                    dialect = DatabaseDialect.STARROCKS,
+                    host = "localhost",
+                    port = 9030,
+                    catalog = "default_catalog",
+                    database = "bi",
+                    username = "root",
+                )
+            val vm =
+                DatabaseViewModel(
+                    InMemoryProfileStore(listOf(srProfile)),
+                    SessionDatabaseCredentialStore(),
+                    FakeExecutionService(),
+                )
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+
+            var consoleEffect: DatabaseEffect.OpenSqlConsole? = null
+            val collector =
+                launch {
+                    consoleEffect =
+                        vm.effects.first { it is DatabaseEffect.OpenSqlConsole } as DatabaseEffect.OpenSqlConsole
+                }
+            delay(20L)
+            vm.dispatch(DatabaseIntent.OpenSqlConsole(srProfile.id))
+            collector.join()
+
+            val opened = assertNotNull(consoleEffect)
+            assertTrue(opened.uri.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX))
+            assertEquals(DatabaseDialect.STARROCKS, opened.dialect)
+            val boundProfile = vm.state.value.profileForDocument(opened.uri)
+            assertEquals(srProfile.id, boundProfile?.id)
+            assertTrue(isSqlDocument(DocumentUri(opened.uri), LanguageId.STARROCKS))
+            vm.dispose()
+        }
+
+    @Test
+    fun `provides schema-aware completions for bound SQL editor documents and extracts active statement`() =
+        runBlocking {
+            val pgProfile =
+                DatabaseConnectionProfile(
+                    id = "pg-comp",
+                    name = "Prod PG",
+                    dialect = DatabaseDialect.POSTGRESQL,
+                    host = "localhost",
+                    port = 5432,
+                    database = "app",
+                    username = "postgres",
+                )
+            val schema =
+                DatabaseSchema(
+                    catalog = "app",
+                    name = "public",
+                    tables =
+                        listOf(
+                            DatabaseTable(
+                                name = "accounts",
+                                type = "TABLE",
+                                columns = listOf(DatabaseColumn("email", "text", false, 1)),
+                            ),
+                        ),
+                )
+            val docUri = DocumentUri.file("/workspace/report.sql")
+            val state =
+                DatabaseState(
+                    profiles = listOf(pgProfile),
+                    selectedProfileId = pgProfile.id,
+                    schemasByProfileId = mapOf(pgProfile.id to listOf(schema)),
+                    documentProfileBindings = mapOf(docUri.value to pgProfile.id),
+                    isLoadingProfiles = false,
+                )
+            val provider = SqlDatabaseCompletionProvider { state }
+            val editorState =
+                EditorState(
+                    tabs = listOf(EditorTab(uri = docUri, name = "report.sql")),
+                    activeTabIndex = 0,
+                    activeDocumentUri = docUri,
+                    content = "SELECT 1;\nSELECT a. FROM public.accounts a;",
+                    languageId = LanguageId.POSTGRESQL,
+                    cursor = Cursor(position = TextPosition(line = 1, column = 9)),
+                )
+
+            val completions =
+                provider.provideCompletionItems(
+                    document = TextDocumentAdapter(editorState),
+                    position = editorState.cursor.position,
+                    context = CompletionContext(CompletionTriggerKind.TriggerCharacter, '.'),
+                )
+            assertTrue(completions.items.any { it.label == "email" })
+
+            val extracted = extractEditorSqlStatement(editorState, DatabaseDialect.POSTGRESQL)
+            assertEquals("SELECT a. FROM public.accounts a", extracted?.sql)
+        }
+
+    private suspend fun awaitCondition(
+        timeoutMs: Long = 3_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!predicate() && System.currentTimeMillis() < deadline) {
+            delay(10L)
+        }
+        assertTrue(predicate(), "Condition was not met within ${timeoutMs}ms")
+    }
+}
+
+private class InMemoryProfileStore(
+    initial: List<DatabaseConnectionProfile>,
+) : DatabaseProfileStore {
+    private var profiles = initial
+
+    override suspend fun load(): Result<List<DatabaseConnectionProfile>> = Result.success(profiles)
+
+    override suspend fun save(profiles: List<DatabaseConnectionProfile>): Result<Unit> {
+        this.profiles = profiles
+        return Result.success(Unit)
+    }
+}
+
+private class FakeExecutionService(
+    private val onTest: (DatabaseConnectionProfile, DatabaseCredential) -> DatabaseConnectionInfo = { _, _ ->
+        DatabaseConnectionInfo("PostgreSQL", "16.4", "pgJDBC")
+    },
+    private val onIntrospect: (
+        DatabaseConnectionProfile,
+        DatabaseCredential,
+        Boolean,
+    ) -> List<DatabaseSchema> = { _, _, _ ->
+        emptyList()
+    },
+    private val onExecute: (DatabaseConnectionProfile, DatabaseCredential, String, Int) -> DatabaseQueryResult =
+        { _, _, _, _ ->
+            DatabaseQueryResult(emptyList(), emptyList(), 0L, 1L, false, emptyList())
+        },
+) : DatabaseExecutionService {
+    override suspend fun testConnection(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+    ): DatabaseConnectionInfo = onTest(profile, credential)
+
+    override suspend fun introspect(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        includeSystemSchemas: Boolean,
+    ): List<DatabaseSchema> = onIntrospect(profile, credential, includeSystemSchemas)
+
+    override suspend fun execute(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        sql: String,
+        rowLimit: Int,
+    ): DatabaseQueryResult = onExecute(profile, credential, sql, rowLimit)
+
+    override fun cancel() = Unit
+
+    override fun dispose() = Unit
+}

@@ -233,6 +233,14 @@ public class EditorViewModel(
                 revealEditor(intent.path, intent.requestFocus)
             }
 
+            is EditorIntent.OpenVirtualDocument -> {
+                openVirtualDocument(intent)
+            }
+
+            is EditorIntent.SetActiveLanguage -> {
+                setActiveLanguage(intent.languageId)
+            }
+
             is EditorIntent.RestoreSession -> {
                 restoreSession(intent)
             }
@@ -713,6 +721,72 @@ public class EditorViewModel(
                 )
             }
             emitEffect(EditorEffect.ShowError("Failed to open file: ${e.message}"))
+        }
+    }
+
+    private suspend fun openVirtualDocument(intent: EditorIntent.OpenVirtualDocument) {
+        val existingIndex = currentState.tabs.indexOfFirst { it.uri == intent.uri }
+        if (existingIndex >= 0) {
+            switchTab(existingIndex)
+            if (currentState.languageId != intent.languageId) {
+                setActiveLanguage(intent.languageId)
+            }
+            if (intent.replaceContent && currentState.content != intent.content) {
+                applyContent(intent.content, newCursor = Cursor.Zero.position)
+            }
+            emitEffect(EditorEffect.RevealEditor(intent.requestFocus))
+            return
+        }
+
+        layeredHighlighter.clearSemanticTokens()
+        val tokens = tokenize(intent.content, intent.languageId, documentKey = intent.uri.value)
+        val newTab =
+            EditorTab(
+                uri = intent.uri,
+                name = intent.name,
+                isDirty = false,
+            )
+        documentSessions[intent.uri.value] =
+            DocumentSession(
+                content = intent.content,
+                languageId = intent.languageId,
+            )
+
+        updateState {
+            val newTabs = tabs + newTab
+            copy(
+                tabs = newTabs,
+                activeTabIndex = newTabs.size - 1,
+                activeDocumentUri = intent.uri,
+                content = intent.content,
+                documentVersion = 1,
+                languageId = intent.languageId,
+                tokens = tokens,
+                diagnostics = emptyList(),
+                cursor = Cursor.Zero,
+                scrollLine = 0,
+                lineChangeMarkers = emptyMap(),
+                isLoading = false,
+                error = null,
+            )
+        }
+        refreshFindMatches()
+        emitEffect(EditorEffect.RevealEditor(intent.requestFocus))
+    }
+
+    private fun setActiveLanguage(languageId: LanguageId) {
+        val uri = currentState.activeDocumentUri ?: return
+        if (currentState.languageId == languageId) return
+        layeredHighlighter.clearSemanticTokens()
+        val tokens = tokenize(currentState.content, languageId, documentKey = uri.value)
+        updateState {
+            copy(
+                languageId = languageId,
+                tokens = tokens,
+            )
+        }
+        updateActiveDocumentSession {
+            copy(languageId = languageId)
         }
     }
 
@@ -1332,10 +1406,10 @@ public class EditorViewModel(
                 documentKey = currentState.activeDocumentUri?.value,
             )
 
-        // Mark the current tab as dirty
+        // Mark file-backed tabs as dirty; in-memory virtual consoles do not prompt to save on close.
         val updatedTabs =
             currentState.tabs.mapIndexed { index, tab ->
-                if (index == currentState.activeTabIndex && !tab.isDirty) {
+                if (index == currentState.activeTabIndex && !tab.isDirty && tab.uri.toPath() != null) {
                     tab.copy(isDirty = true)
                 } else {
                     tab
@@ -1371,6 +1445,7 @@ public class EditorViewModel(
 
     private fun scheduleAutoSave(uri: DocumentUri) {
         autoSaveJobs.remove(uri)?.cancel()
+        if (uri.toPath() == null) return
         val editorSettings = _settings.value.editor
         if (!editorSettings.autoSave) return
         val expectedVersion = documentSessions[uri.value]?.version ?: return

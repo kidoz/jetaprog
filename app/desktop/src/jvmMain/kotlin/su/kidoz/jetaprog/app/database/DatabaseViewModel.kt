@@ -11,11 +11,14 @@ import su.kidoz.jetaprog.common.mvi.State
 import su.kidoz.jetaprog.database.DatabaseConnectionInfo
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
+import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.database.DatabaseExecutionService
 import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
+import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
+import java.sql.SQLException
 
 /** Database operation currently occupying the shared execution service. */
 public enum class DatabaseOperation {
@@ -32,6 +35,57 @@ public enum class DatabaseOperation {
     EXECUTING,
 }
 
+/** Status of an in-dialog connection test for an unsaved profile draft. */
+@Immutable
+public sealed interface ConnectionTestState {
+    /** No test has been run for the current dialog session. */
+    public data object Idle : ConnectionTestState
+
+    /** A draft connection test is currently running. */
+    public data object Testing : ConnectionTestState
+
+    /** Draft connection test succeeded. */
+    @Immutable
+    public data class Success(
+        /** Server and driver metadata reported by JDBC. */
+        val info: DatabaseConnectionInfo,
+    ) : ConnectionTestState
+
+    /** Draft connection test failed. */
+    @Immutable
+    public data class Failure(
+        /** User-facing failure message. */
+        val message: String,
+    ) : ConnectionTestState
+}
+
+/** Operation to retry automatically after the user enters a session password. */
+public enum class PendingDatabaseAction {
+    /** Retry testing the connection. */
+    TEST,
+
+    /** Retry loading schema metadata. */
+    REFRESH_SCHEMA,
+
+    /** Retry executing the current SQL query. */
+    EXECUTE_QUERY,
+}
+
+/** State describing an on-demand session password prompt. */
+@Immutable
+public data class PendingPasswordPrompt(
+    /** Connection profile identifier. */
+    val profileId: String,
+    /** Display name of the connection profile. */
+    val profileName: String,
+    /** Engine dialect of the connection profile. */
+    val dialect: DatabaseDialect,
+    /** Action to retry once a password is supplied. */
+    val action: PendingDatabaseAction,
+    /** Optional diagnostic message explaining why credentials were requested. */
+    val reason: String? = null,
+)
+
 /** Immutable state for the Database navigator and Query Results tool window. */
 @Immutable
 public data class DatabaseState(
@@ -39,28 +93,63 @@ public data class DatabaseState(
     val profiles: List<DatabaseConnectionProfile> = emptyList(),
     /** Selected connection profile identifier. */
     val selectedProfileId: String? = null,
-    /** Schema metadata for the selected profile. */
-    val schemas: List<DatabaseSchema> = emptyList(),
+    /** Cached schema metadata keyed by connection profile identifier. */
+    val schemasByProfileId: Map<String, List<DatabaseSchema>> = emptyMap(),
+    /** Last successful connection-test information keyed by connection profile identifier. */
+    val connectionInfoByProfileId: Map<String, DatabaseConnectionInfo> = emptyMap(),
+    /** Profile identifiers that currently have a password cached in memory for this session. */
+    val profilesWithCredential: Set<String> = emptySet(),
+    /** Whether system schemas (`pg_catalog`, `information_schema`, etc.) are included on schema load. */
+    val includeSystemSchemas: Boolean = false,
+    /** Client-side substring filter for the schema explorer tree. */
+    val schemaFilter: String = "",
     /** SQL text in the query editor. */
     val query: String = "SELECT 1;",
+    /** Maximum number of rows materialized for query execution. */
+    val rowLimit: Int = DatabaseExecutionService.DEFAULT_ROW_LIMIT,
+    /** Most recent executed SQL statements (newest first). */
+    val queryHistory: List<String> = emptyList(),
+    /** Editor document URI to connection profile ID bindings for SQL files and console tabs. */
+    val documentProfileBindings: Map<String, String> = emptyMap(),
     /** Most recent query result. */
     val result: DatabaseQueryResult? = null,
     /** Current shared database operation. */
     val operation: DatabaseOperation = DatabaseOperation.IDLE,
-    /** Last successful connection-test information. */
-    val connectionInfo: DatabaseConnectionInfo? = null,
     /** User-facing failure message. */
     val error: String? = null,
+    /** Whether the last error appears to be an authentication failure. */
+    val isAuthError: Boolean = false,
     /** Whether profiles are being loaded from disk. */
     val isLoadingProfiles: Boolean = true,
+    /** Status of the in-dialog draft connection test. */
+    val dialogTestState: ConnectionTestState = ConnectionTestState.Idle,
+    /** Active on-demand password prompt, or null when closed. */
+    val pendingPasswordPrompt: PendingPasswordPrompt? = null,
 ) : State {
     /** Currently selected connection profile. */
     public val selectedProfile: DatabaseConnectionProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId }
 
+    /** Cached schemas for the currently selected connection profile. */
+    public val schemas: List<DatabaseSchema>
+        get() = selectedProfileId?.let(schemasByProfileId::get).orEmpty()
+
+    /** Last successful connection metadata for the currently selected connection profile. */
+    public val connectionInfo: DatabaseConnectionInfo?
+        get() = selectedProfileId?.let(connectionInfoByProfileId::get)
+
     /** Whether the shared service currently accepts cancellation. */
     public val isBusy: Boolean
         get() = operation != DatabaseOperation.IDLE
+
+    /** Returns true when [profileId] has a session password cached in memory. */
+    public fun hasSessionCredential(profileId: String): Boolean = profileId in profilesWithCredential
+
+    /** Resolves the connection profile attached to [documentUri], falling back to [selectedProfile]. */
+    public fun profileForDocument(documentUri: String): DatabaseConnectionProfile? {
+        val boundId = documentProfileBindings[documentUri]
+        return boundId?.let { id -> profiles.firstOrNull { it.id == id } } ?: selectedProfile
+    }
 }
 
 /** User and lifecycle actions handled by [DatabaseViewModel]. */
@@ -68,18 +157,20 @@ public sealed interface DatabaseIntent : Intent {
     /** Loads saved connection profiles. */
     public data object LoadProfiles : DatabaseIntent
 
-    /** Selects a profile without starting network activity. */
+    /** Selects a profile without wiping cached schemas or starting network activity. */
     public data class SelectProfile(
         /** Profile identifier. */
         val profileId: String,
     ) : DatabaseIntent
 
-    /** Saves a connection profile and optionally remembers its password for this process. */
+    /** Saves a connection profile and optionally updates or clears its session password. */
     public data class SaveProfile(
         /** Password-free profile settings. */
         val profile: DatabaseConnectionProfile,
-        /** Transient password, or null to preserve the existing session password. */
+        /** Transient password, or null to preserve the existing session password unless [clearCredential] is true. */
         val credential: DatabaseCredential?,
+        /** When true and [credential] is null, removes any cached session password for this profile. */
+        val clearCredential: Boolean = false,
     ) : DatabaseIntent
 
     /** Deletes a connection profile. */
@@ -91,8 +182,33 @@ public sealed interface DatabaseIntent : Intent {
     /** Tests the selected connection. */
     public data object TestConnection : DatabaseIntent
 
+    /** Tests an unsaved connection profile draft inside the connection dialog. */
+    public data class TestProfileDraft(
+        /** Draft connection settings to test. */
+        val profile: DatabaseConnectionProfile,
+        /** Draft password, or null to reuse the stored session password for [profile]. */
+        val credential: DatabaseCredential?,
+        /** When true and [credential] is null, test with an empty password instead of the stored credential. */
+        val useEmptyCredential: Boolean = false,
+    ) : DatabaseIntent
+
+    /** Resets the in-dialog connection test indicator. */
+    public data object ClearDialogTestState : DatabaseIntent
+
     /** Reloads schema metadata for the selected connection. */
     public data object RefreshSchema : DatabaseIntent
+
+    /** Updates whether built-in system schemas are included when introspecting. */
+    public data class ToggleSystemSchemas(
+        /** Whether to include system schemas. */
+        val include: Boolean,
+    ) : DatabaseIntent
+
+    /** Updates the client-side filter applied to the schema tree. */
+    public data class UpdateSchemaFilter(
+        /** Substring filter text. */
+        val filter: String,
+    ) : DatabaseIntent
 
     /** Replaces the SQL editor text. */
     public data class UpdateQuery(
@@ -100,8 +216,85 @@ public sealed interface DatabaseIntent : Intent {
         val query: String,
     ) : DatabaseIntent
 
+    /** Updates the row limit used for subsequent SQL executions. */
+    public data class UpdateRowLimit(
+        /** Positive maximum row count. */
+        val limit: Int,
+    ) : DatabaseIntent
+
     /** Executes the current SQL text. */
     public data object ExecuteQuery : DatabaseIntent
+
+    /** Executes explicit SQL (for example from a main-editor SQL console or `.sql` file). */
+    public data class ExecuteSql(
+        /** Executable SQL text. */
+        val sql: String,
+        /** Target connection profile identifier, or null to use the currently selected profile. */
+        val profileId: String? = null,
+    ) : DatabaseIntent
+
+    /** Runs a dialect-appropriate EXPLAIN on the current SQL statement. */
+    public data object ExplainQuery : DatabaseIntent
+
+    /** Runs a dialect-appropriate EXPLAIN on explicit SQL from a main-editor tab. */
+    public data class ExplainSql(
+        /** SQL statement to explain. */
+        val sql: String,
+        /** Target connection profile identifier, or null to use the currently selected profile. */
+        val profileId: String? = null,
+    ) : DatabaseIntent
+
+    /** Attaches an editor document URI (SQL console or `.sql` file) to [profileId]. */
+    public data class BindDocumentProfile(
+        /** Document URI string. */
+        val documentUri: String,
+        /** Connection profile identifier. */
+        val profileId: String,
+    ) : DatabaseIntent
+
+    /** Opens a new dialect-highlighted SQL console tab in the main editor. */
+    public data class OpenSqlConsole(
+        /** Target connection profile identifier, or null to use the currently selected profile. */
+        val profileId: String? = null,
+        /** Optional starter SQL text for the new console tab. */
+        val initialSql: String? = null,
+    ) : DatabaseIntent
+
+    /** Generates and executes a bounded preview query for [table] in [schema]. */
+    public data class PreviewTable(
+        /** Containing schema or StarRocks database. */
+        val schema: DatabaseSchema,
+        /** Target table or view. */
+        val table: DatabaseTable,
+    ) : DatabaseIntent
+
+    /** Generates and executes a dialect-appropriate DDL/column inspection query for [table]. */
+    public data class InspectTableDdl(
+        /** Containing schema or StarRocks database. */
+        val schema: DatabaseSchema,
+        /** Target table or view. */
+        val table: DatabaseTable,
+    ) : DatabaseIntent
+
+    /** Opens the Query Results bottom tool window. */
+    public data object OpenConsole : DatabaseIntent
+
+    /** Opens the on-demand password prompt for the selected connection. */
+    public data class RequestPasswordPrompt(
+        /** Action to run after the password is provided. */
+        val action: PendingDatabaseAction = PendingDatabaseAction.TEST,
+    ) : DatabaseIntent
+
+    /** Stores a session password from the prompt and retries its pending action. */
+    public data class SubmitSessionPassword(
+        /** Target profile identifier. */
+        val profileId: String,
+        /** Newly supplied session credential. */
+        val credential: DatabaseCredential,
+    ) : DatabaseIntent
+
+    /** Dismisses the on-demand password prompt without retrying. */
+    public data object DismissPasswordPrompt : DatabaseIntent
 
     /** Cancels the current database operation. */
     public data object CancelOperation : DatabaseIntent
@@ -114,6 +307,20 @@ public sealed interface DatabaseIntent : Intent {
 public sealed interface DatabaseEffect : Effect {
     /** Requests that the Query Results bottom tool window be shown. */
     public data object OpenQueryResults : DatabaseEffect
+
+    /** Requests that a dialect-aware SQL console tab be opened in the main editor. */
+    public data class OpenSqlConsole(
+        /** Stable virtual URI for the console tab (`sql-console://...`). */
+        val uri: String,
+        /** Display title shown on the editor tab. */
+        val title: String,
+        /** Initial SQL buffer content. */
+        val content: String,
+        /** Database dialect controlling syntax highlighting and completion. */
+        val dialect: DatabaseDialect,
+        /** Bound connection profile identifier. */
+        val profileId: String,
+    ) : DatabaseEffect
 
     /** Displays an informational notification. */
     public data class ShowMessage(
@@ -130,6 +337,9 @@ public class DatabaseViewModel(
 ) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
     private var operationJob: Job? = null
     private var operationGeneration: Long = 0L
+    private var consoleSequence: Int = 0
+    private var lastRetrySql: String? = null
+    private var lastRetryProfileId: String? = null
 
     init {
         dispatch(DatabaseIntent.LoadProfiles)
@@ -137,16 +347,109 @@ public class DatabaseViewModel(
 
     override suspend fun handleIntent(intent: DatabaseIntent) {
         when (intent) {
-            DatabaseIntent.LoadProfiles -> loadProfiles()
-            is DatabaseIntent.SelectProfile -> selectProfile(intent.profileId)
-            is DatabaseIntent.SaveProfile -> saveProfile(intent.profile, intent.credential)
-            is DatabaseIntent.DeleteProfile -> deleteProfile(intent.profileId)
-            DatabaseIntent.TestConnection -> testConnection()
-            DatabaseIntent.RefreshSchema -> refreshSchema()
-            is DatabaseIntent.UpdateQuery -> updateState { copy(query = intent.query) }
-            DatabaseIntent.ExecuteQuery -> executeQuery()
-            DatabaseIntent.CancelOperation -> cancelOperation()
-            DatabaseIntent.ClearResult -> updateState { copy(result = null, error = null) }
+            DatabaseIntent.LoadProfiles -> {
+                loadProfiles()
+            }
+
+            is DatabaseIntent.SelectProfile -> {
+                selectProfile(intent.profileId)
+            }
+
+            is DatabaseIntent.SaveProfile -> {
+                saveProfile(intent.profile, intent.credential, intent.clearCredential)
+            }
+
+            is DatabaseIntent.DeleteProfile -> {
+                deleteProfile(intent.profileId)
+            }
+
+            DatabaseIntent.TestConnection -> {
+                testConnection()
+            }
+
+            is DatabaseIntent.TestProfileDraft -> {
+                testProfileDraft(intent.profile, intent.credential, intent.useEmptyCredential)
+            }
+
+            DatabaseIntent.ClearDialogTestState -> {
+                updateState { copy(dialogTestState = ConnectionTestState.Idle) }
+            }
+
+            DatabaseIntent.RefreshSchema -> {
+                refreshSchema()
+            }
+
+            is DatabaseIntent.ToggleSystemSchemas -> {
+                toggleSystemSchemas(intent.include)
+            }
+
+            is DatabaseIntent.UpdateSchemaFilter -> {
+                updateState { copy(schemaFilter = intent.filter) }
+            }
+
+            is DatabaseIntent.UpdateQuery -> {
+                updateState { copy(query = intent.query) }
+            }
+
+            is DatabaseIntent.UpdateRowLimit -> {
+                updateRowLimit(intent.limit)
+            }
+
+            DatabaseIntent.ExecuteQuery -> {
+                executeQuery()
+            }
+
+            is DatabaseIntent.ExecuteSql -> {
+                executeSql(intent.sql, intent.profileId)
+            }
+
+            DatabaseIntent.ExplainQuery -> {
+                explainQuery()
+            }
+
+            is DatabaseIntent.ExplainSql -> {
+                explainSql(intent.sql, intent.profileId)
+            }
+
+            is DatabaseIntent.BindDocumentProfile -> {
+                bindDocumentProfile(intent.documentUri, intent.profileId)
+            }
+
+            is DatabaseIntent.OpenSqlConsole -> {
+                openSqlConsole(intent.profileId, intent.initialSql)
+            }
+
+            is DatabaseIntent.PreviewTable -> {
+                previewTable(intent.schema, intent.table)
+            }
+
+            is DatabaseIntent.InspectTableDdl -> {
+                inspectTableDdl(intent.schema, intent.table)
+            }
+
+            DatabaseIntent.OpenConsole -> {
+                emitEffect(DatabaseEffect.OpenQueryResults)
+            }
+
+            is DatabaseIntent.RequestPasswordPrompt -> {
+                openPasswordPrompt(intent.action)
+            }
+
+            is DatabaseIntent.SubmitSessionPassword -> {
+                submitSessionPassword(intent.profileId, intent.credential)
+            }
+
+            DatabaseIntent.DismissPasswordPrompt -> {
+                updateState { copy(pendingPasswordPrompt = null) }
+            }
+
+            DatabaseIntent.CancelOperation -> {
+                cancelOperation()
+            }
+
+            DatabaseIntent.ClearResult -> {
+                updateState { copy(result = null, error = null, isAuthError = false) }
+            }
         }
     }
 
@@ -159,13 +462,23 @@ public class DatabaseViewModel(
     private suspend fun loadProfiles() {
         profileStore
             .load()
-            .onSuccess { profiles ->
+            .onSuccess { loaded ->
+                val profiles = loaded.sortedBy { it.name.lowercase() }
+                val cachedCredentials =
+                    profiles
+                        .mapNotNull { profile ->
+                            profile.id.takeIf { credentialStore.get(it) != null }
+                        }.toSet()
                 updateState {
                     copy(
                         profiles = profiles,
-                        selectedProfileId = selectedProfileId?.takeIf { id -> profiles.any { it.id == id } },
+                        selectedProfileId =
+                            selectedProfileId?.takeIf { id -> profiles.any { it.id == id } }
+                                ?: profiles.firstOrNull()?.id,
+                        profilesWithCredential = cachedCredentials,
                         isLoadingProfiles = false,
                         error = null,
+                        isAuthError = false,
                     )
                 }
             }.onFailure(::fail)
@@ -173,13 +486,12 @@ public class DatabaseViewModel(
 
     private fun selectProfile(profileId: String) {
         if (currentState.profiles.none { it.id == profileId }) return
-        cancelOperation()
         updateState {
             copy(
                 selectedProfileId = profileId,
-                schemas = emptyList(),
-                connectionInfo = null,
                 error = null,
+                isAuthError = false,
+                pendingPasswordPrompt = null,
             )
         }
     }
@@ -187,43 +499,68 @@ public class DatabaseViewModel(
     private suspend fun saveProfile(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential?,
+        clearCredential: Boolean,
     ) {
         val validationErrors = profile.validationErrors()
         if (validationErrors.isNotEmpty()) {
-            updateState { copy(error = validationErrors.joinToString(". ")) }
+            updateState { copy(error = validationErrors.joinToString(". "), isAuthError = false) }
             return
         }
-        val profiles = currentState.profiles.filterNot { it.id == profile.id } + profile
+        val profiles =
+            (currentState.profiles.filterNot { it.id == profile.id } + profile).sortedBy {
+                it.name
+                    .lowercase()
+            }
         profileStore
             .save(profiles)
             .onSuccess {
-                credential?.let { credentialStore.put(profile.id, it) }
+                when {
+                    credential != null -> credentialStore.put(profile.id, credential)
+                    clearCredential -> credentialStore.remove(profile.id)
+                }
+                val updatedCredentials =
+                    when {
+                        credential != null -> currentState.profilesWithCredential + profile.id
+                        clearCredential -> currentState.profilesWithCredential - profile.id
+                        else -> currentState.profilesWithCredential
+                    }
                 updateState {
                     copy(
-                        profiles = profiles.sortedBy { it.name.lowercase() },
+                        profiles = profiles,
                         selectedProfileId = profile.id,
-                        schemas = emptyList(),
-                        connectionInfo = null,
+                        profilesWithCredential = updatedCredentials,
+                        schemasByProfileId = schemasByProfileId - profile.id,
+                        connectionInfoByProfileId = connectionInfoByProfileId - profile.id,
+                        dialogTestState = ConnectionTestState.Idle,
                         error = null,
+                        isAuthError = false,
                     )
                 }
             }.onFailure(::fail)
     }
 
     private suspend fun deleteProfile(profileId: String) {
-        cancelOperation()
+        if (currentState.selectedProfileId == profileId && currentState.isBusy) {
+            cancelOperation()
+        }
         val profiles = currentState.profiles.filterNot { it.id == profileId }
         profileStore
             .save(profiles)
             .onSuccess {
                 credentialStore.remove(profileId)
                 updateState {
+                    val nextSelected =
+                        if (selectedProfileId == profileId) profiles.firstOrNull()?.id else selectedProfileId
                     copy(
                         profiles = profiles,
-                        selectedProfileId = selectedProfileId.takeUnless { it == profileId },
-                        schemas = if (selectedProfileId == profileId) emptyList() else schemas,
-                        connectionInfo = if (selectedProfileId == profileId) null else connectionInfo,
+                        selectedProfileId = nextSelected,
+                        profilesWithCredential = profilesWithCredential - profileId,
+                        schemasByProfileId = schemasByProfileId - profileId,
+                        connectionInfoByProfileId = connectionInfoByProfileId - profileId,
+                        documentProfileBindings = documentProfileBindings.filterValues { it != profileId },
+                        pendingPasswordPrompt = pendingPasswordPrompt?.takeUnless { it.profileId == profileId },
                         error = null,
+                        isAuthError = false,
                     )
                 }
             }.onFailure(::fail)
@@ -231,50 +568,53 @@ public class DatabaseViewModel(
 
     private fun testConnection() {
         val profile = selectedProfileOrFail() ?: return
-        startOperation(DatabaseOperation.TESTING) {
+        startOperation(
+            operation = DatabaseOperation.TESTING,
+            profile = profile,
+            retryAction = PendingDatabaseAction.TEST,
+        ) {
             val info = executionService.testConnection(profile, credentialFor(profile.id))
-            updateState { copy(connectionInfo = info) }
+            updateState {
+                copy(connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info))
+            }
             emitEffect(DatabaseEffect.ShowMessage("Connected to ${info.productName} ${info.productVersion}"))
         }
     }
 
-    private fun refreshSchema() {
-        val profile = selectedProfileOrFail() ?: return
-        startOperation(DatabaseOperation.INTROSPECTING) {
-            val schemas = executionService.introspect(profile, credentialFor(profile.id))
-            updateState { copy(schemas = schemas) }
-            emitEffect(DatabaseEffect.ShowMessage("Loaded ${schemas.sumOf { it.tables.size }} database objects"))
-        }
-    }
-
-    private suspend fun executeQuery() {
-        val profile = selectedProfileOrFail() ?: return
-        if (currentState.query.isBlank()) {
-            updateState { copy(error = "Enter a SQL statement to execute") }
+    private fun testProfileDraft(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential?,
+        useEmptyCredential: Boolean,
+    ) {
+        val errors = profile.validationErrors()
+        if (errors.isNotEmpty()) {
+            updateState { copy(dialogTestState = ConnectionTestState.Failure(errors.first())) }
             return
         }
-        emitEffect(DatabaseEffect.OpenQueryResults)
-        startOperation(DatabaseOperation.EXECUTING) {
-            val result = executionService.execute(profile, credentialFor(profile.id), currentState.query)
-            updateState { copy(result = result) }
-        }
-    }
-
-    private fun startOperation(
-        operation: DatabaseOperation,
-        block: suspend () -> Unit,
-    ) {
+        val effectiveCredential =
+            when {
+                credential != null -> credential
+                useEmptyCredential -> DatabaseCredential.Empty
+                else -> credentialFor(profile.id)
+            }
         cancelOperation()
         val generation = operationGeneration
-        updateState { copy(operation = operation, error = null) }
+        updateState {
+            copy(
+                operation = DatabaseOperation.TESTING,
+                dialogTestState = ConnectionTestState.Testing,
+            )
+        }
         operationJob =
             viewModelScope.launch {
                 try {
-                    block()
+                    val info = executionService.testConnection(profile, effectiveCredential)
+                    updateState { copy(dialogTestState = ConnectionTestState.Success(info)) }
                 } catch (_: CancellationException) {
-                    // Cancellation is reflected by the IDLE state below.
+                    updateState { copy(dialogTestState = ConnectionTestState.Idle) }
                 } catch (error: Exception) {
-                    fail(error)
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "Connection test failed"
+                    updateState { copy(dialogTestState = ConnectionTestState.Failure(message)) }
                 } finally {
                     if (operationGeneration == generation) {
                         updateState { copy(operation = DatabaseOperation.IDLE) }
@@ -283,18 +623,301 @@ public class DatabaseViewModel(
             }
     }
 
+    private fun refreshSchema() {
+        val profile = selectedProfileOrFail() ?: return
+        val includeSystem = currentState.includeSystemSchemas
+        startOperation(
+            operation = DatabaseOperation.INTROSPECTING,
+            profile = profile,
+            retryAction = PendingDatabaseAction.REFRESH_SCHEMA,
+        ) {
+            val schemas = executionService.introspect(profile, credentialFor(profile.id), includeSystem)
+            updateState {
+                copy(schemasByProfileId = schemasByProfileId + (profile.id to schemas))
+            }
+            emitEffect(DatabaseEffect.ShowMessage("Loaded ${schemas.sumOf { it.tables.size }} database objects"))
+        }
+    }
+
+    private fun toggleSystemSchemas(include: Boolean) {
+        if (currentState.includeSystemSchemas == include) return
+        updateState { copy(includeSystemSchemas = include) }
+        if (currentState.selectedProfile != null && currentState.schemas.isNotEmpty() && !currentState.isBusy) {
+            refreshSchema()
+        }
+    }
+
+    private fun updateRowLimit(limit: Int) {
+        if (limit <= 0) return
+        updateState { copy(rowLimit = limit) }
+    }
+
+    private suspend fun executeQuery() {
+        executeSql(currentState.query, profileId = null)
+    }
+
+    private suspend fun executeSql(
+        sql: String,
+        profileId: String?,
+    ) {
+        val profile = resolveProfileOrFail(profileId) ?: return
+        if (sql.isBlank()) {
+            updateState { copy(error = "Enter a SQL statement to execute", isAuthError = false) }
+            return
+        }
+        updateState { copy(query = sql, selectedProfileId = profile.id) }
+        runSqlStatement(profile, sql, recordInHistory = true)
+    }
+
+    private suspend fun explainQuery() {
+        explainSql(currentState.query, profileId = null)
+    }
+
+    private suspend fun explainSql(
+        sql: String,
+        profileId: String?,
+    ) {
+        val profile = resolveProfileOrFail(profileId) ?: return
+        if (sql.isBlank()) {
+            updateState { copy(error = "Enter a SQL statement to explain", isAuthError = false) }
+            return
+        }
+        val explainSql = profile.dialect.explainQuery(sql)
+        updateState { copy(selectedProfileId = profile.id) }
+        runSqlStatement(profile, explainSql, recordInHistory = false)
+    }
+
+    private fun bindDocumentProfile(
+        documentUri: String,
+        profileId: String,
+    ) {
+        if (currentState.profiles.none { it.id == profileId }) return
+        updateState {
+            copy(
+                documentProfileBindings = documentProfileBindings + (documentUri to profileId),
+                selectedProfileId = profileId,
+                error = null,
+                isAuthError = false,
+            )
+        }
+    }
+
+    private suspend fun openSqlConsole(
+        profileId: String?,
+        initialSql: String?,
+    ) {
+        val profile = resolveProfileOrFail(profileId) ?: return
+        consoleSequence += 1
+        val uri = "$SQL_CONSOLE_URI_PREFIX${profile.id}/$consoleSequence"
+        val ext = if (profile.dialect == DatabaseDialect.STARROCKS) "starrocks.sql" else "pgsql"
+        val title = "${profile.name} #$consoleSequence.$ext"
+        val starterContent = initialSql ?: defaultConsoleTemplate(profile)
+        updateState {
+            copy(
+                selectedProfileId = profile.id,
+                documentProfileBindings = documentProfileBindings + (uri to profile.id),
+                error = null,
+                isAuthError = false,
+            )
+        }
+        emitEffect(
+            DatabaseEffect.OpenSqlConsole(
+                uri = uri,
+                title = title,
+                content = starterContent,
+                dialect = profile.dialect,
+                profileId = profile.id,
+            ),
+        )
+    }
+
+    private suspend fun previewTable(
+        schema: DatabaseSchema,
+        table: DatabaseTable,
+    ) {
+        val profile = selectedProfileOrFail() ?: return
+        val sql = profile.dialect.previewQuery(schema, table, limit = minOf(PREVIEW_LIMIT, currentState.rowLimit))
+        updateState { copy(query = sql) }
+        runSqlStatement(profile, sql, recordInHistory = true)
+    }
+
+    private suspend fun inspectTableDdl(
+        schema: DatabaseSchema,
+        table: DatabaseTable,
+    ) {
+        val profile = selectedProfileOrFail() ?: return
+        val sql = profile.dialect.showDdlQuery(schema, table)
+        updateState { copy(query = sql) }
+        runSqlStatement(profile, sql, recordInHistory = true)
+    }
+
+    private suspend fun runSqlStatement(
+        profile: DatabaseConnectionProfile,
+        sql: String,
+        recordInHistory: Boolean,
+    ) {
+        val rowLimit = currentState.rowLimit
+        lastRetrySql = sql
+        lastRetryProfileId = profile.id
+        if (recordInHistory) {
+            recordHistory(sql)
+        }
+        emitEffect(DatabaseEffect.OpenQueryResults)
+        startOperation(
+            operation = DatabaseOperation.EXECUTING,
+            profile = profile,
+            retryAction = PendingDatabaseAction.EXECUTE_QUERY,
+        ) {
+            val result = executionService.execute(profile, credentialFor(profile.id), sql, rowLimit = rowLimit)
+            updateState { copy(result = result) }
+        }
+    }
+
+    private fun recordHistory(sql: String) {
+        val trimmed = sql.trim()
+        if (trimmed.isEmpty()) return
+        updateState {
+            val updated = (listOf(trimmed) + queryHistory.filterNot { it == trimmed }).take(MAX_HISTORY_ITEMS)
+            copy(queryHistory = updated)
+        }
+    }
+
+    private fun openPasswordPrompt(
+        action: PendingDatabaseAction,
+        reason: String? = null,
+    ) {
+        val profile = currentState.selectedProfile ?: return
+        updateState {
+            copy(
+                pendingPasswordPrompt =
+                    PendingPasswordPrompt(
+                        profileId = profile.id,
+                        profileName = profile.name,
+                        dialect = profile.dialect,
+                        action = action,
+                        reason = reason,
+                    ),
+            )
+        }
+    }
+
+    private suspend fun submitSessionPassword(
+        profileId: String,
+        credential: DatabaseCredential,
+    ) {
+        val prompt = currentState.pendingPasswordPrompt
+        credentialStore.put(profileId, credential)
+        updateState {
+            copy(
+                profilesWithCredential = profilesWithCredential + profileId,
+                pendingPasswordPrompt = null,
+                error = null,
+                isAuthError = false,
+            )
+        }
+        if (prompt != null && prompt.profileId == profileId) {
+            when (prompt.action) {
+                PendingDatabaseAction.TEST -> {
+                    testConnection()
+                }
+
+                PendingDatabaseAction.REFRESH_SCHEMA -> {
+                    refreshSchema()
+                }
+
+                PendingDatabaseAction.EXECUTE_QUERY -> {
+                    val sql = lastRetrySql ?: currentState.query
+                    val targetProfile = lastRetryProfileId ?: profileId
+                    executeSql(sql, targetProfile)
+                }
+            }
+        }
+    }
+
+    private fun startOperation(
+        operation: DatabaseOperation,
+        profile: DatabaseConnectionProfile,
+        retryAction: PendingDatabaseAction,
+        block: suspend () -> Unit,
+    ) {
+        cancelOperation()
+        val generation = operationGeneration
+        updateState { copy(operation = operation, error = null, isAuthError = false) }
+        operationJob =
+            viewModelScope.launch {
+                try {
+                    block()
+                } catch (_: CancellationException) {
+                    // Cancellation is reflected by the IDLE state below.
+                } catch (error: Exception) {
+                    handleOperationFailure(profile, retryAction, error)
+                } finally {
+                    if (operationGeneration == generation) {
+                        updateState { copy(operation = DatabaseOperation.IDLE) }
+                    }
+                }
+            }
+    }
+
+    private fun handleOperationFailure(
+        profile: DatabaseConnectionProfile,
+        retryAction: PendingDatabaseAction,
+        error: Throwable,
+    ) {
+        val authFailure = isAuthenticationError(error)
+        val message = error.message?.takeIf { it.isNotBlank() } ?: "Database operation failed"
+        val prompt =
+            if (authFailure && !currentState.hasSessionCredential(profile.id)) {
+                PendingPasswordPrompt(
+                    profileId = profile.id,
+                    profileName = profile.name,
+                    dialect = profile.dialect,
+                    action = retryAction,
+                    reason = "Enter the session password for ${profile.username}@${profile.host}.",
+                )
+            } else {
+                null
+            }
+        updateState {
+            copy(
+                operation = DatabaseOperation.IDLE,
+                error = message,
+                isAuthError = authFailure,
+                pendingPasswordPrompt = prompt,
+                isLoadingProfiles = false,
+            )
+        }
+    }
+
     private fun cancelOperation() {
         operationJob?.cancel()
         operationJob = null
         operationGeneration += 1L
         executionService.cancel()
-        updateState { copy(operation = DatabaseOperation.IDLE) }
+        updateState {
+            copy(
+                operation = DatabaseOperation.IDLE,
+                dialogTestState =
+                    if (dialogTestState is ConnectionTestState.Testing) {
+                        ConnectionTestState.Idle
+                    } else {
+                        dialogTestState
+                    },
+            )
+        }
     }
 
-    private fun selectedProfileOrFail(): DatabaseConnectionProfile? =
-        currentState.selectedProfile.also { profile ->
-            if (profile == null) updateState { copy(error = "Select a database connection first") }
+    private fun selectedProfileOrFail(): DatabaseConnectionProfile? = resolveProfileOrFail(profileId = null)
+
+    private fun resolveProfileOrFail(profileId: String?): DatabaseConnectionProfile? {
+        val resolved =
+            profileId?.let { id -> currentState.profiles.firstOrNull { it.id == id } }
+                ?: currentState.selectedProfile
+        if (resolved == null) {
+            updateState { copy(error = "Select a database connection first", isAuthError = false) }
         }
+        return resolved
+    }
 
     private fun credentialFor(profileId: String): DatabaseCredential =
         credentialStore.get(profileId) ?: DatabaseCredential.Empty
@@ -304,8 +927,53 @@ public class DatabaseViewModel(
             copy(
                 operation = DatabaseOperation.IDLE,
                 error = error.message?.takeIf { it.isNotBlank() } ?: "Database operation failed",
+                isAuthError = isAuthenticationError(error),
                 isLoadingProfiles = false,
             )
+        }
+    }
+
+    public companion object {
+        /** URI prefix used for in-memory SQL console editor tabs. */
+        public const val SQL_CONSOLE_URI_PREFIX: String = "sql-console://"
+
+        private const val MAX_HISTORY_ITEMS = 20
+        private const val PREVIEW_LIMIT = 100
+
+        private fun defaultConsoleTemplate(profile: DatabaseConnectionProfile): String =
+            when (profile.dialect) {
+                DatabaseDialect.POSTGRESQL -> {
+                    "-- ${profile.name} (${profile.targetSummary()})\n" +
+                        "-- Press Cmd/Ctrl+Enter to execute the statement at caret or selection.\n\n" +
+                        "SELECT current_database(), current_schema(), version();\n"
+                }
+
+                DatabaseDialect.STARROCKS -> {
+                    "-- ${profile.name} (${profile.targetSummary()})\n" +
+                        "-- Press Cmd/Ctrl+Enter to execute the statement at caret or selection.\n\n" +
+                        "SHOW DATABASES;\n"
+                }
+            }
+
+        private fun isAuthenticationError(error: Throwable): Boolean {
+            var current: Throwable? = error
+            while (current != null) {
+                if (current is SQLException) {
+                    val sqlState = current.sqlState.orEmpty()
+                    if (sqlState == "28P01" || sqlState == "28000") return true
+                }
+                val message = current.message.orEmpty().lowercase()
+                if (
+                    message.contains("password authentication failed") ||
+                    message.contains("no password supplied") ||
+                    message.contains("access denied for user") ||
+                    message.contains("authentication failed")
+                ) {
+                    return true
+                }
+                current = current.cause
+            }
+            return false
         }
     }
 }

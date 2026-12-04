@@ -1,0 +1,614 @@
+package su.kidoz.jetaprog.app.ui.database
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.database.ConnectionTestState
+import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseState
+import su.kidoz.jetaprog.app.database.PendingPasswordPrompt
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.database.DatabaseConnectionProfile
+import su.kidoz.jetaprog.database.DatabaseCredential
+import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.database.DatabaseProfileField
+import su.kidoz.jetaprog.database.DatabaseSslMode
+
+@Composable
+internal fun DatabaseConnectionDialog(
+    initialProfile: DatabaseConnectionProfile,
+    isNew: Boolean,
+    hasStoredCredential: Boolean,
+    testState: ConnectionTestState,
+    onTestConnection: (DatabaseConnectionProfile, DatabaseCredential?, Boolean) -> Unit,
+    onClearTestState: () -> Unit,
+    onSave: (DatabaseConnectionProfile, DatabaseCredential?, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var profile by remember(initialProfile.id) { mutableStateOf(initialProfile) }
+    var portText by remember(initialProfile.id) { mutableStateOf(initialProfile.port.toString()) }
+    var timeoutText by remember(initialProfile.id) { mutableStateOf(initialProfile.connectTimeoutSeconds.toString()) }
+    var password by remember(initialProfile.id) { mutableStateOf("") }
+    var showPassword by remember(initialProfile.id) { mutableStateOf(false) }
+    var clearStoredPassword by remember(initialProfile.id) { mutableStateOf(false) }
+    var showValidation by remember(initialProfile.id) { mutableStateOf(false) }
+    var touchedFields by remember(initialProfile.id) { mutableStateOf(emptySet<DatabaseProfileField>()) }
+
+    val parsedPort = portText.trim().toIntOrNull()
+    val parsedTimeout = timeoutText.trim().toIntOrNull()
+    val draftProfile =
+        profile.copy(
+            name = profile.name.trim(),
+            host = profile.host.trim(),
+            port = parsedPort ?: -1,
+            catalog = profile.catalog.trim(),
+            database = profile.database.trim(),
+            defaultSchema = profile.defaultSchema.trim(),
+            username = profile.username.trim(),
+            connectTimeoutSeconds = parsedTimeout ?: -1,
+        )
+    val fieldErrors = draftProfile.fieldValidationErrors()
+    val effectiveCredential = password.takeIf { it.isNotEmpty() }?.let(DatabaseCredential::fromPassword)
+
+    fun fieldError(field: DatabaseProfileField): String? =
+        if (showValidation || field in touchedFields) fieldErrors[field] else null
+
+    fun markEdited(field: DatabaseProfileField) {
+        touchedFields = touchedFields + field
+        if (testState !is ConnectionTestState.Idle) onClearTestState()
+    }
+
+    IntelliJDialog(
+        onDismissRequest = onDismiss,
+        minWidth = Dimensions.databaseConnectionDialogMinWidth.dp,
+        maxWidth = Dimensions.databaseConnectionDialogMaxWidth.dp,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(Spacing.lg.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            Text(
+                text = if (isNew) "New database connection" else "Edit database connection",
+                color = LocalIntelliJColors.current.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+
+            // Dialect selector
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DatabaseDialect.entries.forEach { dialect ->
+                    IntelliJButton(
+                        text = dialect.displayName,
+                        onClick = {
+                            if (profile.dialect != dialect) {
+                                val previousDialect = profile.dialect
+                                val nextPort =
+                                    if (parsedPort == null || parsedPort == previousDialect.defaultPort) {
+                                        dialect.defaultPort
+                                    } else {
+                                        parsedPort
+                                    }
+                                val nextName =
+                                    if (profile.name.isBlank() || profile.name == previousDialect.displayName) {
+                                        dialect.displayName
+                                    } else {
+                                        profile.name
+                                    }
+                                val nextDatabase =
+                                    when {
+                                        dialect == DatabaseDialect.STARROCKS && profile.database == "postgres" -> {
+                                            ""
+                                        }
+
+                                        dialect == DatabaseDialect.POSTGRESQL && profile.database.isBlank() -> {
+                                            "postgres"
+                                        }
+
+                                        else -> {
+                                            profile.database
+                                        }
+                                    }
+                                val nextSsl =
+                                    if (profile.sslMode == previousDialect.defaultSslMode) {
+                                        dialect.defaultSslMode
+                                    } else {
+                                        profile.sslMode
+                                    }
+                                profile =
+                                    profile.copy(
+                                        dialect = dialect,
+                                        name = nextName,
+                                        port = nextPort,
+                                        database = nextDatabase,
+                                        sslMode = nextSsl,
+                                        catalog =
+                                            if (dialect == DatabaseDialect.STARROCKS) {
+                                                profile.catalog.ifBlank {
+                                                    DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG
+                                                }
+                                            } else {
+                                                DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG
+                                            },
+                                    )
+                                portText = nextPort.toString()
+                                onClearTestState()
+                            }
+                        },
+                        style = if (profile.dialect == dialect) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
+                    )
+                }
+            }
+
+            IntelliJTextField(
+                value = profile.name,
+                onValueChange = {
+                    profile = profile.copy(name = it)
+                    markEdited(DatabaseProfileField.NAME)
+                },
+                label = "Connection name",
+                placeholder = "e.g. Local ${profile.dialect.displayName}",
+                error = fieldError(DatabaseProfileField.NAME),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                IntelliJTextField(
+                    value = profile.host,
+                    onValueChange = {
+                        profile = profile.copy(host = it)
+                        markEdited(DatabaseProfileField.HOST)
+                    },
+                    label = "Host",
+                    placeholder = "localhost",
+                    error = fieldError(DatabaseProfileField.HOST),
+                    modifier = Modifier.weight(1f),
+                )
+                IntelliJTextField(
+                    value = portText,
+                    onValueChange = { input ->
+                        if (input.length <= MAX_PORT_DIGITS && input.all(Char::isDigit)) {
+                            portText = input
+                            markEdited(DatabaseProfileField.PORT)
+                        }
+                    },
+                    label = if (profile.dialect == DatabaseDialect.STARROCKS) "FE Port" else "Port",
+                    placeholder = profile.dialect.defaultPort.toString(),
+                    error = fieldError(DatabaseProfileField.PORT),
+                    modifier = Modifier.width(Dimensions.databasePortFieldWidth.dp),
+                )
+            }
+
+            if (profile.dialect == DatabaseDialect.STARROCKS) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                    IntelliJTextField(
+                        value = profile.catalog,
+                        onValueChange = {
+                            profile = profile.copy(catalog = it)
+                            markEdited(DatabaseProfileField.CATALOG)
+                        },
+                        label = "Catalog",
+                        placeholder = DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG,
+                        error = fieldError(DatabaseProfileField.CATALOG),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IntelliJTextField(
+                        value = profile.database,
+                        onValueChange = {
+                            profile = profile.copy(database = it)
+                            markEdited(DatabaseProfileField.DATABASE)
+                        },
+                        label = "Database (optional)",
+                        placeholder = "Browse all in catalog",
+                        error = fieldError(DatabaseProfileField.DATABASE),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = "StarRocks connects over the FE MySQL protocol port (default 9030, not HTTP 8030).",
+                    color = LocalIntelliJColors.current.textMuted,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                    IntelliJTextField(
+                        value = profile.database,
+                        onValueChange = {
+                            profile = profile.copy(database = it)
+                            markEdited(DatabaseProfileField.DATABASE)
+                        },
+                        label = "Database",
+                        placeholder = "postgres",
+                        error = fieldError(DatabaseProfileField.DATABASE),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IntelliJTextField(
+                        value = profile.defaultSchema,
+                        onValueChange = {
+                            profile = profile.copy(defaultSchema = it)
+                            markEdited(DatabaseProfileField.DEFAULT_SCHEMA)
+                        },
+                        label = "Default schema (optional)",
+                        placeholder = "public",
+                        error = fieldError(DatabaseProfileField.DEFAULT_SCHEMA),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                IntelliJTextField(
+                    value = profile.username,
+                    onValueChange = {
+                        profile = profile.copy(username = it)
+                        markEdited(DatabaseProfileField.USERNAME)
+                    },
+                    label = "Username",
+                    placeholder = if (profile.dialect == DatabaseDialect.STARROCKS) "root" else "postgres",
+                    error = fieldError(DatabaseProfileField.USERNAME),
+                    modifier = Modifier.weight(1f),
+                )
+                IntelliJTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        if (it.isNotEmpty()) clearStoredPassword = false
+                        if (testState !is ConnectionTestState.Idle) onClearTestState()
+                    },
+                    label = "Password",
+                    placeholder =
+                        when {
+                            !isNew && hasStoredCredential && !clearStoredPassword -> "Saved for session"
+                            else -> "Optional"
+                        },
+                    visualTransformation =
+                        if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingContent = {
+                        Icon(
+                            imageVector =
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                            tint = LocalIntelliJColors.current.textSecondary,
+                            modifier =
+                                Modifier
+                                    .size(Dimensions.iconMd.dp)
+                                    .clickable { showPassword = !showPassword },
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Passwords stay in memory for this session only and are never saved to disk.",
+                    color = LocalIntelliJColors.current.textMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isNew && hasStoredCredential && password.isEmpty()) {
+                    IntelliJCheckbox(
+                        checked = clearStoredPassword,
+                        onCheckedChange = {
+                            clearStoredPassword = it
+                            onClearTestState()
+                        },
+                        label = "Clear saved",
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                IntelliJDropdown(
+                    selectedItem = profile.sslMode,
+                    items = DatabaseSslMode.entries,
+                    onItemSelected = {
+                        profile = profile.copy(sslMode = it)
+                        onClearTestState()
+                    },
+                    label = "TLS / SSL mode",
+                    itemToString = { it.displayName },
+                    modifier = Modifier.weight(1f),
+                )
+                IntelliJTextField(
+                    value = timeoutText,
+                    onValueChange = { input ->
+                        if (input.length <= MAX_TIMEOUT_DIGITS && input.all(Char::isDigit)) {
+                            timeoutText = input
+                            markEdited(DatabaseProfileField.CONNECT_TIMEOUT)
+                        }
+                    },
+                    label = "Timeout (s)",
+                    placeholder = "10",
+                    error = fieldError(DatabaseProfileField.CONNECT_TIMEOUT),
+                    modifier = Modifier.width(Dimensions.databaseTimeoutFieldWidth.dp),
+                )
+            }
+
+            IntelliJCheckbox(
+                checked = profile.readOnly,
+                onCheckedChange = {
+                    profile = profile.copy(readOnly = it)
+                    onClearTestState()
+                },
+                label = "Read-only session (recommended for production connections)",
+            )
+
+            // Live JDBC URL preview
+            val previewUrl =
+                draftProfile
+                    .copy(port = parsedPort ?: profile.dialect.defaultPort)
+                    .jdbcUrl()
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                        .background(LocalIntelliJColors.current.inputBackground)
+                        .border(
+                            Dimensions.editorGuideWidth.dp,
+                            LocalIntelliJColors.current.divider,
+                            RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
+                        ).padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            ) {
+                Text(
+                    text = previewUrl,
+                    color = LocalIntelliJColors.current.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // In-dialog test feedback banner
+            ConnectionTestBanner(testState = testState)
+
+            Spacer(modifier = Modifier.height(Spacing.xs.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IntelliJButton(
+                    text = if (testState is ConnectionTestState.Testing) "Testing…" else "Test connection",
+                    onClick = {
+                        showValidation = true
+                        if (fieldErrors.isEmpty()) {
+                            onTestConnection(draftProfile, effectiveCredential, clearStoredPassword)
+                        }
+                    },
+                    enabled = testState !is ConnectionTestState.Testing,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                IntelliJButton(text = "Cancel", onClick = onDismiss)
+                IntelliJButton(
+                    text = "Save",
+                    onClick = {
+                        showValidation = true
+                        if (fieldErrors.isEmpty()) {
+                            onSave(draftProfile, effectiveCredential, clearStoredPassword)
+                        }
+                    },
+                    style = ButtonStyle.PRIMARY,
+                    enabled = !showValidation || fieldErrors.isEmpty(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionTestBanner(testState: ConnectionTestState) {
+    when (testState) {
+        ConnectionTestState.Idle -> {}
+
+        ConnectionTestState.Testing -> {
+            Text(
+                text = "Testing connection…",
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 11.sp,
+            )
+        }
+
+        is ConnectionTestState.Success -> {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                        .background(LocalIntelliJColors.current.successMuted)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = LocalIntelliJColors.current.success,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+                Text(
+                    text = "Connected: ${testState.info.productName} ${testState.info.productVersion}",
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        is ConnectionTestState.Failure -> {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                        .background(LocalIntelliJColors.current.errorMuted)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Error,
+                    contentDescription = null,
+                    tint = LocalIntelliJColors.current.error,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+                Text(
+                    text = testState.message,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Session-level host for the on-demand database password prompt.
+ *
+ * The main screen mounts it next to the other session dialogs, so the prompt still opens when a
+ * query fails authentication from a console tab while the Database tool window is hidden.
+ */
+@Composable
+internal fun DatabasePasswordPromptHost(
+    state: DatabaseState,
+    dispatch: (DatabaseIntent) -> Unit,
+) {
+    state.pendingPasswordPrompt?.let { prompt ->
+        DatabasePasswordDialog(
+            prompt = prompt,
+            onSubmit = { credential ->
+                dispatch(DatabaseIntent.SubmitSessionPassword(prompt.profileId, credential))
+            },
+            onDismiss = { dispatch(DatabaseIntent.DismissPasswordPrompt) },
+        )
+    }
+}
+
+@Composable
+private fun DatabasePasswordDialog(
+    prompt: PendingPasswordPrompt,
+    onSubmit: (DatabaseCredential) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember(prompt.profileId) { mutableStateOf("") }
+    var showPassword by remember(prompt.profileId) { mutableStateOf(false) }
+
+    IntelliJDialog(
+        onDismissRequest = onDismiss,
+        minWidth = Dimensions.databasePasswordDialogWidth.dp,
+        maxWidth = Dimensions.databasePasswordDialogWidth.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.lg.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        ) {
+            Text(
+                text = "Database password · ${prompt.profileName}",
+                color = LocalIntelliJColors.current.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text =
+                    prompt.reason
+                        ?: "Enter the session password for this ${prompt.dialect.displayName} connection.",
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 12.sp,
+            )
+            IntelliJTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = "Password",
+                placeholder = "Session password",
+                visualTransformation =
+                    if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingContent = {
+                    Icon(
+                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (showPassword) "Hide password" else "Show password",
+                        tint = LocalIntelliJColors.current.textSecondary,
+                        modifier =
+                            Modifier
+                                .size(Dimensions.iconMd.dp)
+                                .clickable { showPassword = !showPassword },
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+            ) {
+                IntelliJButton(text = "Cancel", onClick = onDismiss)
+                IntelliJButton(
+                    text = "Connect",
+                    onClick = { onSubmit(DatabaseCredential.fromPassword(password)) },
+                    style = ButtonStyle.PRIMARY,
+                )
+            }
+        }
+    }
+}
+
+private const val MAX_PORT_DIGITS = 5
+private const val MAX_TIMEOUT_DIGITS = 3

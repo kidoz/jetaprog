@@ -4,6 +4,7 @@ import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 
 /**
  * Intents (actions) that can be dispatched to the editor.
@@ -22,6 +23,33 @@ public sealed interface EditorIntent : Intent {
     public data class OpenFile(
         val path: String,
         val requestFocus: Boolean = true,
+    ) : EditorIntent
+
+    /**
+     * Open or activate an in-memory virtual document tab (such as a SQL query console)
+     * that is not backed by a file on disk.
+     */
+    public data class OpenVirtualDocument(
+        /** Stable virtual URI (for example `sql-console://profile-1/1`). */
+        val uri: DocumentUri,
+        /** Tab display title. */
+        val name: String,
+        /** Initial buffer content when the tab is created (or updated if [replaceContent] is true). */
+        val content: String,
+        /** Explicit syntax language identifier for tokenization and completion. */
+        val languageId: LanguageId,
+        /** Whether opening this virtual tab should focus the editor. */
+        val requestFocus: Boolean = true,
+        /** Whether to overwrite existing buffer content if a tab with [uri] is already open. */
+        val replaceContent: Boolean = false,
+    ) : EditorIntent
+
+    /**
+     * Override the syntax language of the active editor tab and re-tokenize its content.
+     */
+    public data class SetActiveLanguage(
+        /** New language identifier for the active document. */
+        val languageId: LanguageId,
     ) : EditorIntent
 
     /**

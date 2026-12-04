@@ -39,6 +39,7 @@ import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
+import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
@@ -768,6 +769,16 @@ public class ProjectSession(
         }
         // Keep embedded servers in step with the editor, as the external ones already are.
         languageRegistry.addDocumentSyncListener(EmbeddedServerDocumentSync(embeddedServerRegistry))
+
+        // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
+        val sqlCompletionProvider = SqlDatabaseCompletionProvider { databaseViewModel.state.value }
+        SqlDatabaseCompletionProvider.SUPPORTED_LANGUAGES.forEach { sqlLanguageId ->
+            languageRegistry.registerCompletionProvider(
+                languageId = sqlLanguageId,
+                provider = sqlCompletionProvider,
+                triggerCharacters = SqlDatabaseCompletionProvider.TRIGGER_CHARACTERS,
+            )
+        }
 
         // Load the project lint configuration (.jetaprog/lint.json)
         JvmLintConfigurationStorage()
