@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -183,6 +188,7 @@ private fun CompletionItemRow(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     PopupListRow(
         selected = isSelected,
         onClick = onClick,
@@ -193,27 +199,28 @@ private fun CompletionItemRow(
             imageVector = item.kind.toIcon(),
             contentDescription = null,
             tint = item.kind.toColor(),
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(Dimensions.iconMd.dp),
         )
 
         Spacer(modifier = Modifier.width(Spacing.sm.dp))
 
-        // Label
+        // Label with its parameter list, which gives way first when the row is narrow
         Text(
-            text = item.label,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 13.sp,
+            text = item.labelWithTail(colors.textSecondary),
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
 
-        // Detail (type info)
-        item.detail?.let { detail ->
+        // Type. A server's `detail` is the richer text when it sent one; Kotlin's own
+        // providers put the type on the item instead.
+        item.typeLabel()?.let { type ->
             Text(
-                text = detail,
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
+                text = type,
+                color = colors.textMuted,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = Spacing.sm.dp),
@@ -237,6 +244,30 @@ private fun CompletionItemRow(
         }
     }
 }
+
+/**
+ * The label followed by its [CompletionItem.tailText] in [tailColor]: `pad(text: String, width: Int)`.
+ *
+ * Both are one text so that the tail, not the name, is cut when the row is too narrow.
+ */
+private fun CompletionItem.labelWithTail(tailColor: Color): AnnotatedString {
+    val tail = tailText?.trim().orEmpty()
+    if (tail.isEmpty()) return AnnotatedString(label)
+    val separator = if (tail.startsWith("(")) "" else " "
+    return buildAnnotatedString {
+        append(label)
+        withStyle(SpanStyle(color = tailColor)) { append(separator + tail) }
+    }
+}
+
+/**
+ * The type shown on the right of a row: the server's [CompletionItem.detail] when it sent
+ * one, else the provider's own type.
+ */
+private fun CompletionItem.typeLabel(): String? =
+    detail?.takeIf { it.isNotBlank() }
+        ?: returnTypeName?.takeIf { it.isNotBlank() }
+        ?: typeText?.takeIf { it.isNotBlank() }
 
 /**
  * Documentation of the selected item, rendered as plain text like the hover popup.
