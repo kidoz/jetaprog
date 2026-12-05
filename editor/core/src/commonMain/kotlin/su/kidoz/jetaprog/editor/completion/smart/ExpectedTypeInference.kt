@@ -4,14 +4,16 @@ import su.kidoz.jetaprog.common.completion.CompletionTypeExtractor
 
 /**
  * Infers the type expected at a completion position from surrounding code and,
- * when available, from language-server signature help or hover results.
+ * when available, from what a language server or the source itself declares.
  *
  * Syntactic inference handles contexts where the expected type is visible in the
  * source (typed declarations, conditions, `return` statements inside typed
  * functions, `throw` statements). Contexts that need semantic knowledge — call
  * arguments and assignments to already-declared variables — are surfaced via
- * [isInCallArguments] / [findAssignmentTargetOffset] and resolved via
- * [fromSignatureHelp] / [fromHover].
+ * [findCallSite] / [findAssignmentTarget] and resolved through signature help and
+ * hover ([fromSignatureHelp] / [fromHover]) or, where a server offers neither,
+ * through the declaration go-to-definition lands on ([fromCalleeDeclarations] /
+ * [fromDeclarationLine]).
  */
 public object ExpectedTypeInference {
     /**
@@ -63,6 +65,9 @@ public object ExpectedTypeInference {
 
     /** Throw statement: `throw [new] <partial>`. */
     private val THROW_CONTEXT = Regex("""(?:^|[;{}])\s*throw\s+(?:new\s+)?$PARTIAL_EXPR""")
+
+    /** An argument passed by name, as the only thing between a comma and the caret: `title = `. */
+    private val NAMED_ARGUMENT = Regex("""^([A-Za-z_]\w*)\s*=\s*$""")
 
     /** Enclosing function signatures for `return` type lookup. */
     private val KOTLIN_FUN_RETURN =
@@ -120,6 +125,9 @@ public object ExpectedTypeInference {
 
     /** Maximum backward character scan when checking whether the caret sits inside a multi-line call. */
     private const val MAX_CALL_SCAN_WINDOW = 512
+
+    /** Maximum forward character scan when reading a declaration's parameter list. */
+    private const val MAX_DECLARATION_SCAN = 2_048
 
     /**
      * Infers the expected type at [offset] in [content].
@@ -214,31 +222,102 @@ public object ExpectedTypeInference {
     }
 
     /**
-     * Returns whether [offset] sits inside an unclosed function/method call argument
-     * list (for example `compute(a, <caret>`), excluding control-flow headers such as
-     * `if (` or `while (`.
+     * The call whose argument list the caret sits in.
+     *
+     * @property calleeOffset Document offset of the callee's identifier (`render`), for a
+     *   definition query.
+     * @property argumentIndex Zero-based position of the argument being typed.
+     * @property argumentName The argument's name when it is passed by name
+     *   (`render(title = `), or null when it is passed positionally.
      */
-    public fun isInCallArguments(
+    public data class CallSite(
+        val calleeOffset: Int,
+        val argumentIndex: Int,
+        val argumentName: String? = null,
+    )
+
+    /**
+     * Finds the call whose argument list contains [offset], such as `compute(a, <caret>` or
+     * `render(title = <caret>`. Control-flow headers such as `if (` or `while (` are not calls.
+     *
+     * @return The call site, or null when [offset] does not sit in a call's argument list.
+     */
+    public fun findCallSite(
         content: String,
         offset: Int,
-    ): Boolean {
+    ): CallSite? {
         val safe = offset.coerceIn(0, content.length)
-        val openParen = findEnclosingUnclosedParen(content, safe) ?: return false
+        val openParen = findEnclosingUnclosedParen(content, safe) ?: return null
+        val calleeOffset = calleeStartBefore(content, openParen) ?: return null
+
+        var argumentIndex = 0
+        var bracketDepth = 0
+        var angleDepth = 0
+        var argumentStart = openParen + 1
+        var inString: Char? = null
+        var i = argumentStart
+        while (i < safe) {
+            val ch = content[i]
+            if (inString != null) {
+                if (ch == inString && content[i - 1] != '\\') inString = null
+            } else {
+                when {
+                    ch == '"' || ch == '\'' -> {
+                        inString = ch
+                    }
+
+                    // A comma only separates arguments at the list's own nesting level
+                    ch == ',' && bracketDepth == 0 && angleDepth == 0 -> {
+                        argumentIndex++
+                        argumentStart = i + 1
+                    }
+
+                    ch == '(' || ch == '[' || ch == '{' -> {
+                        bracketDepth++
+                    }
+
+                    ch == ')' || ch == ']' || ch == '}' -> {
+                        if (bracketDepth > 0) bracketDepth--
+                    }
+
+                    // Type arguments (`mapOf<String, Int>`) nest; a spaced `<` is a comparison
+                    ch == '<' && content[i - 1].let { it.isLetterOrDigit() || it == '_' || it == '>' } -> {
+                        angleDepth++
+                    }
+
+                    // Counted separately, so the `>` of a lambda's `->` closes nothing
+                    ch == '>' && angleDepth > 0 -> {
+                        angleDepth--
+                    }
+                }
+            }
+            i++
+        }
+        val argument = content.substring(argumentStart, safe).trim()
+        return CallSite(calleeOffset, argumentIndex, NAMED_ARGUMENT.matchEntire(argument)?.groupValues?.getOrNull(1))
+    }
+
+    /** The start of the identifier that names the function called with the `(` at [openParen]. */
+    private fun calleeStartBefore(
+        content: String,
+        openParen: Int,
+    ): Int? {
         var cursor = openParen - 1
         while (cursor >= 0 && content[cursor].isWhitespace()) cursor--
-        if (cursor < 0) return false
+        if (cursor < 0) return null
         // Skip optional generic call arguments like `foo<String>(`
         if (content[cursor] == '>') {
-            cursor = skipBalancedAnglesBackward(content, cursor) ?: return false
+            cursor = skipBalancedAnglesBackward(content, cursor) ?: return null
             while (cursor >= 0 && content[cursor].isWhitespace()) cursor--
-            if (cursor < 0) return false
+            if (cursor < 0) return null
         }
         val end = cursor + 1
         while (cursor >= 0 && (content[cursor].isLetterOrDigit() || content[cursor] == '_')) {
             cursor--
         }
-        val callee = content.substring(cursor + 1, end)
-        return callee.isNotEmpty() && callee !in CONTROL_KEYWORDS
+        val start = cursor + 1
+        val callee = content.substring(start, end)
+        return start.takeIf { callee.isNotEmpty() && callee !in CONTROL_KEYWORDS }
     }
 
     /**
@@ -252,30 +331,197 @@ public object ExpectedTypeInference {
         activeParameterLabel: String?,
         alternativeParameterLabels: List<String> = emptyList(),
         parameterIndex: Int? = null,
-    ): ExpectedTypeContext {
-        val primaryType =
-            activeParameterLabel
-                ?.let { CompletionTypeExtractor.extractParameterType(it) }
-                ?.let { parseInformativeType(it) }
+    ): ExpectedTypeContext = argumentContext(activeParameterLabel, alternativeParameterLabels, parameterIndex)
 
-        val alternatives =
-            alternativeParameterLabels
-                .mapNotNull { label ->
-                    CompletionTypeExtractor.extractParameterType(label)?.let { parseInformativeType(it) }
-                }.distinct()
+    /**
+     * Builds an [ExpectedTypeContext] from the declared parameter list of a call's callee,
+     * for a server that offers no signature help: go-to-definition leads from the call to
+     * the declaration, and the parameter is read off it.
+     *
+     * @param declarationOffsets Offsets in [content] at which the callee's declaration name
+     *   starts. Several mean an overloaded name whose overloads were not told apart; each
+     *   parameter they declare for this argument becomes an alternative.
+     * @return The context, or [ExpectedTypeContext.None] when no declaration types the argument.
+     */
+    public fun fromCalleeDeclarations(
+        content: String,
+        declarationOffsets: Collection<Int>,
+        call: CallSite,
+    ): ExpectedTypeContext {
+        val selected =
+            declarationOffsets
+                .mapNotNull { parameterLabelsOfDeclaration(content, it) }
+                .mapNotNull { labels -> parameterIndexIn(labels, call)?.let { index -> index to labels[index] } }
+                .distinct()
+        val primary = selected.firstOrNull() ?: return ExpectedTypeContext.None
+        return argumentContext(primary.second, selected.drop(1).map { it.second }, primary.first)
+    }
+
+    /**
+     * The parameter list of the function declared at [declarationStart], the offset go-to-definition
+     * landed on: each parameter as written (`title: String`, `vararg items: Int`).
+     *
+     * @return The parameters, or null when no parameter list follows on that line (a property,
+     *   a class without a primary constructor) or the list is never closed.
+     */
+    private fun parameterLabelsOfDeclaration(
+        content: String,
+        declarationStart: Int,
+    ): List<String>? {
+        val openParen = parameterListStart(content, declarationStart) ?: return null
+        val closeParen = matchingCloseParen(content, openParen) ?: return null
+
+        val inner = content.substring(openParen + 1, closeParen).trim()
+        if (inner.isEmpty()) return emptyList()
+        return splitAtTopLevelCommas(inner)
+    }
+
+    /**
+     * The `(` opening the parameter list declared after [declarationStart]: the first one on
+     * that line outside type arguments, with a name directly before it. That holds for plain
+     * functions, extension functions (`fun <T> List<T>.map(`) and primary constructors alike.
+     */
+    private fun parameterListStart(
+        content: String,
+        declarationStart: Int,
+    ): Int? {
+        var angleDepth = 0
+        for (i in declarationStart until minOf(content.length, declarationStart + MAX_DECLARATION_SCAN)) {
+            when (content[i]) {
+                '(' -> if (angleDepth == 0) return i.takeIf { nameBefore(content, it) != null }
+
+                '<' -> angleDepth++
+
+                '>' -> if (angleDepth > 0) angleDepth--
+
+                // The header ended, or what follows the name is a type annotation, not a list
+                '\n', '=', '{', ';', ':' -> return null
+            }
+        }
+        return null
+    }
+
+    /** The start of the identifier that sits, ignoring blanks and type arguments, right before [offset]. */
+    private fun nameBefore(
+        content: String,
+        offset: Int,
+    ): Int? {
+        var cursor = offset - 1
+        while (cursor >= 0 && content[cursor].isWhitespace()) cursor--
+        // Type arguments written after the name: `parse<T>(`, Rust's `fn f<'a>(`
+        if (cursor >= 0 && content[cursor] == '>') {
+            cursor = skipBalancedAnglesBackward(content, cursor) ?: return null
+            while (cursor >= 0 && content[cursor].isWhitespace()) cursor--
+        }
+        val end = cursor + 1
+        while (cursor >= 0 && (content[cursor].isLetterOrDigit() || content[cursor] == '_')) cursor--
+        return (cursor + 1).takeIf { it < end }
+    }
+
+    /** The position in [labels] of the parameter that [call] passes its argument to. */
+    private fun parameterIndexIn(
+        labels: List<String>,
+        call: CallSite,
+    ): Int? {
+        val name = call.argumentName
+        if (name == null) return call.argumentIndex.takeIf { it in labels.indices }
+        return labels.indexOfFirst { extractParameterName(it) == name }.takeIf { it >= 0 }
+    }
+
+    private fun argumentContext(
+        primaryLabel: String?,
+        alternativeLabels: List<String>,
+        parameterIndex: Int?,
+    ): ExpectedTypeContext {
+        val primaryType = primaryLabel?.let(::typeOfParameter)
+        val alternatives = alternativeLabels.mapNotNull(::typeOfParameter).distinct()
 
         val resolvedPrimary = primaryType ?: alternatives.firstOrNull() ?: return ExpectedTypeContext.None
-        val remainingAlternatives = alternatives.filterNot { it == resolvedPrimary }
-        val paramName = activeParameterLabel?.let { extractParameterName(it) }
-
         return ExpectedTypeContext(
             expectedType = resolvedPrimary,
             contextKind = TypeContextKind.Argument,
-            parameterName = paramName,
+            parameterName = primaryLabel?.let { extractParameterName(it) },
             parameterIndex = parameterIndex,
             allowsNull = resolvedPrimary.isNullable,
-            alternativeTypes = remainingAlternatives,
+            alternativeTypes = alternatives.filterNot { it == resolvedPrimary },
         )
+    }
+
+    private fun typeOfParameter(label: String): TypeInfo? =
+        CompletionTypeExtractor.extractParameterType(label)?.let { parseInformativeType(it) }
+
+    /** The `)` closing the `(` at [openParen], or null when none closes it nearby. */
+    private fun matchingCloseParen(
+        content: String,
+        openParen: Int,
+    ): Int? {
+        var depth = 0
+        var inString: Char? = null
+        for (i in openParen until minOf(content.length, openParen + MAX_DECLARATION_SCAN)) {
+            val ch = content[i]
+            if (inString != null) {
+                if (ch == inString && content[i - 1] != '\\') inString = null
+                continue
+            }
+            when (ch) {
+                '"', '\'' -> {
+                    inString = ch
+                }
+
+                '(' -> {
+                    depth++
+                }
+
+                ')' -> {
+                    depth--
+                    if (depth == 0) return i
+                }
+            }
+        }
+        return null
+    }
+
+    private fun splitAtTopLevelCommas(text: String): List<String> {
+        val parts = mutableListOf<String>()
+        var bracketDepth = 0
+        var angleDepth = 0
+        var inString: Char? = null
+        var start = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (inString != null) {
+                if (ch == inString && text[i - 1] != '\\') inString = null
+                continue
+            }
+            when {
+                ch == '"' || ch == '\'' -> {
+                    inString = ch
+                }
+
+                ch == ',' && bracketDepth == 0 && angleDepth == 0 -> {
+                    parts += text.substring(start, i)
+                    start = i + 1
+                }
+
+                ch == '(' || ch == '[' || ch == '{' -> {
+                    bracketDepth++
+                }
+
+                ch == ')' || ch == ']' || ch == '}' -> {
+                    if (bracketDepth > 0) bracketDepth--
+                }
+
+                ch == '<' && i > 0 && (text[i - 1].isLetterOrDigit() || text[i - 1] == '_' || text[i - 1] == '>') -> {
+                    angleDepth++
+                }
+
+                ch == '>' && angleDepth > 0 -> {
+                    angleDepth--
+                }
+            }
+        }
+        parts += text.substring(start)
+        return parts.map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     /**
@@ -396,6 +642,11 @@ public object ExpectedTypeInference {
         return null
     }
 
+    /**
+     * The `(` of the argument list that is still open at [offset], or null when the caret is
+     * not inside one. A closed block (`run({ x -> x }, <caret>`) is skipped over; a block
+     * that is still open (`list.map { <caret>`) ends the statement instead.
+     */
     private fun findEnclosingUnclosedParen(
         content: String,
         offset: Int,
@@ -403,6 +654,7 @@ public object ExpectedTypeInference {
         val scanStart = (offset - MAX_CALL_SCAN_WINDOW).coerceAtLeast(0)
         var depthParen = 0
         var depthBracket = 0
+        var depthBrace = 0
         var inString: Char? = null
 
         var i = offset - 1
@@ -415,9 +667,19 @@ public object ExpectedTypeInference {
                 i--
                 continue
             }
+            val atTopLevel = depthParen == 0 && depthBracket == 0 && depthBrace == 0
             when (ch) {
-                ';', '{', '}' -> {
-                    return null
+                // A statement ends here, unless it is inside something being skipped over
+                ';' -> {
+                    if (atTopLevel) return null
+                }
+
+                '{' -> {
+                    if (depthBrace == 0) return null else depthBrace--
+                }
+
+                '}' -> {
+                    depthBrace++
                 }
 
                 '"', '\'' -> {
@@ -429,7 +691,7 @@ public object ExpectedTypeInference {
                 }
 
                 '(' -> {
-                    if (depthParen == 0 && depthBracket == 0) return i
+                    if (atTopLevel) return i
                     if (depthParen > 0) depthParen--
                 }
 

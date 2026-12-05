@@ -2,13 +2,14 @@ package su.kidoz.jetaprog.editor.completion.smart
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ExpectedTypeInferenceTest {
     private fun inferAtEnd(code: String): ExpectedTypeContext = ExpectedTypeInference.inferAt(code, code.length)
+
+    private fun callSiteAtEnd(code: String): ExpectedTypeInference.CallSite? =
+        ExpectedTypeInference.findCallSite(code, code.length)
 
     @Test
     fun infersACPlainDeclaration() {
@@ -65,9 +66,11 @@ class ExpectedTypeInferenceTest {
     @Test
     fun doesNotMistakeCallArgumentInsideTypedDeclarationForAssignmentRhs() {
         val code = "fun f() {\n    val size: Int = parseLength("
+        val callSite = callSiteAtEnd(code)
 
         assertNull(inferAtEnd(code).expectedType)
-        assertTrue(ExpectedTypeInference.isInCallArguments(code, code.length))
+        assertNotNull(callSite)
+        assertEquals(code.indexOf("parseLength"), callSite.calleeOffset)
     }
 
     @Test
@@ -151,14 +154,152 @@ class ExpectedTypeInferenceTest {
     }
 
     @Test
-    fun detectsCallArgumentPositionsAccurately() {
-        assertTrue(ExpectedTypeInference.isInCallArguments("compute(", "compute(".length))
-        assertTrue(ExpectedTypeInference.isInCallArguments("compute(a, b", "compute(a, b".length))
-        assertTrue(ExpectedTypeInference.isInCallArguments("compute(\n    a,\n    b", "compute(\n    a,\n    b".length))
-        assertTrue(ExpectedTypeInference.isInCallArguments("parse<Int>(x", "parse<Int>(x".length))
-        assertFalse(ExpectedTypeInference.isInCallArguments("compute(a)", "compute(a)".length))
-        assertFalse(ExpectedTypeInference.isInCallArguments("if (ready", "if (ready".length))
-        assertFalse(ExpectedTypeInference.isInCallArguments("while (cond", "while (cond".length))
+    fun describesTheCallTheCaretSitsIn() {
+        val first = callSiteAtEnd("compute(")
+        assertEquals(ExpectedTypeInference.CallSite(calleeOffset = 0, argumentIndex = 0), first)
+
+        assertEquals(1, callSiteAtEnd("compute(a, b")?.argumentIndex)
+        assertEquals(1, callSiteAtEnd("compute(\n    a,\n    b")?.argumentIndex)
+
+        assertEquals(0, callSiteAtEnd("parse<Int>(x")?.calleeOffset)
+        assertEquals(4, callSiteAtEnd("obj.render(x")?.calleeOffset)
+
+        // The nearest unclosed list wins, and only its own commas separate arguments
+        val nested = callSiteAtEnd("outer(inner(a, ")
+        assertEquals(6, nested?.calleeOffset)
+        assertEquals(1, nested?.argumentIndex)
+
+        assertEquals(1, callSiteAtEnd("run({ x -> x }, ")?.argumentIndex)
+        assertEquals(1, callSiteAtEnd("join(mapOf<String, Int>(1 to 2), ")?.argumentIndex)
+        assertEquals(1, callSiteAtEnd("join(\"a, b\", ")?.argumentIndex)
+    }
+
+    @Test
+    fun recognisesAnArgumentPassedByName() {
+        val named = callSiteAtEnd("render(title = ")
+        assertEquals("title", named?.argumentName)
+        assertEquals(0, named?.argumentIndex)
+
+        val secondNamed = callSiteAtEnd("render(\"x\", count = ")
+        assertEquals("count", secondNamed?.argumentName)
+        assertEquals(1, secondNamed?.argumentIndex)
+
+        // A comparison is not an argument passed by name
+        assertNull(callSiteAtEnd("check(a == ")?.argumentName)
+    }
+
+    @Test
+    fun findsNoCallOutsideAnArgumentList() {
+        assertNull(callSiteAtEnd("compute(a)"))
+        assertNull(callSiteAtEnd("if (ready"))
+        assertNull(callSiteAtEnd("while (cond"))
+        assertNull(callSiteAtEnd("list.map { "))
+        assertNull(callSiteAtEnd(""))
+    }
+
+    @Test
+    fun readsAnArgumentTypeOffTheCalleeDeclaration() {
+        val content = "fun render(title: String, count: Int) {\n    render(\"x\", "
+        val context =
+            ExpectedTypeInference.fromCalleeDeclarations(
+                content,
+                listOf(content.indexOf("render")),
+                requireNotNull(callSiteAtEnd(content)),
+            )
+
+        assertEquals("Int", context.expectedType?.name)
+        assertEquals(TypeContextKind.Argument, context.contextKind)
+        assertEquals("count", context.parameterName)
+        assertEquals(1, context.parameterIndex)
+    }
+
+    @Test
+    fun readsANamedArgumentOffTheCalleeDeclaration() {
+        val content = "fun render(title: String, count: Int) {\n    render(count = "
+        val context =
+            ExpectedTypeInference.fromCalleeDeclarations(
+                content,
+                listOf(content.indexOf("render")),
+                requireNotNull(callSiteAtEnd(content)),
+            )
+
+        assertEquals("Int", context.expectedType?.name)
+        assertEquals(1, context.parameterIndex)
+    }
+
+    @Test
+    fun readsParameterListsAcrossDeclarationShapes() {
+        // Go-to-definition lands on the callee's name within its declaration
+        fun expectedType(
+            declaration: String,
+            call: String,
+        ): String? {
+            val content = "$declaration\n$call"
+            val context =
+                ExpectedTypeInference.fromCalleeDeclarations(
+                    content,
+                    listOf(content.indexOf(call.substringBefore('('))),
+                    requireNotNull(callSiteAtEnd(content)),
+                )
+            return context.expectedType?.name
+        }
+
+        // Multi-line, with a trailing comma
+        assertEquals("Int", expectedType("fun render(\n    title: String,\n    count: Int,\n) {", "render(\"x\", "))
+        // The primary constructor of a class being instantiated
+        assertEquals("String", expectedType("class Order(val id: String) {", "Order("))
+        // Type parameters and a receiver before the name
+        assertEquals("Int", expectedType("fun <T> List<T>.elementAt(index: Int): T = this[index]", "elementAt("))
+        // Type parameters after the name, as TypeScript, Java and Rust write them
+        assertEquals("List", expectedType("function parse<T>(input: List<T>): T {", "parse("))
+        // Types before parameter names
+        assertEquals("String", expectedType("public void render(String title) {", "render("))
+        // Default values with commas and brackets of their own
+        assertEquals(
+            "Int",
+            expectedType("fun configure(host: String = \"a,b\", port: Int = 8080) {", "configure(\"h\", "),
+        )
+    }
+
+    @Test
+    fun declinesDeclarationsThatTypeNoArgument() {
+        fun expectedType(
+            declaration: String,
+            call: String,
+        ): String? {
+            val content = "$declaration\n$call"
+            val context =
+                ExpectedTypeInference.fromCalleeDeclarations(
+                    content,
+                    listOf(content.indexOf(call.substringBefore('('))),
+                    requireNotNull(callSiteAtEnd(content)),
+                )
+            return context.expectedType?.name
+        }
+
+        // A property of a function type is not a declaration with a parameter list
+        assertNull(expectedType("val handler: () -> Unit = {}", "handler("))
+        // A parameter with no written type
+        assertNull(expectedType("fun log(message) {", "log("))
+        // More arguments than the declaration has parameters
+        assertNull(expectedType("fun render(title: String) {", "render(\"x\", "))
+    }
+
+    @Test
+    fun treatsAnOverloadedCalleeAsAlternatives() {
+        val content = "fun render(title: String) {}\nfun render(count: Int) {}\nval text = render("
+        val firstDeclaration = content.indexOf("render")
+        val secondDeclaration = content.indexOf("render", firstDeclaration + 1)
+
+        val context =
+            ExpectedTypeInference.fromCalleeDeclarations(
+                content,
+                listOf(firstDeclaration, secondDeclaration),
+                requireNotNull(callSiteAtEnd(content)),
+            )
+
+        assertEquals("String", context.expectedType?.name)
+        assertEquals(listOf("Int"), context.alternativeTypes.map { it.name })
     }
 
     @Test

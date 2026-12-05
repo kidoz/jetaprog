@@ -2535,8 +2535,9 @@ public class EditorViewModel(
 
     /**
      * Infers the type expected at the caret for smart completion, combining fast
-     * syntactic inference with semantic signature-help (call arguments) and hover
-     * (bare assignments) lookups when needed.
+     * syntactic inference with semantic lookups where the source alone does not say:
+     * a call argument is resolved through signature help or the callee's declaration,
+     * a bare assignment through hover or the target's declaration.
      */
     private suspend fun inferExpectedType(): ExpectedTypeContext {
         val state = currentState
@@ -2553,8 +2554,9 @@ public class EditorViewModel(
             inferAssignmentExpectedType(registry, document, content, offset)?.let { return it }
         }
 
-        if (ExpectedTypeInference.isInCallArguments(content, offset)) {
-            inferArgumentExpectedTypeFromSignatureHelp(registry, document, position)?.let { return it }
+        val call = ExpectedTypeInference.findCallSite(content, offset)
+        if (call != null) {
+            inferArgumentExpectedType(registry, document, content, position, call)?.let { return it }
         }
 
         return syntactic
@@ -2597,22 +2599,22 @@ public class EditorViewModel(
             if (context.expectedType != null) return context
         }
 
-        val declarationLine = declarationLineOf(registry, document, content, targetPosition) ?: return null
+        val declaration = definitionsInDocument(registry, document, targetPosition).firstOrNull() ?: return null
+        val declarationLine = content.lines().getOrNull(declaration.line) ?: return null
         return ExpectedTypeInference
             .fromDeclarationLine(declarationLine, target.name)
             .takeIf { it.expectedType != null }
     }
 
     /**
-     * The line of [content] on which the declaration of the symbol at [position] starts,
-     * or null when the symbol is not declared in this document.
+     * Where go-to-definition lands for the symbol at [position], keeping only the declarations
+     * in this document: the source of another file is not at hand here.
      */
-    private suspend fun declarationLineOf(
+    private suspend fun definitionsInDocument(
         registry: LanguageRegistry,
         document: TextDocumentAdapter,
-        content: String,
         position: TextPosition,
-    ): String? {
+    ): List<TextPosition> {
         val definitions =
             try {
                 withTimeoutOrNull(SMART_TYPE_INFERENCE_TIMEOUT_MS) {
@@ -2623,13 +2625,44 @@ public class EditorViewModel(
             } catch (e: Exception) {
                 logger.debug { "Smart completion definition lookup failed: ${e.message}" }
                 null
-            } ?: return null
+            } ?: return emptyList()
 
-        val declaration = definitions.firstOrNull { it.uri == document.uri.value } ?: return null
-        return content.lines().getOrNull(declaration.range.start.line)
+        return definitions
+            .filter { it.uri == document.uri.value }
+            .map { it.range.start }
+            .distinct()
     }
 
-    private suspend fun inferArgumentExpectedTypeFromSignatureHelp(
+    /**
+     * Resolves the parameter a call argument is passed to. Servers with signature help name
+     * it; the embedded Kotlin server has none, so the callee is followed to the declaration
+     * go-to-definition lands on, and the parameter is read off that.
+     */
+    private suspend fun inferArgumentExpectedType(
+        registry: LanguageRegistry,
+        document: TextDocumentAdapter,
+        content: String,
+        position: TextPosition,
+        call: ExpectedTypeInference.CallSite,
+    ): ExpectedTypeContext? {
+        parameterTypeFromSignatureHelp(registry, document, position)?.let { return it }
+
+        val calleePosition = offsetToPosition(content, call.calleeOffset)
+        val declarations =
+            definitionsInDocument(registry, document, calleePosition).map { declaration ->
+                positionToOffset(content, declaration)
+            }
+        if (declarations.isEmpty()) return null
+
+        val context = ExpectedTypeInference.fromCalleeDeclarations(content, declarations, call)
+        return context.takeIf { it.expectedType != null }
+    }
+
+    /**
+     * The expected argument type as the server's signature help reports it, or null when the
+     * server offers none for this call.
+     */
+    private suspend fun parameterTypeFromSignatureHelp(
         registry: LanguageRegistry,
         document: TextDocumentAdapter,
         position: TextPosition,
@@ -2660,12 +2693,11 @@ public class EditorViewModel(
                 .filterIndexed { index, _ -> index != activeIndex }
                 .mapNotNull { sig -> sig.parameters.getOrNull(paramIndex)?.label }
 
-        return ExpectedTypeInference
-            .fromSignatureHelp(
-                activeParameterLabel = activeParamLabel,
-                alternativeParameterLabels = alternativeLabels,
-                parameterIndex = paramIndex,
-            ).takeIf { it.expectedType != null }
+        return ExpectedTypeInference.fromSignatureHelp(
+            activeParameterLabel = activeParamLabel,
+            alternativeParameterLabels = alternativeLabels,
+            parameterIndex = paramIndex,
+        )
     }
 
     /**

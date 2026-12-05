@@ -253,6 +253,70 @@ class EditorViewModelCompletionTest {
 
             assertEquals(listOf("count"), items.map { it.label })
             assertEquals("Int", viewModel.state.value.completionState.smartTypeName)
+            // Signature help settled it, so the callee was not followed to its declaration
+            coVerify(exactly = 0) { languageRegistry.provideDefinition(any(), any()) }
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionReadsAnArgumentTypeOffTheCalleeDeclarationWithoutSignatureHelp() =
+        runTest {
+            val typedArguments =
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns typedArguments
+            // The embedded Kotlin server offers no signature help.
+            coEvery { languageRegistry.provideSignatureHelp(any(), any(), any()) } returns null
+            var documentUri: String? = null
+            // The callee `render` on line 1 leads to its declaration on line 0.
+            coEvery { languageRegistry.provideDefinition(any(), TextPosition(1, 4)) } answers {
+                listOf(Location(requireNotNull(documentUri), TextRange(TextPosition(0, 4), TextPosition(0, 10))))
+            }
+            val viewModel = editorViewModel()
+            val code = "fun render(title: String, count: Int) {\n    render(\"x\", "
+            viewModel.dispatch(EditorIntent.UpdateContent(code))
+            documentUri = TextDocumentAdapter(viewModel.state.value).uri.value
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 16)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("count"), items.map { it.label })
+            assertEquals("Int", viewModel.state.value.completionState.smartTypeName)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun smartCompletionLeavesArgumentsAloneWhenTheCalleeIsDeclaredElsewhere() =
+        runTest {
+            val everyItem =
+                CompletionList(
+                    listOf(
+                        CompletionItem(label = "count", returnTypeName = "Int"),
+                        CompletionItem(label = "title", returnTypeName = "String"),
+                    ),
+                    isIncomplete = false,
+                )
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns everyItem
+            coEvery { languageRegistry.provideSignatureHelp(any(), any(), any()) } returns null
+            coEvery { languageRegistry.provideDefinition(any(), any()) } returns
+                listOf(Location("file:///elsewhere/Other.kt", TextRange(TextPosition(0, 0), TextPosition(0, 6))))
+            val viewModel = editorViewModel()
+            val code = "fun render(title: String, count: Int) {\n    render(\"x\", "
+            viewModel.dispatch(EditorIntent.UpdateContent(code))
+            viewModel.dispatch(EditorIntent.MoveCursor(TextPosition(1, 16)))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(smart = true))
+            val items = viewModel.awaitCompletionItems()
+
+            // Nothing was learned about the argument, so nothing is filtered.
+            assertEquals(listOf("count", "title"), items.map { it.label })
+            assertEquals(null, viewModel.state.value.completionState.smartTypeName)
             viewModel.dispose()
         }
 

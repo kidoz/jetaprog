@@ -345,4 +345,72 @@ class KotlinEmbeddedServerTest {
                 analyzer.dispose()
             }
         }
+
+    /**
+     * Smart completion reads a call argument's expected type off the declaration its
+     * callee's definition lands on. The index alone resolves a call by name, so this
+     * holds without a classpath as well as with the semantic analyzer.
+     */
+    @Test
+    fun `definition leads from a call to the callee's declaration`() =
+        runBlocking {
+            val stdlibPath =
+                File(
+                    Unit::class.java.protectionDomain.codeSource.location
+                        .toURI(),
+                ).absolutePath
+            val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(stdlibPath) })
+            val servers =
+                listOf(
+                    "with the semantic analyzer" to KotlinEmbeddedServer(symbolIndex, analyzer),
+                    "with the index alone" to KotlinEmbeddedServer(symbolIndex),
+                )
+            try {
+                val uri = uriOf("Calls.kt")
+                val text =
+                    "class Renderer {\n" +
+                        "    fun render(title: String, count: Int) {\n" +
+                        "        render(\"x\", count)\n" +
+                        "    }\n" +
+                        "}\n" +
+                        "\n" +
+                        "fun pad(text: String, width: Int): String = text\n" +
+                        "\n" +
+                        "val padded = pad(\"a\", 1)\n" +
+                        "val r = Renderer()\n"
+                File(projectDir, "Calls.kt").writeText(text)
+                symbolIndex.indexDirectory(projectDir.absolutePath)
+
+                // Each callee at its call site, and the declaration name it should lead to
+                val calls =
+                    listOf(
+                        LspPosition(2, 8) to LspPosition(1, 8), // method `render`
+                        LspPosition(8, 13) to LspPosition(6, 4), // top-level function `pad`
+                        LspPosition(9, 8) to LspPosition(0, 6), // constructor call `Renderer()`
+                    )
+                for ((how, server) in servers) {
+                    server.didOpen(
+                        DidOpenTextDocumentParams(
+                            textDocument = TextDocumentItem(uri, "kotlin", 1, text),
+                        ),
+                    )
+                    for ((call, declaration) in calls) {
+                        val locations =
+                            server.definition(
+                                TextDocumentPositionParams(TextDocumentIdentifier(uri), call),
+                            )
+
+                        assertEquals(1, locations.size, "$how: definition at ${call.line}:${call.character}")
+                        assertEquals(uri, locations.first().uri)
+                        assertEquals(
+                            declaration,
+                            locations.first().range.start,
+                            "$how: definition at ${call.line}:${call.character}",
+                        )
+                    }
+                }
+            } finally {
+                analyzer.dispose()
+            }
+        }
 }
