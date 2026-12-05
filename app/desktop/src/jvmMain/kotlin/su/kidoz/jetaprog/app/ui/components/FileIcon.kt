@@ -73,6 +73,7 @@ internal fun fileBadgeFor(
         LanguageId.DOTPROLOG -> palette.iconRust to "PL"
         LanguageId.RUST -> palette.iconRust to "Rs"
         LanguageId.GO, LanguageId.GO_MOD, LanguageId.GO_WORK, LanguageId.GO_SUM -> palette.info to "Go"
+        LanguageId.JUST -> palette.fileIconGradle to "J"
         LanguageId.VALA, LanguageId.VAPI -> palette.iconVala to "V"
         LanguageId.SQL -> palette.fileIconData to "SQL"
         LanguageId.POSTGRESQL -> palette.fileIconTypescript to "Pg"
@@ -112,7 +113,7 @@ private fun otherFileBadge(
             palette.info to "D"
         }
 
-        "makefile", "justfile" -> {
+        "makefile" -> {
             palette.fileIconGradle to "M"
         }
 

@@ -132,6 +132,8 @@ import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
+import su.kidoz.jetaprog.plugins.just.JustPlugin
+import su.kidoz.jetaprog.plugins.just.JustSymbolExtractor
 import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
@@ -294,6 +296,7 @@ public class ProjectSession(
             registerExtractor(CSharpSymbolExtractor())
             registerExtractor(SqlSymbolExtractor())
             registerExtractor(PrologSymbolExtractor())
+            registerExtractor(JustSymbolExtractor())
         }
 
     private val workspaceSymbolIndexService = WorkspaceSymbolIndexService(workspaceSymbolIndexer)
@@ -817,6 +820,7 @@ public class ProjectSession(
                 PythonPlugin(),
                 RustPlugin(),
                 ValaPlugin(),
+                JustPlugin(fileSystem),
             )
         bundledPlugins
             .filter { it.manifest.id !in disabledPlugins }

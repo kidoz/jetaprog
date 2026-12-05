@@ -22,6 +22,13 @@ public interface SymbolExtractor {
     public val supportedExtensions: Set<String>
 
     /**
+     * Whole file names this extractor handles, in lower case, as `makefile`. A file named so is
+     * indexed wherever it is, whether or not its name has a dot in it.
+     */
+    public val supportedFileNames: Set<String>
+        get() = emptySet()
+
+    /**
      * Extract symbols from source code.
      *
      * @param content The source code content
@@ -40,6 +47,7 @@ public interface SymbolExtractor {
 public class SymbolExtractorRegistry {
     private val extractorsByLanguage = mutableMapOf<String, SymbolExtractor>()
     private val extractorsByExtension = mutableMapOf<String, SymbolExtractor>()
+    private val extractorsByFileName = mutableMapOf<String, SymbolExtractor>()
 
     /**
      * Register a symbol extractor.
@@ -48,6 +56,9 @@ public class SymbolExtractorRegistry {
         extractorsByLanguage[extractor.languageId] = extractor
         for (ext in extractor.supportedExtensions) {
             extractorsByExtension[ext.lowercase()] = extractor
+        }
+        for (name in extractor.supportedFileNames) {
+            extractorsByFileName[name.lowercase()] = extractor
         }
     }
 
@@ -66,7 +77,10 @@ public class SymbolExtractorRegistry {
      */
     public fun getForFile(filePath: String): SymbolExtractor? {
         val ext = filePath.substringAfterLast('.', "")
-        return if (ext.isNotEmpty()) getByExtension(ext) else null
+        if (ext.isNotEmpty()) getByExtension(ext)?.let { return it }
+        // A file known by its whole name, as `justfile`, has no extension to go by.
+        val name = filePath.substringAfterLast('/').substringAfterLast('\\')
+        return extractorsByFileName[name.lowercase()]
     }
 
     /**

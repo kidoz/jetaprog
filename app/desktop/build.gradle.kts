@@ -28,6 +28,7 @@ kotlin {
                 implementation(project(":plugins:bundled:go"))
                 implementation(project(":plugins:bundled:java"))
                 implementation(project(":plugins:bundled:javascript"))
+                implementation(projects.plugins.bundled.just)
                 implementation(projects.plugins.bundled.python)
                 implementation(projects.plugins.bundled.rust)
                 implementation(projects.plugins.bundled.vala)

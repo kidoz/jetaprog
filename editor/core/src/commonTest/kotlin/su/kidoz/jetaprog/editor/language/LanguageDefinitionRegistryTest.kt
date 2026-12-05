@@ -39,6 +39,17 @@ class LanguageDefinitionRegistryTest {
     }
 
     @Test
+    fun detectsJustfilesInAnyCase() {
+        // `just` matches its file name case-insensitively, so `Justfile` and `JUSTFILE` are valid too
+        assertEquals(LanguageId.JUST, LanguageDefinitionRegistry.detect("justfile"))
+        assertEquals(LanguageId.JUST, LanguageDefinitionRegistry.detect("Justfile"))
+        assertEquals(LanguageId.JUST, LanguageDefinitionRegistry.detect("JUSTFILE"))
+        assertEquals(LanguageId.JUST, LanguageDefinitionRegistry.detect(".justfile"))
+        assertEquals(LanguageId.JUST, LanguageDefinitionRegistry.detect("/project/deploy.just"))
+        assertEquals("just", LanguageDefinitionRegistry.lexerIdFor(LanguageId.JUST))
+    }
+
+    @Test
     fun stripsDirectoriesFromPaths() {
         assertEquals(LanguageId.KOTLIN, LanguageDefinitionRegistry.detect("/src/main/kotlin/App.kt"))
         assertEquals(LanguageId.MESON, LanguageDefinitionRegistry.detect("/project/meson.build"))

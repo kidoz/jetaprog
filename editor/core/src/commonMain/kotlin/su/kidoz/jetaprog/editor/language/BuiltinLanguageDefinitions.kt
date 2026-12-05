@@ -205,5 +205,14 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("Git Ignore"),
                 lexerId = "gitignore",
             ),
+            // Detection lower-cases the file name, so `Justfile` and `JUSTFILE` match too,
+            // the way `just` itself searches. `.just` is the extension of modules and imports.
+            LanguageDefinition(
+                id = LanguageId.JUST,
+                extensions = listOf("just"),
+                filenames = listOf("justfile", ".justfile"),
+                aliases = listOf("Just", "justfile"),
+                lexerId = "just",
+            ),
         )
 }

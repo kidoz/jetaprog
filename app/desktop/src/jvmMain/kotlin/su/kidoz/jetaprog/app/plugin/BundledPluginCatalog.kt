@@ -106,5 +106,13 @@ public object BundledPluginCatalog {
                 description = "Vala language support with Language Server integration",
                 version = "1.0.0",
             ),
+            BundledPluginInfo(
+                id = "su.kidoz.jetaprog.just",
+                name = "just Support",
+                description =
+                    "just support: completion, navigation, checks before a run, " +
+                        "formatting, and recipe commands",
+                version = "1.0.0",
+            ),
         )
 }

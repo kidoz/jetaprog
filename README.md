@@ -34,7 +34,7 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 ### Language intelligence
 - LSP client with a hybrid model: fast in-process providers with LSP fallback
 - Bundled language plugins: **Kotlin, Java (+Spring), Python, Rust, Vala, Go,
-  JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn)** — with framework
+  JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
 - Editor syntax support for Markdown, TOML, XML, Meson, Prolog, MSBuild, and more
 

@@ -15,6 +15,10 @@ public data class LexerState(
     val stringDelimiter: String = "",
     /** Whether the current block comment is a documentation comment. */
     val inDocComment: Boolean = false,
+    /** Whether the next line belongs to an indentation-scoped body, such as a `just` recipe body. */
+    val inIndentedBody: Boolean = false,
+    /** Number of brackets left open at the end of the line, for expressions wrapped across lines. */
+    val openBrackets: Int = 0,
 ) {
     public companion object {
         /** Initial lexer state. */
