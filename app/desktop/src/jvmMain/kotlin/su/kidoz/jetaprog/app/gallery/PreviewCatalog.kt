@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
@@ -17,6 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
+import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -247,6 +254,52 @@ private fun AgentResumeConversationPreview() {
         su.kidoz.jetaprog.app.ui.agent.AgentRestorationNotice(
             su.kidoz.jetaprog.app.ui.agent.SessionRestoration.Pending,
         )
+    }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun AgentSessionTabsPreview() {
+    val sessions =
+        listOf(
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.MAIN,
+                label = "Main",
+                branch = "main",
+                path = "/projects/jetaprog",
+                active = true,
+            ),
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.WORKTREE,
+                label = "Worktree",
+                branch = "jetaprog/a1b2c3d4",
+                path = "/projects/jetaprog-a1b2c3d4",
+                status = AgentSessionStatus.RUNNING,
+                statusLabel = "Running",
+                isRunning = true,
+            ),
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.WORKTREE,
+                label = "Worktree",
+                branch = "jetaprog/b2c3d4e5",
+                path = "/projects/jetaprog-b2c3d4e5",
+                status = AgentSessionStatus.WAITING_APPROVAL,
+                statusLabel = "Waiting for approval",
+            ),
+        )
+    val switcher =
+        AgentWorkspaceSwitcherState(
+            main = sessions.first(),
+            worktrees = sessions.drop(1),
+        )
+    val actions = AgentWorkspaceSwitcherActions(onSelectCheckout = {})
+    JetaProgTheme {
+        Column {
+            // Every session in view, then a strip too narrow for them.
+            AgentSessionTabs(switcher = switcher, actions = actions, modifier = Modifier.width(460.dp))
+            AgentSessionTabs(switcher = switcher, actions = actions, modifier = Modifier.width(220.dp))
+        }
     }
 }
 

@@ -6,9 +6,6 @@ internal const val WORKTREE_COMMAND: String = "worktree"
 /** Menu text for the built-in worktree command. */
 internal const val WORKTREE_COMMAND_DESCRIPTION: String = "Start a second session in a worktree"
 
-/** Shown when `/worktree` is used while a turn is running. */
-internal const val WORKTREE_BUSY_NOTICE: String = "Finish the running task before opening a worktree."
-
 /** Shown when the visible chat is already the worktree session. */
 internal const val WORKTREE_ALREADY_NOTICE: String = "This chat is already in a worktree."
 

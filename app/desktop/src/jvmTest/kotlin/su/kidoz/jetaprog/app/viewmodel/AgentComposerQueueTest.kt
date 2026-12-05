@@ -299,7 +299,7 @@ class AgentComposerQueueTest {
         }
 
     @Test
-    fun newChatDropsTheQueue() =
+    fun newChatAsksFirstAndThenDropsTheQueue() =
         runTest {
             val agent = HeldPromptTransport(holdFirstPrompt = true)
             val viewModel = viewModel(agent)
@@ -313,14 +313,32 @@ class AgentComposerQueueTest {
             viewModel.dispatch(AgentIntent.NewChat)
             runCurrent()
 
-            assertNull(
+            // A running turn is never cut short before the user answers.
+            assertTrue(viewModel.state.value.switchPrompt != null)
+            assertTrue(viewModel.state.value.isStreaming)
+            assertEquals(0, agent.cancels)
+            assertEquals(
+                "Add tests",
                 viewModel.state.value.queuedPrompts
-                    .firstOrNull(),
+                    .single()
+                    .prompt,
             )
+
+            viewModel.dispatch(AgentIntent.StopAndSwitch)
+            runCurrent()
+
+            assertNull(viewModel.state.value.switchPrompt)
+            // The switch waits until the agent has confirmed the cancel.
+            assertEquals(1, agent.cancels)
+            assertTrue(viewModel.state.value.isStreaming)
 
             agent.release.complete(Unit)
             runCurrent()
 
+            assertNull(
+                viewModel.state.value.queuedPrompts
+                    .firstOrNull(),
+            )
             assertEquals(listOf("Build it"), agent.prompts)
             assertTrue(
                 viewModel.state.value.turns

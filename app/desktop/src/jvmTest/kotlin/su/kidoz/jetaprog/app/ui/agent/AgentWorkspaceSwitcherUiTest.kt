@@ -7,9 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -28,7 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Covers checkout summary derivation, docked workspace switcher popover, and perspective workspaces rail. */
+/** Covers checkout summary derivation, the session tabs of the docked surface, and the perspective workspaces rail. */
 @OptIn(ExperimentalTestApi::class)
 class AgentWorkspaceSwitcherUiTest {
     @Test
@@ -98,7 +96,7 @@ class AgentWorkspaceSwitcherUiTest {
 
         val whileMainRunning = AgentWorkspaceSwitcherState(main = mainSummary, worktree = worktreeSummary)
         assertFalse(whileMainRunning.canBringWorktreeChanges)
-        assertFalse(whileMainRunning.canStartWorktree)
+        assertTrue(whileMainRunning.canStartWorktree, "a running agent does not stand in the way of another session")
         assertEquals(worktreeSummary, whileMainRunning.background)
 
         val idleMain = checkoutSummary(AgentCheckout.MAIN, AgentUiState(workspacePath = "/project"), active = true)
@@ -112,12 +110,11 @@ class AgentWorkspaceSwitcherUiTest {
     }
 
     @Test
-    fun dockedHeaderSwitcherCreatesSwitchesAndBringsWorktreeChangesInBothThemes() {
+    fun dockedSurfaceShowsSessionTabsAboveTheHeaderInBothThemes() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {
                 var createClicks = 0
-                var bringClicks = 0
-                val selected = mutableListOf<AgentCheckout>()
+                val worktreePaths = mutableListOf<String>()
                 val switcher =
                     mutableStateOf(
                         AgentWorkspaceSwitcherState(
@@ -132,7 +129,6 @@ class AgentWorkspaceSwitcherUiTest {
                                     statusLabel = "Idle",
                                     title = "Refactor parser",
                                 ),
-                            worktree = null,
                             isGitRepository = true,
                         ),
                     )
@@ -147,56 +143,98 @@ class AgentWorkspaceSwitcherUiTest {
                                     ),
                                 dispatch = {},
                                 showRail = false,
+                                // The plain checkout chip of hosts that list no sessions.
+                                checkoutLabel = "Worktree",
+                                onSwitchCheckout = {},
                                 workspaceSwitcher = switcher.value,
                                 workspaceSwitcherActions =
                                     AgentWorkspaceSwitcherActions(
-                                        onSelectCheckout = { selected += it },
+                                        onSelectCheckout = {},
+                                        onSelectWorktree = { worktreePaths += it },
                                         onCreateWorktree = { createClicks += 1 },
-                                        onBringChanges = { bringClicks += 1 },
                                     ),
                             )
                         }
                     }
                 }
-                // Before a worktree exists, the popover offers one-click creation.
-                onNodeWithContentDescription("Switch workspace checkout").assertIsDisplayed().performClick()
-                onNodeWithText("WORKSPACES").assertIsDisplayed()
-                onNodeWithContentDescription("Start worktree session").assertIsDisplayed().performClick()
+
+                // The tab sits above the header, and neither checkout chip competes with it.
+                val tab = onNodeWithContentDescription("Switch to Main session").assertIsDisplayed()
+                val header = onNodeWithContentDescription("New chat").assertIsDisplayed()
+                assertTrue(
+                    tab.fetchSemanticsNode().boundsInRoot.bottom <= header.fetchSemanticsNode().boundsInRoot.top,
+                    "the tabs come first",
+                )
+                onNodeWithText("Worktree").assertDoesNotExist()
+                onNodeWithContentDescription("Switch workspace checkout").assertDoesNotExist()
+
+                onNodeWithContentDescription("New worktree session").performClick()
                 assertEquals(1, createClicks)
 
-                // Once a worktree has review-ready changes in the background, its count surfaces on the chip.
+                // A worktree that appears gets its own tab and takes over as the selected one.
                 runOnIdle {
                     switcher.value =
                         switcher.value.copy(
-                            worktree =
-                                AgentCheckoutSummary(
-                                    checkout = AgentCheckout.WORKTREE,
-                                    label = "Worktree",
-                                    branch = "jetaprog/a1b2c3d4",
-                                    path = "/project-wt",
-                                    active = false,
-                                    status = AgentSessionStatus.REVIEW_READY,
-                                    statusLabel = "Review ready",
-                                    title = "Add diff annotations",
-                                    pendingFiles = 2,
-                                    bringableFiles = 2,
+                            worktrees =
+                                listOf(
+                                    AgentCheckoutSummary(
+                                        checkout = AgentCheckout.WORKTREE,
+                                        label = "Worktree",
+                                        branch = "jetaprog/a1b2c3d4",
+                                        path = "/project-wt",
+                                        active = true,
+                                        status = AgentSessionStatus.REVIEW_READY,
+                                        statusLabel = "Review ready",
+                                        title = "Add diff annotations",
+                                        pendingFiles = 2,
+                                        bringableFiles = 2,
+                                    ),
                                 ),
+                            main = switcher.value.main.copy(active = false),
                         )
                 }
-                onNodeWithText("2").assertIsDisplayed()
-                onNodeWithContentDescription("Switch workspace checkout").performClick()
-                onNodeWithText("jetaprog/a1b2c3d4").assertIsDisplayed()
-                onNodeWithText("Bring changes to main (2)").assertIsDisplayed()
-                onNode(isRoot() and hasAnyDescendant(hasText("WORKSPACES")))
-                    .saveUiArtifacts("agent-workspace-switcher-popover-${if (dark) "dark" else "light"}")
+                onNodeWithContentDescription("Switch to a1b2c3d4 session").assertIsDisplayed().assertIsSelected()
+                onRoot().saveUiArtifacts("agent-session-tabs-surface-${if (dark) "dark" else "light"}")
 
-                onNodeWithContentDescription("Switch to Worktree checkout").performClick()
-                assertEquals(listOf(AgentCheckout.WORKTREE), selected)
-
-                onNodeWithContentDescription("Switch workspace checkout").performClick()
-                onNodeWithContentDescription("Bring changes to main (2)").performClick()
-                assertEquals(1, bringClicks)
+                onNodeWithContentDescription("Switch to Main session").performClick()
+                assertTrue(worktreePaths.isEmpty())
             }
+        }
+    }
+
+    @Test
+    fun aProjectWithNoWorktreeToOfferShowsNoStrip() {
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(420.dp, 640.dp).background(LocalIntelliJColors.current.background)) {
+                        AgentSurfaceContent(
+                            state =
+                                AgentUiState(
+                                    connection = AgentConnection.CONNECTED,
+                                    workspacePath = "/project",
+                                ),
+                            dispatch = {},
+                            showRail = false,
+                            workspaceSwitcher =
+                                AgentWorkspaceSwitcherState(
+                                    main =
+                                        AgentCheckoutSummary(
+                                            checkout = AgentCheckout.MAIN,
+                                            label = "Main",
+                                            path = "/project",
+                                            active = true,
+                                        ),
+                                    isGitRepository = false,
+                                ),
+                            workspaceSwitcherActions = AgentWorkspaceSwitcherActions(onSelectCheckout = {}),
+                        )
+                    }
+                }
+            }
+
+            onNodeWithContentDescription("New worktree session").assertDoesNotExist()
+            onNodeWithContentDescription("New chat").assertIsDisplayed()
         }
     }
 

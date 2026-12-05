@@ -33,12 +33,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
 import su.kidoz.jetaprog.app.ui.agent.AgentChecksSection
 import su.kidoz.jetaprog.app.ui.agent.AgentReviewPanel
+import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
+import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentTaskDetails
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceContext
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
+import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.PlanStep
 import su.kidoz.jetaprog.app.ui.agent.PlanStepStatus
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
@@ -193,6 +200,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                         ),
                 )
             }
+        }
+
+        GallerySection("Agent · Session tabs") {
+            SessionTabsSpecimen()
         }
 
         GallerySection("Agent · Workspace and checks") {
@@ -422,6 +433,71 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                 languageInfo = "Kotlin",
                 buildStatus = BuildStatus(success = true),
             )
+        }
+    }
+}
+
+private const val MAIN_CHECKOUT_PATH = "/projects/jetaprog"
+
+/**
+ * The session strip with every session in view, then too narrow for them: the dots carry
+ * each session's state, and the dropdown takes what does not fit.
+ */
+@Composable
+private fun SessionTabsSpecimen() {
+    var activePath by remember { mutableStateOf(MAIN_CHECKOUT_PATH) }
+    val runningPath = "$MAIN_CHECKOUT_PATH-a1b2c3d4"
+    val waitingPath = "$MAIN_CHECKOUT_PATH-b2c3d4e5"
+    val sessions =
+        listOf(
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.MAIN,
+                label = "Main",
+                branch = "main",
+                path = MAIN_CHECKOUT_PATH,
+                active = activePath == MAIN_CHECKOUT_PATH,
+                status = AgentSessionStatus.IDLE,
+                statusLabel = "Idle",
+            ),
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.WORKTREE,
+                label = "Worktree",
+                branch = "jetaprog/a1b2c3d4",
+                path = runningPath,
+                active = activePath == runningPath,
+                status = AgentSessionStatus.RUNNING,
+                statusLabel = "Running",
+                isRunning = true,
+            ),
+            AgentCheckoutSummary(
+                checkout = AgentCheckout.WORKTREE,
+                label = "Worktree",
+                branch = "jetaprog/b2c3d4e5",
+                path = waitingPath,
+                active = activePath == waitingPath,
+                status = AgentSessionStatus.WAITING_APPROVAL,
+                statusLabel = "Waiting for approval",
+            ),
+        )
+    val switcher =
+        AgentWorkspaceSwitcherState(
+            main = sessions.first(),
+            worktrees = sessions.drop(1),
+        )
+    val actions =
+        AgentWorkspaceSwitcherActions(
+            onSelectCheckout = { activePath = MAIN_CHECKOUT_PATH },
+            onSelectWorktree = { activePath = it },
+            onCycleSession = { forward ->
+                val paths = sessions.map { it.path }
+                activePath = paths[Math.floorMod(paths.indexOf(activePath) + if (forward) 1 else -1, paths.size)]
+            },
+            sessionShortcuts = AgentSessionShortcutHints("Ctrl+Tab", "Ctrl+Shift+Tab"),
+        )
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        AgentSessionTabs(switcher = switcher, actions = actions)
+        Box(modifier = Modifier.width(220.dp)) {
+            AgentSessionTabs(switcher = switcher, actions = actions)
         }
     }
 }

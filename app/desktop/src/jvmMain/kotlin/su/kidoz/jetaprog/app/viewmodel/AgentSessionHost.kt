@@ -166,6 +166,21 @@ public class AgentSessionHost(
         }
     }
 
+    /**
+     * Shows the next or the previous open session in tab order, Main first and then each
+     * worktree, wrapping around at both ends. Nothing changes while only [main] is open.
+     *
+     * @param forward True for the next session, false for the previous one.
+     */
+    public fun cycleActive(forward: Boolean) {
+        if (closed) return
+        val sessions = listOf(main) + worktreeEntries.map { it.session }
+        if (sessions.size < 2) return
+        val current = sessions.indexOfFirst { it === activeFlow.value }.coerceAtLeast(0)
+        val target = sessions[Math.floorMod(current + if (forward) 1 else -1, sessions.size)]
+        if (target === main) showMain() else showWorktree(worktreeEntries.first { it.session === target }.tree.path)
+    }
+
     /** Shuts down and removes the worktree session at [path], returning to [main] if it was active. */
     public suspend fun closeWorktree(path: String) {
         if (closed) return

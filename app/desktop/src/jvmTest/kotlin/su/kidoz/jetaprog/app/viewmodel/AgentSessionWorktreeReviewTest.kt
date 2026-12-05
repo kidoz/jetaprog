@@ -44,7 +44,6 @@ import su.kidoz.jetaprog.app.ui.agent.REVIEW_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_ALREADY_NOTICE
-import su.kidoz.jetaprog.app.ui.agent.WORKTREE_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -251,19 +250,27 @@ class AgentSessionWorktreeReviewTest {
         }
 
     @Test
-    fun aRunningTurnAndAWorktreeChatRefuseAnotherCheckout() =
+    fun aRunningTurnKeepsGoingWhileAWorktreeSessionOpens() =
         runTest {
             val launcher = FakeLauncher(Result.success(AgentWorktree("/repo.worktrees/abc12345", "jetaprog/abc12345")))
-            val running = model(ReviewTransport(holdFrom = 1), launcher = launcher)
+            val opened = mutableListOf<String>()
+            val running = model(ReviewTransport(holdFrom = 1), launcher = launcher, onReady = { opened += it.path })
             connect(running)
             running.dispatch(AgentIntent.Send("Build it"))
             runCurrent()
             running.dispatch(AgentIntent.Send("/worktree"))
             runCurrent()
 
-            assertEquals(WORKTREE_BUSY_NOTICE, running.state.value.worktreeNotice)
-            assertEquals(0, launcher.calls)
+            assertEquals(listOf("/repo.worktrees/abc12345"), opened)
+            assertEquals(1, launcher.calls)
+            assertNull(running.state.value.worktreeNotice)
+            assertTrue(running.state.value.isStreaming)
+            assertEquals(listOf("Build it"), agentPrompts(running))
+        }
 
+    @Test
+    fun aWorktreeChatAndAProjectWithoutALauncherRefuseAnotherCheckout() =
+        runTest {
             val linked = model(checkout = AgentCheckout.WORKTREE)
             linked.dispatch(AgentIntent.Send("/worktree"))
             runCurrent()

@@ -7,15 +7,12 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
@@ -24,7 +21,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,26 +32,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
-import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
-
-private const val WORKSPACE_SWITCHER_POPUP_WIDTH = 304
 
 /**
  * Live status snapshot of one checkout (main working tree or linked Git worktree) for the
@@ -123,6 +114,10 @@ public data class AgentWorkspaceSwitcherState(
     public val allWorktrees: List<AgentCheckoutSummary>
         get() = (worktrees + listOfNotNull(worktree)).distinctBy { it.path }
 
+    /** Every open session in tab order: Main first, then each linked worktree. */
+    public val sessions: List<AgentCheckoutSummary>
+        get() = listOf(main) + allWorktrees
+
     /** The checkout currently shown in the agent surface. */
     public val active: AgentCheckoutSummary
         get() = allWorktrees.firstOrNull { it.active } ?: main
@@ -145,9 +140,9 @@ public data class AgentWorkspaceSwitcherState(
                 }
             }
 
-    /** Whether a new worktree can be started right now. */
+    /** Whether the project can start a worktree session. A running agent does not stand in the way. */
     public val canStartWorktree: Boolean
-        get() = isGitRepository && !main.isRunning
+        get() = isGitRepository
 
     /** Whether [summary] can copy its changes back into main right now. */
     public fun canBring(summary: AgentCheckoutSummary): Boolean =
@@ -162,6 +157,18 @@ public data class AgentWorkspaceSwitcherState(
 }
 
 /**
+ * The printed chords of the session-switching shortcuts, as the Keymap binds them.
+ *
+ * @property next The chord of the Next Agent Session action, when it has one.
+ * @property previous The chord of the Previous Agent Session action, when it has one.
+ */
+@Immutable
+public data class AgentSessionShortcutHints(
+    val next: String? = null,
+    val previous: String? = null,
+)
+
+/**
  * Actions supported by the workspace switcher controls.
  *
  * @property onSelectCheckout Switches the visible agent surface to [AgentCheckout.MAIN] or the primary worktree.
@@ -172,6 +179,8 @@ public data class AgentWorkspaceSwitcherState(
  * @property onReviewCheckout Switches to the checkout and opens its Review panel in one step.
  * @property onReviewWorktree Switches to the worktree at the given path and opens its Review panel.
  * @property onCloseWorktree Closes the open worktree session at the given path.
+ * @property onCycleSession Switches to the next (true) or the previous (false) open session in tab order.
+ * @property sessionShortcuts The chords printed beside the session-switching rows of a tab's context menu.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherActions(
@@ -183,6 +192,8 @@ public data class AgentWorkspaceSwitcherActions(
     val onReviewCheckout: ((AgentCheckout) -> Unit)? = null,
     val onReviewWorktree: ((String) -> Unit)? = null,
     val onCloseWorktree: ((String) -> Unit)? = null,
+    val onCycleSession: ((Boolean) -> Unit)? = null,
+    val sessionShortcuts: AgentSessionShortcutHints? = null,
 )
 
 /** Derives a pure [AgentCheckoutSummary] from one checkout's live [AgentUiState]. */
@@ -248,150 +259,6 @@ internal fun checkoutStatusTone(summary: AgentCheckoutSummary): StatusTone =
         summary.isRunning || summary.status == AgentSessionStatus.REVIEW_READY -> StatusTone.ACCENT
         else -> StatusTone.NEUTRAL
     }
-
-/**
- * Compact header switcher chip showing the active checkout and any live background activity,
- * opening a popover listing both checkouts plus worktree creation and bring-back actions.
- */
-@Composable
-internal fun AgentCheckoutSwitcherChip(
-    switcher: AgentWorkspaceSwitcherState,
-    actions: AgentWorkspaceSwitcherActions,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalIntelliJColors.current
-    var menuOpen by remember { mutableStateOf(false) }
-    var anchorHeightPx by remember { mutableStateOf(0) }
-    val active = switcher.active
-    val background = switcher.background
-    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
-    val backgroundAlertTone =
-        background?.let { other ->
-            when {
-                other.needsAttention -> checkoutStatusTone(other)
-                other.isRunning -> StatusTone.ACCENT
-                other.pendingFiles > 0 -> StatusTone.ACCENT
-                else -> null
-            }
-        }
-    Box(modifier = modifier.onSizeChanged { anchorHeightPx = it.height }) {
-        Row(
-            modifier =
-                Modifier
-                    .heightIn(min = Dimensions.chipHeight.dp)
-                    .agentFocusRing(shape)
-                    .clip(shape)
-                    .background(
-                        if (active.checkout == AgentCheckout.WORKTREE) {
-                            colors.accentSubtle.copy(alpha = 0.28f)
-                        } else {
-                            colors.surface
-                        },
-                    ).border(
-                        Dimensions.dividerThickness.dp,
-                        if (menuOpen || active.checkout == AgentCheckout.WORKTREE) colors.accent else colors.divider,
-                        shape,
-                    ).semantics {
-                        contentDescription = "Switch workspace checkout"
-                        stateDescription = active.label
-                        role = Role.Button
-                    }.clickable(role = Role.Button) { menuOpen = !menuOpen }
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-        ) {
-            Icon(
-                imageVector =
-                    if (active.checkout == AgentCheckout.WORKTREE) {
-                        Icons.Default.AccountTree
-                    } else {
-                        Icons.Default.Folder
-                    },
-                contentDescription = null,
-                tint = if (active.checkout == AgentCheckout.WORKTREE) colors.accent else colors.textSecondary,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
-            )
-            Text(
-                text = active.label,
-                color = colors.textPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-            if (backgroundAlertTone != null) {
-                StatusDot(backgroundAlertTone.color())
-            }
-            if (background != null && background.pendingFiles > 0) {
-                Text(
-                    text = "${background.pendingFiles}",
-                    color = colors.accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
-            )
-        }
-        PopupChromeMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            modifier = Modifier.width(WORKSPACE_SWITCHER_POPUP_WIDTH.dp),
-            alignment = Alignment.TopEnd,
-            offsetY = anchorHeightPx,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp),
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                Text(
-                    text = "WORKSPACES",
-                    color = colors.textMuted,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = Spacing.xs.dp),
-                )
-                WorkspaceSwitcherCards(
-                    switcher = switcher,
-                    actions =
-                        AgentWorkspaceSwitcherActions(
-                            onSelectCheckout = { target ->
-                                menuOpen = false
-                                actions.onSelectCheckout(target)
-                            },
-                            onSelectWorktree = { path ->
-                                menuOpen = false
-                                actions.onSelectWorktree(path)
-                            },
-                            onCreateWorktree = {
-                                menuOpen = false
-                                actions.onCreateWorktree()
-                            },
-                            onBringChanges = {
-                                menuOpen = false
-                                actions.onBringChanges()
-                            },
-                            onBringWorktreeChanges = { path ->
-                                menuOpen = false
-                                actions.onBringWorktreeChanges(path)
-                            },
-                            onCloseWorktree =
-                                actions.onCloseWorktree?.let { close ->
-                                    { path ->
-                                        menuOpen = false
-                                        close(path)
-                                    }
-                                },
-                        ),
-                )
-            }
-        }
-    }
-}
 
 /**
  * Perspective task-panel section listing Main and linked Worktree checkouts side by side
@@ -478,7 +345,6 @@ private fun WorkspaceSwitcherCards(
     StartWorktreeActionRow(
         enabled = switcher.canStartWorktree,
         isGitRepository = switcher.isGitRepository,
-        mainRunning = switcher.main.isRunning,
         onClick = actions.onCreateWorktree,
     )
 }
@@ -617,16 +483,15 @@ private fun CheckoutSwitcherCard(
 private fun StartWorktreeActionRow(
     enabled: Boolean,
     isGitRepository: Boolean,
-    mainRunning: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     val subtitle =
-        when {
-            !isGitRepository -> "Open a Git repository to start a worktree"
-            mainRunning -> "Finish the running task first"
-            else -> "Run a second agent on a separate Git branch"
+        if (isGitRepository) {
+            "Run a second agent on a separate Git branch"
+        } else {
+            "Open a Git repository to start a worktree"
         }
     Row(
         modifier =

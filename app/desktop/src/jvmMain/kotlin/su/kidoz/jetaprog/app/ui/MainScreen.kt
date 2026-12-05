@@ -64,6 +64,7 @@ import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
+import su.kidoz.jetaprog.app.keymap.AgentActions
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
@@ -75,6 +76,7 @@ import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
+import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
@@ -791,6 +793,15 @@ private fun MainScreenContent(
         session.configurationViewModel.dispatch(ConfigurationIntent.Stop)
     }
 
+    // Session cycling belongs to the agent surface, so it only acts while that is showing.
+    val cycleAgentSession: (Boolean) -> Unit = { forward ->
+        if (selectedActivityItem == ActivityBarItem.AGENT) {
+            session.agentSessionHost.cycleActive(forward)
+        }
+    }
+
+    fun agentSessionShortcut(action: String): String? = app.keymapManager.getShortcut(action)?.toDisplayString()
+
     // File, Run and tool-window shortcuts arrive as action ids (see
     // ProjectSession.handleKeyEvent) and run through the same callbacks as their
     // menu items. rememberUpdatedState keeps the collector on the latest callbacks,
@@ -845,6 +856,14 @@ private fun MainScreenContent(
                 }
             }
 
+            AgentActions.NEXT_SESSION -> {
+                cycleAgentSession(true)
+            }
+
+            AgentActions.PREVIOUS_SESSION -> {
+                cycleAgentSession(false)
+            }
+
             else -> {
                 when (val item = toolWindowItemFor(action)) {
                     ActivityBarItem.TERMINAL -> openTerminalTab()
@@ -891,6 +910,7 @@ private fun MainScreenContent(
                     coroutineScope.launch { app.closeProject() }
                 },
                 onSettings = openSettings,
+                onCycleAgentSession = cycleAgentSession,
             )
 
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
@@ -1069,6 +1089,12 @@ private fun MainScreenContent(
                                 session.agentSessionHost.closeWorktree(path)
                             }
                         },
+                        onCycleSession = cycleAgentSession,
+                        sessionShortcuts =
+                            AgentSessionShortcutHints(
+                                next = agentSessionShortcut(AgentActions.NEXT_SESSION),
+                                previous = agentSessionShortcut(AgentActions.PREVIOUS_SESSION),
+                            ),
                     )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
@@ -1969,10 +1995,14 @@ private fun IntelliJMenuBar(
     onStop: () -> Unit,
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
+    onCycleAgentSession: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val gradleState by session.gradleViewModel.state.collectAsState()
+    val worktreeSessions by session.agentSessionHost.worktrees.collectAsState()
     val palette = LocalIntelliJColors.current
+    // Session cycling is an agent-surface action: it needs the surface showing and another session.
+    val canCycleAgentSessions = selectedActivityItem == ActivityBarItem.AGENT && worktreeSessions.isNotEmpty()
 
     fun toggleActivityItem(item: ActivityBarItem) {
         onSelectedActivityItemChange(toggledActivityItem(selectedActivityItem, item))
@@ -2050,6 +2080,21 @@ private fun IntelliJMenuBar(
                         "Database",
                         keymapShortcut(ToolWindowActions.DATABASE),
                     ) { toggleActivityItem(ActivityBarItem.DATABASE) },
+                    null,
+                    MenuEntry(
+                        "Next Agent Session",
+                        keymapShortcut(AgentActions.NEXT_SESSION),
+                        enabled = canCycleAgentSessions,
+                    ) {
+                        onCycleAgentSession(true)
+                    },
+                    MenuEntry(
+                        "Previous Agent Session",
+                        keymapShortcut(AgentActions.PREVIOUS_SESSION),
+                        enabled = canCycleAgentSessions,
+                    ) {
+                        onCycleAgentSession(false)
+                    },
                     null,
                     MenuEntry("Terminal", keymapShortcut(ToolWindowActions.TERMINAL), onClick = onOpenTerminalTab),
                     MenuEntry("Build", onClick = onOpenBuildTab),

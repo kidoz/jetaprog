@@ -282,6 +282,52 @@ class AgentSessionHostRestoreTest {
             assertEquals(listOf(secondTree), saved.last().allWorktrees())
         }
 
+    @Test
+    fun cyclingVisitsMainThenEachWorktreeAndWrapsAround() =
+        runTest {
+            val secondTree = AgentWorktree(File(directory, "linked-two").apply { mkdirs() }.path, "task-two")
+            val saved = mutableListOf<AgentCheckoutState>()
+            val host =
+                AgentSessionHost(
+                    main = model(mainPath),
+                    saveCheckouts = { saved += it },
+                    openWorktree = { model(it.path) },
+                ).also { hosts += it }
+
+            host.cycleActive(forward = true)
+            assertSame(host.main, host.active.value, "Main alone has nothing to switch to")
+            assertTrue(saved.isEmpty())
+
+            host.attach(tree)
+            host.attach(secondTree)
+            val (first, second) = host.worktrees.value.map { it.session }
+
+            host.cycleActive(forward = true)
+            assertSame(host.main, host.active.value)
+            host.cycleActive(forward = true)
+            assertSame(first, host.active.value)
+            host.cycleActive(forward = true)
+            assertSame(second, host.active.value)
+            host.cycleActive(forward = true)
+            assertSame(host.main, host.active.value, "the order wraps around")
+
+            host.cycleActive(forward = false)
+            assertSame(second, host.active.value)
+            host.cycleActive(forward = false)
+            assertSame(first, host.active.value)
+            host.cycleActive(forward = false)
+            assertSame(host.main, host.active.value)
+            host.cycleActive(forward = false)
+            assertSame(second, host.active.value, "going back from Main lands on the last worktree")
+            runCurrent()
+            assertEquals(secondTree.path, saved.last().activeWorktreePath)
+
+            host.closeWorktree(secondTree.path)
+            host.cycleActive(forward = true)
+            assertSame(first, host.active.value)
+            assertEquals(0, launches)
+        }
+
     private fun host(
         load: suspend () -> Result<AgentCheckoutState?>,
         save: suspend (AgentCheckoutState) -> Unit = {},

@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -138,6 +139,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentOption
 import su.kidoz.jetaprog.app.ui.agent.AgentReviewHunk
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTelemetry
 import su.kidoz.jetaprog.app.ui.agent.AgentStopState
+import su.kidoz.jetaprog.app.ui.agent.AgentSwitchPrompt
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoice
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoiceRole
@@ -180,7 +182,6 @@ import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.ToolStatus
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_ALREADY_NOTICE
-import su.kidoz.jetaprog.app.ui.agent.WORKTREE_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_OPENING_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
@@ -479,6 +480,7 @@ public class AgentSessionViewModel(
         if (
             intent is AgentIntent.RestoreSession ||
             intent == AgentIntent.NewChat ||
+            intent == AgentIntent.StopAndSwitch ||
             intent is AgentIntent.SelectAgent
         ) {
             sessionChangeJob?.cancel()
@@ -532,7 +534,22 @@ public class AgentSessionViewModel(
             }
 
             AgentIntent.NewChat -> {
-                startNewChat()
+                leaveRunningChat(AgentSwitchPrompt(worktreeAvailable = canOpenWorktree())) { startNewChat() }
+            }
+
+            AgentIntent.StopAndSwitch -> {
+                val prompt = _state.value.switchPrompt ?: return
+                _state.update { it.copy(switchPrompt = null) }
+                if (prompt.recordId == null) startNewChat() else restoreSession(prompt.recordId)
+            }
+
+            AgentIntent.CancelSwitch -> {
+                _state.update { it.copy(switchPrompt = null) }
+            }
+
+            AgentIntent.SwitchInWorktree -> {
+                _state.update { it.copy(switchPrompt = null) }
+                openWorktree(clearComposer = false)
             }
 
             AgentIntent.ShowContext -> {
@@ -569,7 +586,8 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.RestoreSession -> {
-                restoreSession(intent.recordId)
+                val recordId = intent.recordId
+                leaveRunningChat(AgentSwitchPrompt(recordId, canOpenWorktree())) { restoreSession(recordId) }
             }
 
             is AgentIntent.DeleteSession -> {
@@ -1082,6 +1100,7 @@ public class AgentSessionViewModel(
                 reviewComments = emptyList(),
                 reviewNotice = null,
                 agentNotice = null,
+                switchPrompt = null,
                 connection = if (client == null) AgentConnection.DISCONNECTED else it.connection,
                 agent = AgentOption(launch.id, launch.label),
             )
@@ -1459,6 +1478,26 @@ public class AgentSessionViewModel(
     }
 
     /**
+     * Performs [switchAway] once the running agent is no longer in the way.
+     *
+     * A running turn is never cut short unasked: the switch waits in [AgentUiState.switchPrompt]
+     * until the user decides between stopping the agent and starting elsewhere.
+     */
+    private suspend fun leaveRunningChat(
+        prompt: AgentSwitchPrompt,
+        switchAway: suspend () -> Unit,
+    ) {
+        if (_state.value.isStreaming) {
+            _state.update { it.copy(switchPrompt = prompt) }
+        } else {
+            switchAway()
+        }
+    }
+
+    /** Whether a switch can start in a new Git worktree of the project instead. */
+    private fun canOpenWorktree(): Boolean = checkout == AgentCheckout.MAIN && worktreeLauncher != null
+
+    /**
      * Reads `AGENTS.md` from this checkout's root.
      *
      * Nested instruction files are not read, and `@import` lines are not expanded.
@@ -1559,9 +1598,30 @@ public class AgentSessionViewModel(
     }
 
     private suspend fun handleStop() {
+        requestStop()
+    }
+
+    /** Disarms the queue and pauses the goal loop, then asks the agent to stop the running turn. */
+    private suspend fun requestStop() {
         disarmQueue()
         freezeGoalPaused(notice = null, keepNotice = true)
         requestTurnStop()
+    }
+
+    /**
+     * Ends the running turn before the surface leaves its conversation.
+     *
+     * The agent confirms the cancel, or its connection is closed once [STOP_GRACE_PERIOD_MS]
+     * passes. Either way the turn is over when this returns, so nothing keeps editing files for
+     * a chat that is no longer shown.
+     *
+     * Call it before anything that cancels the queue, such as [clearQueuedPrompt]: that also
+     * cancels the call awaiting the agent, and then only the fallback could end the turn.
+     */
+    private suspend fun stopRunningTurn() {
+        if (!_state.value.isStreaming) return
+        requestStop()
+        state.first { !it.isStreaming }
     }
 
     /** Stop and steering share the same deadline and permission cancellation. */
@@ -2079,10 +2139,10 @@ public class AgentSessionViewModel(
     }
 
     /**
-     * Opens a second session in a new Git worktree.
+     * Opens another session in a new Git worktree.
      *
-     * The main checkout stays as it is. A later `/worktree` switches back to the session
-     * already created.
+     * The main checkout stays as it is, so every call adds a linked checkout. A running turn
+     * keeps going in the background: the new worktree gets a session of its own.
      */
     private suspend fun openWorktree(clearComposer: Boolean) {
         fun notice(message: String) {
@@ -2095,10 +2155,6 @@ public class AgentSessionViewModel(
         }
         if (checkout == AgentCheckout.WORKTREE) {
             notice(WORKTREE_ALREADY_NOTICE)
-            return
-        }
-        if (_state.value.isStreaming) {
-            notice(WORKTREE_BUSY_NOTICE)
             return
         }
         val launcher = worktreeLauncher
@@ -2914,17 +2970,12 @@ public class AgentSessionViewModel(
 
     /** Starts a fresh chat, cancelling the current turn and abandoning its ACP session. */
     private suspend fun startNewChat() {
+        stopRunningTurn()
         rememberDraft()
         saveNavigation()
         clearQueuedPrompt()
         freezeGoalPaused(notice = null, keepNotice = true)
-        val acpClient = client
-        val previousSession = sessionId
-        val wasStreaming = _state.value.isStreaming
         invalidateTurn()
-        if (wasStreaming && acpClient != null && previousSession != null) {
-            runCatching { acpClient.cancel(previousSession) }
-        }
         archiveConversation()
         clearFileMemory()
         sessionId = null
@@ -2942,6 +2993,7 @@ public class AgentSessionViewModel(
                 error = null,
                 restoration = null,
                 activeRecordId = null,
+                switchPrompt = null,
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
@@ -2981,14 +3033,9 @@ public class AgentSessionViewModel(
             return
         }
 
+        stopRunningTurn()
         clearQueuedPrompt()
-        val acpClient = client
-        val previousSession = sessionId
-        val wasStreaming = _state.value.isStreaming
         invalidateTurn()
-        if (wasStreaming && acpClient != null && previousSession != null) {
-            runCatching { acpClient.cancel(previousSession) }
-        }
         clearFileMemory()
         sessionId = null
         conversationSessionId = null
@@ -3006,6 +3053,7 @@ public class AgentSessionViewModel(
                 presence = null,
                 restoration = null,
                 activeRecordId = null,
+                switchPrompt = null,
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
@@ -3023,20 +3071,15 @@ public class AgentSessionViewModel(
      */
     private suspend fun restoreSession(recordIdToRestore: String) {
         val record = historyStore.list().firstOrNull { it.id == recordIdToRestore } ?: return
+        stopRunningTurn()
         rememberDraft()
         saveNavigation()
         clearQueuedPrompt()
-        val acpClient = client
-        val previousSession = sessionId
-        val wasStreaming = _state.value.isStreaming
         invalidateTurn()
-        if (wasStreaming && acpClient != null && previousSession != null) {
-            runCatching { acpClient.cancel(previousSession) }
-        }
         // Archive while the outgoing chat still has its checkpoints.
         archiveConversation()
         clearFileMemory()
-        _state.update { it.copy(isStreaming = false, presence = null) }
+        _state.update { it.copy(isStreaming = false, presence = null, switchPrompt = null) }
 
         // Drop updates while loading so the replayed history cannot duplicate the
         // restored transcript.

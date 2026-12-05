@@ -651,6 +651,19 @@ public data class Presence(
 )
 
 /**
+ * A session switch that waits for the user to decide what happens to the running agent.
+ *
+ * @property recordId The saved conversation that will open, or null for a new chat.
+ * @property worktreeAvailable Whether the switch can start in a new Git worktree instead,
+ *   which leaves the agent running. False in a worktree checkout or without a launcher.
+ */
+@Immutable
+public data class AgentSwitchPrompt(
+    val recordId: String? = null,
+    val worktreeAvailable: Boolean = false,
+)
+
+/**
  * Immutable state of the agent surface.
  *
  * @property hasUnsavedEdits Whether this checkout has editor changes absent from the command input on disk.
@@ -754,6 +767,8 @@ public data class AgentUiState(
     val sessionHistory: List<AgentSessionRecord> = emptyList(),
     /** Whether the History popup is shown. */
     val historyVisible: Boolean = false,
+    /** A session switch waiting for the user to decide what happens to the running agent. */
+    val switchPrompt: AgentSwitchPrompt? = null,
     /** Whether the next-message context inspector is open. */
     val contextVisible: Boolean = false,
     /** Latest checkout-local instruction snapshot for inspection. */
@@ -891,7 +906,11 @@ public sealed interface AgentIntent {
     /** Cancel the in-flight turn. */
     public data object Stop : AgentIntent
 
-    /** Start a fresh conversation, archiving the current one. */
+    /**
+     * Start a fresh conversation, archiving the current one.
+     *
+     * While a turn is in flight, this only raises [AgentUiState.switchPrompt].
+     */
     public data object NewChat : AgentIntent
 
     /** Open the session History popup (loads persisted conversations). */
@@ -921,10 +940,27 @@ public sealed interface AgentIntent {
         val archived: Boolean,
     ) : AgentIntent
 
-    /** Restore the persisted conversation with [recordId] into the surface. */
+    /**
+     * Restore the persisted conversation with [recordId] into the surface.
+     *
+     * While a turn is in flight, this only raises [AgentUiState.switchPrompt].
+     */
     public data class RestoreSession(
         val recordId: String,
     ) : AgentIntent
+
+    /** Stop the running agent and continue the switch described by [AgentUiState.switchPrompt]. */
+    public data object StopAndSwitch : AgentIntent
+
+    /**
+     * Continue the switch described by [AgentUiState.switchPrompt] in a new Git worktree.
+     *
+     * The agent keeps running in the current checkout.
+     */
+    public data object SwitchInWorktree : AgentIntent
+
+    /** Forget the switch described by [AgentUiState.switchPrompt] and leave the agent running. */
+    public data object CancelSwitch : AgentIntent
 
     /** Delete the persisted conversation with [recordId]. */
     public data class DeleteSession(
@@ -966,7 +1002,9 @@ public sealed interface AgentIntent {
     ) : AgentIntent
 
     /**
-     * Start or switch to the linked Git worktree session without altering the composer draft.
+     * Start a session in a new Git worktree without altering the composer draft.
+     *
+     * Each call adds another linked checkout. A running turn keeps going in this checkout.
      */
     public data object OpenWorktree : AgentIntent
 

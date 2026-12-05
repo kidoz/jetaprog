@@ -280,19 +280,29 @@ internal fun AgentSurfaceContent(
     val checksRelevant =
         !reviewing &&
             (checks.isNotEmpty() || attention.execution != AgentExecution.IDLE || expandedPanel == TaskPanel.CHECKS)
+    // The session tabs replace the plain checkout chip wherever the host lists the sessions.
+    val switcher = workspaceSwitcher
+    val switcherActions = workspaceSwitcherActions
+    val listsSessions = switcher != null && switcherActions != null
     BoxWithConstraints(modifier.fillMaxSize()) {
         val detailMaxHeight = maxHeight / 4
         Column(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+            // A project that is no Git repository shows the strip only once a worktree is open.
+            if (
+                switcher != null &&
+                switcherActions != null &&
+                (switcher.allWorktrees.isNotEmpty() || switcher.isGitRepository)
+            ) {
+                AgentSessionTabs(switcher = switcher, actions = switcherActions)
+            }
             AgentHeader(
                 state = state,
                 dispatch = dispatch,
                 showRail = showRail,
-                checkoutLabel = checkoutLabel,
-                onSwitchCheckout = onSwitchCheckout,
+                checkoutLabel = checkoutLabel.takeIf { !listsSessions },
+                onSwitchCheckout = onSwitchCheckout.takeIf { !listsSessions },
                 layoutDocked = layoutDocked,
                 mirrorLayout = mirrorLayout,
-                workspaceSwitcher = workspaceSwitcher,
-                workspaceSwitcherActions = workspaceSwitcherActions,
                 onRequestEnableFullAccess = { confirmFullAccess = true },
             )
             AgentWorkspaceContext(state.workspacePath)
@@ -417,6 +427,16 @@ internal fun AgentSurfaceContent(
                 },
             )
         }
+        // Covers the header too: "+" and History stay out of reach until the user decides.
+        state.switchPrompt?.let { prompt ->
+            AgentSwitchPromptDialog(
+                opensSavedConversation = prompt.recordId != null,
+                worktreeAvailable = prompt.worktreeAvailable && workspaceSwitcher?.isGitRepository != false,
+                onCancel = { dispatch(AgentIntent.CancelSwitch) },
+                onStopAndSwitch = { dispatch(AgentIntent.StopAndSwitch) },
+                onSwitchInWorktree = { dispatch(AgentIntent.SwitchInWorktree) },
+            )
+        }
     }
 }
 
@@ -528,8 +548,6 @@ private fun AgentHeader(
     onSwitchCheckout: (() -> Unit)?,
     layoutDocked: Boolean?,
     mirrorLayout: ((AgentIntent) -> Unit)?,
-    workspaceSwitcher: AgentWorkspaceSwitcherState?,
-    workspaceSwitcherActions: AgentWorkspaceSwitcherActions?,
     onRequestEnableFullAccess: () -> Unit,
 ) {
     var headerHeightPx by remember { mutableStateOf(0) }
@@ -590,9 +608,7 @@ private fun AgentHeader(
                             modifier = Modifier.clickable(role = Role.Button) { dispatch(AgentIntent.ShowContext) },
                         )
                     }
-                    if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
-                        AgentCheckoutSwitcherChip(workspaceSwitcher, workspaceSwitcherActions)
-                    } else if (checkoutLabel != null && onSwitchCheckout != null) {
+                    if (checkoutLabel != null && onSwitchCheckout != null) {
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
                     }
                     IconActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Review changes", {
@@ -627,11 +643,7 @@ private fun AgentHeader(
                     })
                 }
             }
-            val hasCompactChips =
-                (workspaceSwitcher != null && workspaceSwitcherActions != null) ||
-                    checkoutLabel != null ||
-                    modelName != null ||
-                    usageLabel != null
+            val hasCompactChips = checkoutLabel != null || modelName != null || usageLabel != null
             if (compact && hasCompactChips) {
                 Row(
                     modifier =
@@ -643,9 +655,7 @@ private fun AgentHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 ) {
-                    if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
-                        AgentCheckoutSwitcherChip(workspaceSwitcher, workspaceSwitcherActions)
-                    } else if (checkoutLabel != null && onSwitchCheckout != null) {
+                    if (checkoutLabel != null && onSwitchCheckout != null) {
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
                     }
                     if (modelName != null) {
@@ -2617,6 +2627,64 @@ private fun FullAccessConfirmDialog(
                         onClick = onConfirm,
                         style = ButtonStyle.DANGER,
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Asks what to do with the running agent before the surface leaves its conversation. */
+@Composable
+private fun AgentSwitchPromptDialog(
+    opensSavedConversation: Boolean,
+    worktreeAvailable: Boolean,
+    onCancel: () -> Unit,
+    onStopAndSwitch: () -> Unit,
+    onSwitchInWorktree: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    DialogOverlay(isVisible = true, onDismiss = onCancel) {
+        DialogContainer(modifier = Modifier.width(Dimensions.dialogMinWidth.dp)) {
+            Column(modifier = Modifier.padding(Spacing.lg.dp)) {
+                Text(
+                    text = "Agent is still working",
+                    color = colors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(Spacing.sm.dp))
+                Text(
+                    text =
+                        (if (opensSavedConversation) "Opening another conversation" else "A new chat here") +
+                            " stops the agent in this one. Its messages are saved to History, but the " +
+                            "running task is cut short.",
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                )
+                if (worktreeAvailable) {
+                    Spacer(Modifier.height(Spacing.sm.dp))
+                    Text(
+                        text = "A separate worktree lets both agents run at the same time.",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.height(Spacing.lg.dp))
+                // Wraps rather than clips when the three choices do not fit one line.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    IntelliJButton(text = "Cancel", onClick = onCancel, style = ButtonStyle.SECONDARY)
+                    IntelliJButton(text = "Stop and switch", onClick = onStopAndSwitch, style = ButtonStyle.DANGER)
+                    if (worktreeAvailable) {
+                        IntelliJButton(
+                            text = "Start in worktree",
+                            onClick = onSwitchInWorktree,
+                            style = ButtonStyle.PRIMARY,
+                        )
+                    }
                 }
             }
         }

@@ -250,8 +250,12 @@ private fun IntelliJTab(
     }
 }
 
+/** A tab's 16dp close button, red on hover; [label] names what it closes for assistive technology. */
 @Composable
-private fun CloseButton(onClick: () -> Unit) {
+internal fun CloseButton(
+    onClick: () -> Unit,
+    label: String = "Close",
+) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -268,7 +272,7 @@ private fun CloseButton(onClick: () -> Unit) {
     ) {
         Icon(
             imageVector = Icons.Default.Close,
-            contentDescription = "Close",
+            contentDescription = label,
             tint = if (isHovered) LocalIntelliJColors.current.error else LocalIntelliJColors.current.textSecondary,
             modifier = Modifier.size(12.dp),
         )

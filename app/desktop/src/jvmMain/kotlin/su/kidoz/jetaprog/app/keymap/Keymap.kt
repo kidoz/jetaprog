@@ -258,6 +258,18 @@ public object VcsActions {
 }
 
 /**
+ * Agent-session action identifiers. Each one switches the agent surface to the
+ * next or the previous open session while the Agent tool window is showing.
+ */
+public object AgentActions {
+    /** Shows the next open agent session: Main, then each linked worktree in order. */
+    public const val NEXT_SESSION: String = "agent.nextSession"
+
+    /** Shows the previous open agent session, wrapping around to the last worktree. */
+    public const val PREVIOUS_SESSION: String = "agent.previousSession"
+}
+
+/**
  * Tool-window action identifiers. Each one activates its tool window the way
  * the View menu item does.
  */
@@ -338,6 +350,8 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         ToolWindowActions.DATABASE to "Database Tool Window",
         ToolWindowActions.AGENT to "Agent Tool Window",
         ToolWindowActions.TERMINAL to "Terminal Tool Window",
+        AgentActions.NEXT_SESSION to "Next Agent Session",
+        AgentActions.PREVIOUS_SESSION to "Previous Agent Session",
     )
 
 /**
@@ -404,6 +418,9 @@ public object DefaultKeymap {
             VcsActions.UPDATE to KeyboardShortcut(Key.T, ctrl = true),
             // Terminal: IntelliJ's own chord, since Ctrl/Cmd+F12 is File Structure
             ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
+            // Agent sessions: the chords IDEs use to cycle tabs
+            AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
+            AgentActions.PREVIOUS_SESSION to KeyboardShortcut(Key.Tab, ctrl = true, shift = true),
         )
 
     /** The left tool windows and the digit of their stripe key, in stripe order. */
@@ -485,9 +502,9 @@ private fun isMacOperatingSystem(): Boolean = "Mac" in System.getProperty("os.na
 
 /**
  * Resolves the shortcuts the main screen performs on behalf of a key press: the
- * File and Run menus and the tool windows. They change layout state only the
- * shell owns, so [su.kidoz.jetaprog.app.ProjectSession] forwards the resolved
- * action id to it (see [su.kidoz.jetaprog.app.ProjectSession.ideActionRequests]).
+ * File and Run menus, the tool windows and the agent-session switching. They change
+ * layout state only the shell owns, so [su.kidoz.jetaprog.app.ProjectSession] forwards
+ * the resolved action id to it (see [su.kidoz.jetaprog.app.ProjectSession.ideActionRequests]).
  *
  * One instance belongs to one stream of key events, and every event of that
  * stream, key-ups included, must pass through [onKeyEvent] for held keys to be
@@ -554,6 +571,8 @@ public class IdeActions(
                 ToolWindowActions.DATABASE,
                 ToolWindowActions.AGENT,
                 ToolWindowActions.TERMINAL,
+                AgentActions.NEXT_SESSION,
+                AgentActions.PREVIOUS_SESSION,
             )
     }
 }

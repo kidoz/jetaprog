@@ -52,6 +52,22 @@ class IdeActionsTest {
     }
 
     @Test
+    fun agentSessionsCycleWithCtrlTabOnEveryPlatform() {
+        resolversPerPlatform().forEach { (platform, actions) ->
+            assertEquals(AgentActions.NEXT_SESSION, actions.tap(Key.Tab, isCtrlPressed = true), platform)
+            assertEquals(
+                AgentActions.PREVIOUS_SESSION,
+                actions.tap(Key.Tab, isCtrlPressed = true, isShiftPressed = true),
+                platform,
+            )
+            assertEquals(AgentActions.NEXT_SESSION, actions.tap(Key.Tab, isMetaPressed = true), platform)
+            // Tab and Shift+Tab stay with the composer's menu and mode switching.
+            assertNull(actions.tap(Key.Tab), platform)
+            assertNull(actions.tap(Key.Tab, isShiftPressed = true), platform)
+        }
+    }
+
+    @Test
     fun windowsAndLinuxToolWindowsTakeAltDigitsAndCtrlDigits() {
         val actions = IdeActions(KeymapManager(mac = false))
 
