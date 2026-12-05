@@ -9,11 +9,7 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
-import su.kidoz.jetaprog.app.ui.agent.AgentQuestion
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
-import su.kidoz.jetaprog.app.ui.agent.Block
-import su.kidoz.jetaprog.app.ui.agent.DiffDecision
-import su.kidoz.jetaprog.app.ui.agent.Turn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,19 +18,17 @@ import kotlin.test.assertTrue
 
 /** The policy of the attention tracker, driven by scripted session states. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class AgentAttentionTrackerTest {
+class AgentAttentionTrackerTest : AttentionScenarios {
     private val notifications = NotificationCenter()
 
     /** Each `[checkout, open review]` pair the tracker asked to show. */
     private val shown = mutableListOf<Pair<String, Boolean>>()
 
-    private val approval = Block.Approval("permission", "Run tests", "./gradlew test")
-
     @Test
     fun eachPieceOfNewsReachesTheSystemWhateverTheUserLooksAt() =
         runTest {
-            val main = Session("/project", "Main")
-            val watched = Session("/project-wt", "a1b2c3d4")
+            val main = AttentionTestSession("/project", "Main")
+            val watched = AttentionTestSession("/project-wt", "a1b2c3d4")
             val tracker = tracker(main, watched)
             val news = mutableListOf<String>()
             backgroundScope.launch { tracker.news.collect { news += it } }
@@ -66,8 +60,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun theStateASessionStartsWithIsNotNews() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4", waitingForApproval())
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4", waitingForApproval())
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
 
             assertEquals(AgentUnseen(), tracker.unseen.value)
             assertTrue(notifications.notifications.value.isEmpty())
@@ -76,8 +70,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aRequestInAHiddenWindowRaisesAToastAndCountsAsUnseen() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
 
             worktree.state.value = waitingForApproval()
             runCurrent()
@@ -97,8 +91,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aSessionBeingWatchedRaisesNothing() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             tracker.watch(shown = true, path = "/project-wt")
             runCurrent()
 
@@ -112,8 +106,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun anOpenWindowOnAnotherSessionMarksUnseenWithoutAToast() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             tracker.watch(shown = true, path = "/project")
             runCurrent()
 
@@ -127,8 +121,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun watchingASessionMarksItSeenAndDismissesItsToast() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             worktree.state.value = questioned()
             runCurrent()
             assertEquals(1, notifications.notifications.value.size)
@@ -148,13 +142,14 @@ class AgentAttentionTrackerTest {
             tracker.watch(shown = false, path = null)
             runCurrent()
             assertEquals(AgentUnseen(), tracker.unseen.value)
+            assertFalse(tracker.revealFirstUnseen(), "nothing is left to show")
         }
 
     @Test
     fun aSettledRequestLeavesNothingToSee() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             worktree.state.value = waitingForApproval()
             runCurrent()
 
@@ -168,8 +163,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aChangedRequestReplacesTheToast() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             worktree.state.value = waitingForApproval()
             runCurrent()
 
@@ -185,7 +180,7 @@ class AgentAttentionTrackerTest {
     @Test
     fun aFailureStaysUntilItIsOpenedOrDismissed() =
         runTest {
-            val main = Session("/project", "Main")
+            val main = AttentionTestSession("/project", "Main")
             val tracker = tracker(main)
 
             main.state.value = failed()
@@ -203,8 +198,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aFinishedTurnWithFilesWaitsForReview() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             worktree.state.value = running()
             runCurrent()
             worktree.state.value = finishedWith(files = 2, title = "Add the parser")
@@ -224,8 +219,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aFinishedTurnWithoutFilesAndADismissedReviewRaiseNothingMore() =
         runTest {
-            val main = Session("/project", "Main")
-            val worktree = Session("/project-wt", "a1b2c3d4")
+            val main = AttentionTestSession("/project", "Main")
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
             val tracker = tracker(main, worktree)
             main.state.value = running()
             worktree.state.value = running()
@@ -247,8 +242,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun aDismissedToastIsNotRaisedAgainForTheSameRequest() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
-            val tracker = tracker(Session("/project", "Main"), worktree)
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
+            val tracker = tracker(AttentionTestSession("/project", "Main"), worktree)
             worktree.state.value = waitingForApproval()
             runCurrent()
 
@@ -274,7 +269,7 @@ class AgentAttentionTrackerTest {
     @Test
     fun aClosedSessionIsForgotten() =
         runTest {
-            val worktree = Session("/project-wt", "a1b2c3d4")
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
             val sessions = MutableStateFlow(listOf(worktree.asTracked()))
             val tracker = tracker(sessions)
             worktree.state.value = failed()
@@ -291,13 +286,14 @@ class AgentAttentionTrackerTest {
     @Test
     fun revealFirstUnseenFollowsTabOrderAndAsksForTheWindow() =
         runTest {
-            val main = Session("/project", "Main")
-            val first = Session("/project-a", "a1b2c3d4")
-            val second = Session("/project-b", "b2c3d4e5")
+            val main = AttentionTestSession("/project", "Main")
+            val first = AttentionTestSession("/project-a", "a1b2c3d4")
+            val second = AttentionTestSession("/project-b", "b2c3d4e5")
             val tracker = tracker(main, first, second)
             val reveals = mutableListOf<String>()
             backgroundScope.launch { tracker.reveals.collect { reveals += it } }
             runCurrent()
+            assertFalse(tracker.revealFirstUnseen(), "nothing happened yet")
 
             second.state.value = running()
             runCurrent()
@@ -306,7 +302,7 @@ class AgentAttentionTrackerTest {
             runCurrent()
             assertEquals(listOf("/project", "/project-b"), tracker.unseen.value.paths)
 
-            tracker.revealFirstUnseen()
+            assertTrue(tracker.revealFirstUnseen())
             runCurrent()
 
             assertEquals(listOf("/project" to false), shown)
@@ -316,8 +312,8 @@ class AgentAttentionTrackerTest {
     @Test
     fun closeDismissesEveryToastAndEndsTheTracking() =
         runTest {
-            val main = Session("/project", "Main")
-            val worktree = Session("/project-wt", "a1b2c3d4")
+            val main = AttentionTestSession("/project", "Main")
+            val worktree = AttentionTestSession("/project-wt", "a1b2c3d4")
             val tracker = tracker(main, worktree)
             worktree.state.value = failed()
             main.state.value = waitingForApproval()
@@ -335,7 +331,7 @@ class AgentAttentionTrackerTest {
             assertTrue(shown.isEmpty())
         }
 
-    private fun TestScope.tracker(vararg sessions: Session): AgentAttentionTracker =
+    private fun TestScope.tracker(vararg sessions: AttentionTestSession): AgentAttentionTracker =
         tracker(MutableStateFlow(sessions.map { it.asTracked() }))
 
     /** A tracker that has already taken in the starting state of every session. */
@@ -346,54 +342,4 @@ class AgentAttentionTrackerTest {
             show = { path, openReview -> shown += path to openReview },
             scope = backgroundScope,
         ).also { runCurrent() }
-
-    private fun waitingForApproval(): AgentUiState = AgentUiState(isStreaming = true, turns = agentTurns(approval))
-
-    private fun running(): AgentUiState = AgentUiState(isStreaming = true)
-
-    private fun failed(): AgentUiState = AgentUiState(error = "Agent exited")
-
-    private fun questioned(): AgentUiState =
-        AgentUiState(questions = listOf(AgentQuestion("question", "Which module?", emptyList())))
-
-    /** A turn that just ended, leaving [files] proposed for review. */
-    private fun finishedWith(
-        files: Int,
-        title: String? = null,
-    ): AgentUiState =
-        AgentUiState(
-            turns =
-                listOfNotNull(title?.let { Turn.User("u1", it, "now") }) +
-                    (1..files).map { index ->
-                        Turn.Agent(
-                            "turn$index",
-                            "",
-                            listOf(
-                                Block.Diff(
-                                    "diff$index",
-                                    "File$index.kt",
-                                    "src",
-                                    1,
-                                    0,
-                                    emptyList(),
-                                    DiffDecision.PROPOSED,
-                                    "/src/File$index.kt",
-                                    null,
-                                ),
-                            ),
-                        )
-                    },
-        )
-
-    private fun agentTurns(vararg blocks: Block): List<Turn> = listOf(Turn.Agent("turn", "", blocks.toList()))
-
-    private class Session(
-        val path: String,
-        val label: String,
-        state: AgentUiState = AgentUiState(workspacePath = path),
-    ) {
-        val state = MutableStateFlow(state)
-
-        fun asTracked(): AgentAttentionSession = AgentAttentionSession(path = path, label = label, state = state)
-    }
 }

@@ -68,6 +68,19 @@ class IdeActionsTest {
     }
 
     @Test
+    fun nextUnseenAgentSessionTakesCtrlShiftGOnEveryPlatform() {
+        resolversPerPlatform().forEach { (platform, actions) ->
+            val expected = AgentActions.NEXT_UNSEEN
+            assertEquals(expected, actions.tap(Key.G, isCtrlPressed = true, isShiftPressed = true), platform)
+            assertEquals(expected, actions.tap(Key.G, isMetaPressed = true, isShiftPressed = true), platform)
+            // G stays with typing, on its own and with one modifier.
+            assertNull(actions.tap(Key.G), platform)
+            assertNull(actions.tap(Key.G, isCtrlPressed = true), platform)
+            assertNull(actions.tap(Key.G, isShiftPressed = true), platform)
+        }
+    }
+
+    @Test
     fun windowsAndLinuxToolWindowsTakeAltDigitsAndCtrlDigits() {
         val actions = IdeActions(KeymapManager(mac = false))
 

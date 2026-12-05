@@ -159,7 +159,7 @@ import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
 import su.kidoz.jetaprog.app.ui.toolbar.RunConfigurationSelector
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeEffect
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
-import su.kidoz.jetaprog.app.viewmodel.AttentionSignal
+import su.kidoz.jetaprog.app.viewmodel.AgentAttentionLink
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
@@ -474,17 +474,30 @@ private fun MainScreenContent(
     val viewingWorktree = agentViewModel !== session.agentSessionViewModel
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
-    // The attention tracker counts a session as seen once the Agent window shows it, and asks
-    // for that window when the user opens a session from a toast.
-    val agentUnseen by session.agentAttention.unseen.collectAsState()
+    // The attention link counts a session as seen once the Agent window shows it, asks for
+    // that window when the user opens a session from a toast, and keeps the system informed
+    // of what waits while the user is in another program.
+    val systemAttention = LocalSystemAttention.current
+    val selectActivityItem by rememberUpdatedState(onSelectedActivityItemChange)
+    val agentAttention =
+        remember(session, systemAttention) {
+            AgentAttentionLink(
+                tracker = session.agentAttention,
+                system = systemAttention,
+                notifications = app.notificationCenter,
+                showAgentWindow = { selectActivityItem(ActivityBarItem.AGENT) },
+                scope = coroutineScope,
+            )
+        }
+    val agentUnseen by agentAttention.unseen.collectAsState()
     val activeAgentState by agentViewModel.state.collectAsState()
     val agentWindowShown = selectedActivityItem == ActivityBarItem.AGENT
     val activeAgentPath = activeAgentState.workspacePath
-    LaunchedEffect(session, agentWindowShown, activeAgentPath) {
-        session.agentAttention.watch(agentWindowShown, activeAgentPath)
+    LaunchedEffect(agentAttention, agentWindowShown, activeAgentPath) {
+        agentAttention.window(agentWindowShown, activeAgentPath)
     }
-    LaunchedEffect(session) {
-        session.agentAttention.reveals.collect { onSelectedActivityItemChange(ActivityBarItem.AGENT) }
+    DisposableEffect(agentAttention) {
+        onDispose { agentAttention.close() }
     }
     val agentBadge =
         if (agentUnseen.count > 0) {
@@ -492,20 +505,6 @@ private fun MainScreenContent(
         } else {
             emptyMap()
         }
-
-    // Outside the window, the system tells the user what waits while they are in another
-    // program: the dock icon counts the sessions to see and bounces for each piece of news.
-    val systemAttention = LocalSystemAttention.current
-    val attentionSignal = remember(systemAttention) { AttentionSignal(systemAttention) }
-    LaunchedEffect(systemAttention, agentUnseen.count) {
-        systemAttention.setBadgeCount(agentUnseen.count)
-    }
-    LaunchedEffect(systemAttention, session) {
-        session.agentAttention.news.collect { attentionSignal.news() }
-    }
-    DisposableEffect(systemAttention) {
-        onDispose { systemAttention.setBadgeCount(0) }
-    }
 
     val currentProjectPath = session.projectPath
     val notificationCenter = app.notificationCenter
@@ -913,6 +912,10 @@ private fun MainScreenContent(
                 cycleAgentSession(false)
             }
 
+            AgentActions.NEXT_UNSEEN -> {
+                agentAttention.revealFirstUnseen()
+            }
+
             else -> {
                 when (val item = toolWindowItemFor(action)) {
                     ActivityBarItem.TERMINAL -> openTerminalTab()
@@ -960,6 +963,7 @@ private fun MainScreenContent(
                 },
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
+                onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
             )
 
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
@@ -2083,6 +2087,7 @@ private fun IntelliJMenuBar(
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
+    onRevealUnseenAgentSession: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val gradleState by session.gradleViewModel.state.collectAsState()
@@ -2181,6 +2186,13 @@ private fun IntelliJMenuBar(
                         enabled = canCycleAgentSessions,
                     ) {
                         onCycleAgentSession(false)
+                    },
+                    // It opens the Agent window from anywhere, so it needs nothing showing.
+                    MenuEntry(
+                        "Next Unseen Agent Session",
+                        keymapShortcut(AgentActions.NEXT_UNSEEN),
+                    ) {
+                        onRevealUnseenAgentSession()
                     },
                     null,
                     MenuEntry("Terminal", keymapShortcut(ToolWindowActions.TERMINAL), onClick = onOpenTerminalTab),

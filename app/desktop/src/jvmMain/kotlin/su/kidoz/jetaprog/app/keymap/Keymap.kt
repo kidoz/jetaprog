@@ -258,8 +258,9 @@ public object VcsActions {
 }
 
 /**
- * Agent-session action identifiers. Each one switches the agent surface to the
- * next or the previous open session while the Agent tool window is showing.
+ * Agent-session action identifiers. The first two switch the agent surface to the
+ * next or the previous open session while the Agent tool window is showing; the last
+ * one shows that window on the first session with unseen work, from anywhere.
  */
 public object AgentActions {
     /** Shows the next open agent session: Main, then each linked worktree in order. */
@@ -267,6 +268,9 @@ public object AgentActions {
 
     /** Shows the previous open agent session, wrapping around to the last worktree. */
     public const val PREVIOUS_SESSION: String = "agent.previousSession"
+
+    /** Shows the first agent session with work the user has not seen yet. */
+    public const val NEXT_UNSEEN: String = "agent.nextUnseen"
 }
 
 /**
@@ -352,6 +356,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         ToolWindowActions.TERMINAL to "Terminal Tool Window",
         AgentActions.NEXT_SESSION to "Next Agent Session",
         AgentActions.PREVIOUS_SESSION to "Previous Agent Session",
+        AgentActions.NEXT_UNSEEN to "Next Unseen Agent Session",
     )
 
 /**
@@ -421,6 +426,7 @@ public object DefaultKeymap {
             // Agent sessions: the chords IDEs use to cycle tabs
             AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
             AgentActions.PREVIOUS_SESSION to KeyboardShortcut(Key.Tab, ctrl = true, shift = true),
+            AgentActions.NEXT_UNSEEN to KeyboardShortcut(Key.G, ctrl = true, shift = true),
         )
 
     /** The left tool windows and the digit of their stripe key, in stripe order. */
@@ -573,6 +579,7 @@ public class IdeActions(
                 ToolWindowActions.TERMINAL,
                 AgentActions.NEXT_SESSION,
                 AgentActions.PREVIOUS_SESSION,
+                AgentActions.NEXT_UNSEEN,
             )
     }
 }

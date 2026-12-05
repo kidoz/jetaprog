@@ -130,11 +130,16 @@ public class AgentAttentionTracker internal constructor(
         events.trySend(Event.WindowWatched(shown, path))
     }
 
-    /** Shows the first unseen session in tab order, the way the action of a toast does. */
-    public fun revealFirstUnseen() {
-        unseenFlow.value.paths
-            .firstOrNull()
-            ?.let { reveal(it, openReview = false) }
+    /**
+     * Shows the first unseen session in tab order, the way the action of a toast does.
+     *
+     * @return Whether there was a session to show.
+     */
+    public fun revealFirstUnseen(): Boolean {
+        if (closed) return false
+        val path = unseenFlow.value.paths.firstOrNull() ?: return false
+        reveal(path, openReview = false)
+        return true
     }
 
     /** Ends the tracking and dismisses every toast it raised, so that none outlives its project. */
