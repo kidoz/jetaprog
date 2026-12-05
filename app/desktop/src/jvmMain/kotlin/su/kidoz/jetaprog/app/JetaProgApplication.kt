@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -47,6 +48,8 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.recent.RecentProjectsService
 import su.kidoz.jetaprog.settings.storage.JvmSettingsStorage
+import su.kidoz.jetaprog.settings.storage.SettingsStorage
+import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -61,8 +64,14 @@ import java.util.UUID
  * Holds global (application-scoped) services and manages the current [ProjectSession].
  * When the user opens a different project, the old session is shut down and a new one
  * is created via [openProject].
+ *
+ * @param settingsStorage Where the IDE, user and workspace settings are read from and written to.
+ * @param windowStateStore Where the size and position of the main window are kept between runs.
  */
-public class JetaProgApplication {
+public class JetaProgApplication(
+    settingsStorage: SettingsStorage = JvmSettingsStorage(),
+    windowStateStore: WindowStateStore = WindowStateStore(),
+) {
     /**
      * The platform instance.
      */
@@ -109,11 +118,6 @@ public class JetaProgApplication {
      */
     private val lintProviderRegistry: LintProviderRegistry = LintProviderRegistry(lintEngine)
 
-    /**
-     * The settings storage.
-     */
-    private val settingsStorage: JvmSettingsStorage = JvmSettingsStorage()
-
     /** Password-free database profile persistence under the IDE configuration directory. */
     private val databaseProfileStore: JvmDatabaseProfileStore =
         JvmDatabaseProfileStore(
@@ -128,6 +132,12 @@ public class JetaProgApplication {
      */
     private val settingsService: DefaultSettingsService = DefaultSettingsService(settingsStorage)
 
+    init {
+        // The stored settings must be in effect for the very first frame: the theme picks the
+        // palette there, before any effect could run. The settings file is small, so blocking is fine.
+        runBlocking { settingsService.initialize() }
+    }
+
     /**
      * The application-wide keymap. Custom overrides are re-applied whenever
      * the user edits shortcuts in Settings → Keymap (or the settings file).
@@ -141,6 +151,10 @@ public class JetaProgApplication {
      * The appearance settings stream, used to drive the IDE color theme.
      */
     public val appearanceSettings: Flow<AppearanceSettings> = settingsService.appearance
+
+    /** The appearance settings in effect right now, for the frame drawn before the stream is collected. */
+    public val currentAppearance: AppearanceSettings
+        get() = settingsService.getCurrentSettings().appearance
 
     /**
      * The settings view model (global).
@@ -168,6 +182,9 @@ public class JetaProgApplication {
      * IDE-scoped persistence for the Welcome Hub's recent-projects list.
      */
     private val recentProjectsService: RecentProjectsService = RecentProjectsService()
+
+    /** IDE-scoped persistence for the size and position of the main window. */
+    internal val windowStateStore: WindowStateStore = windowStateStore
 
     /**
      * The Welcome Hub view model (global). Shown when no project is open.
@@ -239,6 +256,9 @@ public class JetaProgApplication {
         // Shut down the old session
         _session.value?.shutdown()
 
+        // Layer the new project's settings under the user's before the session reads them
+        settingsService.initialize(projectPath)
+
         // Create and initialize a new session
         val newSession =
             ProjectSession(
@@ -278,6 +298,8 @@ public class JetaProgApplication {
     private suspend fun closeCurrentProject() {
         _session.value?.shutdown()
         _session.value = null
+        // The closed project's settings no longer apply
+        settingsService.initialize(null)
         welcomeViewModel.dispatch(WelcomeIntent.Refresh)
     }
 

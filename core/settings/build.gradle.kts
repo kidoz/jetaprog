@@ -15,6 +15,7 @@ kotlin {
         jvmMain {
             dependencies {
                 implementation(libs.kotlin.logging)
+                implementation(libs.logback)
             }
         }
         commonTest {

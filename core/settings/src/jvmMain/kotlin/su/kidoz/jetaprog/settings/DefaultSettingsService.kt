@@ -151,6 +151,11 @@ public class DefaultSettingsService(
                     logger.warn(error) { "Failed to load user settings, using defaults" }
                 }
 
+            // Without an open project there is no workspace layer; drop the one of the project that was closed
+            if (_projectPath == null) {
+                workspaceSettingsState.value = null
+            }
+
             // Load workspace settings if project path is set
             _projectPath?.let { path ->
                 storage
@@ -199,6 +204,7 @@ public class DefaultSettingsService(
                     languages = mergeLanguages(defaults.languages, user.languages, workspace.languages),
                     tools = mergeTools(defaults.tools, user.tools, workspace.tools),
                     plugins = mergePlugins(defaults.plugins, user.plugins, workspace.plugins),
+                    keymap = mergeKeymap(user.keymap, workspace.keymap),
                 )
             } else {
                 user
@@ -427,5 +433,18 @@ public class DefaultSettingsService(
                 },
             trustedSources = user.trustedSources + workspace.trustedSources,
             pluginSettings = user.pluginSettings + workspace.pluginSettings,
+        )
+
+    /**
+     * Merge keymap settings.
+     *
+     * Custom shortcuts are combined, with the workspace overriding the same action.
+     */
+    private fun mergeKeymap(
+        user: KeymapSettings,
+        workspace: KeymapSettings,
+    ): KeymapSettings =
+        KeymapSettings(
+            customShortcuts = user.customShortcuts + workspace.customShortcuts,
         )
 }

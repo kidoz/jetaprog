@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,11 +37,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -54,8 +57,9 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.platform.attention.JvmSystemAttention
-import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.Theme
+import su.kidoz.jetaprog.settings.window.WindowBounds
+import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.awt.Cursor
 import java.awt.Window
 import java.io.File
@@ -66,14 +70,17 @@ import kotlin.math.roundToInt
  */
 public fun main(): Unit =
     application {
-        val windowState = rememberWindowState()
+        val app = remember { JetaProgApplication() }
+        // Read before the first frame: the window is sized before it is shown, so restoring
+        // the bounds later would make it jump.
+        val restoredBounds = remember { restoreMainWindowBounds(app.windowStateStore) }
+        val windowState = rememberMainWindowState(restoredBounds)
         val iconPainter = rememberJetaProgIcon()
 
-        val app = remember { JetaProgApplication() }
         val transitionScope = rememberCoroutineScope()
         val pendingTransition by app.pendingProjectTransition.collectAsState()
-        // The stored appearance setting picks the palette; SYSTEM follows the OS.
-        val appearance by app.appearanceSettings.collectAsState(initial = AppearanceSettings.DEFAULT)
+        // The stored appearance setting picks the palette, from the first frame on; SYSTEM follows the OS.
+        val appearance by app.appearanceSettings.collectAsState(initial = app.currentAppearance)
         val darkTheme =
             when (appearance.theme) {
                 Theme.DARK -> true
@@ -105,6 +112,8 @@ public fun main(): Unit =
                     runBlocking { app.shutdown() }
                 }
             }
+
+            PersistWindowState(windowState, restoredBounds, app.windowStateStore)
 
             JetaProgTheme(darkTheme = darkTheme) {
                 Surface(
@@ -163,6 +172,52 @@ private fun toggleMaximize(windowState: WindowState) {
         } else {
             WindowPlacement.Maximized
         }
+}
+
+/** Compose's own default, so a first launch opens where it does today. */
+private val DEFAULT_WINDOW_SIZE = DpSize(800.dp, 600.dp)
+
+/** How long the window must stay unchanged before its bounds are stored. */
+internal const val WINDOW_STATE_SETTLE_MILLIS = 1_000L
+
+/** The stored bounds when they fit the connected displays; null opens the window with the default placement. */
+private fun restoreMainWindowBounds(store: WindowStateStore): WindowBounds? =
+    store.load()?.let { fitToScreens(it, currentScreens(), MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT) }
+
+/** The state to open the window with: the stored [restored] bounds, or Compose's default placement. */
+@Composable
+private fun rememberMainWindowState(restored: WindowBounds?): WindowState =
+    rememberWindowState(
+        placement = if (restored?.maximized == true) WindowPlacement.Maximized else WindowPlacement.Floating,
+        position = restored?.let { WindowPosition.Absolute(it.x.dp, it.y.dp) } ?: WindowPosition.PlatformDefault,
+        size = restored?.let { DpSize(it.width.dp, it.height.dp) } ?: DEFAULT_WINDOW_SIZE,
+    )
+
+/**
+ * Keeps [store] current with the window's restorable bounds: once the window has settled after
+ * a change, and once more when the window goes away.
+ *
+ * @param restored The bounds the window opened with, which stand in for its floating bounds until it floats.
+ */
+@Composable
+internal fun PersistWindowState(
+    windowState: WindowState,
+    restored: WindowBounds?,
+    store: WindowStateStore,
+) {
+    val tracker = remember { FloatingBoundsTracker(restored) }
+
+    LaunchedEffect(windowState) {
+        snapshotFlow { windowObservationOf(windowState) }
+            .persistWhenSettled(tracker, WINDOW_STATE_SETTLE_MILLIS) { store.save(it) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            // The settled write is cancelled with the effect above, so record the final state here.
+            tracker.record(windowObservationOf(windowState))?.let { bounds -> runBlocking { store.save(bounds) } }
+        }
+    }
 }
 
 /**

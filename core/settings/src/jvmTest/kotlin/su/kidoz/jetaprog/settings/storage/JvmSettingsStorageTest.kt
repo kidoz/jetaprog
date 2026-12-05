@@ -1,0 +1,77 @@
+package su.kidoz.jetaprog.settings.storage
+
+import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.settings.SettingsScope
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.KeymapSettings
+import su.kidoz.jetaprog.settings.model.ShortcutSpec
+import su.kidoz.jetaprog.settings.model.Theme
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class JvmSettingsStorageTest {
+    @Test
+    fun settingsRoundTripThroughTheirJsonFiles() =
+        runTest {
+            withIdeHome { home ->
+                val project = Files.createTempDirectory("jetaprog-project").toFile()
+                val storage = JvmSettingsStorage()
+                val settings =
+                    AllSettings.DEFAULT.copy(
+                        appearance = AppearanceSettings(theme = Theme.LIGHT),
+                        keymap =
+                            KeymapSettings(
+                                customShortcuts =
+                                    mapOf(
+                                        "execution.run" to ShortcutSpec(keyCode = 82, shift = true),
+                                    ),
+                            ),
+                    )
+
+                assertTrue(storage.save(SettingsScope.IDE, settings).isSuccess)
+                assertEquals(settings, storage.load(SettingsScope.IDE).getOrThrow())
+                assertTrue(File(home, "config/settings.json").isFile)
+
+                assertTrue(storage.save(SettingsScope.WORKSPACE, settings, project.absolutePath).isSuccess)
+                assertEquals(settings, storage.load(SettingsScope.WORKSPACE, project.absolutePath).getOrThrow())
+                assertTrue(File(project, ".jetaprog/settings.json").isFile)
+            }
+        }
+
+    @Test
+    fun aScopeWithoutAFileLoadsNothing() =
+        runTest {
+            withIdeHome {
+                val storage = JvmSettingsStorage()
+
+                assertFalse(storage.exists(SettingsScope.IDE))
+                assertNull(storage.load(SettingsScope.IDE).getOrThrow())
+            }
+        }
+
+    /** Points the IDE home at a fresh directory for the duration of [block]. */
+    private suspend fun withIdeHome(block: suspend (home: File) -> Unit) {
+        val home = Files.createTempDirectory("jetaprog-home").toFile()
+        val previous = System.getProperty(HOME_PROPERTY)
+        System.setProperty(HOME_PROPERTY, home.absolutePath)
+        try {
+            block(home)
+        } finally {
+            if (previous == null) {
+                System.clearProperty(HOME_PROPERTY)
+            } else {
+                System.setProperty(HOME_PROPERTY, previous)
+            }
+        }
+    }
+
+    private companion object {
+        const val HOME_PROPERTY = "jetaprog.home"
+    }
+}

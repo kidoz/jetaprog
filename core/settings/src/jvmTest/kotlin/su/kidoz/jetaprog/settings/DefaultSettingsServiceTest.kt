@@ -1,0 +1,154 @@
+package su.kidoz.jetaprog.settings
+
+import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.KeymapSettings
+import su.kidoz.jetaprog.settings.model.ShortcutSpec
+import su.kidoz.jetaprog.settings.model.Theme
+import su.kidoz.jetaprog.settings.storage.SettingsStorage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class DefaultSettingsServiceTest {
+    @Test
+    fun initializeExposesTheStoredUserSettings() =
+        runTest {
+            val storage = InMemorySettingsStorage()
+            storage.store(SettingsScope.USER, appearance = AppearanceSettings(theme = Theme.LIGHT))
+            val service = DefaultSettingsService(storage)
+
+            service.initialize()
+
+            assertEquals(Theme.LIGHT, service.getCurrentSettings().appearance.theme)
+            assertEquals(Theme.LIGHT, service.getRawSettings(SettingsScope.USER)?.appearance?.theme)
+        }
+
+    @Test
+    fun openingAProjectLayersItsSettingsOverTheUsers() =
+        runTest {
+            val storage = InMemorySettingsStorage()
+            storage.store(SettingsScope.USER, appearance = AppearanceSettings(theme = Theme.LIGHT, fontSize = 15))
+            storage.store(
+                SettingsScope.WORKSPACE,
+                projectPath = PROJECT,
+                appearance = AppearanceSettings(theme = Theme.SYSTEM),
+            )
+            val service = DefaultSettingsService(storage)
+
+            service.initialize(PROJECT)
+
+            val appearance = service.getCurrentSettings().appearance
+            assertEquals(Theme.SYSTEM, appearance.theme)
+            assertEquals(15, appearance.fontSize)
+        }
+
+    @Test
+    fun workspaceShortcutsOverrideTheUsersOnlyForTheSameAction() =
+        runTest {
+            val goToDeclaration = ShortcutSpec(keyCode = 71, ctrl = true)
+            val run = ShortcutSpec(keyCode = 82, ctrl = true)
+            val projectRun = ShortcutSpec(keyCode = 82, shift = true)
+            val storage = InMemorySettingsStorage()
+            storage.store(
+                scope = SettingsScope.USER,
+                keymap = KeymapSettings(customShortcuts = mapOf(GOTO_DECLARATION to goToDeclaration, RUN to run)),
+            )
+            storage.store(
+                scope = SettingsScope.WORKSPACE,
+                projectPath = PROJECT,
+                keymap = KeymapSettings(customShortcuts = mapOf(RUN to projectRun)),
+            )
+            val service = DefaultSettingsService(storage)
+
+            service.initialize(PROJECT)
+
+            assertEquals(
+                mapOf(GOTO_DECLARATION to goToDeclaration, RUN to projectRun),
+                service.getCurrentSettings().keymap.customShortcuts,
+            )
+        }
+
+    @Test
+    fun leavingTheProjectDropsTheWorkspaceLayer() =
+        runTest {
+            val storage = InMemorySettingsStorage()
+            storage.store(SettingsScope.USER, appearance = AppearanceSettings(theme = Theme.LIGHT))
+            storage.store(
+                SettingsScope.WORKSPACE,
+                projectPath = PROJECT,
+                appearance = AppearanceSettings(theme = Theme.SYSTEM),
+            )
+            val service = DefaultSettingsService(storage)
+            service.initialize(PROJECT)
+
+            service.initialize()
+
+            assertNull(service.getRawSettings(SettingsScope.WORKSPACE))
+            assertEquals(Theme.LIGHT, service.getCurrentSettings().appearance.theme)
+        }
+
+    private companion object {
+        const val PROJECT = "/work/project"
+        const val GOTO_DECLARATION = "navigation.gotoDeclaration"
+        const val RUN = "execution.run"
+    }
+}
+
+/** Keeps one settings document per scope (and per project) in memory. */
+private class InMemorySettingsStorage : SettingsStorage {
+    val documents = mutableMapOf<String, AllSettings>()
+
+    override suspend fun load(
+        scope: SettingsScope,
+        projectPath: String?,
+    ): Result<AllSettings?> = Result.success(documents[key(scope, projectPath)])
+
+    override suspend fun save(
+        scope: SettingsScope,
+        settings: AllSettings,
+        projectPath: String?,
+    ): Result<Unit> {
+        documents[key(scope, projectPath)] = settings
+        return Result.success(Unit)
+    }
+
+    override suspend fun exists(
+        scope: SettingsScope,
+        projectPath: String?,
+    ): Boolean = key(scope, projectPath) in documents
+
+    override suspend fun delete(
+        scope: SettingsScope,
+        projectPath: String?,
+    ): Result<Unit> {
+        documents.remove(key(scope, projectPath))
+        return Result.success(Unit)
+    }
+
+    override fun getPath(
+        scope: SettingsScope,
+        projectPath: String?,
+    ): String = key(scope, projectPath)
+
+    /** Stores [appearance] and [keymap] on top of the defaults under [scope]. */
+    fun store(
+        scope: SettingsScope,
+        projectPath: String? = null,
+        appearance: AppearanceSettings = AppearanceSettings.DEFAULT,
+        keymap: KeymapSettings = KeymapSettings.DEFAULT,
+    ) {
+        documents[key(scope, projectPath)] = AllSettings.DEFAULT.copy(appearance = appearance, keymap = keymap)
+    }
+
+    private fun key(
+        scope: SettingsScope,
+        projectPath: String?,
+    ): String =
+        when (scope) {
+            SettingsScope.IDE -> "ide"
+            SettingsScope.USER -> "user"
+            SettingsScope.WORKSPACE -> "workspace:${requireNotNull(projectPath)}"
+        }
+}
