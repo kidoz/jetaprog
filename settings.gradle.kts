@@ -1,3 +1,17 @@
+pluginManagement {
+    repositories {
+        mavenCentral()
+        google()
+        // The toolchain resolver is published only to the Plugin Portal.
+        gradlePluginPortal {
+            content {
+                includeGroup("org.gradle.toolchains")
+                includeGroup("org.gradle.toolchains.foojay-resolver-convention")
+            }
+        }
+    }
+}
+
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
@@ -10,7 +24,6 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         google()
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
         // Gradle Tooling API is published here, not to Maven Central.
         maven("https://repo.gradle.org/gradle/libs-releases") {
             content { includeGroup("org.gradle") }

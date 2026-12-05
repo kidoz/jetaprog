@@ -3,10 +3,12 @@ plugins {
 }
 
 repositories {
-    gradlePluginPortal()
-    google()
     mavenCentral()
-    maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+    google()
+    // ktlint-gradle is published only to the Plugin Portal.
+    gradlePluginPortal {
+        content { includeGroup("org.jlleitschuh.gradle") }
+    }
 }
 
 dependencies {
