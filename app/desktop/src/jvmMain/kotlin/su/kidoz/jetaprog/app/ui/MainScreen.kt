@@ -157,6 +157,7 @@ import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
 import su.kidoz.jetaprog.app.ui.toolbar.RunConfigurationSelector
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeEffect
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
+import su.kidoz.jetaprog.app.viewmodel.AttentionSignal
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
@@ -488,6 +489,20 @@ private fun MainScreenContent(
         } else {
             emptyMap()
         }
+
+    // Outside the window, the system tells the user what waits while they are in another
+    // program: the dock icon counts the sessions to see and bounces for each piece of news.
+    val systemAttention = LocalSystemAttention.current
+    val attentionSignal = remember(systemAttention) { AttentionSignal(systemAttention) }
+    LaunchedEffect(systemAttention, agentUnseen.count) {
+        systemAttention.setBadgeCount(agentUnseen.count)
+    }
+    LaunchedEffect(systemAttention, session) {
+        session.agentAttention.news.collect { attentionSignal.news() }
+    }
+    DisposableEffect(systemAttention) {
+        onDispose { systemAttention.setBadgeCount(0) }
+    }
 
     val currentProjectPath = session.projectPath
     val notificationCenter = app.notificationCenter

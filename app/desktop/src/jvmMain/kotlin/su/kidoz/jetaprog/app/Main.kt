@@ -22,6 +22,7 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,12 +46,14 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.ProjectTransitionDialog
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.platform.attention.JvmSystemAttention
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.Theme
 import java.awt.Cursor
@@ -109,6 +112,8 @@ public fun main(): Unit =
                     color = LocalIntelliJColors.current.background,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        // What the system shows of the agent sessions while the user is in another program.
+                        val systemAttention = remember(window) { JvmSystemAttention(window) }
                         Column(modifier = Modifier.fillMaxSize()) {
                             IdeTitleBar(
                                 app = app,
@@ -116,7 +121,9 @@ public fun main(): Unit =
                                 onToggleMaximize = { toggleMaximize(windowState) },
                                 onClose = requestExit,
                             )
-                            MainScreen(app)
+                            CompositionLocalProvider(LocalSystemAttention provides systemAttention) {
+                                MainScreen(app)
+                            }
                         }
                         // Edge/corner handles that resize the undecorated window.
                         if (windowState.placement == WindowPlacement.Floating) {

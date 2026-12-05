@@ -29,8 +29,8 @@ import su.kidoz.jetaprog.app.ui.agent.agentSessionTabLabel
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** Room for reveal requests queued ahead of the shell's collector. */
-private const val REVEAL_BUFFER = 8
+/** Room for the signals queued ahead of the shell's collectors. */
+private const val SIGNAL_BUFFER = 8
 
 /**
  * The sessions with something the user has not seen yet.
@@ -62,6 +62,8 @@ internal data class AgentAttentionSession(
  * [watch]. The shell badges [unseen]. While the Agent window is hidden, each unseen session also
  * raises a toast whose action shows the session through [show] and asks for the window in
  * [reveals]; with the window open on another session, its tab and the banner already tell it.
+ * Each piece of news also reaches [news] whatever the user looks at: the shell asks the system
+ * for attention while they are in another program.
  *
  * Every input reaches one handler in arrival order, so the tracker takes no locks. The state a
  * session starts with is never news: reopening a project raises nothing.
@@ -79,7 +81,8 @@ public class AgentAttentionTracker internal constructor(
 ) {
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val unseenFlow = MutableStateFlow(AgentUnseen())
-    private val revealRequests = MutableSharedFlow<String>(extraBufferCapacity = REVEAL_BUFFER)
+    private val revealRequests = MutableSharedFlow<String>(extraBufferCapacity = SIGNAL_BUFFER)
+    private val newsRequests = MutableSharedFlow<String>(extraBufferCapacity = SIGNAL_BUFFER)
     private val liveToasts = ConcurrentHashMap<String, Long>()
 
     /** The sessions with something the user has not seen yet, in tab order. */
@@ -87,6 +90,13 @@ public class AgentAttentionTracker internal constructor(
 
     /** The checkout of each session to show in the Agent window, in the order the toasts asked for it. */
     public val reveals: SharedFlow<String> = revealRequests.asSharedFlow()
+
+    /**
+     * The checkout of each session that came to wait for the user or finished with files to
+     * review, in the order it happened. Unlike [reveals], this does not depend on what the user
+     * is looking at: the system points them at the application while they are in another program.
+     */
+    public val news: SharedFlow<String> = newsRequests.asSharedFlow()
 
     // Only the handler touches these.
     private val tracked = linkedMapOf<String, Tracked>()
@@ -183,6 +193,7 @@ public class AgentAttentionTracker internal constructor(
         val need = snapshot.need
         when {
             need != null && need != before.need -> {
+                announce(path)
                 raise(path, entry, Reason.DECISION, decisionToast(path, entry, need))
             }
 
@@ -192,6 +203,7 @@ public class AgentAttentionTracker internal constructor(
             }
 
             need == null && before.streaming && !snapshot.streaming && snapshot.pendingFiles > 0 -> {
+                announce(path)
                 raise(path, entry, Reason.REVIEW, reviewToast(path, entry, snapshot.pendingFiles))
             }
 
@@ -212,6 +224,11 @@ public class AgentAttentionTracker internal constructor(
         // The user now sees whatever the session held, so it counts as seen.
         watched?.let { shownPath -> tracked[shownPath]?.let { entry -> clearUnseen(shownPath, entry) } }
         publish()
+    }
+
+    /** Tells the system that the session has news, whatever the user is looking at. */
+    private fun announce(path: String) {
+        newsRequests.tryEmit(path)
     }
 
     /**

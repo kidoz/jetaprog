@@ -31,6 +31,39 @@ class AgentAttentionTrackerTest {
     private val approval = Block.Approval("permission", "Run tests", "./gradlew test")
 
     @Test
+    fun eachPieceOfNewsReachesTheSystemWhateverTheUserLooksAt() =
+        runTest {
+            val main = Session("/project", "Main")
+            val watched = Session("/project-wt", "a1b2c3d4")
+            val tracker = tracker(main, watched)
+            val news = mutableListOf<String>()
+            backgroundScope.launch { tracker.news.collect { news += it } }
+            runCurrent()
+            // The Agent window is open, on the second session.
+            tracker.watch(shown = true, path = "/project-wt")
+            main.state.value = running()
+            watched.state.value = running()
+            runCurrent()
+            assertTrue(news.isEmpty(), "nothing happened yet")
+
+            watched.state.value = waitingForApproval()
+            main.state.value = finishedWith(files = 1)
+            runCurrent()
+            // A request that settles and a review that is dismissed are not news.
+            watched.state.value = AgentUiState(isStreaming = true)
+            main.state.value = AgentUiState()
+            runCurrent()
+            watched.state.value = finishedWith(files = 3)
+            runCurrent()
+
+            assertEquals(
+                listOf("/project-wt", "/project", "/project-wt"),
+                news,
+                "the session on screen counts too: the user may be in another program",
+            )
+        }
+
+    @Test
     fun theStateASessionStartsWithIsNotNews() =
         runTest {
             val worktree = Session("/project-wt", "a1b2c3d4", waitingForApproval())
