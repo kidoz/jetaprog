@@ -53,8 +53,7 @@ public data class NavigationState(
     val usagesResult: FindUsagesResult? = null,
     /** What the usages popup is listing; drives its heading. */
     val usagesPopupMode: UsagesPopupMode = UsagesPopupMode.USAGES,
-    // Usages of a symbol, highlighted in the editor (Highlight Usages in File)
-    /** The highlighted usages, in document order. */
+    /** Usages of the symbol under the caret (Highlight Usages in File), in document order. */
     val usageHighlights: List<UsageHighlight> = emptyList(),
     /** Index in [usageHighlights] that stepping has reached, or -1 before the first step. */
     val currentUsageHighlightIndex: Int = -1,

@@ -305,7 +305,8 @@ public fun handleNavigationKeyEvent(
 
         // F3 / Shift+F3 step through highlighted usages; with none they are left to the focused component.
         NavigationActions.NEXT_HIGHLIGHTED, NavigationActions.PREV_HIGHLIGHTED -> {
-            if (viewModel.state.value.usageHighlights.isEmpty()) return false
+            val highlights = viewModel.state.value.usageHighlights
+            if (highlights.isEmpty()) return false
             scope.launch {
                 viewModel.processIntent(
                     NavigationIntent.StepHighlightedUsage(
