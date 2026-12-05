@@ -396,7 +396,8 @@ private fun AgentSessionTab(
             SessionStatusDot(session)
             Text(
                 text = label,
-                color = if (active || isHovered) colors.textPrimary else colors.textSecondary,
+                // A session with something not yet seen reads as clearly as the active one.
+                color = if (active || isHovered || session.unseen) colors.textPrimary else colors.textSecondary,
                 fontSize = SESSION_TAB_LABEL_SIZE,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.gallery
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,9 @@ import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.components.ActivityBadge
+import su.kidoz.jetaprog.app.ui.components.ActivityBar
+import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -299,6 +303,26 @@ private fun AgentSessionTabsPreview() {
             // Every session in view, then a strip too narrow for them.
             AgentSessionTabs(switcher = switcher, actions = actions, modifier = Modifier.width(460.dp))
             AgentSessionTabs(switcher = switcher, actions = actions, modifier = Modifier.width(220.dp))
+        }
+    }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun ActivityBarBadgePreview() {
+    JetaProgTheme {
+        Box(modifier = Modifier.size(Dimensions.activityBarWidth.dp, 480.dp)) {
+            ActivityBar(
+                selectedItem = ActivityBarItem.PROJECT,
+                onItemClick = {},
+                // Two sessions wait for the user; another one merely finished.
+                badges =
+                    mapOf(
+                        ActivityBarItem.AGENT to ActivityBadge(count = 2, warning = true),
+                        ActivityBarItem.VCS to ActivityBadge(count = 1),
+                    ),
+            )
         }
     }
 }

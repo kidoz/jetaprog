@@ -6,6 +6,7 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -34,11 +37,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+
+/** Narrowest a badge gets, so that a single digit sits in a round pill. */
+private val BADGE_MIN_WIDTH = 16.dp
+
+/** Corner radius that rounds the badge into a pill. */
+private const val BADGE_CORNER_PERCENT = 50
 
 /**
  * Activity bar item representing a tool window.
@@ -62,6 +74,18 @@ public enum class ActivityBarItem(
 }
 
 /**
+ * A count drawn at the top end of an activity bar item, for what is new in its tool window.
+ *
+ * @property count How many things are new. Nothing is drawn while it is not positive.
+ * @property warning True when one of them waits for the user, which draws the badge in the warning color.
+ */
+@Immutable
+public data class ActivityBadge(
+    public val count: Int,
+    public val warning: Boolean = false,
+)
+
+/**
  * Modern flat-styled activity bar (left icon sidebar).
  *
  * Features:
@@ -69,12 +93,19 @@ public enum class ActivityBarItem(
  * - Larger icons (24dp) for better visibility
  * - Rounded pill indicator for selected item
  * - More vertical padding between icons
+ * - A badge on an item whose tool window holds something new
+ *
+ * @param selectedItem The item whose tool window is showing, or null when none is.
+ * @param onItemClick Receives the item of the button that was clicked.
+ * @param modifier Layout modifiers for the bar.
+ * @param badges The badge of each item whose tool window holds something new.
  */
 @Composable
 public fun ActivityBar(
     selectedItem: ActivityBarItem?,
     onItemClick: (ActivityBarItem) -> Unit,
     modifier: Modifier = Modifier,
+    badges: Map<ActivityBarItem, ActivityBadge> = emptyMap(),
 ) {
     Column(
         modifier =
@@ -92,6 +123,7 @@ public fun ActivityBar(
                 item = item,
                 isSelected = selectedItem == item,
                 onClick = { onItemClick(item) },
+                badge = badges[item],
             )
         }
 
@@ -113,6 +145,7 @@ private fun ActivityBarButton(
     item: ActivityBarItem,
     isSelected: Boolean,
     onClick: () -> Unit,
+    badge: ActivityBadge? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -139,6 +172,8 @@ private fun ActivityBarButton(
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                 .background(backgroundColor)
                 .hoverable(interactionSource)
+                // Published for assistive technology and UI tests.
+                .semantics { badge?.count?.takeIf { it > 0 }?.let { stateDescription = it.toString() } }
                 .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -160,6 +195,37 @@ private fun ActivityBarButton(
             contentDescription = item.label,
             tint = iconColor,
             modifier = Modifier.size(24.dp),
+        )
+
+        if (badge != null && badge.count > 0) {
+            ActivityBadgeMark(count = badge.count, warning = badge.warning)
+        }
+    }
+}
+
+/** A badge on a bar item: a pill in the warning or the accent color, with the count in the bar's own text color. */
+@Composable
+private fun BoxScope.ActivityBadgeMark(
+    count: Int,
+    warning: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.TopEnd)
+                .widthIn(min = BADGE_MIN_WIDTH)
+                .clip(RoundedCornerShape(BADGE_CORNER_PERCENT))
+                .background(if (warning) colors.warning else colors.accent)
+                .padding(horizontal = Spacing.xs.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = count.toString(),
+            color = colors.background,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }

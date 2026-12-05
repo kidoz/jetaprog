@@ -83,6 +83,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
+import su.kidoz.jetaprog.app.ui.components.ActivityBadge
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
 import su.kidoz.jetaprog.app.ui.components.BreadcrumbSegment
@@ -468,6 +469,25 @@ private fun MainScreenContent(
     val mainAgentState by session.agentSessionViewModel.state.collectAsState()
     val viewingWorktree = agentViewModel !== session.agentSessionViewModel
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
+
+    // The attention tracker counts a session as seen once the Agent window shows it, and asks
+    // for that window when the user opens a session from a toast.
+    val agentUnseen by session.agentAttention.unseen.collectAsState()
+    val activeAgentState by agentViewModel.state.collectAsState()
+    val agentWindowShown = selectedActivityItem == ActivityBarItem.AGENT
+    val activeAgentPath = activeAgentState.workspacePath
+    LaunchedEffect(session, agentWindowShown, activeAgentPath) {
+        session.agentAttention.watch(agentWindowShown, activeAgentPath)
+    }
+    LaunchedEffect(session) {
+        session.agentAttention.reveals.collect { onSelectedActivityItemChange(ActivityBarItem.AGENT) }
+    }
+    val agentBadge =
+        if (agentUnseen.count > 0) {
+            mapOf(ActivityBarItem.AGENT to ActivityBadge(agentUnseen.count, warning = agentUnseen.needsDecision))
+        } else {
+            emptyMap()
+        }
 
     val currentProjectPath = session.projectPath
     val notificationCenter = app.notificationCenter
@@ -971,10 +991,16 @@ private fun MainScreenContent(
                             ActivityBarItem.PROJECT,
                             ActivityBarItem.SEARCH,
                             ActivityBarItem.VCS,
-                            ActivityBarItem.AGENT,
                             ActivityBarItem.DATABASE,
                             -> {
                                 onSelectedActivityItemChange(if (selectedActivityItem == item) null else item)
+                            }
+
+                            ActivityBarItem.AGENT -> {
+                                // Opening the Agent window from its icon lands on the first session with news.
+                                val selecting = selectedActivityItem != ActivityBarItem.AGENT
+                                onSelectedActivityItemChange(if (selecting) ActivityBarItem.AGENT else null)
+                                if (selecting) session.agentAttention.revealFirstUnseen()
                             }
 
                             ActivityBarItem.DEBUG -> {
@@ -997,6 +1023,7 @@ private fun MainScreenContent(
                             }
                         }
                     },
+                    badges = agentBadge,
                 )
 
                 // Vertical divider between activity bar and project panel
@@ -1014,6 +1041,7 @@ private fun MainScreenContent(
                             state = wtState,
                             active = agentViewModel === entry.session,
                             branch = entry.tree.branch,
+                            unseen = wtState.workspacePath in agentUnseen.paths,
                         )
                     }
                 val checkoutLabel =
@@ -1037,6 +1065,7 @@ private fun MainScreenContent(
                                 state = mainAgentState,
                                 active = !viewingWorktree,
                                 branch = gitState.branch,
+                                unseen = mainAgentState.workspacePath in agentUnseen.paths,
                             ),
                         worktree = worktreeSummaries.firstOrNull(),
                         worktrees = worktreeSummaries,

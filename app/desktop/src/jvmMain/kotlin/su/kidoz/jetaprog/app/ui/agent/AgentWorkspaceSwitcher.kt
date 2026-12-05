@@ -67,6 +67,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
  * @property waitingForInput Whether an agent elicitation question is waiting on the user.
  * @property isRunning Whether this checkout currently has an active turn in flight.
  * @property activitySummary Short live context (pending command, question, active file, or error).
+ * @property unseen Whether the session holds something the user has not seen yet, which highlights its tab.
  */
 @Immutable
 public data class AgentCheckoutSummary(
@@ -85,6 +86,8 @@ public data class AgentCheckoutSummary(
     val waitingForInput: Boolean = false,
     val isRunning: Boolean = false,
     val activitySummary: String? = null,
+    /** Whether the session holds something the user has not seen yet, which highlights its tab. */
+    val unseen: Boolean = false,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean
@@ -196,12 +199,17 @@ public data class AgentWorkspaceSwitcherActions(
     val sessionShortcuts: AgentSessionShortcutHints? = null,
 )
 
-/** Derives a pure [AgentCheckoutSummary] from one checkout's live [AgentUiState]. */
+/**
+ * Derives a pure [AgentCheckoutSummary] from one checkout's live [AgentUiState].
+ *
+ * @param unseen Whether the session holds something the user has not seen yet.
+ */
 public fun checkoutSummary(
     checkout: AgentCheckout,
     state: AgentUiState,
     active: Boolean,
     branch: String? = null,
+    unseen: Boolean = false,
 ): AgentCheckoutSummary {
     val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
     val waitingForInput = state.questions.isNotEmpty() && attention.approval == null
@@ -249,6 +257,7 @@ public fun checkoutSummary(
         waitingForInput = waitingForInput,
         isRunning = state.isStreaming,
         activitySummary = activitySummary,
+        unseen = unseen,
     )
 }
 

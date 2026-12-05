@@ -50,6 +50,9 @@ import su.kidoz.jetaprog.app.ui.agent.PlanStep
 import su.kidoz.jetaprog.app.ui.agent.PlanStepStatus
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
+import su.kidoz.jetaprog.app.ui.components.ActivityBadge
+import su.kidoz.jetaprog.app.ui.components.ActivityBar
+import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.FileIcon
@@ -204,6 +207,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
 
         GallerySection("Agent · Session tabs") {
             SessionTabsSpecimen()
+        }
+
+        GallerySection("Agent · Sessions to see") {
+            ActivityBadgeSpecimen()
         }
 
         GallerySection("Agent · Workspace and checks") {
@@ -438,6 +445,30 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
 }
 
 private const val MAIN_CHECKOUT_PATH = "/projects/jetaprog"
+
+/** Tall enough for every item of the activity bar. */
+private val ACTIVITY_BAR_SPECIMEN_HEIGHT = 480.dp
+
+/**
+ * The count the activity bar carries while agent sessions hold something the user has not
+ * seen yet: in the warning color while one waits for the user, in the accent color otherwise.
+ */
+@Composable
+private fun ActivityBadgeSpecimen() {
+    var selected by remember { mutableStateOf<ActivityBarItem?>(ActivityBarItem.PROJECT) }
+    Box(modifier = Modifier.size(Dimensions.activityBarWidth.dp, ACTIVITY_BAR_SPECIMEN_HEIGHT)) {
+        ActivityBar(
+            selectedItem = selected,
+            onItemClick = { selected = it },
+            // Two sessions wait for the user; another one merely finished.
+            badges =
+                mapOf(
+                    ActivityBarItem.AGENT to ActivityBadge(count = 2, warning = true),
+                    ActivityBarItem.VCS to ActivityBadge(count = 1),
+                ),
+        )
+    }
+}
 
 /**
  * The session strip with every session in view, then too narrow for them: the dots carry

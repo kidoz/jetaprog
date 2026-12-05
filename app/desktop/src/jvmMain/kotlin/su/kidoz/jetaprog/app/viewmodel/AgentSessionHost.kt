@@ -181,6 +181,23 @@ public class AgentSessionHost(
         if (target === main) showMain() else showWorktree(worktreeEntries.first { it.session === target }.tree.path)
     }
 
+    /**
+     * Shows the session that edits [path], and opens its Review panel when [openReview] is set.
+     * A path that no open session edits changes nothing.
+     *
+     * @param path The checkout of the session to show: the project path for Main, or a worktree's path.
+     * @param openReview True to also show the changes of that session that wait for review.
+     */
+    public fun reveal(
+        path: String,
+        openReview: Boolean = false,
+    ) {
+        if (closed) return
+        val session = sessionAt(path) ?: return
+        if (session === main) showMain() else showWorktree(path)
+        if (openReview) session.dispatch(AgentIntent.ShowReview)
+    }
+
     /** Shuts down and removes the worktree session at [path], returning to [main] if it was active. */
     public suspend fun closeWorktree(path: String) {
         if (closed) return
@@ -239,6 +256,14 @@ public class AgentSessionHost(
         }
         main.dispose()
     }
+
+    /** The open session that edits [path]: Main for the project path, otherwise the worktree at that path. */
+    private fun sessionAt(path: String): AgentSessionViewModel? =
+        if (path == main.state.value.workspacePath) {
+            main
+        } else {
+            worktreeEntries.firstOrNull { it.tree.path == path }?.session
+        }
 
     private fun publishWorktrees() {
         val snapshot = worktreeEntries.toList()

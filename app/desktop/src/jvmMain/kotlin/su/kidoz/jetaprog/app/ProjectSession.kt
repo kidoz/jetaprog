@@ -70,6 +70,7 @@ import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
 import su.kidoz.jetaprog.app.ui.navigation.handleNavigationKeyEvent
+import su.kidoz.jetaprog.app.viewmodel.AgentAttentionTracker
 import su.kidoz.jetaprog.app.viewmodel.AgentSessionHost
 import su.kidoz.jetaprog.app.viewmodel.AgentSessionViewModel
 import su.kidoz.jetaprog.app.viewmodel.ConfigurationViewModel
@@ -80,6 +81,7 @@ import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
+import su.kidoz.jetaprog.app.viewmodel.attentionSessions
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
 import su.kidoz.jetaprog.app.viewmodel.repositoryRelativePath
 import su.kidoz.jetaprog.build.gradle.execution.JvmGradleExecutionService
@@ -694,6 +696,15 @@ public class ProjectSession(
             openWorktree = ::worktreeAgent,
         ).also { agentHostSlot = it }
 
+    /** Tells the user which agent sessions hold something new while the Agent window is not showing them. */
+    public val agentAttention: AgentAttentionTracker =
+        AgentAttentionTracker(
+            sessions = agentSessionHost.attentionSessions(sessionScope),
+            notifications = notificationCenter,
+            show = agentSessionHost::reveal,
+            scope = sessionScope,
+        )
+
     /**
      * The project-wide full-text search ("Find in Files") view model.
      */
@@ -1280,6 +1291,7 @@ public class ProjectSession(
      * Shuts down all project-scoped services in order.
      */
     public suspend fun shutdown() {
+        agentAttention.close()
         agentSessionHost.shutdown()
         gradleExecutionService.cancel()
         executionOrchestrator.dispose()
@@ -1303,6 +1315,7 @@ public class ProjectSession(
     }
 
     override fun dispose() {
+        agentAttention.close()
         debugService.dispose()
         sessionScope.cancel()
     }

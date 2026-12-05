@@ -328,6 +328,29 @@ class AgentSessionHostRestoreTest {
             assertEquals(0, launches)
         }
 
+    @Test
+    fun revealShowsTheSessionOfAPathAndCanOpenItsReview() =
+        runTest {
+            val main = model(mainPath)
+            val linked = model(tree.path)
+            val host = AgentSessionHost(main = main, openWorktree = { linked }).also { hosts += it }
+            host.attach(tree)
+            linked.awaitInitialization()
+            host.showMain()
+
+            host.reveal(tree.path, openReview = true)
+            assertSame(linked, host.active.value)
+            runCurrent()
+            assertTrue(linked.state.value.reviewVisible)
+
+            host.reveal(mainPath)
+            assertSame(main, host.active.value)
+            assertFalse(main.state.value.reviewVisible)
+
+            host.reveal("/a/path/no/session/edits", openReview = true)
+            assertSame(main, host.active.value, "an unknown path changes nothing")
+        }
+
     private fun host(
         load: suspend () -> Result<AgentCheckoutState?>,
         save: suspend (AgentCheckoutState) -> Unit = {},

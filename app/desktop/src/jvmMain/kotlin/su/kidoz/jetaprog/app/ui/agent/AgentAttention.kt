@@ -58,3 +58,70 @@ internal fun agentAttention(
         failure = failure,
     )
 }
+
+/** What a session waits for from the user. Only a decision clears it. */
+internal enum class AgentNeedKind { APPROVAL, QUESTION, FAILURE }
+
+/** The one thing a session waits for, with the text that tells the user what it is. */
+internal data class AgentNeed(
+    val kind: AgentNeedKind,
+    val text: String,
+)
+
+/**
+ * Reads what [state] waits for from the user, in the order the surface settles it: a live
+ * permission request, then an open question, then a failure. A conversation restored from
+ * history asks for nothing, since it holds no live request and no open question.
+ */
+internal fun agentNeed(state: AgentUiState): AgentNeed? =
+    agentNeed(agentAttention(state.turns, state.isStreaming, state.error, state.interrupted), state)
+
+private fun agentNeed(
+    attention: AgentAttention,
+    state: AgentUiState,
+): AgentNeed? {
+    val approval = attention.approval
+    val question = state.questions.firstOrNull()
+    val failure = attention.failure
+    return when {
+        approval != null -> {
+            AgentNeed(
+                AgentNeedKind.APPROVAL,
+                approval.command?.takeIf { it.isNotBlank() } ?: approval.title,
+            )
+        }
+
+        question != null -> {
+            AgentNeed(AgentNeedKind.QUESTION, question.message)
+        }
+
+        failure != null -> {
+            AgentNeed(AgentNeedKind.FAILURE, failure)
+        }
+
+        else -> {
+            null
+        }
+    }
+}
+
+/** What the attention tracker keeps of one session state, to tell a change from what came before. */
+internal data class AgentAttentionSnapshot(
+    val need: AgentNeed?,
+    val streaming: Boolean,
+    val pendingFiles: Int,
+    /** The task the session is on: its title, or the first thing the user asked. */
+    val title: String?,
+)
+
+/** Takes the [AgentAttentionSnapshot] of [state]. */
+internal fun agentAttentionSnapshot(state: AgentUiState): AgentAttentionSnapshot {
+    val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
+    return AgentAttentionSnapshot(
+        need = agentNeed(attention, state),
+        streaming = state.isStreaming,
+        pendingFiles = attention.pendingFiles,
+        title =
+            state.telemetry.title?.takeIf { it.isNotBlank() } ?: sessionTitle(state.turns)?.takeIf { it.isNotBlank() },
+    )
+}

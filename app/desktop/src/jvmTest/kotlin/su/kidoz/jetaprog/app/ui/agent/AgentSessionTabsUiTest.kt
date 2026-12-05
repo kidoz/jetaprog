@@ -88,7 +88,8 @@ class AgentSessionTabsUiTest {
                         main = main(),
                         worktrees =
                             listOf(
-                                worktree("a1b2c3d4", running = true),
+                                // Running, and not looked at since it started: its label reads as clearly as Main's.
+                                worktree("a1b2c3d4", running = true, unseen = true),
                                 worktree(
                                     "b2c3d4e5",
                                     status = AgentSessionStatus.REVIEW_READY,
@@ -275,6 +276,7 @@ class AgentSessionTabsUiTest {
         running: Boolean = false,
         status: AgentSessionStatus = AgentSessionStatus.IDLE,
         statusLabel: String = "Idle",
+        unseen: Boolean = false,
     ): AgentCheckoutSummary =
         AgentCheckoutSummary(
             checkout = AgentCheckout.WORKTREE,
@@ -285,6 +287,7 @@ class AgentSessionTabsUiTest {
             status = if (running) AgentSessionStatus.RUNNING else status,
             statusLabel = if (running) "Running" else statusLabel,
             isRunning = running,
+            unseen = unseen,
         )
 }
 
