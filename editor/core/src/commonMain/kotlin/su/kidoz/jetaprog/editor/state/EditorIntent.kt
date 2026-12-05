@@ -243,8 +243,20 @@ public sealed interface EditorIntent : Intent {
     /**
      * Select text in a range.
      * A reversed selection starts at [range.end] and has its active caret at [range.start].
+     * [scroll] says how the viewport receives that caret.
      */
     public data class Select(
+        val range: TextRange,
+        val reversed: Boolean = false,
+        val scroll: CaretScroll = CaretScroll.Keep,
+    ) : EditorIntent
+
+    /**
+     * Report a selection made in the text field itself, with the pointer or the keyboard.
+     * The selection is already showing, so nothing is asked of the field, and the viewport stays
+     * where the user put it.
+     */
+    public data class SelectionChanged(
         val range: TextRange,
         val reversed: Boolean = false,
     ) : EditorIntent
@@ -559,10 +571,12 @@ public sealed interface EditorIntent : Intent {
 
     /**
      * Navigate to a file at a position.
+     * [scroll] says how the viewport receives that position.
      */
     public data class NavigateTo(
         val path: String,
         val position: TextPosition,
+        val scroll: CaretScroll = CaretScroll.Center,
     ) : EditorIntent
 
     // Formatting

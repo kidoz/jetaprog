@@ -24,6 +24,8 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.search.FindMatch
+import su.kidoz.jetaprog.editor.state.CaretScroll
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.FindReplaceState
 import kotlin.test.Test
@@ -31,10 +33,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Viewport tests for the code editor. Compose's text field reveals the caret it held
- * *before* the click that focused it, which used to drag the viewport back to a restored
- * session caret (or the top of a freshly opened file) on the first click after opening a
- * project. The reveal must stay off for that click, yet still work for typing.
+ * Viewport tests for the code editor, placed as IntelliJ IDEA places a caret: jumps go a third of
+ * the way down, steps move on only past that line, and edits and selections made in the field keep
+ * the viewport where it is.
+ *
+ * Compose's text field reveals the caret it held *before* the click that focused it, which used to
+ * drag the viewport back to a restored session caret (or the top of a freshly opened file) on the
+ * first click after opening a project. The reveal must stay off for that click, yet still work for
+ * typing.
  */
 @OptIn(ExperimentalTestApi::class)
 class CodeEditorScrollUiTest {
@@ -48,6 +54,19 @@ class CodeEditorScrollUiTest {
 
     /** Scroll offset that leaves a third of the 300px viewport above [line]. */
     private fun offsetForJumpTo(line: Int): Float = (line * 21 - 100).coerceAtLeast(0).toFloat()
+
+    /** The view model announcing a caret on (0-based) [line], placed as [scroll] says. */
+    private fun MutableState<EditorState>.syncCaretTo(
+        line: Int,
+        scroll: CaretScroll = CaretScroll.Keep,
+    ) {
+        value =
+            value.copy(
+                cursor = Cursor(position = TextPosition(line, 0)),
+                caretSyncVersion = value.caretSyncVersion + 1,
+                caretSyncScroll = scroll,
+            )
+    }
 
     /** Shows the editor in a 300px-high box, reading [state] so a test can move the caret or switch files. */
     private fun ComposeUiTest.showEditor(state: MutableState<EditorState>) {
@@ -97,12 +116,13 @@ class CodeEditorScrollUiTest {
                 }
             }
 
-            // Session restore: caret on line 200, editor scrolled to it.
+            // Session restore: caret on line 200, editor scrolled to it like a jump.
             runOnIdle {
                 state.value =
                     state.value.copy(
                         cursor = Cursor(position = TextPosition(line = 200, column = 0)),
                         caretSyncVersion = 1,
+                        caretSyncScroll = CaretScroll.Center,
                     )
             }
             waitForIdle()
@@ -168,19 +188,14 @@ class CodeEditorScrollUiTest {
                         content = content,
                         cursor = Cursor(position = TextPosition(line = 200, column = 0)),
                         caretSyncVersion = 1,
+                        caretSyncScroll = CaretScroll.Center,
                     ),
                 )
             showEditor(state)
             val field = onNode(hasSetTextAction())
 
             fun jumpTo(line: Int) {
-                runOnIdle {
-                    state.value =
-                        state.value.copy(
-                            cursor = Cursor(position = TextPosition(line = line, column = 0)),
-                            caretSyncVersion = state.value.caretSyncVersion + 1,
-                        )
-                }
+                runOnIdle { state.syncCaretTo(line, CaretScroll.Center) }
                 waitForIdle()
             }
 
@@ -220,6 +235,7 @@ class CodeEditorScrollUiTest {
                         activeDocumentUri = DocumentUri.file("/w/B.kt"),
                         cursor = Cursor(position = TextPosition(line = 150, column = 0)),
                         caretSyncVersion = 1,
+                        caretSyncScroll = CaretScroll.Center,
                     )
             }
             waitForIdle()
@@ -236,6 +252,7 @@ class CodeEditorScrollUiTest {
                         content = content,
                         cursor = Cursor(position = TextPosition(line = 299, column = 0)),
                         caretSyncVersion = 1,
+                        caretSyncScroll = CaretScroll.Center,
                     ),
                 )
             showEditor(state)
@@ -271,5 +288,188 @@ class CodeEditorScrollUiTest {
             val field = onNode(hasSetTextAction())
 
             assertEquals(offsetForJumpTo(matchLine), field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aFindMatchOnScreenKeepsItsPlace() =
+        runComposeUiTest {
+            val matchStart = content.indexOf("line 10")
+            val matchLine = content.substring(0, matchStart).count { it == '\n' }
+            val state =
+                mutableStateOf(
+                    EditorState(
+                        content = content,
+                        findReplaceState =
+                            FindReplaceState(
+                                matches = listOf(FindMatch(matchStart, matchStart + "line 10".length)),
+                                currentMatchIndex = 0,
+                            ),
+                    ),
+                )
+            showEditor(state)
+            waitForIdle()
+
+            // On screen, below where a jump would put it: the find bar leaves it where it is.
+            assertTrue(offsetForJumpTo(matchLine) > 0f)
+            assertEquals(0f, onNode(hasSetTextAction()).scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun anEditKeepsTheViewportUnlessTheCaretLeavesIt() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(content = content))
+            showEditor(state)
+            waitForIdle()
+            val field = onNode(hasSetTextAction())
+
+            // A completion accepted on a visible line: the caret follows it, the viewport stays.
+            runOnIdle { state.syncCaretTo(10) }
+            waitForIdle()
+            assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+
+            // The caret leaves the viewport: it is followed, with a line kept below it.
+            runOnIdle { state.syncCaretTo(60) }
+            waitForIdle()
+            assertEquals(62 * 21f - 300f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    /** Lines 2 to 12 are all on screen: selecting them with the pointer must not move the view. */
+    @Test
+    fun aSelectionMadeWithThePointerKeepsTheViewport() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(content = content))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(400.dp, 300.dp)) {
+                        CodeEditor(
+                            state = state.value,
+                            onContentChange = {},
+                            onIntent = { intent ->
+                                // What EditorViewModel does with the two selection intents.
+                                when (intent) {
+                                    is EditorIntent.Select -> {
+                                        state.value =
+                                            state.value.copy(
+                                                cursor = Cursor(intent.range.end, intent.range.start),
+                                                caretSyncVersion = state.value.caretSyncVersion + 1,
+                                                caretSyncScroll = intent.scroll,
+                                            )
+                                    }
+
+                                    is EditorIntent.SelectionChanged -> {
+                                        val caret = if (intent.reversed) intent.range.start else intent.range.end
+                                        val anchor = if (intent.reversed) intent.range.end else intent.range.start
+                                        state.value =
+                                            state.value.copy(cursor = Cursor(position = caret, anchor = anchor))
+                                    }
+
+                                    else -> {
+                                        // The other intents leave the state alone here.
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            waitForIdle()
+
+            field.performMouseInput {
+                updatePointerTo(Offset(15f, yForLine(line = 2)))
+                press()
+                moveTo(Offset(55f, yForLine(line = 12)))
+                release()
+            }
+            waitForIdle()
+
+            assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aStepMovesATargetPastTheThirdLineUpToIt() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(content = content))
+            showEditor(state)
+            waitForIdle()
+            val field = onNode(hasSetTextAction())
+
+            runOnIdle { state.syncCaretTo(100, CaretScroll.Center) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+
+            // Line 103 is on screen, below the third one: a step down to it moves it up to it.
+            runOnIdle { state.syncCaretTo(103, CaretScroll.Forward) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(103), field.scrollOffset(), absoluteTolerance = 0.5f)
+
+            // The caret was clicked onto line 110. Line 101 is on screen above the third one: a
+            // step up to it moves it down to it.
+            runOnIdle { state.value = state.value.copy(cursor = Cursor(TextPosition(110, 0))) }
+            runOnIdle { state.syncCaretTo(101, CaretScroll.Backward) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(101), field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aStepDownLeavesATargetAtOrAboveTheThirdLineWhereItIs() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(content = content))
+            showEditor(state)
+            waitForIdle()
+            val field = onNode(hasSetTextAction())
+
+            runOnIdle { state.syncCaretTo(100, CaretScroll.Center) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+
+            // The caret was clicked onto line 95 and the next target is two lines below it, both
+            // above the third line: the viewport stays.
+            runOnIdle { state.value = state.value.copy(cursor = Cursor(TextPosition(95, 0))) }
+            runOnIdle { state.syncCaretTo(97, CaretScroll.Forward) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aStepUpLeavesATargetBelowTheThirdLineWhereItIs() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(content = content))
+            showEditor(state)
+            waitForIdle()
+            val field = onNode(hasSetTextAction())
+
+            runOnIdle { state.syncCaretTo(100, CaretScroll.Center) }
+            waitForIdle()
+
+            // The caret was clicked onto line 110. Line 105 is on screen below the third one:
+            // the viewport stays.
+            runOnIdle { state.value = state.value.copy(cursor = Cursor(TextPosition(110, 0))) }
+            runOnIdle { state.syncCaretTo(105, CaretScroll.Backward) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aDocumentSwitchBringsBackItsCaretLikeAJump() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/A.kt"), content = content))
+            showEditor(state)
+            runOnIdle { state.syncCaretTo(20) }
+            waitForIdle()
+
+            // Another tab takes over, with a caret of its own and no caret sync announcing it.
+            runOnIdle {
+                state.value =
+                    state.value.copy(
+                        activeDocumentUri = DocumentUri.file("/w/B.kt"),
+                        cursor = Cursor(TextPosition(150, 0)),
+                        caretSyncScroll = CaretScroll.Keep,
+                    )
+            }
+            waitForIdle()
+
+            assertEquals(offsetForJumpTo(150), onNode(hasSetTextAction()).scrollOffset(), absoluteTolerance = 0.5f)
         }
 }

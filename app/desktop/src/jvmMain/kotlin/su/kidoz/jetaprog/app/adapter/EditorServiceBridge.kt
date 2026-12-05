@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.app.viewmodel.EditorViewModel
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.plugins.api.services.OpenOptions
@@ -114,7 +115,9 @@ private class ViewModelTextEditor(
         revealType: RevealType,
     ) {
         activate()
-        viewModel.dispatch(EditorIntent.Select(range))
+        // The range is placed like a jump. ScrollToLine moves no caret, so the selection it
+        // follows is what announces where the viewport goes.
+        viewModel.dispatch(EditorIntent.Select(range, scroll = CaretScroll.Center))
         viewModel.dispatch(EditorIntent.ScrollToLine(range.start.line + 1))
     }
 

@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.editor.quickfix.QuickFixProvider
 import su.kidoz.jetaprog.editor.quickfix.TextReplacement
 import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.editor.search.FindMatcher
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.CompletionState
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorEffect
@@ -377,7 +378,7 @@ public class EditorViewModel(
             }
 
             is EditorIntent.NavigateTo -> {
-                navigateTo(intent.path, intent.position)
+                navigateTo(intent.path, intent.position, intent.scroll)
                 revealEditor(intent.path)
             }
 
@@ -470,7 +471,11 @@ public class EditorViewModel(
             }
 
             is EditorIntent.Select -> {
-                select(intent.range, intent.reversed)
+                select(intent.range, intent.reversed, intent.scroll)
+            }
+
+            is EditorIntent.SelectionChanged -> {
+                recordSelection(intent.range, intent.reversed)
             }
 
             is EditorIntent.SelectAll -> {
@@ -940,7 +945,12 @@ public class EditorViewModel(
             val position =
                 intent.cursor.takeIf { activeIndex >= 0 } ?: intent.cursors[currentState.activeDocumentUri?.toPath()]
             position?.let {
-                moveCursor(clampCursorToContent(currentState.content, Cursor(it)).position, synchronizeUi = true)
+                // A restored caret is placed like a jump to it.
+                moveCursor(
+                    clampCursorToContent(currentState.content, Cursor(it)).position,
+                    synchronizeUi = true,
+                    scroll = CaretScroll.Center,
+                )
             }
         }
     }
@@ -1856,19 +1866,30 @@ public class EditorViewModel(
         moveCursor(TextPosition(line, if (end) lines.getOrElse(line) { "" }.length else 0), true)
     }
 
+    /** The cursor holding [range], its caret at [range.start] when the selection is [reversed]. */
+    private fun cursorSelecting(
+        range: TextRange,
+        reversed: Boolean,
+    ): Cursor {
+        val position = if (reversed) range.start else range.end
+        val anchor = if (reversed) range.end else range.start
+        return Cursor(position = position, anchor = anchor.takeUnless { it == position })
+    }
+
     private fun select(
         range: TextRange,
         reversed: Boolean = false,
+        scroll: CaretScroll = CaretScroll.Keep,
     ) {
-        val position = if (reversed) range.start else range.end
-        val anchor = if (reversed) range.end else range.start
-        updateState {
-            copy(
-                cursor = Cursor(position = position, anchor = anchor.takeUnless { it == position }),
-                caretSyncVersion = caretSyncVersion + 1,
-            )
-        }
-        updateActiveDocumentSession { copy(cursor = currentState.cursor) }
+        syncCursor(cursorSelecting(range, reversed), scroll)
+    }
+
+    /** Records a selection the text field made itself: it is showing already, so the field is not synced. */
+    private fun recordSelection(
+        range: TextRange,
+        reversed: Boolean,
+    ) {
+        recordCursor(cursorSelecting(range, reversed))
     }
 
     private fun selectAll() {
@@ -1876,8 +1897,7 @@ public class EditorViewModel(
     }
 
     private fun clearSelection() {
-        updateState { copy(cursor = cursor.clearSelection(), caretSyncVersion = caretSyncVersion + 1) }
-        updateActiveDocumentSession { copy(cursor = currentState.cursor) }
+        syncCursor(currentState.cursor.clearSelection(), CaretScroll.Keep)
     }
 
     private fun extendSelectionByOffset(delta: Int) {
@@ -1893,13 +1913,7 @@ public class EditorViewModel(
     }
 
     private fun extendSelectionTo(position: TextPosition) {
-        updateState {
-            copy(
-                cursor = cursor.selectTo(position),
-                caretSyncVersion = caretSyncVersion + 1,
-            )
-        }
-        updateActiveDocumentSession { copy(cursor = currentState.cursor) }
+        syncCursor(currentState.cursor.selectTo(position), CaretScroll.Keep)
     }
 
     private suspend fun copySelection() {
@@ -1921,12 +1935,16 @@ public class EditorViewModel(
         )
     }
 
-    private fun goToLine(lineNumber: Int) {
+    private fun goToLine(
+        lineNumber: Int,
+        scroll: CaretScroll = CaretScroll.Center,
+    ) {
         val targetLine = lineNumber.coerceIn(1, currentState.lineCount)
         updateState {
             copy(
                 scrollLine = targetLine,
                 caretSyncVersion = caretSyncVersion + 1,
+                caretSyncScroll = scroll,
             )
         }
         updateActiveDocumentSession { copy(scrollLine = currentState.scrollLine) }
@@ -2252,12 +2270,13 @@ public class EditorViewModel(
     private suspend fun navigateTo(
         path: String,
         position: su.kidoz.jetaprog.common.text.TextPosition,
+        scroll: CaretScroll = CaretScroll.Center,
     ) {
         // Record navigation for back/forward support
         navigationService?.recordNavigation(path, position)
         openFile(path, recordInHistory = false)
-        goToLine(position.line + 1)
-        moveCursor(position, synchronizeUi = true)
+        goToLine(position.line + 1, scroll)
+        moveCursor(position, synchronizeUi = true, scroll = scroll)
     }
 
     /**
@@ -2347,7 +2366,10 @@ public class EditorViewModel(
                 starts.lastOrNull { it.line < caret.line || (it.line == caret.line && it.column < caret.column) }
                     ?: starts.last()
             }
-        moveCursor(target, synchronizeUi = true)
+        // As F2 in IntelliJ IDEA, the step is placed in the direction it takes: a target reached by
+        // wrapping around the document lies the other way from the caret.
+        val scroll = if (target > caret) CaretScroll.Forward else CaretScroll.Backward
+        moveCursor(target, synchronizeUi = true, scroll = scroll)
     }
 
     /**
@@ -3019,12 +3041,25 @@ public class EditorViewModel(
     private fun moveCursor(
         position: TextPosition,
         synchronizeUi: Boolean = false,
+        scroll: CaretScroll = CaretScroll.Keep,
+    ) {
+        val moved = currentState.cursor.moveTo(position)
+        if (synchronizeUi) syncCursor(moved, scroll) else recordCursor(moved)
+    }
+
+    /** Records a caret without asking the text field to follow it. */
+    private fun recordCursor(next: Cursor) {
+        updateState { copy(cursor = next) }
+        updateActiveDocumentSession { copy(cursor = currentState.cursor) }
+    }
+
+    /** Asks the text field to follow a caret; [scroll] says how the viewport receives it. */
+    private fun syncCursor(
+        next: Cursor,
+        scroll: CaretScroll,
     ) {
         updateState {
-            copy(
-                cursor = cursor.moveTo(position),
-                caretSyncVersion = if (synchronizeUi) caretSyncVersion + 1 else caretSyncVersion,
-            )
+            copy(cursor = next, caretSyncVersion = caretSyncVersion + 1, caretSyncScroll = scroll)
         }
         updateActiveDocumentSession { copy(cursor = currentState.cursor) }
     }

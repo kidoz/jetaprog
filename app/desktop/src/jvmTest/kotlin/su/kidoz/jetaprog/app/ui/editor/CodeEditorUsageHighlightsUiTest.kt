@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.navigation.UsageHighlight
 import su.kidoz.jetaprog.editor.navigation.UsageKind
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import kotlin.test.Test
@@ -36,8 +37,9 @@ import kotlin.test.assertTrue
 
 /**
  * Highlight Usages in File had a shortcut, but the editor painted nothing and F3 / Shift+F3
- * did not move the caret. The usages are washed like find matches, each step selects its
- * usage, and one that is on screen already is not scrolled away from.
+ * did not move the caret. The usages are washed like find matches and each step selects its
+ * usage, placed as F3 places it in IntelliJ IDEA: a target on screen before the third line, in
+ * the direction of the step, stays where it is.
  */
 @OptIn(ExperimentalTestApi::class)
 class CodeEditorUsageHighlightsUiTest {
@@ -111,11 +113,12 @@ class CodeEditorUsageHighlightsUiTest {
 
     /** The editor view model's share of a step: it records the selection and asks the field to follow. */
     private fun MutableState<EditorState>.selectLikeViewModel(intent: EditorIntent) {
-        val range = (intent as EditorIntent.Select).range
+        val select = intent as EditorIntent.Select
         value =
             value.copy(
-                cursor = Cursor(position = range.end, anchor = range.start),
+                cursor = Cursor(position = select.range.end, anchor = select.range.start),
                 caretSyncVersion = value.caretSyncVersion + 1,
+                caretSyncScroll = select.scroll,
             )
     }
 
@@ -149,7 +152,7 @@ class CodeEditorUsageHighlightsUiTest {
         }
 
     @Test
-    fun aStepSelectsItsUsageAndOnlyScrollsWhenItIsOffScreen() =
+    fun aStepSelectsItsUsageAndIsPlacedInTheDirectionItTakes() =
         runComposeUiTest {
             val state = editorState()
             val usageHighlights =
@@ -157,12 +160,14 @@ class CodeEditorUsageHighlightsUiTest {
                     highlighted(listOf(usage(2), usage(200), usage(205)), currentIndex = 0, stepVersion = 1),
                 )
             val selected = mutableListOf<TextRange>()
+            val directions = mutableListOf<CaretScroll>()
             showEditor(
                 state,
                 usageHighlights,
                 onIntent = { intent ->
                     (intent as? EditorIntent.Select)?.let { selection ->
                         selected += selection.range
+                        directions += selection.scroll
                         state.selectLikeViewModel(intent)
                     }
                 },
@@ -170,8 +175,9 @@ class CodeEditorUsageHighlightsUiTest {
             val field = onNode(hasSetTextAction())
             waitForIdle()
 
-            // The first usage is on screen already: the viewport stays at the top.
+            // The first usage is on screen, above the third line: the viewport stays at the top.
             assertEquals(listOf(rangeOf(2)), selected)
+            assertEquals(listOf(CaretScroll.Forward), directions)
             assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
 
             fun stepTo(index: Int) {
@@ -187,14 +193,44 @@ class CodeEditorUsageHighlightsUiTest {
             assertEquals(listOf(rangeOf(2), rangeOf(200)), selected)
             assertEquals(offsetForJumpTo(200), field.scrollOffset(), absoluteTolerance = 0.5f)
 
-            // Line 205 is on screen at that position and keeps it instead of being moved a third down.
+            // Line 205 is on screen at that position, but below the third line. As F3 in IntelliJ
+            // IDEA, a step down brings its target up to that line instead of leaving it low.
             stepTo(2)
             assertEquals(listOf(rangeOf(2), rangeOf(200), rangeOf(205)), selected)
-            assertEquals(offsetForJumpTo(200), field.scrollOffset(), absoluteTolerance = 0.5f)
+            assertEquals(offsetForJumpTo(205), field.scrollOffset(), absoluteTolerance = 0.5f)
 
-            // Back to the first one, now far above: a jump again.
+            // Back to the first one, far above: a third down from the top of the document, as a
+            // step up since the target lies behind the caret.
             stepTo(0)
             assertEquals(4, selected.size)
+            assertEquals(listOf(CaretScroll.Forward, CaretScroll.Forward, CaretScroll.Backward), directions.drop(1))
+            assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun aStepUpLeavesAUsageOnScreenBelowTheThirdLineWhereItIs() =
+        runComposeUiTest {
+            val state = editorState()
+            val usageHighlights = mutableStateOf<EditorUsageHighlights?>(null)
+            val directions = mutableListOf<CaretScroll>()
+            showEditor(
+                state,
+                usageHighlights,
+                onIntent = { intent ->
+                    (intent as? EditorIntent.Select)?.let { directions += it.scroll }
+                    state.selectLikeViewModel(intent)
+                },
+            )
+            val field = onNode(hasSetTextAction())
+            waitForIdle()
+
+            // The caret was clicked onto line 13. Shift+F3 goes back to the usage on line 10,
+            // which is on screen below the third line: the viewport stays.
+            runOnIdle { state.value = state.value.copy(cursor = Cursor(TextPosition(13, 0))) }
+            runOnIdle { usageHighlights.value = highlighted(listOf(usage(10)), currentIndex = 0, stepVersion = 1) }
+            waitForIdle()
+
+            assertEquals(listOf(CaretScroll.Backward), directions)
             assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
         }
 

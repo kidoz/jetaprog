@@ -26,6 +26,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import su.kidoz.jetaprog.common.text.TextRange as EditorTextRange
 
+/**
+ * The text field reports the selections it makes itself, with the pointer or the keyboard. They
+ * are reports, not requests: the view model records them without asking the field for anything,
+ * so nothing is degraded to a bare caret move and the viewport stays where the user put it.
+ */
 @OptIn(ExperimentalTestApi::class)
 class CodeEditorSelectionUiTest {
     private fun SemanticsNodeInteraction.selection(): TextRange {
@@ -55,7 +60,7 @@ class CodeEditorSelectionUiTest {
             runOnIdle {
                 assertEquals(TextRange(1, 5), field.selection())
                 assertEquals(
-                    EditorIntent.Select(EditorTextRange(TextPosition(0, 1), TextPosition(0, 5))),
+                    EditorIntent.SelectionChanged(EditorTextRange(TextPosition(0, 1), TextPosition(0, 5))),
                     intents.last(),
                 )
             }
@@ -64,7 +69,7 @@ class CodeEditorSelectionUiTest {
             runOnIdle {
                 assertEquals(TextRange(7, 2), field.selection())
                 assertEquals(
-                    EditorIntent.Select(
+                    EditorIntent.SelectionChanged(
                         EditorTextRange(TextPosition(0, 2), TextPosition(0, 7)),
                         reversed = true,
                     ),
@@ -76,7 +81,7 @@ class CodeEditorSelectionUiTest {
             runOnIdle {
                 assertEquals(TextRange(4, 4), field.selection())
                 assertEquals(
-                    EditorIntent.Select(EditorTextRange(TextPosition(0, 4), TextPosition(0, 4))),
+                    EditorIntent.SelectionChanged(EditorTextRange(TextPosition(0, 4), TextPosition(0, 4))),
                     intents.last(),
                 )
                 assertTrue(caretMoves.isEmpty(), "selection changes must not be degraded to caret moves")
@@ -116,7 +121,7 @@ class CodeEditorSelectionUiTest {
             runOnIdle {
                 val selection = field.selection()
                 assertFalse(selection.collapsed, "dragging should select text")
-                val intent = intents.filterIsInstance<EditorIntent.Select>().last()
+                val intent = intents.filterIsInstance<EditorIntent.SelectionChanged>().last()
                 assertEquals(offsetToPosition(content, selection.start), intent.range.start)
                 assertEquals(offsetToPosition(content, selection.end), intent.range.end)
             }

@@ -1984,9 +1984,9 @@ private fun MainScreenContent(
         // Navigation popups (search, file structure, usages, quick definition)
         NavigationHost(
             viewModel = session.navigationViewModel,
-            onNavigate = { filePath, line, column ->
+            onNavigate = { filePath, line, column, scroll ->
                 session.editorViewModel.dispatch(
-                    EditorIntent.NavigateTo(path = filePath, position = TextPosition(line, column)),
+                    EditorIntent.NavigateTo(path = filePath, position = TextPosition(line, column), scroll = scroll),
                 )
             },
             notificationCenter = notificationCenter,

@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageDiagnostic
@@ -71,13 +72,17 @@ class EditorViewModelDiagnosticNavigationTest {
 
             viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(2, 2), viewModel.state.value.cursor.position)
+            assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll)
             viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(7, 2), viewModel.state.value.cursor.position)
+            assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll)
             viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(2, 2), viewModel.state.value.cursor.position, "wraps to the first")
+            assertEquals(CaretScroll.Backward, viewModel.state.value.caretSyncScroll, "a wrap is a step back")
 
             viewModel.dispatch(EditorIntent.GoToPreviousDiagnostic)
             assertEquals(TextPosition(7, 2), viewModel.state.value.cursor.position, "wraps to the last")
+            assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll, "a wrap is a step forward")
             viewModel.dispose()
         }
 }

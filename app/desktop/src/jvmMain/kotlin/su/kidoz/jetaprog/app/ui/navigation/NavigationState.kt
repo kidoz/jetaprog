@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.editor.navigation.NavigationSearchResult
 import su.kidoz.jetaprog.editor.navigation.QuickInfo
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.navigation.UsageHighlight
+import su.kidoz.jetaprog.editor.state.CaretScroll
 
 /**
  * What the usages popup is listing. Besides Find Usages it doubles as the chooser
@@ -234,11 +235,13 @@ public sealed interface NavigationIntent {
 public sealed interface NavigationEffect {
     /**
      * Navigate to a specific file and position.
+     * [scroll] says how the viewport receives that position.
      */
     public data class NavigateTo(
         val filePath: String,
         val line: Int,
         val column: Int,
+        val scroll: CaretScroll = CaretScroll.Center,
     ) : NavigationEffect
 
     /**

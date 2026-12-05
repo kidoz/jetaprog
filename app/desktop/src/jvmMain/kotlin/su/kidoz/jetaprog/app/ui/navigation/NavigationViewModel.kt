@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.editor.navigation.UsageGroup
 import su.kidoz.jetaprog.editor.navigation.UsageHighlight
 import su.kidoz.jetaprog.editor.navigation.UsageInfo
 import su.kidoz.jetaprog.editor.navigation.UsageKind
+import su.kidoz.jetaprog.editor.state.CaretScroll
 
 /**
  * ViewModel for navigation features.
@@ -609,7 +610,13 @@ public class NavigationViewModel(
             _effects.send(NavigationEffect.ShowNotification(if (forward) "No next method" else "No previous method"))
             return
         }
-        navigateTo(target.filePath, target.position.line, target.position.column)
+        // As Alt+Down / Alt+Up in IntelliJ IDEA, the step is placed in the direction it takes.
+        navigateTo(
+            target.filePath,
+            target.position.line,
+            target.position.column,
+            scroll = if (forward) CaretScroll.Forward else CaretScroll.Backward,
+        )
     }
 
     private fun List<StructureItem>.flattenStructure(): List<StructureItem> =
@@ -677,8 +684,9 @@ public class NavigationViewModel(
         filePath: String,
         line: Int,
         column: Int,
+        scroll: CaretScroll = CaretScroll.Center,
     ) {
-        _effects.send(NavigationEffect.NavigateTo(filePath, line, column))
+        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll))
     }
 
     private companion object {

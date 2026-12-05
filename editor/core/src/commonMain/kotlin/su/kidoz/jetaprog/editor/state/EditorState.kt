@@ -87,6 +87,10 @@ public data class EditorState(
      */
     val caretSyncVersion: Long = 0,
     /**
+     * How the viewport receives the caret announced by [caretSyncVersion].
+     */
+    val caretSyncScroll: CaretScroll = CaretScroll.Keep,
+    /**
      * Whether the editor is loading a file.
      */
     val isLoading: Boolean = false,

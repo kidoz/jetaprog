@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.StructureItem
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -60,13 +61,16 @@ class NavigationViewModelShortcutsTest {
             coEvery { navigationService.getFileStructure(file) } returns structure
             val viewModel = NavigationViewModel(navigationService)
 
+            // Each step is placed like one, in the direction it takes, rather than like a jump.
             viewModel.processIntent(NavigationIntent.GoToNextMethod(file, line = 3))
             val next = viewModel.effects.first() as NavigationEffect.NavigateTo
             assertEquals(8, next.line)
+            assertEquals(CaretScroll.Forward, next.scroll)
 
             viewModel.processIntent(NavigationIntent.GoToPreviousMethod(file, line = 8))
             val previous = viewModel.effects.first() as NavigationEffect.NavigateTo
             assertEquals(3, previous.line)
+            assertEquals(CaretScroll.Backward, previous.scroll)
 
             viewModel.processIntent(NavigationIntent.GoToNextMethod(file, line = 8))
             assertTrue(viewModel.effects.first() is NavigationEffect.ShowNotification)

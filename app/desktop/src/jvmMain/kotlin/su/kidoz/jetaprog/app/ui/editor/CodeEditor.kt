@@ -100,9 +100,11 @@ import su.kidoz.jetaprog.editor.editing.EditResult
 import su.kidoz.jetaprog.editor.editing.TextEditingOps
 import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import su.kidoz.jetaprog.editor.search.FindMatch
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.caretScrollOffset
 import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
@@ -316,7 +318,9 @@ public fun CodeEditor(
         if (current.collapsed && previous.collapsed) {
             onCursorMove(range.end)
         } else {
-            onIntent(EditorIntent.Select(range, reversed = current.start > current.end))
+            // The field made this selection itself. The view model only records it, so the
+            // viewport stays where the user put it.
+            onIntent(EditorIntent.SelectionChanged(range, reversed = current.start > current.end))
         }
     }
 
@@ -359,14 +363,23 @@ public fun CodeEditor(
         lastKnownContent = newContent
     }
 
-    // Jumps land their line a third of the way down the viewport, the way IntelliJ IDEA
-    // places a navigation target, so the declaration keeps the context above it. The
-    // viewport belongs to the scroll state, which is recreated for every document: a
-    // freshly opened file has none until its first layout.
-    val scrollToLine: suspend (Int) -> Unit = { line ->
-        val viewportHeight = snapshotFlow { verticalScrollState.viewportSize }.first { it > 0 }
+    // The viewport belongs to the scroll state, which is recreated for every document: a
+    // freshly opened file has none until its first layout. That state also bounds the end of
+    // the document, as it is the one that knows the document's current height.
+    val awaitViewport: suspend () -> Int = { snapshotFlow { verticalScrollState.viewportSize }.first { it > 0 } }
+
+    val scrollToLine: suspend (Int, CaretScroll) -> Unit = { line, scroll ->
+        val viewportHeight = awaitViewport()
         val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
-        verticalScrollState.animateScrollTo(jumpScrollTarget(revealedLine(line) * lineHeight, viewportHeight))
+        verticalScrollState.animateScrollTo(
+            caretScrollOffset(
+                scroll = scroll,
+                lineTop = revealedLine(line) * lineHeight,
+                lineHeight = lineHeight,
+                viewportTop = verticalScrollState.value,
+                viewportHeight = viewportHeight,
+            ),
+        )
     }
 
     /** Whether [line] lies wholly inside the viewport. */
@@ -377,33 +390,36 @@ public fun CodeEditor(
         top >= viewportTop && top + lineHeight <= viewportTop + verticalScrollState.viewportSize
     }
 
-    // Programmatic navigation (go-to-definition, search result, restored session)
-    // explicitly signals the field so normal cursor updates do not collapse selections.
+    // Programmatic navigation and edits (go-to-definition, search result, restored session, an
+    // applied completion) explicitly signal the field so normal cursor updates do not collapse
+    // selections. The viewport then places the caret as the sync says, see [CaretScroll]. A
+    // document switch signals nothing of its own: its caret goes a third of the way down, where
+    // a jump to it would land.
+    var syncedDocument by remember { mutableStateOf(state.activeDocumentUri) }
     LaunchedEffect(state.activeDocumentUri, state.caretSyncVersion) {
+        val switched = syncedDocument != state.activeDocumentUri
+        syncedDocument = state.activeDocumentUri
         if (state.caretSyncVersion == 0L) return@LaunchedEffect
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
-        // Stepping between highlighted usages selects each in turn. One that is already on screen
-        // stays where it is; only a jump (go to definition, search result) is placed a third down.
-        val currentUsage = usageMatches.getOrNull(usageHighlights?.currentIndex ?: -1)
-        val steppedToUsage = currentUsage != null && TextRange(currentUsage.start, currentUsage.end) == selection
-        if (!steppedToUsage || !lineOnScreen(state.cursor.position.line)) {
-            scrollToLine(state.cursor.position.line)
-        }
+        scrollToLine(state.cursor.position.line, if (switched) CaretScroll.Center else state.caretSyncScroll)
     }
 
     // Stepping between highlighted usages selects the one reached. The view model records the
-    // selection, and the caret sync above applies it to the field.
+    // selection, and the caret sync above applies it to the field. As F3 in IntelliJ IDEA, the
+    // step is placed in the direction it takes from the caret.
     LaunchedEffect(usageMatches, usageHighlights?.currentIndex, usageHighlights?.stepVersion) {
         val usage = usageMatches.getOrNull(usageHighlights?.currentIndex ?: -1) ?: return@LaunchedEffect
         revealRange(usage.start, usage.end)
+        val caret = positionToOffset(textFieldValue.text, state.cursor.position)
         onIntent(
             EditorIntent.Select(
                 su.kidoz.jetaprog.common.text.TextRange(
                     offsetToPosition(textFieldValue.text, usage.start),
                     offsetToPosition(textFieldValue.text, usage.end),
                 ),
+                scroll = if (usage.start > caret) CaretScroll.Forward else CaretScroll.Backward,
             ),
         )
     }
@@ -413,7 +429,8 @@ public fun CodeEditor(
         usageHighlights?.onCleared()
     }
 
-    // Select and reveal the current find match
+    // Select the current find match. As in the find bar of IntelliJ IDEA, a match that is on
+    // screen keeps its place; only one out of view is placed a third down, like a jump.
     LaunchedEffect(state.findReplaceState.currentMatchIndex, state.findReplaceState.matches) {
         val match = state.findReplaceState.currentMatch ?: return@LaunchedEffect
         val length = textFieldValue.text.length
@@ -422,7 +439,10 @@ public fun CodeEditor(
         revealRange(match.start, match.end)
         textFieldValue = textFieldValue.copy(selection = TextRange(match.start, match.end))
 
-        scrollToLine(offsetToPosition(textFieldValue.text, match.start).line)
+        // Whether the match shows can only be told once the document has a viewport.
+        awaitViewport()
+        val matchLine = offsetToPosition(textFieldValue.text, match.start).line
+        if (!lineOnScreen(matchLine)) scrollToLine(matchLine, CaretScroll.Center)
     }
 
     LaunchedEffect(state.activeDocumentUri, debug?.executionLine) {
@@ -1499,19 +1519,6 @@ private fun computeInlineHints(
 
 /** Frames to keep caret reveals muted after the text field gains focus. */
 private const val FOCUS_REVEAL_GRACE_FRAMES = 2
-
-/** Divisor of the viewport height kept above the line a jump lands on. */
-private const val JUMP_TOP_DIVISOR = 3
-
-/**
- * Scroll offset that lands a jump on the line starting [lineTop] px into the document:
- * a third of the viewport stays above it, as IntelliJ IDEA places a navigation target.
- * The start of the document bounds it; the scroll state applies the end.
- */
-private fun jumpScrollTarget(
-    lineTop: Int,
-    viewportHeight: Int,
-): Int = (lineTop - viewportHeight / JUMP_TOP_DIVISOR).coerceAtLeast(0)
 
 /** Alpha for the selection wash, which overlays the highlighted text layer. */
 private const val SELECTION_OVERLAY_ALPHA = 0.55f

@@ -119,6 +119,11 @@ class EditorViewModelSessionTest {
         runTest {
             coEvery { fileSystem.readText("/project/A.kt", any()) } returns Result.success("original A")
             coEvery { fileSystem.readText("/project/B.kt", any()) } returns Result.success("original B")
+            // The tab must stay dirty with the text as typed; auto-save would append its
+            // final newline to the buffer while the test's clock runs ahead.
+            val noAutoSave = AllSettings().let { it.copy(editor = it.editor.copy(autoSave = false)) }
+            every { settingsService.getCurrentSettings() } returns noAutoSave
+            every { settingsService.settings } returns MutableStateFlow(noAutoSave)
             val viewModel = EditorViewModel(fileSystem, settingsService)
 
             viewModel.dispatch(EditorIntent.OpenFile("/project/A.kt"))
