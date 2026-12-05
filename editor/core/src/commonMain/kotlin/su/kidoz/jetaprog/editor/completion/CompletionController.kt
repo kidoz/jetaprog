@@ -1,14 +1,18 @@
 package su.kidoz.jetaprog.editor.completion
 
 import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 
 /**
  * Controller for managing code completion logic.
  *
  * Handles filtering, fuzzy matching, and ranking of completion items.
+ *
+ * @param statistics When given, items the user accepted before rank higher.
  */
 public class CompletionController(
     private val config: CompletionConfig = CompletionConfig(),
+    private val statistics: CompletionStatistics? = null,
 ) {
     /**
      * Check if a character should trigger completion.
@@ -26,46 +30,39 @@ public class CompletionController(
     /**
      * Filter and rank completion items based on typed text.
      *
+     * The whole list is ranked, not just the provider's first page, so that a preselected
+     * or previously accepted item surfaces even when the provider listed it late.
+     *
      * @param items The full list of completion items
      * @param filterText The text typed after triggering completion
-     * @return Filtered and sorted list of matching items
+     * @return The matching items, ranked; at most [CompletionConfig.maxDisplayItems] of them
      */
     public fun filterItems(
         items: List<CompletionItem>,
         filterText: String,
     ): List<CompletionItem> {
-        if (filterText.isEmpty()) {
-            return items.take(config.maxDisplayItems)
-        }
-
-        val lowerFilter = filterText.lowercase()
-
         val matched =
-            items.mapNotNull { item ->
-                val score = calculateMatchScore(item, lowerFilter)
-                if (score > 0) item to score else null
+            if (filterText.isEmpty()) {
+                items
+            } else {
+                val lowerFilter = filterText.lowercase()
+                items.filter { calculateMatchScore(it, lowerFilter) > 0 }
             }
 
-        // A language server ranks its results for the prefix it was given and reports that
-        // ranking in sortText. That ranking is semantic - it knows the types in scope - so
-        // where it exists it must win. Local string scoring only orders results from
-        // providers that offer no ranking of their own.
-        //
-        // Items without a sortText (in-process providers) follow the server-ranked ones,
-        // ordered by local relevance. Sorting both under one key put native items in
-        // label order against opaque server keys.
-        val comparator =
-            compareByDescending<Pair<CompletionItem, Int>> { it.first.preselect }
-                .thenByDescending { it.first.sortText != null }
-                .thenBy { it.first.sortText ?: "" }
-                .thenByDescending { it.second }
-                .thenBy { it.first.label }
-
-        return matched
-            .sortedWith(comparator)
-            .take(config.maxDisplayItems)
-            .map { it.first }
+        return rankItems(matched, filterText).take(config.maxDisplayItems)
     }
+
+    /**
+     * Orders every one of [items] for the typed [filterText], dropping and capping none.
+     *
+     * @param items Completion items a provider already narrowed to what may be shown
+     * @param filterText The text typed after triggering completion
+     * @return The same items, ranked
+     */
+    public fun rankItems(
+        items: List<CompletionItem>,
+        filterText: String,
+    ): List<CompletionItem> = CompletionRanker.rank(items, filterText, statistics)
 
     /**
      * Calculate a match score for an item against the filter text.

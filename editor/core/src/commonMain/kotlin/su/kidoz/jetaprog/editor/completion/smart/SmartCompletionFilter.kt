@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.editor.completion.smart
 
 import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.completion.CompletionTypeExtractor
+import su.kidoz.jetaprog.editor.completion.CompletionRanker
 
 /**
  * Narrows a completion list to the items whose type fits the position being completed.
@@ -14,14 +16,22 @@ public object SmartCompletionFilter {
     /**
      * Filters [items] to those compatible with [context], best match first.
      *
+     * The type score leads. Items that tie on it follow the ranking every completion list
+     * gets: the server's own order, then how well the name matches the typed prefix, then
+     * what was accepted before.
+     *
      * Returns the input unchanged when no expected type could be inferred, or when nothing
      * matches — an empty popup is worse than an unfiltered one.
      *
+     * @param prefix The text typed at the caret.
+     * @param statistics When given, items accepted before rank higher among equals.
      * @return The surviving items, and whether any narrowing actually happened.
      */
     public fun apply(
         items: List<CompletionItem>,
         context: ExpectedTypeContext,
+        prefix: String = "",
+        statistics: CompletionStatistics? = null,
     ): SmartFilterResult {
         val expected = context.expectedType ?: return SmartFilterResult(items, narrowed = false)
 
@@ -34,11 +44,21 @@ public object SmartCompletionFilter {
 
         if (scored.isEmpty()) return SmartFilterResult(items, narrowed = false)
 
+        val byRank =
+            CompletionRanker.rank(
+                scored.map { it.first },
+                prefix,
+                statistics,
+                expectedTypeName = expected.name,
+            )
+        val rank = HashMap<CompletionItem, Int>(scored.size)
+        byRank.forEachIndexed { index, item -> rank[item] = index }
+
         val ranked =
             scored
                 .sortedWith(
                     compareByDescending<Pair<CompletionItem, Int>> { it.second }
-                        .thenBy { it.first.sortText ?: it.first.label },
+                        .thenBy { rank[it.first] ?: scored.size },
                 ).map { it.first }
 
         return SmartFilterResult(ranked, narrowed = true, expectedTypeName = expected.name)

@@ -70,6 +70,20 @@ class LspTypeConvertersTest {
     }
 
     @Test
+    fun aDeprecatedCompletionItemCarriesTheTagThatSinksIt() {
+        val deprecated =
+            LspCompletionItem(
+                label = "getInputStream",
+                kind = LspCompletionItemKind.Method,
+                deprecated = true,
+            ).toCompletionItem()
+        val current = LspCompletionItem(label = "readAllBytes", kind = LspCompletionItemKind.Method).toCompletionItem()
+
+        assertEquals(listOf("deprecated"), deprecated.tags)
+        assertEquals(emptyList(), current.tags)
+    }
+
+    @Test
     fun completionItemWithoutAParseableDetailHasNoType() {
         val converted =
             LspCompletionItem(

@@ -176,6 +176,8 @@ public fun LspCompletionItem.toCompletionItem(providerId: String? = null): Compl
         filterText = filterText ?: label,
         sortText = sortText,
         preselect = preselect ?: false,
+        // Ranking sinks deprecated items, and a server announces them with this flag.
+        tags = listOfNotNull("deprecated".takeIf { deprecated == true }),
         range = textEdit?.insert?.toTextRange(),
         replaceRange = textEdit?.replace?.toTextRange(),
         additionalTextEdits = additionalTextEdits?.map { it.toTextEditData() } ?: emptyList(),

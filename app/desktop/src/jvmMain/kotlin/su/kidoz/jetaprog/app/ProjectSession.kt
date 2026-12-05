@@ -89,6 +89,7 @@ import su.kidoz.jetaprog.build.gradle.importer.GradleClasspathResolver
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
@@ -164,6 +165,7 @@ import su.kidoz.jetaprog.plugins.support.LanguageServerManager
 import su.kidoz.jetaprog.plugins.vala.ValaPlugin
 import su.kidoz.jetaprog.project.service.JvmFileOperations
 import su.kidoz.jetaprog.project.service.ProjectDirectoryService
+import su.kidoz.jetaprog.project.state.CompletionUsageEntry
 import su.kidoz.jetaprog.project.state.CursorState
 import su.kidoz.jetaprog.project.state.PanelLayout
 import su.kidoz.jetaprog.project.state.TabState
@@ -332,6 +334,9 @@ public class ProjectSession(
      * served by the outermost, which is the one the UI talks to.
      */
     private val navigationHistory = NavigationHistory()
+
+    /** One acceptance history for every editor in the project, saved with the workspace. */
+    private val completionStatistics = CompletionStatistics()
 
     /**
      * The navigation service for code navigation features.
@@ -591,6 +596,7 @@ public class ProjectSession(
             autoImportProvider = kotlinQuickFixService,
             pluginEditorService = editorService,
             workspacePath = projectPath,
+            completionStatistics = completionStatistics,
         )
     }
 
@@ -1136,6 +1142,11 @@ public class ProjectSession(
         treeExpansion.value = state.expandedPaths
         navigationService.seedRecentFiles(state.recentFiles)
         textSearchViewModel.seedHistories(state.searchHistory, state.replaceHistory)
+        completionStatistics.restore(
+            state.completionUsage.mapValues { (_, entry) ->
+                CompletionStatistics.StatEntry(count = entry.count, lastUsed = entry.lastUsed)
+            },
+        )
 
         if (state.openTabs.isEmpty()) return
 
@@ -1192,6 +1203,10 @@ public class ProjectSession(
                 recentFiles = navigationService.getRecentFiles(WorkspaceState.MAX_RECENT_FILES).map { it.filePath },
                 searchHistory = searchState.searchHistory,
                 replaceHistory = searchState.replaceHistory,
+                completionUsage =
+                    completionStatistics.snapshot().mapValues { (_, entry) ->
+                        CompletionUsageEntry(count = entry.count, lastUsed = entry.lastUsed)
+                    },
             ),
         )
     }

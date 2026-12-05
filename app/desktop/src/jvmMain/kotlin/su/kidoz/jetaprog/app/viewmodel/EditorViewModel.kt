@@ -16,7 +16,9 @@ import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.common.completion.CompletionContext
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
+import su.kidoz.jetaprog.common.completion.usageKey
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -109,6 +111,8 @@ private val logger = KotlinLogging.logger {}
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
  * @param workspacePath Root used to constrain file changes requested by language servers.
+ * @param completionStatistics Shared history of accepted completion items, so that items the
+ *   user chose before rank higher. Untracked when null; ranking still works without it.
  */
 public class EditorViewModel(
     private val fileSystem: FileSystem,
@@ -121,8 +125,10 @@ public class EditorViewModel(
     private val autoImportProvider: AutoImportProvider? = null,
     private val pluginEditorService: EditorServiceImpl? = null,
     private val workspacePath: String? = null,
+    completionStatistics: CompletionStatistics? = null,
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
-    private val completionController = CompletionController()
+    private val completionUsage = completionStatistics ?: CompletionStatistics()
+    private val completionController = CompletionController(statistics = completionUsage)
 
     /** Live state retained for every open document, including dirty buffers. */
     private data class DocumentSession(
@@ -2429,7 +2435,12 @@ public class EditorViewModel(
             }
         val provisionalSmart =
             reusableSmartType?.let { expected ->
-                SmartCompletionFilter.apply(provisionalFiltered, expected)
+                SmartCompletionFilter.apply(
+                    provisionalFiltered,
+                    expected,
+                    prefix = filterText,
+                    statistics = completionUsage,
+                )
             }
         val provisional = provisionalSmart?.items ?: provisionalFiltered
 
@@ -2495,14 +2506,20 @@ public class EditorViewModel(
                     if (activeFilter.isNotEmpty()) {
                         completionController.filterItems(completionItems, activeFilter)
                     } else {
-                        completionItems
+                        // Nothing typed: every item stays available, only ranked.
+                        completionController.rankItems(completionItems, activeFilter)
                     }
 
                 // Smart mode narrows what the provider already ranked, rather than
                 // sourcing separately, so the server's semantic ordering is preserved.
                 val smartResult =
                     if (smart && expectedType != null) {
-                        SmartCompletionFilter.apply(filteredItems, expectedType)
+                        SmartCompletionFilter.apply(
+                            filteredItems,
+                            expectedType,
+                            prefix = activeFilter,
+                            statistics = completionUsage,
+                        )
                     } else {
                         null
                     }
@@ -2787,6 +2804,9 @@ public class EditorViewModel(
         moveCursorToOffset(newContent, caretOffset)
         updateContent(newContent)
 
+        // Remember the choice, so that the item ranks higher next time.
+        completionUsage.recordSelection(item.usageKey())
+
         // Dismiss completion popup
         dismissCompletion()
 
@@ -2968,7 +2988,10 @@ public class EditorViewModel(
         }
 
         val filtered = completionController.filterItems(unfilteredCompletionItems, filterText)
-        val smartResult = smartExpected?.let { SmartCompletionFilter.apply(filtered, it) }
+        val smartResult =
+            smartExpected?.let {
+                SmartCompletionFilter.apply(filtered, it, prefix = filterText, statistics = completionUsage)
+            }
         val itemsToShow = smartResult?.items ?: filtered
         updateState {
             copy(

@@ -19,8 +19,10 @@ import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.completion.TextEditData
+import su.kidoz.jetaprog.common.completion.usageKey
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
@@ -458,6 +460,39 @@ class EditorViewModelCompletionTest {
             viewModel.dispose()
         }
 
+    @Test
+    fun anAcceptedItemRanksHigherTheNextTime() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(listOf(item("count"), item("title")), isIncomplete = false)
+            val viewModel = editorViewModel()
+            viewModel.dispatch(EditorIntent.ApplyCompletion(item("title")))
+
+            viewModel.dispatch(EditorIntent.RequestCompletion(filterText = ""))
+            val items = viewModel.awaitCompletionItems()
+
+            assertEquals(listOf("title", "count"), items.map { it.label })
+            viewModel.dispose()
+        }
+
+    @Test
+    fun aSharedHistoryCarriesAcceptedItemsIntoAnotherEditor() =
+        runTest {
+            val shared = CompletionStatistics(now = { 1_000L })
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                CompletionList(listOf(item("title"), item("count")), isIncomplete = false)
+            val first = editorViewModel(completionStatistics = shared)
+            first.dispatch(EditorIntent.ApplyCompletion(item("count")))
+            first.dispose()
+
+            val second = editorViewModel(completionStatistics = shared)
+            second.dispatch(EditorIntent.RequestCompletion(filterText = ""))
+
+            assertEquals(listOf("count", "title"), second.awaitCompletionItems().map { it.label })
+            assertEquals(1, shared.getStats(item("count").usageKey())?.count)
+            second.dispose()
+        }
+
     private fun item(label: String) = CompletionItem(label = label)
 
     /** An item a language server offers to complete on request. */
@@ -467,10 +502,11 @@ class EditorViewModelCompletionTest {
     private suspend fun EditorViewModel.awaitCompletionItems(): List<CompletionItem> =
         state.first { !it.completionState.isLoading && it.completionState.items.isNotEmpty() }.completionState.items
 
-    private fun editorViewModel(): EditorViewModel =
+    private fun editorViewModel(completionStatistics: CompletionStatistics? = null): EditorViewModel =
         EditorViewModel(
             fileSystem = fileSystem,
             settingsService = settingsService,
             languageRegistry = languageRegistry,
+            completionStatistics = completionStatistics,
         )
 }

@@ -14,19 +14,19 @@ public data class WeighingContext(
     /**
      * The language ID of the document.
      */
-    val languageId: String,
+    val languageId: String = "",
     /**
      * The file path of the document.
      */
-    val filePath: String,
+    val filePath: String = "",
     /**
      * The line number where completion was triggered (0-based).
      */
-    val line: Int,
+    val line: Int = 0,
     /**
      * The column where completion was triggered (0-based).
      */
-    val column: Int,
+    val column: Int = 0,
     /**
      * The mode of completion (basic, smart, statement).
      */
@@ -99,7 +99,7 @@ public abstract class CompletionWeigher(
  *
  * Items are compared by the first weigher in the pipeline. If equal,
  * the next weigher breaks the tie, and so on. This produces a total
- * ordering of completion items.
+ * ordering of completion items; items that tie all the way keep their incoming order.
  *
  * The sorter is immutable -- modification methods return new instances.
  *
@@ -165,23 +165,16 @@ public class CompletionSorter private constructor(
     ): List<CompletionItem> {
         if (items.size <= 1 || weighers.isEmpty()) return items
 
-        // Cache weigher results for each item
-        val cache =
-            items.associateWith { item ->
-                weighers.map { weigher -> weigher.weigh(item, context) }
+        // Every weight is computed once, up front. Comparing slots keeps the sort cheap
+        // for a long list, where a lookup per comparison would hash whole items.
+        val weights: List<List<Comparable<*>>> =
+            weighers.map { weigher ->
+                items.map { item -> weigher.weigh(item, context) }
             }
 
-        return items.sortedWith(
-            Comparator { a, b ->
-                val weightsA = cache[a] ?: return@Comparator 0
-                val weightsB = cache[b] ?: return@Comparator 0
-                for (i in weighers.indices) {
-                    val cmp = compareWeights(weightsA[i], weightsB[i], weighers[i].isNegated)
-                    if (cmp != 0) return@Comparator cmp
-                }
-                0
-            },
-        )
+        return items.indices
+            .sortedWith { a, b -> compareAt(weights, a, b) }
+            .map(items::get)
     }
 
     /**
@@ -190,13 +183,16 @@ public class CompletionSorter private constructor(
     public fun getWeighers(): List<CompletionWeigher> = weighers.toList()
 
     @Suppress("UNCHECKED_CAST")
-    private fun compareWeights(
-        a: Comparable<*>,
-        b: Comparable<*>,
-        negated: Boolean,
+    private fun compareAt(
+        weights: List<List<Comparable<*>>>,
+        a: Int,
+        b: Int,
     ): Int {
-        val cmp = (a as Comparable<Any>).compareTo(b as Any)
-        return if (negated) -cmp else cmp
+        for (i in weighers.indices) {
+            val cmp = (weights[i][a] as Comparable<Any>).compareTo(weights[i][b] as Any)
+            if (cmp != 0) return if (weighers[i].isNegated) -cmp else cmp
+        }
+        return 0
     }
 
     public companion object {
@@ -206,26 +202,48 @@ public class CompletionSorter private constructor(
         public fun empty(): CompletionSorter = CompletionSorter(emptyList())
 
         /**
-         * Creates the default sorter pipeline with standard weighers.
+         * Creates the default sorter pipeline with the standard weighers.
+         *
+         * Each weigher breaks the ties of the ones before it, in this order: `preselect`,
+         * `priority`, `serverRank`, `startMatch`, `prefix`, `statistics` (when [statistics]
+         * is given), `expectedType`, `proximity`, `deprecation`, `length`, `label`.
+         *
+         * @param statistics When given, items accepted before rank higher.
          */
-        public fun defaultSorter(): CompletionSorter =
-            CompletionSorter(
-                listOf(
-                    PriorityWeigher(),
-                    PreferStartMatchWeigher(),
-                    PrefixMatchingWeigher(),
-                    PreferExactTypeWeigher(),
-                    ProximityWeigher(),
-                    DeprecationWeigher(),
-                    LengthWeigher(),
-                ),
-            )
+        public fun defaultSorter(statistics: CompletionStatistics? = null): CompletionSorter {
+            val sorter =
+                CompletionSorter(
+                    listOf(
+                        PreselectWeigher(),
+                        PriorityWeigher(),
+                        ServerRankWeigher(),
+                        PreferStartMatchWeigher(),
+                        PrefixMatchingWeigher(),
+                        PreferExactTypeWeigher(),
+                        ProximityWeigher(),
+                        DeprecationWeigher(),
+                        LengthWeigher(),
+                        LabelWeigher(),
+                    ),
+                )
+            return if (statistics == null) sorter else sorter.weighAfter("prefix", statistics.createWeigher())
+        }
     }
 }
 
 // ============================================================================
 // Built-in Weighers
 // ============================================================================
+
+/**
+ * Keeps an item a server flagged as [CompletionItem.preselect] ahead of the rest.
+ */
+public class PreselectWeigher : CompletionWeigher("preselect", isNegated = true) {
+    override fun weigh(
+        item: CompletionItem,
+        context: WeighingContext,
+    ): Comparable<*> = item.preselect
+}
 
 /**
  * Weighs by explicit priority (higher priority = sorted first).
@@ -235,6 +253,25 @@ public class PriorityWeigher : CompletionWeigher("priority", isNegated = true) {
         item: CompletionItem,
         context: WeighingContext,
     ): Comparable<*> = item.priority
+}
+
+/**
+ * Keeps the order a language server reported in [CompletionItem.sortText].
+ *
+ * That ranking is semantic - the server knows the types in scope - so where it exists
+ * it must win. Items without one (in-process providers) follow the server-ranked ones
+ * and keep their own order, rather than being sorted by label against the server's keys.
+ */
+public class ServerRankWeigher : CompletionWeigher("serverRank") {
+    override fun weigh(
+        item: CompletionItem,
+        context: WeighingContext,
+    ): Comparable<*> = item.sortText ?: UNRANKED
+
+    private companion object {
+        /** Sorts after every rank a server sends. */
+        const val UNRANKED = "\uFFFF"
+    }
 }
 
 /**
@@ -252,7 +289,10 @@ public class PreferStartMatchWeigher : CompletionWeigher("startMatch") {
 }
 
 /**
- * Weighs by prefix matching quality (exact > prefix > camelCase > contains).
+ * Weighs by prefix matching quality (exact > prefix > contains > scattered).
+ *
+ * A name containing the typed text as one stretch outranks one that only spells it
+ * out across camel humps, which is how completion always told them apart.
  */
 public class PrefixMatchingWeigher : CompletionWeigher("prefix") {
     override fun weigh(
@@ -269,17 +309,17 @@ public class PrefixMatchingWeigher : CompletionWeigher("prefix") {
             label.startsWith(prefix, ignoreCase = true) -> 1
 
             // prefix match
-            matchesCamelCase(label, prefix) -> 2
-
-            // camelCase match
-            label.contains(prefix, ignoreCase = true) -> 3
+            label.contains(prefix, ignoreCase = true) -> 2
 
             // contains match
-            else -> 4 // fuzzy/no match
+            matchesScattered(label, prefix) -> 3
+
+            // letters of the prefix in order, with gaps
+            else -> 4 // no match
         }
     }
 
-    private fun matchesCamelCase(
+    private fun matchesScattered(
         label: String,
         prefix: String,
     ): Boolean {
@@ -344,10 +384,34 @@ public class DeprecationWeigher : CompletionWeigher("deprecation") {
 
 /**
  * Prefers shorter names when all else is equal.
+ *
+ * Only breaks ties once something was typed. With no prefix, items that tie keep the
+ * order their provider gave them.
  */
 public class LengthWeigher : CompletionWeigher("length") {
     override fun weigh(
         item: CompletionItem,
         context: WeighingContext,
-    ): Comparable<*> = item.label.length
+    ): Comparable<*> =
+        if (context.prefix.isEmpty()) {
+            0
+        } else {
+            item.label.length
+        }
+}
+
+/**
+ * Orders equal items by name, once something was typed; see [LengthWeigher] for why an
+ * empty prefix leaves the order alone.
+ */
+public class LabelWeigher : CompletionWeigher("label") {
+    override fun weigh(
+        item: CompletionItem,
+        context: WeighingContext,
+    ): Comparable<*> =
+        if (context.prefix.isEmpty()) {
+            ""
+        } else {
+            item.label
+        }
 }

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.completion.smart
 
 import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,13 +12,51 @@ class SmartCompletionFilterTest {
         label: String,
         detail: String? = null,
         returnTypeName: String? = null,
-    ) = CompletionItem(label = label, detail = detail, returnTypeName = returnTypeName)
+        sortText: String? = null,
+    ) = CompletionItem(
+        label = label,
+        detail = detail,
+        returnTypeName = returnTypeName,
+        sortText = sortText,
+    )
 
     private fun expecting(type: String) =
         ExpectedTypeContext(
             expectedType = TypeInfo.parse(type),
             contextKind = TypeContextKind.Assignment,
         )
+
+    @Test
+    fun itemsThatTieOnTypeFollowTheTypedPrefix() {
+        // Both are `int`; only one starts with what was typed.
+        val items = listOf(item("totalCount", detail = "int"), item("count", detail = "int"))
+
+        val result = SmartCompletionFilter.apply(items, expecting("int"), prefix = "co")
+
+        assertEquals(listOf("count", "totalCount"), result.items.map { it.label })
+    }
+
+    @Test
+    fun aServersRankOutranksTheAlphabetAmongTypeEquals() {
+        // The server led with an opaque key. Sorting that key against labels would bury
+        // the item under every name that happens to sort before it.
+        val items = listOf(item("alpha", detail = "int"), item("zulu", detail = "int", sortText = "zzz"))
+
+        val result = SmartCompletionFilter.apply(items, expecting("int"))
+
+        assertEquals(listOf("zulu", "alpha"), result.items.map { it.label })
+    }
+
+    @Test
+    fun anAcceptedItemRisesAmongTypeEquals() {
+        val statistics = CompletionStatistics(now = { 1_000L })
+        statistics.recordSelection("total:Text")
+        val items = listOf(item("count", detail = "int"), item("total", detail = "int"))
+
+        val result = SmartCompletionFilter.apply(items, expecting("int"), statistics = statistics)
+
+        assertEquals(listOf("total", "count"), result.items.map { it.label })
+    }
 
     @Test
     fun keepsOnlyItemsOfTheExpectedType() {
@@ -111,7 +150,8 @@ class SmartCompletionFilterTest {
                 item("hashCode", detail = "fun hashCode(): Int"),
             )
         val kotlinResult = SmartCompletionFilter.apply(kotlinItems, expecting("Int"))
-        assertEquals(listOf("hashCode", "length"), kotlinResult.items.map { it.label })
+        // Both match the type exactly; with nothing typed they keep the provider's order.
+        assertEquals(listOf("length", "hashCode"), kotlinResult.items.map { it.label })
 
         val rustItems =
             listOf(

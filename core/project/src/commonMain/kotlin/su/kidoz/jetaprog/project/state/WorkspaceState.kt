@@ -45,6 +45,11 @@ public data class WorkspaceState(
      */
     val terminalHistory: List<String> = emptyList(),
     /**
+     * How often and how recently completion items were accepted, by item, so that
+     * completion can rank them higher.
+     */
+    val completionUsage: Map<String, CompletionUsageEntry> = emptyMap(),
+    /**
      * Bookmarks.
      */
     val bookmarks: List<Bookmark> = emptyList(),
@@ -223,4 +228,19 @@ public data class Breakpoint(
      * Hit count condition.
      */
     val hitCount: Int? = null,
+)
+
+/**
+ * One completion item's acceptance history, kept in [WorkspaceState.completionUsage].
+ */
+@Serializable
+public data class CompletionUsageEntry(
+    /**
+     * Number of times the item was accepted.
+     */
+    val count: Int = 0,
+    /**
+     * When the item was last accepted, in milliseconds since the epoch.
+     */
+    val lastUsed: Long = 0,
 )

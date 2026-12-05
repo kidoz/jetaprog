@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.completion
 
 import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -12,7 +13,48 @@ class CompletionControllerTest {
         label: String,
         sortText: String? = null,
         preselect: Boolean = false,
-    ) = CompletionItem(label = label, sortText = sortText, preselect = preselect)
+        priority: Int = 0,
+        tags: List<String> = emptyList(),
+    ) = CompletionItem(
+        label = label,
+        sortText = sortText,
+        preselect = preselect,
+        priority = priority,
+        tags = tags,
+    )
+
+    @Test
+    fun anEmptyFilterRanksTheWholeListNotJustTheFirstPage() {
+        // Sixty unranked items in provider order. The last one was accepted before and
+        // sits past the first page of fifty, so it only shows if the whole list is ranked.
+        val statistics = CompletionStatistics(now = { 1_000L })
+        statistics.recordSelection("item59:Text")
+        val ranking = CompletionController(statistics = statistics)
+        val items = (0 until 60).map { item("item$it") }
+
+        assertEquals("item59", ranking.filterItems(items, "").first().label)
+    }
+
+    @Test
+    fun preselectIsHonouredOnAnEmptyFilter() {
+        val items = (0 until 59).map { item("item$it") } + item("last", preselect = true)
+
+        assertEquals("last", controller.filterItems(items, "").first().label)
+    }
+
+    @Test
+    fun aProvidersPriorityLeadsUnrankedItems() {
+        val items = listOf(item("apple"), item("zebra", priority = 10))
+
+        assertEquals(listOf("zebra", "apple"), controller.filterItems(items, "").map { it.label })
+    }
+
+    @Test
+    fun deprecatedItemsSinkToTheEndOfTheirMatches() {
+        val items = listOf(item("oldTimer", tags = listOf("deprecated")), item("fresh"))
+
+        assertEquals(listOf("fresh", "oldTimer"), controller.filterItems(items, "").map { it.label })
+    }
 
     @Test
     fun serverRankingWinsOverLocalStringScoring() {
