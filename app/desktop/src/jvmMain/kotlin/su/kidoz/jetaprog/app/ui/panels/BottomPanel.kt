@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -68,11 +69,16 @@ private const val MIN_PANEL_HEIGHT = 120
 private const val MAX_PANEL_HEIGHT = 600
 private const val DEFAULT_PANEL_HEIGHT = 260
 
+/** Share of the height available to the panel that Query Results takes over when selected. */
+private const val DATABASE_TAB_HEIGHT_FRACTION = 0.5f
+
 /**
  * Unified bottom tool window with a shared **Terminal / Build / Problems** tab strip.
  *
  * Replaces the previously stacked panels with a single resizable container whose
  * tab strip switches the foreground tool. The Problems tab shows a live count badge.
+ * Query Results is shown at half the available height, because that tab stacks a toolbar,
+ * a SQL editor and a summary line above the grid; that lasts until the user drags the panel.
  *
  * @param selectedTab The currently foreground tab.
  * @param problemsCount Total problems (errors + warnings) for the Problems badge.
@@ -92,95 +98,109 @@ public fun BottomPanel(
     content: @Composable (BottomTab) -> Unit,
 ) {
     var panelHeight by remember { mutableStateOf(DEFAULT_PANEL_HEIGHT.dp) }
+    var isUserSized by remember { mutableStateOf(false) }
 
-    Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(panelHeight)
-                .background(LocalIntelliJColors.current.background),
-    ) {
-        // Top resize handle: 1dp visible line centered in the shared wide hit area.
-        HorizontalDragHandle(
-            onDelta = { delta ->
-                panelHeight = (panelHeight - delta).coerceIn(MIN_PANEL_HEIGHT.dp, MAX_PANEL_HEIGHT.dp)
-            },
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val height =
+            if (selectedTab == BottomTab.DATABASE && !isUserSized && constraints.hasBoundedHeight) {
+                val wanted = (maxHeight * DATABASE_TAB_HEIGHT_FRACTION).coerceAtMost(MAX_PANEL_HEIGHT.dp)
+                maxOf(panelHeight, wanted)
+            } else {
+                panelHeight
+            }
 
-        // Tab strip.
-        Row(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(Dimensions.tabHeight.dp)
-                    .background(LocalIntelliJColors.current.surface),
-            verticalAlignment = Alignment.CenterVertically,
+                    .height(height)
+                    .background(LocalIntelliJColors.current.background),
         ) {
-            BottomTabItem(
-                icon = Icons.Filled.Terminal,
-                label = "Terminal",
-                selected = selectedTab == BottomTab.TERMINAL,
-                onClick = { onSelectTab(BottomTab.TERMINAL) },
+            // Top resize handle: 1dp visible line centered in the shared wide hit area.
+            HorizontalDragHandle(
+                onDelta = { delta ->
+                    // A drag continues from the height on screen; later tabs keep what the user chose.
+                    val shown = if (isUserSized) panelHeight else height
+                    isUserSized = true
+                    panelHeight = (shown - delta).coerceIn(MIN_PANEL_HEIGHT.dp, MAX_PANEL_HEIGHT.dp)
+                },
             )
-            BottomTabItem(
-                icon = Icons.Filled.Build,
-                label = "Build",
-                selected = selectedTab == BottomTab.BUILD,
-                onClick = { onSelectTab(BottomTab.BUILD) },
-            )
-            BottomTabItem(
-                icon = Icons.Filled.Science,
-                label = "Tests",
-                selected = selectedTab == BottomTab.TESTS,
-                iconTint =
-                    if (failedTestsCount >
-                        0
-                    ) {
-                        LocalIntelliJColors.current.error
-                    } else {
-                        LocalIntelliJColors.current.textSecondary
-                    },
-                badgeCount = failedTestsCount,
-                badgeColor = LocalIntelliJColors.current.error,
-                onClick = { onSelectTab(BottomTab.TESTS) },
-            )
-            BottomTabItem(
-                icon = Icons.Filled.Warning,
-                label = "Problems",
-                selected = selectedTab == BottomTab.PROBLEMS,
-                iconTint = LocalIntelliJColors.current.warning,
-                badgeCount = problemsCount,
-                onClick = { onSelectTab(BottomTab.PROBLEMS) },
-            )
-            BottomTabItem(
-                icon = Icons.Filled.BugReport,
-                label = "Debugger",
-                selected = selectedTab == BottomTab.DEBUGGER,
-                onClick = { onSelectTab(BottomTab.DEBUGGER) },
-            )
-            BottomTabItem(
-                icon = Icons.Filled.Storage,
-                label = "Query Results",
-                selected = selectedTab == BottomTab.DATABASE,
-                onClick = { onSelectTab(BottomTab.DATABASE) },
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(Dimensions.tabHeight.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close panel",
-                    tint = LocalIntelliJColors.current.textMuted,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
-            }
-        }
 
-        // Content for the selected tab.
-        Box(modifier = Modifier.fillMaxSize()) {
-            content(selectedTab)
+            // Tab strip.
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Dimensions.tabHeight.dp)
+                        .background(LocalIntelliJColors.current.surface),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BottomTabItem(
+                    icon = Icons.Filled.Terminal,
+                    label = "Terminal",
+                    selected = selectedTab == BottomTab.TERMINAL,
+                    onClick = { onSelectTab(BottomTab.TERMINAL) },
+                )
+                BottomTabItem(
+                    icon = Icons.Filled.Build,
+                    label = "Build",
+                    selected = selectedTab == BottomTab.BUILD,
+                    onClick = { onSelectTab(BottomTab.BUILD) },
+                )
+                BottomTabItem(
+                    icon = Icons.Filled.Science,
+                    label = "Tests",
+                    selected = selectedTab == BottomTab.TESTS,
+                    iconTint =
+                        if (failedTestsCount >
+                            0
+                        ) {
+                            LocalIntelliJColors.current.error
+                        } else {
+                            LocalIntelliJColors.current.textSecondary
+                        },
+                    badgeCount = failedTestsCount,
+                    badgeColor = LocalIntelliJColors.current.error,
+                    onClick = { onSelectTab(BottomTab.TESTS) },
+                )
+                BottomTabItem(
+                    icon = Icons.Filled.Warning,
+                    label = "Problems",
+                    selected = selectedTab == BottomTab.PROBLEMS,
+                    iconTint = LocalIntelliJColors.current.warning,
+                    badgeCount = problemsCount,
+                    onClick = { onSelectTab(BottomTab.PROBLEMS) },
+                )
+                BottomTabItem(
+                    icon = Icons.Filled.BugReport,
+                    label = "Debugger",
+                    selected = selectedTab == BottomTab.DEBUGGER,
+                    onClick = { onSelectTab(BottomTab.DEBUGGER) },
+                )
+                BottomTabItem(
+                    icon = Icons.Filled.Storage,
+                    label = "Query Results",
+                    selected = selectedTab == BottomTab.DATABASE,
+                    onClick = { onSelectTab(BottomTab.DATABASE) },
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(Dimensions.tabHeight.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close panel",
+                        tint = LocalIntelliJColors.current.textMuted,
+                        modifier = Modifier.size(Dimensions.iconMd.dp),
+                    )
+                }
+            }
+
+            // Content for the selected tab.
+            Box(modifier = Modifier.fillMaxSize()) {
+                content(selectedTab)
+            }
         }
     }
 }
