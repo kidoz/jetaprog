@@ -484,8 +484,12 @@ public object Dimensions {
     public const val databasePasswordDialogWidth: Int = 440
     public const val databasePortFieldWidth: Int = 110
     public const val databaseTimeoutFieldWidth: Int = 110
-    public const val databaseRowLimitDropdownWidth: Int = 104
+    public const val databaseRowLimitDropdownWidth: Int = 124
     public const val databaseProfilePickerWidth: Int = 220
+
+    // Editor widths at which the console bar drops the connection target summary, then the row-limit picker.
+    public const val databaseConsoleBarCompactWidth: Int = 700
+    public const val databaseConsoleBarTightWidth: Int = 600
 
     // Git tools
     public const val gitChangesHeaderHeight: Int = 26

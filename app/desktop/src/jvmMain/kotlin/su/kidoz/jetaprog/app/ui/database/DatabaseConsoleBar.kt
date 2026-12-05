@@ -3,13 +3,14 @@ package su.kidoz.jetaprog.app.ui.database
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.PlayArrow
@@ -110,103 +111,128 @@ public fun DatabaseConsoleBar(
 ) {
     val colors = LocalIntelliJColors.current
 
-    Column(modifier = modifier.fillMaxWidth().background(colors.surface)) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (attachedProfile != null && databaseState.profiles.isNotEmpty()) {
-                DialectBadge(dialect = attachedProfile.dialect)
-                IntelliJDropdown(
-                    selectedItem = attachedProfile,
-                    items = databaseState.profiles,
-                    onItemSelected = onSelectProfile,
-                    itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
-                    modifier = Modifier.width(Dimensions.databaseProfilePickerWidth.dp),
-                )
-                Text(
-                    text = attachedProfile.targetSummary(),
-                    color = colors.textMuted,
-                    fontSize = 11.sp,
-                    fontFamily = JetaProgFonts.codeFont,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (attachedProfile.readOnly) {
-                    CompactTag(
-                        text = "RO",
-                        background = colors.surfaceContainer,
-                        foreground = colors.textSecondary,
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        // A narrow editor (the default window with a side panel open) cannot fit everything: the
+        // target summary goes first and the row-limit picker next, so Run, Explain and Results
+        // stay visible.
+        val isCompact = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
+        val isTight = maxWidth < Dimensions.databaseConsoleBarTightWidth.dp
+
+        Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // The connection group absorbs the spare width, which keeps the actions right-aligned.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (attachedProfile != null && databaseState.profiles.isNotEmpty()) {
+                        // Tight widths drop the badge: the picker label already names the dialect.
+                        if (!isTight) {
+                            DialectBadge(dialect = attachedProfile.dialect)
+                        }
+                        IntelliJDropdown(
+                            selectedItem = attachedProfile,
+                            items = databaseState.profiles,
+                            onItemSelected = onSelectProfile,
+                            itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
+                            modifier =
+                                Modifier
+                                    .weight(1f, fill = false)
+                                    .widthIn(max = Dimensions.databaseProfilePickerWidth.dp),
+                        )
+                        if (!isCompact) {
+                            Text(
+                                text = attachedProfile.targetSummary(),
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                                fontFamily = JetaProgFonts.codeFont,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (attachedProfile.readOnly) {
+                            CompactTag(
+                                text = "RO",
+                                background = colors.surfaceContainer,
+                                foreground = colors.textSecondary,
+                            )
+                        }
+                    } else {
+                        if (!isTight) {
+                            Text(
+                                text = "No database connection",
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        IntelliJButton(
+                            text = "Connections",
+                            onClick = onOpenDatabasePanel,
+                            icon = Icons.Default.Storage,
+                        )
+                    }
+                }
+
+                if (!isTight) {
+                    IntelliJDropdown(
+                        selectedItem = databaseState.rowLimit,
+                        items = CONSOLE_ROW_LIMIT_OPTIONS,
+                        onItemSelected = onRowLimitChange,
+                        itemToString = { "Limit $it" },
+                        modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
                     )
                 }
-            } else {
-                Text(
-                    text = "No database connection",
-                    color = colors.textMuted,
-                    fontSize = 11.sp,
-                )
+
                 IntelliJButton(
-                    text = "Connections",
-                    onClick = onOpenDatabasePanel,
+                    text =
+                        when {
+                            databaseState.operation == DatabaseOperation.EXECUTING -> "Running…"
+                            hasSelection -> "Run selection"
+                            else -> "Run"
+                        },
+                    onClick = onRun,
+                    style = ButtonStyle.PRIMARY,
+                    enabled = attachedProfile != null && !databaseState.isBusy,
+                    icon = Icons.Default.PlayArrow,
+                )
+
+                IntelliJButton(
+                    text = "Explain",
+                    onClick = onExplain,
+                    enabled = attachedProfile != null && !databaseState.isBusy,
+                )
+
+                if (databaseState.isBusy) {
+                    IntelliJButton(
+                        text = "Stop",
+                        onClick = onStop,
+                        style = ButtonStyle.DANGER,
+                        icon = Icons.Default.Cancel,
+                    )
+                }
+
+                IntelliJButton(
+                    text = "Results",
+                    onClick = onOpenResults,
                     icon = Icons.Default.Storage,
                 )
             }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            IntelliJDropdown(
-                selectedItem = databaseState.rowLimit,
-                items = CONSOLE_ROW_LIMIT_OPTIONS,
-                onItemSelected = onRowLimitChange,
-                itemToString = { "Limit $it" },
-                modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
-            )
-
-            IntelliJButton(
-                text =
-                    when {
-                        databaseState.operation == DatabaseOperation.EXECUTING -> "Running…"
-                        hasSelection -> "Run selection"
-                        else -> "Run"
-                    },
-                onClick = onRun,
-                style = ButtonStyle.PRIMARY,
-                enabled = attachedProfile != null && !databaseState.isBusy,
-                icon = Icons.Default.PlayArrow,
-            )
-
-            IntelliJButton(
-                text = "Explain",
-                onClick = onExplain,
-                enabled = attachedProfile != null && !databaseState.isBusy,
-            )
-
-            if (databaseState.isBusy) {
-                IntelliJButton(
-                    text = "Stop",
-                    onClick = onStop,
-                    style = ButtonStyle.DANGER,
-                    icon = Icons.Default.Cancel,
-                )
-            }
-
-            IntelliJButton(
-                text = "Results",
-                onClick = onOpenResults,
-                icon = Icons.Default.Storage,
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Dimensions.editorGuideWidth.dp)
+                        .background(colors.divider),
             )
         }
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(Dimensions.editorGuideWidth.dp)
-                    .background(colors.divider),
-        )
     }
 }
