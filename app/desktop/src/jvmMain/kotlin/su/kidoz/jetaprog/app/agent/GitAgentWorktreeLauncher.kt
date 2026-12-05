@@ -2,16 +2,20 @@ package su.kidoz.jetaprog.app.agent
 
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessResult
 import java.util.UUID
 
 /**
- * Creates a linked worktree with `git worktree add` beside the repository.
+ * Creates a linked worktree with `git worktree add` beside the repository, and looks after
+ * it once its session ends.
  *
  * The directory is a sibling of the repository (`<name>.worktrees/<id>`), so the main checkout
- * is not modified. [newId] is injectable so tests can pin the path.
+ * is not modified. A new checkout also receives the ignored files that [WORKTREE_INCLUDE_FILE]
+ * names, since a fresh checkout lacks files such as `.env`.
+ * [newId] is injectable so tests can pin the path.
  *
  * @param processExecutor Runs Git.
- * @param fileSystem Creates the parent directory of the linked checkout.
+ * @param fileSystem Creates directories and copies files.
  * @param newId Supplies the short id used in the branch and directory name.
  */
 public class GitAgentWorktreeLauncher(
@@ -24,16 +28,13 @@ public class GitAgentWorktreeLauncher(
             .replace("-", "")
             .take(ID_LENGTH)
     },
-) : AgentWorktreeLauncher {
+) : AgentWorktreeLauncher,
+    AgentWorktreeCleaner {
     override suspend fun create(projectPath: String): Result<AgentWorktree> {
-        val topLevel =
-            git(projectPath, "rev-parse", "--show-toplevel").getOrElse { error ->
+        val root =
+            repositoryRoot(projectPath).getOrElse { error ->
                 return Result.failure(error)
             }
-        if (!topLevel.isSuccess || topLevel.stdout.isBlank()) {
-            return Result.failure(IllegalStateException(WORKTREE_NOT_GIT_NOTICE))
-        }
-        val root = topLevel.stdout.trim().replace('\\', '/')
         val name = root.substringAfterLast('/')
         if (name.isBlank()) return Result.failure(IllegalStateException(WORKTREE_NOT_GIT_NOTICE))
         val parent = root.substringBeforeLast('/')
@@ -43,7 +44,7 @@ public class GitAgentWorktreeLauncher(
         if (path.startsWith("$root/")) {
             return Result.failure(IllegalStateException("The worktree must stay outside the main checkout."))
         }
-        val branch = "jetaprog/$id"
+        val branch = CREATED_WORKTREE_BRANCH_PREFIX + id
         fileSystem.createDirectory(directory).getOrElse { error -> return Result.failure(error) }
         val added =
             git(root, "worktree", "add", "-b", branch, path, "HEAD").getOrElse { error ->
@@ -53,7 +54,150 @@ public class GitAgentWorktreeLauncher(
             val message = added.stderr.lineSequence().firstOrNull { it.isNotBlank() } ?: "Could not create a worktree."
             return Result.failure(IllegalStateException(message))
         }
-        return Result.success(AgentWorktree(path = path, branch = branch))
+        val tree = AgentWorktree(path = path, branch = branch)
+        copyIncludedFiles(root, path).getOrElse { error ->
+            // Nothing half-made stays behind.
+            remove(projectPath, tree)
+            return Result.failure(error)
+        }
+        return Result.success(tree)
+    }
+
+    override suspend fun leftovers(
+        projectPath: String,
+        tree: AgentWorktree,
+    ): Result<WorktreeLeftovers> {
+        val root =
+            repositoryRoot(projectPath).getOrElse { error ->
+                return Result.failure(error)
+            }
+        val status =
+            git(tree.path, "status", "--porcelain", "-z", "--untracked-files=all").getOrElse { error ->
+                return Result.failure(error)
+            }
+        if (!status.isSuccess) {
+            return Result.failure(gitFailure(status, "Could not read the worktree."))
+        }
+        val changed =
+            runCatching { parseWorkspaceStatus(status.stdout) }.getOrElse { error ->
+                return Result.failure(error)
+            }
+        var files = 0
+        for (change in changed) {
+            // A directory is a submodule, whose content Git keeps elsewhere.
+            val same = sameFile("$root/${change.path}", "${tree.path}/${change.path}")
+            if (!change.path.endsWith("/") && !same) files++
+        }
+        val commits =
+            git(root, "rev-list", "--count", "HEAD..${tree.branch}")
+                .getOrNull()
+                ?.takeIf { it.isSuccess }
+                ?.stdout
+                ?.trim()
+                ?.toIntOrNull()
+                ?: 0
+        return Result.success(WorktreeLeftovers(files = files, commits = commits))
+    }
+
+    override suspend fun list(projectPath: String): Result<List<AgentWorktree>> {
+        val root =
+            repositoryRoot(projectPath).getOrElse { error ->
+                return Result.failure(error)
+            }
+        val listing =
+            git(root, "worktree", "list", "--porcelain", "-z").getOrElse { error ->
+                return Result.failure(error)
+            }
+        if (!listing.isSuccess) return Result.failure(gitFailure(listing, "Could not list the worktrees."))
+        return Result.success(linkedWorktrees(listing.stdout))
+    }
+
+    override suspend fun remove(
+        projectPath: String,
+        tree: AgentWorktree,
+    ): Result<Boolean> {
+        val root =
+            repositoryRoot(projectPath).getOrElse { error ->
+                return Result.failure(error)
+            }
+        // Forced, because files the worktree changed may already sit in the main checkout.
+        val removed =
+            git(root, "worktree", "remove", "--force", tree.path).getOrElse { error ->
+                return Result.failure(error)
+            }
+        if (!removed.isSuccess) return Result.failure(gitFailure(removed, "Could not remove the worktree."))
+        // Git refuses a branch that holds commits nowhere else, which keeps that branch.
+        val branch = git(root, "branch", "-d", tree.branch).getOrNull()
+        return Result.success(branch?.isSuccess == true)
+    }
+
+    /** The absolute, `/`-separated root of the repository that holds [projectPath]. */
+    private suspend fun repositoryRoot(projectPath: String): Result<String> {
+        val topLevel =
+            git(projectPath, "rev-parse", "--show-toplevel").getOrElse { error ->
+                return Result.failure(error)
+            }
+        if (!topLevel.isSuccess || topLevel.stdout.isBlank()) {
+            return Result.failure(IllegalStateException(WORKTREE_NOT_GIT_NOTICE))
+        }
+        return Result.success(topLevel.stdout.trim().replace('\\', '/'))
+    }
+
+    /**
+     * Copies into the new checkout at [worktree] the ignored files of the repository [root]
+     * that [WORKTREE_INCLUDE_FILE] names. Git picks the files, so its matching rules apply and
+     * a tracked file is never copied.
+     */
+    private suspend fun copyIncludedFiles(
+        root: String,
+        worktree: String,
+    ): Result<Unit> {
+        val listing = "$root/$WORKTREE_INCLUDE_FILE"
+        if (!fileSystem.exists(listing)) return Result.success(Unit)
+        val text =
+            fileSystem.readText(listing).getOrElse { error ->
+                return Result.failure(IllegalStateException("Could not read $WORKTREE_INCLUDE_FILE.", error))
+            }
+        val paths =
+            text
+                .lines()
+                .map(String::trim)
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+        if (paths.isEmpty()) return Result.success(Unit)
+        val listed =
+            processExecutor
+                .execute(
+                    command = LIST_IGNORED + paths,
+                    workingDirectory = root,
+                ).getOrElse { error ->
+                    return Result.failure(error)
+                }
+        if (!listed.isSuccess) return Result.failure(gitFailure(listed, "Could not read $WORKTREE_INCLUDE_FILE."))
+        val made = mutableSetOf<String>()
+        for (relative in listed.stdout.split('\u0000').filter { it.isNotBlank() }) {
+            val target = "$worktree/$relative"
+            val parent =
+                fileSystem.parent(target) ?: return Result.failure(IllegalStateException("$relative is not a file."))
+            if (made.add(parent)) fileSystem.createDirectory(parent).getOrElse { error -> return Result.failure(error) }
+            fileSystem.copy("$root/$relative", target).getOrElse { error ->
+                return Result.failure(IllegalStateException("Could not copy $relative into the worktree.", error))
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    /** Whether the files at [first] and [second] have the same bytes, or are both missing. */
+    private suspend fun sameFile(
+        first: String,
+        second: String,
+    ): Boolean {
+        val left = fileSystem.readBytes(first).getOrNull()
+        val right = fileSystem.readBytes(second).getOrNull()
+        return when {
+            left == null -> right == null
+            right == null -> false
+            else -> left.contentEquals(right)
+        }
     }
 
     private suspend fun git(
@@ -61,7 +205,49 @@ public class GitAgentWorktreeLauncher(
         vararg args: String,
     ) = processExecutor.execute(command = listOf("git") + args, workingDirectory = directory)
 
+    /** The first line of Git's complaint, or [fallback] when it said nothing. */
+    private fun gitFailure(
+        result: ProcessResult,
+        fallback: String,
+    ): IllegalStateException {
+        val complaint = result.stderr.lineSequence().firstOrNull { it.isNotBlank() }
+        return IllegalStateException(complaint ?: fallback)
+    }
+
     private companion object {
         const val ID_LENGTH: Int = 8
+
+        /** Git's listing of the ignored files, ending where the paths to copy are appended. */
+        val LIST_IGNORED: List<String> =
+            listOf("git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--")
     }
 }
+
+private const val RECORD_SEPARATOR: String = "\u0000\u0000"
+private const val FIELD_SEPARATOR: Char = '\u0000'
+private const val WORKTREE_FIELD: String = "worktree "
+private const val BRANCH_FIELD: String = "branch "
+private const val BRANCH_PREFIX: String = "refs/heads/"
+
+/**
+ * The worktrees JetaProg created, from `git worktree list --porcelain -z`: records are
+ * separated by two NULs and their `key value` fields by one. The main checkout, bare and
+ * prunable worktrees, and those on a branch of another kind stay out.
+ */
+internal fun linkedWorktrees(listing: String): List<AgentWorktree> =
+    listing
+        .split(RECORD_SEPARATOR)
+        .asSequence()
+        .map { record -> record.split(FIELD_SEPARATOR).filter { field -> field.isNotEmpty() } }
+        .filter { fields -> fields.isNotEmpty() }
+        .mapNotNull { fields ->
+            val path = fields.firstOrNull { it.startsWith(WORKTREE_FIELD) }?.removePrefix(WORKTREE_FIELD)
+            val ref = fields.firstOrNull { it.startsWith(BRANCH_FIELD) }?.removePrefix(BRANCH_FIELD)
+            val usable = fields.none { it == "bare" || it.startsWith("prunable") }
+            val created = ref?.startsWith(BRANCH_PREFIX + CREATED_WORKTREE_BRANCH_PREFIX) == true
+            if (path != null && ref != null && usable && created) {
+                AgentWorktree(path = path, branch = ref.removePrefix(BRANCH_PREFIX))
+            } else {
+                null
+            }
+        }.toList()

@@ -30,15 +30,23 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.viewmodel.AgentKeptWorktree
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val WIDE = 800
 private const val NARROW = 200
+
+/** Room for the strip on its own. */
+private const val STRIP_HEIGHT = 120
+
+/** Room for the strip and the card that lists a worktree's files under it. */
+private const val STRIP_WITH_CARD_HEIGHT = 360
 
 /**
  * The session strip: a tab for every open session, the dropdown for the ones that do not
@@ -52,6 +60,8 @@ class AgentSessionTabsUiTest {
         val worktreePaths = mutableListOf<String>()
         val closed = mutableListOf<String>()
         val cycles = mutableListOf<Boolean>()
+        val brought = mutableListOf<String>()
+        val reopened = mutableListOf<String>()
         var creations = 0
 
         val actions =
@@ -59,9 +69,11 @@ class AgentSessionTabsUiTest {
                 onSelectCheckout = { checkouts += it },
                 onSelectWorktree = { worktreePaths += it },
                 onCreateWorktree = { creations++ },
+                onBringWorktreeChanges = { brought += it },
                 onCloseWorktree = { closed += it },
                 onCycleSession = { cycles += it },
                 sessionShortcuts = AgentSessionShortcutHints("Ctrl+Tab", "Ctrl+Shift+Tab"),
+                onReopenWorktree = { reopened += it },
             )
     }
 
@@ -71,9 +83,10 @@ class AgentSessionTabsUiTest {
         host: Host,
         width: Int,
         dark: Boolean,
+        height: Int = STRIP_HEIGHT,
     ) {
         JetaProgTheme(darkTheme = dark) {
-            Box(Modifier.size(width.dp, 120.dp).background(LocalIntelliJColors.current.background)) {
+            Box(Modifier.size(width.dp, height.dp).background(LocalIntelliJColors.current.background)) {
                 AgentSessionTabs(switcher = switcher, actions = host.actions)
             }
         }
@@ -104,6 +117,8 @@ class AgentSessionTabsUiTest {
                 tab("b2c3d4e5").assertIsDisplayed().hasStatus("Review ready")
                 onNodeWithContentDescription("New worktree session").assertIsDisplayed().assertIsEnabled()
                 onNodeWithContentDescription("hidden session", substring = true).assertDoesNotExist()
+                // Nothing waits to be opened again, so the strip has no button for it.
+                onNodeWithContentDescription("Open a kept worktree").assertDoesNotExist()
                 onRoot().saveUiArtifacts("agent-session-tabs-${theme(dark)}")
             }
         }
@@ -243,6 +258,147 @@ class AgentSessionTabsUiTest {
         }
     }
 
+    @Test
+    fun aFinishedWorktreeOffersItsChangesFromTheTabMenu() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val host = Host()
+                val switcher =
+                    AgentWorkspaceSwitcherState(
+                        main = main(active = true),
+                        worktrees = listOf(worktree("a1b2c3d4", files = listOf("src/Parser.kt", "src/Lexer.kt"))),
+                    )
+                setContent { Strip(switcher, host, WIDE, dark, height = STRIP_WITH_CARD_HEIGHT) }
+
+                rightClick("a1b2c3d4")
+                popupWithText(
+                    "Bring changes to main (2)",
+                ).saveUiArtifacts("agent-session-tabs-bring-menu-${theme(dark)}")
+                onNodeWithText("Bring changes to main (2)").performClick()
+
+                // Its session comes into view, where a refusal would show.
+                assertEquals(listOf("/project-a1b2c3d4"), host.worktreePaths)
+                onNodeWithText("Bring 2 files into main").assertIsDisplayed()
+                onNodeWithText("src/Parser.kt").assertIsDisplayed()
+                onRoot().saveUiArtifacts("agent-session-tabs-bring-${theme(dark)}")
+
+                onNodeWithContentDescription("Confirm bring changes to main").performClick()
+
+                assertEquals(listOf("/project-a1b2c3d4"), host.brought)
+                onNodeWithText("Bring 2 files into main").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun theBringRowWaitsForAnIdleWorktreeWithFilesAndAnIdleMain() {
+        val files = listOf("src/Parser.kt")
+        val waiting =
+            listOf(
+                // A worktree without files.
+                AgentWorkspaceSwitcherState(main = main(), worktrees = listOf(worktree("a1b2c3d4"))),
+                // A worktree still working.
+                AgentWorkspaceSwitcherState(
+                    main = main(),
+                    worktrees = listOf(worktree("a1b2c3d4", running = true, files = files)),
+                ),
+                // A Main that still works.
+                AgentWorkspaceSwitcherState(
+                    main = main(running = true),
+                    worktrees = listOf(worktree("a1b2c3d4", files = files)),
+                ),
+            )
+        waiting.forEach { switcher ->
+            runComposeUiTest {
+                setContent { Strip(switcher, Host(), WIDE, dark = true) }
+
+                rightClick("a1b2c3d4")
+                onNodeWithText("Bring changes to main", substring = true).assertDoesNotExist()
+            }
+        }
+
+        // Main has no worktree to bring from.
+        runComposeUiTest {
+            setContent {
+                Strip(
+                    AgentWorkspaceSwitcherState(main = main(), worktrees = listOf(worktree("a1b2c3d4", files = files))),
+                    Host(),
+                    WIDE,
+                    dark = true,
+                )
+            }
+
+            rightClick("Main")
+            onNodeWithText("Bring changes to main", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun theBringCardLeavesWhenCancelledAndWhenTheWorktreeCloses() {
+        runComposeUiTest {
+            val host = Host()
+            val state =
+                mutableStateOf(
+                    AgentWorkspaceSwitcherState(
+                        main = main(),
+                        worktrees = listOf(worktree("a1b2c3d4", files = listOf("src/Parser.kt"))),
+                    ),
+                )
+            setContent { Strip(state.value, host, WIDE, dark = true, height = STRIP_WITH_CARD_HEIGHT) }
+            rightClick("a1b2c3d4")
+            onNodeWithText("Bring changes to main (1)").performClick()
+            onNodeWithText("Bring 1 file into main").assertIsDisplayed()
+
+            onNodeWithContentDescription("Cancel bring summary").performClick()
+            onNodeWithText("Bring 1 file into main").assertDoesNotExist()
+
+            // Asked for again; then the worktree closes.
+            rightClick("a1b2c3d4")
+            onNodeWithText("Bring changes to main (1)").performClick()
+            onNodeWithText("Bring 1 file into main").assertIsDisplayed()
+            runOnIdle { state.value = state.value.copy(worktrees = emptyList()) }
+
+            onNodeWithText("Bring 1 file into main").assertDoesNotExist()
+            assertTrue(host.brought.isEmpty())
+        }
+    }
+
+    @Test
+    fun aKeptWorktreeOpensAgainFromTheStrip() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val host = Host()
+                val switcher =
+                    AgentWorkspaceSwitcherState(
+                        main = main(),
+                        kept =
+                            listOf(
+                                keptWorktree("kept0001", files = 3),
+                                keptWorktree("clean002", files = 0),
+                            ),
+                    )
+                setContent { Strip(switcher, host, WIDE, dark) }
+
+                onNodeWithContentDescription("Open a kept worktree").assertIsDisplayed().performClick()
+                popupWithText("kept0001").saveUiArtifacts("agent-session-tabs-kept-${theme(dark)}")
+                onNodeWithText("3 files not in Main").assertIsDisplayed()
+                onNodeWithText("clean002").assertIsDisplayed()
+                onNodeWithText("Nothing to bring").assertIsDisplayed()
+
+                onNodeWithText("kept0001").performClick()
+
+                assertEquals(listOf("/project-kept0001"), host.reopened)
+                onNodeWithText("kept0001").assertDoesNotExist()
+            }
+        }
+    }
+
+    /** A worktree whose session closed while its folder stayed, holding [files] Main lacks. */
+    private fun keptWorktree(
+        id: String,
+        files: Int,
+    ): AgentKeptWorktree = AgentKeptWorktree(AgentWorktree("/project-$id", "jetaprog/$id"), filesNotInMain = files)
+
     /** The tab of the session named [id]: `Main` or a worktree's own name. */
     private fun ComposeUiTest.tab(id: String): SemanticsNodeInteraction =
         onNodeWithContentDescription("Switch to $id session")
@@ -259,15 +415,19 @@ class AgentSessionTabsUiTest {
 
     private fun theme(dark: Boolean): String = if (dark) "dark" else "light"
 
-    private fun main(active: Boolean = true): AgentCheckoutSummary =
+    private fun main(
+        active: Boolean = true,
+        running: Boolean = false,
+    ): AgentCheckoutSummary =
         AgentCheckoutSummary(
             checkout = AgentCheckout.MAIN,
             label = "Main",
             branch = "main",
             path = "/project",
             active = active,
-            status = AgentSessionStatus.IDLE,
-            statusLabel = "Idle",
+            status = if (running) AgentSessionStatus.RUNNING else AgentSessionStatus.IDLE,
+            statusLabel = if (running) "Running" else "Idle",
+            isRunning = running,
         )
 
     private fun worktree(
@@ -277,6 +437,7 @@ class AgentSessionTabsUiTest {
         status: AgentSessionStatus = AgentSessionStatus.IDLE,
         statusLabel: String = "Idle",
         unseen: Boolean = false,
+        files: List<String> = emptyList(),
     ): AgentCheckoutSummary =
         AgentCheckoutSummary(
             checkout = AgentCheckout.WORKTREE,
@@ -288,6 +449,8 @@ class AgentSessionTabsUiTest {
             statusLabel = if (running) "Running" else statusLabel,
             isRunning = running,
             unseen = unseen,
+            bringableFiles = files.size,
+            bringablePaths = files,
         )
 }
 

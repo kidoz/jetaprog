@@ -658,6 +658,9 @@ public class ProjectSession(
     /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
     private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch())
 
+    /** Creates each linked worktree, and looks after it once its session ends. */
+    private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processExecutor, fileSystem)
+
     /**
      * The agent (ACP) session view model for the main checkout.
      */
@@ -684,7 +687,7 @@ public class ProjectSession(
             isEditorDirty = { absolutePath -> editorHasUnsavedBuffer(absolutePath) },
             onWorkspaceFilesChanged = { paths -> reloadWorkspaceFiles(paths) },
             checkout = AgentCheckout.MAIN,
-            worktreeLauncher = GitAgentWorktreeLauncher(processExecutor, fileSystem),
+            worktreeLauncher = worktreeLauncher,
             onWorktreeReady = { tree -> agentHostSlot?.attach(tree) },
             agentChoice = agentChoice,
         )
@@ -700,6 +703,11 @@ public class ProjectSession(
             saveCheckouts = agentCheckoutStore::save,
             onWorktreeClosed = { path -> worktreeWatchers.remove(path)?.cancel() },
             openWorktree = ::worktreeAgent,
+            // What a closing worktree holds decides whether its folder goes.
+            leftoversOf = { tree -> worktreeLauncher.leftovers(projectPath, tree).getOrNull() },
+            removeWorktree = { tree -> worktreeLauncher.remove(projectPath, tree) },
+            // Without Git there is nothing to open again.
+            listWorktrees = { worktreeLauncher.list(projectPath).getOrDefault(emptyList()) },
         ).also { agentHostSlot = it }
 
     /** Tells the user which agent sessions hold something new while the Agent window is not showing them. */

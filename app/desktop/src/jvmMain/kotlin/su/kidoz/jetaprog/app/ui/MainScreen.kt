@@ -80,8 +80,10 @@ import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
+import su.kidoz.jetaprog.app.ui.agent.worktreeCloseNotice
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
@@ -160,6 +162,7 @@ import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
 import su.kidoz.jetaprog.app.viewmodel.AttentionSignal
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
@@ -506,6 +509,17 @@ private fun MainScreenContent(
 
     val currentProjectPath = session.projectPath
     val notificationCenter = app.notificationCenter
+
+    // Closing a worktree session goes the safe way: what its folder holds decides whether
+    // the folder goes, and the user answers for one that holds changes Main lacks.
+    val worktreeCloseQuestion by session.agentSessionHost.closeQuestion.collectAsState()
+
+    fun reportWorktreeClose(
+        path: String,
+        outcome: WorktreeClose?,
+    ) {
+        worktreeCloseNotice(path.substringAfterLast('/'), outcome)?.let(notificationCenter::push)
+    }
     var editorConfirmation by remember(session) { mutableStateOf<EditorEffect.ShowConfirmation?>(null) }
 
     DisposableEffect(gradleSyncState, session) {
@@ -1048,6 +1062,7 @@ private fun MainScreenContent(
                 val sidebarItem = selectedActivityItem
                 val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
                 val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
+                val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
                 val worktreeSummaries =
                     worktreeEntries.map { entry ->
                         val wtState by entry.session.state.collectAsState()
@@ -1085,6 +1100,7 @@ private fun MainScreenContent(
                         worktree = worktreeSummaries.firstOrNull(),
                         worktrees = worktreeSummaries,
                         isGitRepository = gitState.isRepository,
+                        kept = keptWorktrees,
                     )
                 val workspaceSwitcherActions =
                     AgentWorkspaceSwitcherActions(
@@ -1130,7 +1146,16 @@ private fun MainScreenContent(
                         },
                         onCloseWorktree = { path ->
                             coroutineScope.launch {
-                                session.agentSessionHost.closeWorktree(path)
+                                reportWorktreeClose(path, session.agentSessionHost.requestClose(path))
+                            }
+                        },
+                        onReopenWorktree = { path ->
+                            coroutineScope.launch {
+                                // Listed again first, so that a folder deleted by hand is not opened.
+                                session.agentSessionHost.refreshKept()
+                                session.agentSessionHost.keptWorktrees.value
+                                    .firstOrNull { it.tree.path == path }
+                                    ?.let { session.agentSessionHost.attach(it.tree) }
                             }
                         },
                         onCycleSession = cycleAgentSession,
@@ -1923,6 +1948,24 @@ private fun MainScreenContent(
                             save()
                         }
                     },
+            )
+        }
+
+        worktreeCloseQuestion?.let { question ->
+            val path = question.tree.path
+            WorktreeCloseDialog(
+                question = question,
+                onRemove = {
+                    coroutineScope.launch {
+                        reportWorktreeClose(path, session.agentSessionHost.answerClose(remove = true))
+                    }
+                },
+                onKeep = {
+                    coroutineScope.launch {
+                        reportWorktreeClose(path, session.agentSessionHost.answerClose(remove = false))
+                    }
+                },
+                onCancel = session.agentSessionHost::dismissClose,
             )
         }
 

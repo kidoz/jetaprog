@@ -47,6 +47,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.AgentKeptWorktree
 
 /**
  * Live status snapshot of one checkout (main working tree or linked Git worktree) for the
@@ -105,6 +106,7 @@ public data class AgentCheckoutSummary(
  * @property worktree Legacy single linked worktree summary; included in [worktrees] by default.
  * @property worktrees Summaries of all open linked Git worktrees.
  * @property isGitRepository Whether the project is a Git repository capable of creating worktrees.
+ * @property kept The worktrees whose sessions closed while their folders stayed, waiting to be opened again.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherState(
@@ -112,6 +114,7 @@ public data class AgentWorkspaceSwitcherState(
     val worktree: AgentCheckoutSummary? = null,
     val worktrees: List<AgentCheckoutSummary> = listOfNotNull(worktree),
     val isGitRepository: Boolean = true,
+    val kept: List<AgentKeptWorktree> = emptyList(),
 ) {
     /** All open linked Git worktrees, combining [worktrees] and legacy [worktree] without duplicates. */
     public val allWorktrees: List<AgentCheckoutSummary>
@@ -184,6 +187,7 @@ public data class AgentSessionShortcutHints(
  * @property onCloseWorktree Closes the open worktree session at the given path.
  * @property onCycleSession Switches to the next (true) or the previous (false) open session in tab order.
  * @property sessionShortcuts The chords printed beside the session-switching rows of a tab's context menu.
+ * @property onReopenWorktree Opens the worktree at the given path as a session again.
  */
 @Immutable
 public data class AgentWorkspaceSwitcherActions(
@@ -197,6 +201,7 @@ public data class AgentWorkspaceSwitcherActions(
     val onCloseWorktree: ((String) -> Unit)? = null,
     val onCycleSession: ((Boolean) -> Unit)? = null,
     val sessionShortcuts: AgentSessionShortcutHints? = null,
+    val onReopenWorktree: ((String) -> Unit)? = null,
 )
 
 /**

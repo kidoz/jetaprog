@@ -4,6 +4,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.agent.AgentWorktree
+import su.kidoz.jetaprog.app.viewmodel.AgentKeptWorktree
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -12,6 +14,16 @@ import kotlin.test.assertTrue
 class AgentSessionTabsTest {
     /** Main, then three worktrees of equal width. */
     private val widths: List<Dp> = listOf(60.dp, 110.dp, 110.dp, 110.dp)
+
+    @Test
+    fun aWorktreeToOpenAgainSaysWhatItStillHolds() {
+        fun kept(files: Int?) = AgentKeptWorktree(AgentWorktree("/kept", "jetaprog/kept"), files)
+
+        assertEquals("1 file not in Main", keptWorktreeDetail(kept(1)))
+        assertEquals("3 files not in Main", keptWorktreeDetail(kept(3)))
+        assertEquals("Nothing to bring", keptWorktreeDetail(kept(0)))
+        assertEquals("", keptWorktreeDetail(kept(null)), "unsaid when Git could not tell")
+    }
 
     @Test
     fun sessionsListMainFirstThenEachWorktree() {

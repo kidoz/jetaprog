@@ -57,6 +57,12 @@ public data class AgentBringOutcome(
     val refusal: String? = null,
 )
 
+/** Prefix of the branch JetaProg gives a worktree it creates. */
+public const val CREATED_WORKTREE_BRANCH_PREFIX: String = "jetaprog/"
+
+/** File at the root of a repository that names the ignored files a new worktree receives, one path per line. */
+public const val WORKTREE_INCLUDE_FILE: String = ".worktreeinclude"
+
 /**
  * Creates the checkout for a second, concurrent agent session.
  */
@@ -68,4 +74,44 @@ public fun interface AgentWorktreeLauncher {
      * this function itself always creates.
      */
     public suspend fun create(projectPath: String): Result<AgentWorktree>
+}
+
+/**
+ * What a linked worktree still holds that the main checkout does not.
+ *
+ * @property files Changed or new files whose content the main checkout lacks.
+ * @property commits Commits on the worktree's branch that the main checkout's HEAD lacks.
+ */
+public data class WorktreeLeftovers(
+    val files: Int,
+    val commits: Int,
+)
+
+/**
+ * Looks after a linked worktree once its session ends.
+ */
+public interface AgentWorktreeCleaner {
+    /**
+     * Lists the linked worktrees of the repository of [projectPath] that JetaProg created and
+     * Git can still use.
+     */
+    public suspend fun list(projectPath: String): Result<List<AgentWorktree>>
+
+    /**
+     * Counts what the worktree [tree] holds that the main checkout of [projectPath] does not.
+     */
+    public suspend fun leftovers(
+        projectPath: String,
+        tree: AgentWorktree,
+    ): Result<WorktreeLeftovers>
+
+    /**
+     * Removes the folder of the worktree [tree], and its branch when Git finds that merged.
+     *
+     * @return Whether the branch left with the folder.
+     */
+    public suspend fun remove(
+        projectPath: String,
+        tree: AgentWorktree,
+    ): Result<Boolean>
 }

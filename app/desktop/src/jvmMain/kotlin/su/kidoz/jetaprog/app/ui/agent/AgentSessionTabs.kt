@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,11 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.ForkRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.CREATED_WORKTREE_BRANCH_PREFIX
 import su.kidoz.jetaprog.app.ui.components.CloseButton
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
@@ -54,6 +58,7 @@ import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.AgentKeptWorktree
 
 /** Size of a session tab's label, the size the editor tabs use. */
 private val SESSION_TAB_LABEL_SIZE = 12.sp
@@ -76,8 +81,8 @@ private val SESSION_TAB_UNDERLINE_INSET = (Spacing.xxs + Spacing.xs).dp
  */
 private val SESSION_TAB_TRAILING_WIDTH = (Dimensions.toolbarIcon * 2 + Spacing.xs * 3 + Spacing.sm).dp
 
-/** The prefix of the branch JetaProg gives a worktree it creates. */
-private const val CREATED_WORKTREE_BRANCH_PREFIX = "jetaprog/"
+/** Room the strip keeps for the button that lists the worktrees to open again, while there are any. */
+private val KEPT_WORKTREES_BUTTON_WIDTH = (Dimensions.toolbarIcon + Spacing.xs).dp
 
 /**
  * The text of a session's tab: `Main`, or a worktree's own name, the part of its branch
@@ -156,12 +161,24 @@ private fun sessionTabMenuItems(
     switcher: AgentWorkspaceSwitcherState,
     actions: AgentWorkspaceSwitcherActions,
     session: AgentCheckoutSummary,
+    showBring: () -> Unit,
 ): List<ContextMenuItem> {
     val close = actions.onCloseWorktree
     val cycle = actions.onCycleSession
     val severalOpen = switcher.sessions.size > 1
     val hints = actions.sessionShortcuts
     return listOfNotNull(
+        // A worktree whose turn ended with files, while Main is idle too.
+        session.takeIf(switcher::canBring)?.let { finished ->
+            IdeContextMenuItem(
+                "Bring changes to main (${finished.bringableFiles})",
+                // Its session comes into view, where a refusal shows.
+                onClick = {
+                    selectSession(actions, finished)
+                    showBring()
+                },
+            )
+        },
         close
             ?.takeIf { session.checkout == AgentCheckout.WORKTREE }
             ?.let { closeWorktree ->
@@ -204,6 +221,16 @@ private fun selectSession(
 
 private fun hiddenSessionsLabel(count: Int): String = "Show $count hidden ${if (count == 1) "session" else "sessions"}"
 
+/** What a worktree to open again still holds, for its row; Git leaves it unsaid when it cannot tell. */
+internal fun keptWorktreeDetail(worktree: AgentKeptWorktree): String {
+    val files = worktree.filesNotInMain ?: return ""
+    return when {
+        files == 1 -> "1 file not in Main"
+        files > 1 -> "$files files not in Main"
+        else -> "Nothing to bring"
+    }
+}
+
 /** The widths of [labels] as a tab lays them out, each stopping at the widest a label gets. */
 @Composable
 private fun sessionLabelWidths(labels: List<String>): List<Dp> {
@@ -227,10 +254,12 @@ private fun sessionLabelWidths(labels: List<String>): List<Dp> {
  *
  * A tab carries its session's status dot and closes a worktree that is idle. Sessions that
  * do not fit move into the chevron's dropdown, and the last button starts another worktree
- * session. A right-click on a tab opens its menu.
+ * session. A right-click on a tab opens its menu, which also offers to bring a worktree's
+ * files to main; the card that lists them then opens under the strip. While worktrees wait
+ * to be opened again, a button before the last one lists them.
  *
- * @param switcher The open sessions and their live status.
- * @param actions What selecting, closing, creating and cycling a session does.
+ * @param switcher The open sessions and their live status, and the worktrees to open again.
+ * @param actions What selecting, closing, creating, cycling a session and opening a kept worktree does.
  * @param modifier Layout modifiers for the strip.
  */
 @Composable
@@ -251,87 +280,172 @@ internal fun AgentSessionTabs(
     var menuOpen by remember { mutableStateOf(false) }
     var anchorHeightPx by remember { mutableIntStateOf(0) }
 
-    BoxWithConstraints(modifier) {
-        val visible = visibleSessionTabRange(widths, maxWidth - SESSION_TAB_TRAILING_WIDTH, activeIndex)
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(Dimensions.tabHeight.dp)
-                    .background(colors.surface),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            visible.forEach { index ->
-                val session = sessions[index]
-                ContextMenuArea(
-                    // Built when the menu opens, so the rows act on the session as it is now.
-                    items = { sessionTabMenuItems(switcher, actions, session) },
-                ) {
-                    AgentSessionTab(
-                        session = session,
-                        label = labels[index],
-                        textWidth = labelWidths[index],
-                        active = index == activeIndex,
-                        onClick = { selectSession(actions, session) },
-                        onClose =
-                            actions.onCloseWorktree
-                                ?.takeIf { session.checkout == AgentCheckout.WORKTREE && !session.isRunning }
-                                ?.let { close -> { close(session.path) } },
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            val hidden = sessions.indices.filter { it !in visible }
-            if (hidden.isNotEmpty()) {
-                Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
-                    IconActionButton(
-                        icon = Icons.Default.KeyboardArrowDown,
-                        label = hiddenSessionsLabel(hidden.size),
-                        onClick = { menuOpen = true },
-                        expanded = menuOpen,
-                    )
-                    PopupChromeMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        alignment = Alignment.TopEnd,
-                        offsetY = anchorHeightPx,
+    // The worktrees to open again, when there are any and the host opens them.
+    val reopenWorktree = actions.onReopenWorktree
+    val kept = switcher.kept
+    val listsKept = reopenWorktree != null && kept.isNotEmpty()
+    var keptMenuOpen by remember { mutableStateOf(false) }
+    var keptAnchorHeightPx by remember { mutableIntStateOf(0) }
+
+    // The worktree whose files the card under the strip lists, once its tab's menu asked for it.
+    var bringPreviewPath by remember { mutableStateOf<String?>(null) }
+    val bringPreview = bringPreviewPath?.let { path -> switcher.allWorktrees.firstOrNull { it.path == path } }
+    SideEffect {
+        // A closed worktree takes its card along.
+        if (bringPreview == null) bringPreviewPath = null
+    }
+
+    Column(modifier) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val trailing =
+                SESSION_TAB_TRAILING_WIDTH +
+                    if (listsKept) {
+                        KEPT_WORKTREES_BUTTON_WIDTH
+                    } else {
+                        0.dp
+                    }
+            val visible = visibleSessionTabRange(widths, maxWidth - trailing, activeIndex)
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Dimensions.tabHeight.dp)
+                        .background(colors.surface),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                visible.forEach { index ->
+                    val session = sessions[index]
+                    ContextMenuArea(
+                        // Built when the menu opens, so the rows act on the session as it is now.
+                        items = {
+                            sessionTabMenuItems(
+                                switcher,
+                                actions,
+                                session,
+                                showBring = { bringPreviewPath = session.path },
+                            )
+                        },
                     ) {
-                        hidden.forEach { index ->
-                            val session = sessions[index]
-                            PopupListRow(
-                                selected = false,
-                                onClick = {
-                                    menuOpen = false
-                                    selectSession(actions, session)
-                                },
-                            ) {
-                                SessionStatusDot(session)
-                                Text(
-                                    text = labels[index],
-                                    color = colors.textPrimary,
-                                    fontSize = SESSION_TAB_LABEL_SIZE,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = session.statusLabel,
-                                    color = colors.textMuted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                )
+                        AgentSessionTab(
+                            session = session,
+                            label = labels[index],
+                            textWidth = labelWidths[index],
+                            active = index == activeIndex,
+                            onClick = { selectSession(actions, session) },
+                            onClose =
+                                actions.onCloseWorktree
+                                    ?.takeIf { session.checkout == AgentCheckout.WORKTREE && !session.isRunning }
+                                    ?.let { close -> { close(session.path) } },
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                val hidden = sessions.indices.filter { it !in visible }
+                if (hidden.isNotEmpty()) {
+                    Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
+                        IconActionButton(
+                            icon = Icons.Default.KeyboardArrowDown,
+                            label = hiddenSessionsLabel(hidden.size),
+                            onClick = { menuOpen = true },
+                            expanded = menuOpen,
+                        )
+                        PopupChromeMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            alignment = Alignment.TopEnd,
+                            offsetY = anchorHeightPx,
+                        ) {
+                            hidden.forEach { index ->
+                                val session = sessions[index]
+                                PopupListRow(
+                                    selected = false,
+                                    onClick = {
+                                        menuOpen = false
+                                        selectSession(actions, session)
+                                    },
+                                ) {
+                                    SessionStatusDot(session)
+                                    Text(
+                                        text = labels[index],
+                                        color = colors.textPrimary,
+                                        fontSize = SESSION_TAB_LABEL_SIZE,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = session.statusLabel,
+                                        color = colors.textMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                if (reopenWorktree != null && kept.isNotEmpty()) {
+                    Box(modifier = Modifier.onSizeChanged { keptAnchorHeightPx = it.height }) {
+                        IconActionButton(
+                            icon = Icons.Default.FolderOpen,
+                            label = "Open a kept worktree",
+                            onClick = { keptMenuOpen = true },
+                            expanded = keptMenuOpen,
+                        )
+                        PopupChromeMenu(
+                            expanded = keptMenuOpen,
+                            onDismissRequest = { keptMenuOpen = false },
+                            alignment = Alignment.TopEnd,
+                            offsetY = keptAnchorHeightPx,
+                        ) {
+                            kept.forEach { worktree ->
+                                PopupListRow(
+                                    selected = false,
+                                    onClick = {
+                                        keptMenuOpen = false
+                                        reopenWorktree(worktree.tree.path)
+                                    },
+                                ) {
+                                    Text(
+                                        text = worktreeName(worktree.tree),
+                                        color = colors.textPrimary,
+                                        fontSize = SESSION_TAB_LABEL_SIZE,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = keptWorktreeDetail(worktree),
+                                        color = colors.textMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                IconActionButton(
+                    icon = Icons.Default.ForkRight,
+                    label = "New worktree session",
+                    onClick = actions.onCreateWorktree,
+                    enabled = switcher.isGitRepository,
+                )
+                Spacer(Modifier.width(Spacing.xs.dp))
             }
-            IconActionButton(
-                icon = Icons.Default.ForkRight,
-                label = "New worktree session",
-                onClick = actions.onCreateWorktree,
-                enabled = switcher.isGitRepository,
+        }
+        bringPreview?.let { worktree ->
+            BringSummaryCard(
+                worktreeBranch = worktree.branch,
+                mainBranch = switcher.main.branch,
+                paths = worktree.bringablePaths,
+                onConfirm = {
+                    bringPreviewPath = null
+                    actions.onBringWorktreeChanges(worktree.path)
+                },
+                onCancel = { bringPreviewPath = null },
+                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
             )
-            Spacer(Modifier.width(Spacing.xs.dp))
         }
     }
 }

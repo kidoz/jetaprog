@@ -16,8 +16,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.agent.AgentCheckoutState
 import su.kidoz.jetaprog.app.agent.AgentWorktree
+import su.kidoz.jetaprog.app.agent.WorktreeLeftovers
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.common.Disposable
+import java.nio.file.Path
 
 /**
  * One open linked Git worktree session hosted alongside the main checkout.
@@ -31,6 +33,50 @@ public data class AgentWorktreeSession(
 )
 
 /**
+ * A worktree session whose closing waits for the user, because its worktree holds changes the
+ * main checkout does not have.
+ *
+ * @property tree The worktree in question.
+ * @property files Changed or new files the main checkout does not have.
+ */
+public data class WorktreeCloseQuestion(
+    public val tree: AgentWorktree,
+    public val files: Int,
+)
+
+/**
+ * A worktree whose session closed while its folder stayed, waiting to be opened again.
+ *
+ * @property tree The worktree.
+ * @property filesNotInMain Changed or new files the main checkout does not have; null when Git could not tell.
+ */
+public data class AgentKeptWorktree(
+    public val tree: AgentWorktree,
+    public val filesNotInMain: Int? = null,
+)
+
+/** How the folder of a worktree ended once its session closed. */
+public sealed interface WorktreeClose {
+    /**
+     * The folder left the disk.
+     *
+     * @property branchKept The branch that stayed, because it holds commits the main checkout lacks.
+     */
+    public data class Removed(
+        public val branchKept: String? = null,
+    ) : WorktreeClose
+
+    /**
+     * The folder stayed.
+     *
+     * @property why It stayed although it was to be removed; null when staying was the intent.
+     */
+    public data class Kept(
+        public val why: String? = null,
+    ) : WorktreeClose
+}
+
+/**
  * The main agent session and any number of open worktree sessions.
  *
  * All open sessions stay alive so turns in hidden checkouts can keep running. The surface shows [active].
@@ -39,6 +85,9 @@ public data class AgentWorktreeSession(
  * @param loadCheckouts Loads and validates saved checkouts without creating new ones.
  * @param saveCheckouts Persists tab changes for this project.
  * @param onWorktreeClosed Optional cleanup hook invoked when a worktree session is closed or shut down.
+ * @param leftoversOf Counts what a worktree holds that the main checkout lacks; null when that cannot be told.
+ * @param removeWorktree Removes the folder of a worktree, and reports whether its branch left with it.
+ * @param listWorktrees Lists the worktrees JetaProg created that Git can still use.
  * @param openWorktree Builds the session that edits [AgentWorktree.path].
  */
 public class AgentSessionHost(
@@ -46,6 +95,9 @@ public class AgentSessionHost(
     private val loadCheckouts: suspend () -> Result<AgentCheckoutState?> = { Result.success(null) },
     private val saveCheckouts: suspend (AgentCheckoutState) -> Unit = {},
     private val onWorktreeClosed: (String) -> Unit = {},
+    private val leftoversOf: suspend (AgentWorktree) -> WorktreeLeftovers? = { null },
+    private val removeWorktree: suspend (AgentWorktree) -> Result<Boolean> = { Result.success(true) },
+    private val listWorktrees: suspend () -> List<AgentWorktree> = { emptyList() },
     private val openWorktree: (AgentWorktree) -> AgentSessionViewModel,
 ) : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -60,6 +112,8 @@ public class AgentSessionHost(
     private val linkedWorktreeFlow = MutableStateFlow<AgentWorktree?>(null)
     private val activeFlow = MutableStateFlow(main)
     private val restoringFlow = MutableStateFlow(true)
+    private val closeQuestionFlow = MutableStateFlow<WorktreeCloseQuestion?>(null)
+    private val keptFlow = MutableStateFlow<List<AgentKeptWorktree>>(emptyList())
 
     /** Prevents the agent surface from connecting the wrong checkout during restoration. */
     public val restoring: StateFlow<Boolean> = restoringFlow.asStateFlow()
@@ -75,6 +129,12 @@ public class AgentSessionHost(
 
     /** The session the agent surface should show. */
     public val active: StateFlow<AgentSessionViewModel> = activeFlow.asStateFlow()
+
+    /** The worktree session whose closing waits for the user, if any. */
+    public val closeQuestion: StateFlow<WorktreeCloseQuestion?> = closeQuestionFlow.asStateFlow()
+
+    /** The worktrees that can be opened again, since no session has them, with what each holds that Main lacks. */
+    public val keptWorktrees: StateFlow<List<AgentKeptWorktree>> = keptFlow.asStateFlow()
 
     /** Reopens validated tabs once, without replaying prompts or creating a new worktree. */
     public suspend fun restore() {
@@ -120,6 +180,7 @@ public class AgentSessionHost(
                         }
                     } finally {
                         restoringFlow.value = false
+                        refreshKept()
                     }
                 }.also { restoreJob = it }
         job.await()
@@ -141,6 +202,7 @@ public class AgentSessionHost(
             }
         show(entry.session)
         persistTabs()
+        scope.launch { refreshKept() }
     }
 
     /** Shows the main checkout without stopping any worktree sessions. */
@@ -201,10 +263,29 @@ public class AgentSessionHost(
     /** Shuts down and removes the worktree session at [path], returning to [main] if it was active. */
     public suspend fun closeWorktree(path: String) {
         if (closed) return
-        val index = worktreeEntries.indexOfFirst { it.tree.path == path }
-        if (index < 0) return
+        val entry = worktreeEntries.firstOrNull { it.tree.path == path } ?: return
+        endSession(entry)
+        refreshKept()
+    }
+
+    /**
+     * Lists the worktrees that can be opened again: those JetaProg created that no session has
+     * open, each with what it holds that the main checkout lacks.
+     */
+    public suspend fun refreshKept() {
+        if (closed) return
+        val listed = listWorktrees()
+        val open = worktreeEntries.map { samePath(it.tree.path) }.toSet()
+        keptFlow.value =
+            listed
+                .filter { samePath(it.path) !in open }
+                .map { AgentKeptWorktree(it, leftoversOf(it)?.files) }
+    }
+
+    /** Detaches the session of [entry] and ends it, leaving its folder as it is. */
+    private suspend fun endSession(entry: AgentWorktreeSession) {
         revision++
-        val entry = worktreeEntries.removeAt(index)
+        worktreeEntries.remove(entry)
         publishWorktrees()
         if (activeFlow.value === entry.session) {
             show(main)
@@ -217,10 +298,68 @@ public class AgentSessionHost(
         }
     }
 
+    /**
+     * Closes the worktree session at [path] the safe way. A worktree that holds nothing the
+     * main checkout lacks is removed with its folder at once. One that holds changes waits
+     * for the user in [closeQuestion] and stays open until [answerClose] or [dismissClose].
+     * When Git cannot tell, the session closes and the folder stays.
+     *
+     * @return How the folder ended, or null while the user still has to answer.
+     */
+    public suspend fun requestClose(path: String): WorktreeClose? {
+        if (closed) return null
+        val entry = worktreeEntries.firstOrNull { it.tree.path == path } ?: return null
+        val leftovers = leftoversOf(entry.tree)
+        if (leftovers == null) {
+            closeWorktree(path)
+            return WorktreeClose.Kept()
+        }
+        if (leftovers.files > 0) {
+            closeQuestionFlow.value = WorktreeCloseQuestion(entry.tree, leftovers.files)
+            return null
+        }
+        return closeAndRemove(entry)
+    }
+
+    /**
+     * Settles [closeQuestion]: the folder is removed when [remove] is true, and kept otherwise.
+     *
+     * @return How the folder ended, or null when no question was waiting.
+     */
+    public suspend fun answerClose(remove: Boolean): WorktreeClose? {
+        val question = closeQuestionFlow.value ?: return null
+        closeQuestionFlow.value = null
+        if (closed) return null
+        val entry = worktreeEntries.firstOrNull { it.tree.path == question.tree.path } ?: return null
+        if (!remove) {
+            closeWorktree(question.tree.path)
+            return WorktreeClose.Kept()
+        }
+        return closeAndRemove(entry)
+    }
+
+    /** Withdraws [closeQuestion]: the worktree and its session stay as they were. */
+    public fun dismissClose() {
+        closeQuestionFlow.value = null
+    }
+
+    /** Ends the session of [entry], then takes its folder; a branch with commits Main lacks stays. */
+    private suspend fun closeAndRemove(entry: AgentWorktreeSession): WorktreeClose {
+        endSession(entry)
+        val removal = removeWorktree(entry.tree)
+        refreshKept()
+        val branchRemoved =
+            removal.getOrElse { error ->
+                return WorktreeClose.Kept(error.message ?: "The folder could not be removed.")
+            }
+        return WorktreeClose.Removed(branchKept = entry.tree.branch.takeIf { !branchRemoved })
+    }
+
     /** Saves all open checkouts' active conversations before project shutdown completes. */
     public suspend fun shutdown() {
         if (closed) return
         closed = true
+        closeQuestionFlow.value = null
         val snapshot = checkoutState()
         val entries = worktreeEntries.toList()
         worktreeEntries.clear()
@@ -244,6 +383,7 @@ public class AgentSessionHost(
 
     override fun dispose() {
         closed = true
+        closeQuestionFlow.value = null
         val entries = worktreeEntries.toList()
         worktreeEntries.clear()
         scope.cancel()
@@ -303,3 +443,11 @@ public class AgentSessionHost(
         activeFlow.value = target
     }
 }
+
+/** [path] as one absolute, normalized string, so that the same folder is recognised under either spelling. */
+private fun samePath(path: String): String =
+    Path
+        .of(path)
+        .toAbsolutePath()
+        .normalize()
+        .toString()
