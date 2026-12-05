@@ -1,10 +1,10 @@
 package su.kidoz.jetaprog.app.ui.editor
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ContextMenuState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -447,6 +447,14 @@ public fun CodeEditor(
             }
         }
 
+    // The same diagnostics for the minimap, worst severity first where they overlap
+    val minimapMarks =
+        remember(diagnosticSpans, palette) {
+            diagnosticSpans.map { span ->
+                MinimapMark(span.start, span.end, span.severity.stripeColor(palette), span.severity.ordinal)
+            }
+        }
+
     // Built from the editable buffer, not state.content: the highlighted layer and the
     // input layer are stacked, so if they ever hold different text their layouts disagree
     // and the caret stops lining up with the glyphs. Tokens may lag by a frame, which at
@@ -517,6 +525,10 @@ public fun CodeEditor(
     val hoverOffset = anchorPopup(state.hoverState.position, true)
     val signatureHelpOffset = anchorPopup(state.signatureHelpState.position, false)
 
+    // Read by the content area's pointer handling, which outlives recompositions.
+    val wordWrapEnabled by rememberUpdatedState(settings.wordWrap)
+    val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
+
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
         if (state.findReplaceState.isVisible) {
             FindReplaceBar(
@@ -571,9 +583,29 @@ public fun CodeEditor(
                                 var cachedText = ""
                                 var cachedLines = listOf("")
                                 var swallowRelease = false
+
+                                // The scrollbars overlay the content area: a pointer over one is not over text.
+                                fun overScrollbar(pointer: Offset): Boolean {
+                                    val onVertical = pointer.x >= size.width - scrollbarThicknessPx
+                                    val onHorizontal =
+                                        wordWrapEnabled.not() && pointer.y >= size.height - scrollbarThicknessPx
+                                    return onVertical || onHorizontal
+                                }
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val tracked =
+                                            event.type == PointerEventType.Move ||
+                                                event.type == PointerEventType.Press
+                                        val pointer = event.changes.firstOrNull()?.position
+                                        if (tracked && pointer != null && overScrollbar(pointer)) {
+                                            // Leaving the text for a scrollbar ends any hover.
+                                            if (lastHoverPosition != null) {
+                                                lastHoverPosition = null
+                                                onHoverDismiss()
+                                            }
+                                            continue
+                                        }
                                         when (event.type) {
                                             PointerEventType.Release -> {
                                                 if (swallowRelease) {
@@ -1322,52 +1354,16 @@ public fun CodeEditor(
                 }
                 if (settings.showMinimap) {
                     EditorMinimap(
-                        text = projection.text,
+                        text = textFieldValue.text,
+                        tokens = state.tokens,
+                        sourceLines = projection.visibleSourceLines,
+                        marks = minimapMarks,
+                        theme = effectiveSyntaxTheme,
                         scrollState = verticalScrollState,
+                        lineHeightPx = lineHeightPxF,
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun EditorMinimap(
-    text: String,
-    scrollState: ScrollState,
-) {
-    val lines = remember(text) { text.lineSequence().take(MAX_MINIMAP_LINES).toList() }
-    val textColor = LocalIntelliJColors.current.textMuted.copy(alpha = MINIMAP_TEXT_ALPHA)
-    val viewportColor = LocalIntelliJColors.current.accentMuted.copy(alpha = MINIMAP_VIEWPORT_ALPHA)
-    Canvas(
-        modifier =
-            Modifier
-                .width(Dimensions.editorMinimapWidth.dp)
-                .fillMaxHeight()
-                .background(LocalIntelliJColors.current.gutterBackground),
-    ) {
-        if (lines.isEmpty()) return@Canvas
-        val lineStep = size.height / lines.size
-        val maxLength = lines.maxOfOrNull { it.length }?.coerceAtLeast(1) ?: 1
-        lines.forEachIndexed { index, line ->
-            val width = (line.length.toFloat() / maxLength * size.width).coerceAtLeast(MINIMAP_MIN_LINE_WIDTH_PX)
-            val y = (index + MINIMAP_LINE_CENTER_OFFSET) * lineStep
-            drawLine(textColor, Offset(0f, y), Offset(width, y), strokeWidth = MINIMAP_STROKE_WIDTH_PX)
-        }
-
-        val totalScrollableHeight = scrollState.maxValue + scrollState.viewportSize
-        if (totalScrollableHeight > 0) {
-            val viewportTop = scrollState.value.toFloat() / totalScrollableHeight * size.height
-            val viewportHeight =
-                (scrollState.viewportSize.toFloat() / totalScrollableHeight * size.height)
-                    .coerceAtLeast(MINIMAP_MIN_VIEWPORT_HEIGHT_PX)
-            drawRect(
-                color = viewportColor,
-                topLeft = Offset(0f, viewportTop),
-                size =
-                    androidx.compose.ui.geometry
-                        .Size(size.width, viewportHeight),
-            )
         }
     }
 }
@@ -1472,13 +1468,6 @@ private fun shortcutLabel(
 
 /** Maximum lines scanned for inline value hints, to bound work on large files. */
 private const val MAX_INLINE_SCAN_LINES = 4000
-private const val MAX_MINIMAP_LINES = 5000
-private const val MINIMAP_TEXT_ALPHA = 0.55f
-private const val MINIMAP_VIEWPORT_ALPHA = 0.45f
-private const val MINIMAP_LINE_CENTER_OFFSET = 0.5f
-private const val MINIMAP_STROKE_WIDTH_PX = 1f
-private const val MINIMAP_MIN_LINE_WIDTH_PX = 1f
-private const val MINIMAP_MIN_VIEWPORT_HEIGHT_PX = 8f
 
 private val IDENTIFIER_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
@@ -1588,6 +1577,15 @@ private data class DiagnosticSpan(
     val end: Int,
     val severity: DiagnosticSeverity,
 )
+
+/** The color the minimap paints a diagnostic in: the stripe token of its severity. */
+private fun DiagnosticSeverity.stripeColor(palette: IntelliJPalette): Color =
+    when (this) {
+        DiagnosticSeverity.ERROR -> palette.diagnosticErrorStripe
+        DiagnosticSeverity.WARNING -> palette.diagnosticWarningStripe
+        DiagnosticSeverity.INFORMATION -> palette.diagnosticInfoStripe
+        DiagnosticSeverity.HINT -> palette.diagnosticHintStripe
+    }
 
 /**
  * Map a pointer location to the text position under it, or null when the pointer

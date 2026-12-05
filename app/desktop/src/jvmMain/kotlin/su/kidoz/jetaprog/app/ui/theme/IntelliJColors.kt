@@ -544,6 +544,12 @@ public object Dimensions {
     public const val breadcrumbsHeight: Int = 24
     public const val editorGuideWidth: Int = 1
     public const val editorMinimapWidth: Int = 80
+
+    /** Width of the stripe at the minimap's left edge, where diagnostics leave a mark. */
+    public const val editorMinimapGutterWidth: Int = 4
+
+    /** Shortest viewport slider the minimap draws, so it stays grabbable in long documents. */
+    public const val editorMinimapSliderMinHeight: Int = 16
     public const val lineHeightCode: Int = 21
 
     // Controls
