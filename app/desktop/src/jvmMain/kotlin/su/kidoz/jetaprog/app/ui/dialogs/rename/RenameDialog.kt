@@ -52,11 +52,8 @@ public fun RenameDialog(
     val focusRequester = remember { FocusRequester() }
     val submit = { if (newName.isNotBlank() && newName != plan.symbolName) onRename(newName) }
 
-    LaunchedEffect(plan) {
-        focusRequester.requestFocus()
-    }
-
     DialogOverlay(isVisible = true, onDismiss = onDismiss) {
+        LaunchedEffect(plan) { focusRequester.requestFocus() }
         DialogContainer(
             modifier =
                 Modifier

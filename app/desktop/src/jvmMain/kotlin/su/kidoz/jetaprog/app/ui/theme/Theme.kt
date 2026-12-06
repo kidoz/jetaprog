@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
+import su.kidoz.jetaprog.app.ui.dialogs.ModalFocusHost
 
 // Material slots are derived from the design tokens so any Material component that
 // falls back to the colorScheme (menus, dialogs, tonal surfaces) stays on-palette
@@ -151,7 +152,7 @@ public fun JetaProgTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = JetaProgTypography,
-            content = content,
+            content = { ModalFocusHost(content) },
         )
     }
 }

@@ -50,11 +50,8 @@ public fun ProjectFileNameDialog(
     val focusRequester = remember { FocusRequester() }
     val submit = { if (name.isNotBlank()) onConfirm(name.trim()) }
 
-    LaunchedEffect(title, initialName) {
-        focusRequester.requestFocus()
-    }
-
     DialogOverlay(isVisible = true, onDismiss = onDismiss) {
+        LaunchedEffect(title, initialName) { focusRequester.requestFocus() }
         DialogContainer(
             modifier =
                 Modifier

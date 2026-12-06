@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.newproject
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,17 +13,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +48,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.viewmodel.NewProjectViewModel
 
@@ -55,59 +67,75 @@ public fun NewProjectDialog(
         onDismiss = { viewModel.dispatch(NewProjectIntent.Hide) },
     ) {
         DialogContainer(
-            modifier = Modifier.width(600.dp),
+            modifier = Modifier.width(Dimensions.dialogNewProjectWidth.dp),
         ) {
-            // Title
-            Text(
-                text = "New Project",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Step indicator
-            StepIndicator(
-                currentStep = state.currentStep,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalSplitter()
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Step content
-            when (state.currentStep) {
-                0 -> {
-                    Step1Content(
-                        state = state,
-                        onProjectNameChange = { viewModel.dispatch(NewProjectIntent.SetProjectName(it)) },
-                        onProjectLocationChange = { viewModel.dispatch(NewProjectIntent.SetProjectLocation(it)) },
-                        onLanguageChange = { viewModel.dispatch(NewProjectIntent.SetLanguage(it)) },
-                        onBuildToolChange = { viewModel.dispatch(NewProjectIntent.SetBuildTool(it)) },
-                        onBrowseLocation = onBrowseLocation,
+            key(state.currentStep) {
+                Column(
+                    Modifier
+                        .weight(
+                            1f,
+                            fill = false,
+                        ).verticalScroll(rememberScrollState())
+                        .focusRestorer()
+                        .focusGroup(),
+                ) {
+                    // Title
+                    Text(
+                        text = "New Project",
+                        color = LocalIntelliJColors.current.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
                     )
-                }
 
-                1 -> {
-                    Step2Content(
-                        state = state,
-                        onPackageNameChange = { viewModel.dispatch(NewProjectIntent.SetPackageName(it)) },
-                    )
-                }
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                2 -> {
-                    Step3Content(
-                        state = state,
-                        onGitInitChange = { viewModel.dispatch(NewProjectIntent.SetGitInit(it)) },
-                        onCreateReadmeChange = { viewModel.dispatch(NewProjectIntent.SetCreateReadme(it)) },
-                        onLicenseChange = { viewModel.dispatch(NewProjectIntent.SetLicense(it)) },
-                        onSdkVersionChange = { viewModel.dispatch(NewProjectIntent.SetSdkVersion(it)) },
+                    // Step indicator
+                    StepIndicator(
+                        currentStep = state.currentStep,
                     )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalSplitter()
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Step content
+                    when (state.currentStep) {
+                        0 -> {
+                            Step1Content(
+                                state = state,
+                                onProjectNameChange = { viewModel.dispatch(NewProjectIntent.SetProjectName(it)) },
+                                onProjectLocationChange = {
+                                    viewModel.dispatch(
+                                        NewProjectIntent.SetProjectLocation(it),
+                                    )
+                                },
+                                onLanguageChange = { viewModel.dispatch(NewProjectIntent.SetLanguage(it)) },
+                                onBuildToolChange = { viewModel.dispatch(NewProjectIntent.SetBuildTool(it)) },
+                                onBrowseLocation = onBrowseLocation,
+                            )
+                        }
+
+                        1 -> {
+                            Step2Content(
+                                state = state,
+                                onPackageNameChange = { viewModel.dispatch(NewProjectIntent.SetPackageName(it)) },
+                            )
+                        }
+
+                        2 -> {
+                            Step3Content(
+                                state = state,
+                                onGitInitChange = { viewModel.dispatch(NewProjectIntent.SetGitInit(it)) },
+                                onCreateReadmeChange = { viewModel.dispatch(NewProjectIntent.SetCreateReadme(it)) },
+                                onLicenseChange = { viewModel.dispatch(NewProjectIntent.SetLicense(it)) },
+                                onSdkVersionChange = { viewModel.dispatch(NewProjectIntent.SetSdkVersion(it)) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
             HorizontalSplitter()
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -214,14 +242,22 @@ private fun Step1Content(
     onBuildToolChange: (BuildTool) -> Unit,
     onBrowseLocation: () -> Unit,
 ) {
+    // Echo edits immediately while the view model processes validation on its intent queue.
+    var name by remember { mutableStateOf(state.projectName) }
+    val nameFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { nameFocus.requestFocus() }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         IntelliJTextField(
-            value = state.projectName,
-            onValueChange = onProjectNameChange,
+            value = name,
+            onValueChange = {
+                name = it
+                onProjectNameChange(it)
+            },
             label = "Project Name",
+            inputModifier = Modifier.focusRequester(nameFocus),
             placeholder = "my-project",
             error = state.validationErrors["projectName"],
         )
@@ -302,6 +338,9 @@ private fun Step2Content(
     state: NewProjectState,
     onPackageNameChange: (String) -> Unit,
 ) {
+    var packageName by remember { mutableStateOf(state.packageName) }
+    val packageFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { packageFocus.requestFocus() }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -325,8 +364,12 @@ private fun Step2Content(
             }
 
         IntelliJTextField(
-            value = state.packageName,
-            onValueChange = onPackageNameChange,
+            value = packageName,
+            onValueChange = {
+                packageName = it
+                onPackageNameChange(it)
+            },
+            inputModifier = Modifier.focusRequester(packageFocus),
             label = packageLabel,
             placeholder = packagePlaceholder,
             error = state.validationErrors["packageName"],

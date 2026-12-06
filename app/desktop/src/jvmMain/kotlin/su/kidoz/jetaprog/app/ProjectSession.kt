@@ -940,6 +940,8 @@ public class ProjectSession(
         // IdeActions has to see each held key's key-up as well.
         val ideAction = ideActions.onKeyEvent(event)
 
+        if (isModalOverlayOpen()) return false
+
         // While a navigation popup is open it owns the keyboard.
         val navState = navigationViewModel.state.value
         val popupOpen =
@@ -963,9 +965,6 @@ public class ProjectSession(
         // Shell chords are consumed even while held: their auto-repeat must neither
         // run the action again nor reach the focused component on its own.
         if (ideActions.isShortcut(event)) {
-            // An in-window modal dialog owns the keyboard (the Keymap recorder
-            // must see every chord), so let the event through untouched.
-            if (isModalOverlayOpen()) return false
             if (ideAction != null) _ideActionRequests.tryEmit(ideAction)
             return true
         }
