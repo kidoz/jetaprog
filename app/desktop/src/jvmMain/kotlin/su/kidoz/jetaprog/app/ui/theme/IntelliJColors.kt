@@ -133,7 +133,7 @@ public object IntelliJColors : IntelliJPalette {
 
     public override val buttonPrimaryBackground: Color = accent
     public override val buttonPrimaryBackgroundHover: Color = accentHover
-    public override val buttonPrimaryForeground: Color = Color(0xFFFFFFFF)
+    public override val buttonPrimaryForeground: Color = background
 
     public override val buttonDangerBackground: Color = Color(0xFF8B3038)
     public override val buttonDangerBackgroundHover: Color = Color(0xFFA03840)
@@ -730,8 +730,8 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val buttonForeground: Color = textPrimary
 
     // Buttons (primary)
-    public override val buttonPrimaryBackground: Color = accent
-    public override val buttonPrimaryBackgroundHover: Color = accentHover
+    public override val buttonPrimaryBackground: Color = Color(0xFF246BB5)
+    public override val buttonPrimaryBackgroundHover: Color = Color(0xFF2264A8)
     public override val buttonPrimaryForeground: Color = Color(0xFFFFFFFF)
 
     // Buttons (danger)

@@ -1797,7 +1797,7 @@ public fun EmptyEditorPlaceholder(modifier: Modifier = Modifier) {
             androidx.compose.material3.Text(
                 "Open a file from the Project panel to get started",
                 fontSize = 14.sp,
-                color = LocalIntelliJColors.current.textDisabled,
+                color = LocalIntelliJColors.current.textSecondary,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
