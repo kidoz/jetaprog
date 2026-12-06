@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,7 +116,8 @@ public fun main(): Unit =
 
             PersistWindowState(windowState, restoredBounds, app.windowStateStore)
 
-            JetaProgTheme(darkTheme = darkTheme) {
+            val displayDensity = LocalDensity.current
+            JetaProgTheme(darkTheme = darkTheme, uiScale = appearance.uiScale) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = LocalIntelliJColors.current.background,
@@ -136,7 +138,9 @@ public fun main(): Unit =
                         }
                         // Edge/corner handles that resize the undecorated window.
                         if (windowState.placement == WindowPlacement.Floating) {
-                            WindowResizeHandles(window)
+                            CompositionLocalProvider(
+                                LocalDensity provides displayDensity,
+                            ) { WindowResizeHandles(window) }
                         }
                         pendingTransition?.let { transition ->
                             ProjectTransitionDialog(

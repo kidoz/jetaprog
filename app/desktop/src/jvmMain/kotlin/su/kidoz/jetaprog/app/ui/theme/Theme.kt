@@ -12,6 +12,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
@@ -139,12 +141,16 @@ private fun jetaProgScrollbarStyle(palette: IntelliJPalette): ScrollbarStyle =
 @Composable
 public fun JetaProgTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    uiScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val palette = if (darkTheme) IntelliJColors else IntelliJLightColors
 
+    val display = LocalDensity.current
+    val scaled = Density(display.density * uiScale.coerceIn(0.75f, 2f), display.fontScale)
     CompositionLocalProvider(
+        LocalDensity provides scaled,
         LocalIntelliJColors provides palette,
         LocalScrollbarStyle provides jetaProgScrollbarStyle(palette),
         LocalContextMenuRepresentation provides IdeContextMenuRepresentation,

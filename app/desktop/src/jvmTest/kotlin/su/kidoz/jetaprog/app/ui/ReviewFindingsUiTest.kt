@@ -108,6 +108,22 @@ class ReviewFindingsUiTest {
         }
 
     @Test
+    fun uiScaleChangesMeasuredControlSize() =
+        runComposeUiTest {
+            val scale = mutableStateOf(1f)
+            setContent {
+                JetaProgTheme(darkTheme = true, uiScale = scale.value) {
+                    Box(Modifier.size(24.dp).testTag("control"))
+                }
+            }
+            val originalWidth = onNodeWithTag("control").fetchSemanticsNode().boundsInRoot.width
+            for (factor in listOf(1.5f, 2f, 1f)) {
+                runOnIdle { scale.value = factor }
+                assertEquals(originalWidth * factor, onNodeWithTag("control").fetchSemanticsNode().boundsInRoot.width)
+            }
+        }
+
+    @Test
     fun welcomeSearchAndActionsFitTheDefaultContentWidth() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {
