@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.JetaProgApplication
@@ -641,6 +643,11 @@ private fun MainScreenContent(
     // composed for an unrelated reason.
     var editorFocusRequest by remember(session) { mutableStateOf(0) }
 
+    val wizardScope = rememberCoroutineScope()
+    val showingEditor =
+        selectedActivityItem != ActivityBarItem.VCS &&
+            !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
+
     // Session-scoped effect collectors: toasts plus navigation effects
     // (go-to-definition jumps, usages popup, symbol search, index refresh).
     LaunchedEffect(session) {
@@ -950,7 +957,17 @@ private fun MainScreenContent(
                 onOpenBuildTab = openBuildTab,
                 onOpenTestsTab = openTestsTab,
                 onOpenDebuggerTab = openDebuggerTab,
-                onNewProject = { app.newProjectViewModel.dispatch(NewProjectIntent.Show) },
+                onNewProject = {
+                    wizardScope.launch {
+                        app.newProjectViewModel.perform(NewProjectIntent.Show)
+                        if (showingEditor && editorState.activeTab != null) {
+                            app.newProjectViewModel.state.first { !it.isVisible }
+                            // The File menu that launched the wizard has closed. Return to the editing surface.
+                            withFrameNanos { }
+                            editorFocusRequest++
+                        }
+                    }
+                },
                 onOpenProject = openProject,
                 onOpenFile = openFile,
                 onSave = saveActiveDocument,
@@ -1821,9 +1838,6 @@ private fun MainScreenContent(
             }
 
             // Status bar
-            val showingEditor =
-                selectedActivityItem != ActivityBarItem.VCS &&
-                    !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
             IntelliJStatusBar(
                 gitBranch = gitState.branch,
                 isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
