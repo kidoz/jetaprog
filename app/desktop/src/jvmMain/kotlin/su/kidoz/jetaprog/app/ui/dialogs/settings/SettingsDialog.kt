@@ -2,11 +2,13 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +72,7 @@ public fun SettingsDialog(
         onDismiss = { onIntent(SettingsIntent.Cancel) },
         modifier = modifier,
     ) {
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .width(Dimensions.dialogSettingsWidth.dp)
@@ -78,9 +83,12 @@ public fun SettingsDialog(
                     ).clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                     .background(LocalIntelliJColors.current.toolWindowBackground),
         ) {
+            val narrow = maxWidth < Dimensions.compactNavigationBreakpoint.dp
+            var showCategories by remember(narrow) { mutableStateOf(false) }
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
                 SettingsHeader(
+                    onCategories = if (narrow) ({ showCategories = !showCategories }) else null,
                     searchQuery = state.searchQuery,
                     activeScope = state.activeScope,
                     onSearchChange = { onIntent(SettingsIntent.Search(it)) },
@@ -93,37 +101,48 @@ public fun SettingsDialog(
                 // Main content
                 Row(modifier = Modifier.weight(1f)) {
                     // Left: Navigation tree
-                    SettingsTree(
-                        selectedCategory = state.selectedCategory,
-                        selectedSubItem = state.selectedSubItem,
-                        onSelectCategory = { onIntent(SettingsIntent.SelectCategory(it)) },
-                        onSelectSubItem = { onIntent(SettingsIntent.SelectSubItem(it)) },
-                        searchQuery = state.searchQuery,
-                        modifier =
-                            Modifier
-                                .width(Dimensions.dialogSettingsNavWidth.dp)
-                                .fillMaxHeight()
-                                .background(LocalIntelliJColors.current.backgroundDarker),
-                    )
+                    if (!narrow || showCategories) {
+                        SettingsTree(
+                            selectedCategory = state.selectedCategory,
+                            selectedSubItem = state.selectedSubItem,
+                            onSelectCategory = {
+                                onIntent(SettingsIntent.SelectCategory(it))
+                                showCategories = false
+                            },
+                            onSelectSubItem = {
+                                onIntent(SettingsIntent.SelectSubItem(it))
+                                showCategories = false
+                            },
+                            searchQuery = state.searchQuery,
+                            modifier =
+                                Modifier
+                                    .width(Dimensions.dialogSettingsNavWidth.dp)
+                                    .fillMaxHeight()
+                                    .background(LocalIntelliJColors.current.backgroundDarker),
+                        )
+                    }
 
                     VerticalDivider(color = LocalIntelliJColors.current.border)
 
                     // Right: Settings panel
-                    SettingsPanel(
-                        state = state,
-                        onIntent = onIntent,
-                        panelShortcuts = effectiveShortcuts,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                    )
+                    if (!narrow || !showCategories) {
+                        SettingsPanel(
+                            state = state,
+                            onIntent = onIntent,
+                            panelShortcuts = effectiveShortcuts,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
 
                 // Footer
                 SettingsFooter(
+                    narrow = narrow,
                     hasUnsavedChanges = state.hasUnsavedChanges,
                     onResetToDefaults = { onIntent(SettingsIntent.ResetToDefaults) },
                     onCancel = { onIntent(SettingsIntent.Cancel) },
@@ -137,6 +156,7 @@ public fun SettingsDialog(
 
 @Composable
 private fun SettingsHeader(
+    onCategories: (() -> Unit)?,
     searchQuery: String,
     activeScope: SettingsScope,
     onSearchChange: (String) -> Unit,
@@ -148,15 +168,20 @@ private fun SettingsHeader(
         modifier =
             modifier
                 .fillMaxWidth()
+                .then(if (onCategories != null) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                 .padding(Spacing.md.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "Settings",
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 16.sp,
-        )
+        if (onCategories != null) {
+            IntelliJButton("Categories", onClick = onCategories)
+        } else {
+            Text(
+                text = "Settings",
+                color = LocalIntelliJColors.current.textPrimary,
+                fontSize = 16.sp,
+            )
+        }
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -309,6 +334,7 @@ private fun SettingsPanel(
 
 @Composable
 private fun SettingsFooter(
+    narrow: Boolean,
     hasUnsavedChanges: Boolean,
     onResetToDefaults: () -> Unit,
     onCancel: () -> Unit,
@@ -320,7 +346,9 @@ private fun SettingsFooter(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(Spacing.md.dp),
+                .then(
+                    if (narrow) Modifier.horizontalScroll(rememberScrollState(), reverseScrolling = true) else Modifier,
+                ).padding(Spacing.md.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

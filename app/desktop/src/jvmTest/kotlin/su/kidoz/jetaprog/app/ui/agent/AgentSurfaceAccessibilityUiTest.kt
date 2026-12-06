@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -15,8 +17,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -69,12 +74,13 @@ class AgentSurfaceAccessibilityUiTest {
         for (dark in listOf(true, false)) {
             for (width in listOf(180, 264)) {
                 runComposeUiTest {
+                    val intents = mutableListOf<AgentIntent>()
                     setContent {
                         JetaProgTheme(darkTheme = dark) {
                             Box(Modifier.size(width.dp, 360.dp)) {
                                 AgentSurfaceContent(
                                     state = narrowState(),
-                                    dispatch = {},
+                                    dispatch = { intents += it },
                                     showRail = false,
                                     checkoutLabel = "Worktree",
                                     onSwitchCheckout = {},
@@ -90,12 +96,21 @@ class AgentSurfaceAccessibilityUiTest {
                         .assertIsDisplayed()
                         .assertWidthIsAtLeast(24.dp)
                         .assertHeightIsAtLeast(24.dp)
-                    onNodeWithContentDescription("Agent: Claude").assertExists()
-                    onNodeWithContentDescription("Session mode: Ask").assertExists()
-                    onNodeWithContentDescription("Model: GPT").assertExists()
                     onNodeWithContentDescription("Conversation").assertIsDisplayed()
                     onNodeWithText("Visible transcript").assertIsDisplayed()
                     onRoot().saveUiArtifacts("agent-narrow-$width-$dark")
+                    val options = onNodeWithContentDescription("Composer options").assertIsDisplayed()
+                    if (dark) {
+                        options.performSemanticsAction(SemanticsActions.RequestFocus)
+                        options.performKeyInput { pressKey(Key.Enter) }
+                    } else {
+                        options.performClick()
+                    }
+                    onNodeWithContentDescription("Agent: Claude").assertIsDisplayed()
+                    onNodeWithContentDescription("Model: GPT").assertIsDisplayed()
+                    onNodeWithContentDescription("Session mode: Ask").assertIsDisplayed().performClick()
+                    onNodeWithText("Code").assertIsDisplayed().performClick()
+                    runOnIdle { assertEquals(AgentIntent.SetMode("code"), intents.last()) }
                 }
             }
         }

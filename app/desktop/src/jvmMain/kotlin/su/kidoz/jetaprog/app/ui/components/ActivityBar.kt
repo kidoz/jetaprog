@@ -7,9 +7,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
@@ -31,7 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,36 +114,59 @@ public fun ActivityBar(
     modifier: Modifier = Modifier,
     badges: Map<ActivityBarItem, ActivityBadge> = emptyMap(),
 ) {
-    Column(
-        modifier =
-            modifier
-                .width(Dimensions.activityBarWidth.dp)
-                .fillMaxHeight()
-                .background(LocalIntelliJColors.current.activityBarBackground),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(modifier = Modifier.height(Spacing.sm.dp))
-
-        // Top items
-        ActivityBarItem.entries.filter { it != ActivityBarItem.SETTINGS }.forEach { item ->
-            ActivityBarButton(
-                item = item,
-                isSelected = selectedItem == item,
-                onClick = { onItemClick(item) },
-                badge = badges[item],
-            )
+    BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
+        val colors = LocalIntelliJColors.current
+        val items = ActivityBarItem.entries
+        val slotHeight = Dimensions.activityBarWidth.dp
+        val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp) / slotHeight).toInt().coerceAtLeast(1)
+        val visible = if (slots >= items.size) items else items.take(slots - 1)
+        Column(
+            modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.activityBarBackground),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(Spacing.sm.dp))
+            visible.forEach { item ->
+                if (item == ActivityBarItem.SETTINGS) Spacer(Modifier.weight(1f))
+                ActivityBarButton(item, selectedItem == item, { onItemClick(item) }, badges[item])
+            }
+            if (visible.size < items.size) {
+                val hidden = items.drop(visible.size)
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    Icon(
+                        Icons.Default.MoreHoriz,
+                        contentDescription = "More tool windows",
+                        tint = LocalIntelliJColors.current.activityBarForegroundActive,
+                        modifier =
+                            Modifier
+                                .size(slotHeight)
+                                .clickable(role = Role.Button) { expanded = true }
+                                .padding(Spacing.md.dp),
+                    )
+                    PopupChromeMenu(expanded, { expanded = false }) {
+                        hidden.forEach { item ->
+                            PopupListRow(selected = item == selectedItem, onClick = {
+                                expanded = false
+                                onItemClick(item)
+                            }) {
+                                Text(
+                                    item.label,
+                                    modifier = Modifier.weight(1f),
+                                    color = LocalIntelliJColors.current.textPrimary,
+                                )
+                                badges[item]?.takeIf { it.count > 0 }?.let {
+                                    Text(
+                                        it.count.toString(),
+                                        color = if (it.warning) colors.warning else colors.accent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(Spacing.md.dp))
         }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Bottom items (Settings)
-        ActivityBarButton(
-            item = ActivityBarItem.SETTINGS,
-            isSelected = selectedItem == ActivityBarItem.SETTINGS,
-            onClick = { onItemClick(ActivityBarItem.SETTINGS) },
-        )
-
-        Spacer(modifier = Modifier.height(Spacing.md.dp))
     }
 }
 

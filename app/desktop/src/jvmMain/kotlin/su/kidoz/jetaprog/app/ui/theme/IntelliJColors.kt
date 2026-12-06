@@ -585,6 +585,7 @@ public object Dimensions {
     public const val popupSearchWidth: Int = 600
     public const val popupSearchHeight: Int = 480
     public const val popupListWidth: Int = 500
+    public const val compactNavigationBreakpoint: Int = 500
     public const val popupUsagesWidth: Int = 700
     public const val popupListMaxHeight: Int = 400
     public const val popupRowHeight: Int = 28
@@ -594,6 +595,7 @@ public object Dimensions {
     public const val selectionAccentWidth: Int = 2
 
     // Dialogs
+    public const val dialogNewProjectWidth: Int = 600
     public const val dialogSettingsWidth: Int = 900
     public const val dialogSettingsHeight: Int = 650
     public const val dialogSettingsNavWidth: Int = 220

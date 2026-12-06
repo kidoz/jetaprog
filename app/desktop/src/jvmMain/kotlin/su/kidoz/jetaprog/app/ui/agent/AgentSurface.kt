@@ -1823,15 +1823,20 @@ private fun AgentComposer(
                             },
                 )
             }
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
                 val hasConfig = !state.configOptions.isNullOrEmpty()
-                val settingsWidth = if (hasConfig) Dimensions.inputHeight + Spacing.sm else 0
+                val compactOptions =
+                    !wideComposer && !hasConfig &&
+                        (
+                            state.agent != null || state.mode != null || state.availableModels.isNotEmpty() ||
+                                state.fullAccess
+                        )
                 Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(end = (Dimensions.inputHeight + settingsWidth).dp)
-                            .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1842,24 +1847,14 @@ private fun AgentComposer(
                         dispatch = dispatch,
                     )
                     ContextTriggerChip(
+                        compact = compactOptions || (hasConfig && !wideComposer),
                         attachmentCount = state.composerAttachments.size + state.composerImages.size,
                         onClick = { dispatch(AgentIntent.ShowContext) },
                     )
-                    if (state.agent != null) {
-                        AgentPickerChip(state, dispatch)
-                    }
-                    if (state.configOptions == null && state.mode != null) {
-                        ModePickerChip(state, dispatch)
-                    }
-                    if (state.configOptions == null && state.availableModels.isNotEmpty()) {
-                        ModelPickerChip(state, dispatch)
-                    }
-                    if (state.fullAccess) {
-                        FullAccessStatusChip(
-                            active = state.effectiveFullAccess,
-                            onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
-                        )
-                    }
+                    if (!compactOptions) ComposerPickers(state, dispatch)
+                }
+                if (compactOptions) {
+                    CompactComposerOptions(state, dispatch)
                 }
                 if (hasConfig) {
                     androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
@@ -1867,10 +1862,6 @@ private fun AgentComposer(
                             options = state.configOptions.orEmpty(),
                             enabled = state.changingConfigId == null && state.connection == AgentConnection.CONNECTED,
                             dispatch = dispatch,
-                            modifier =
-                                Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = (Dimensions.inputHeight + Spacing.sm).dp),
                         )
                     }
                 }
@@ -1881,7 +1872,6 @@ private fun AgentComposer(
                             state.restoration != SessionRestoration.Pending,
                     onClick = send,
                     label = if (state.isStreaming || state.queuedPrompts.isNotEmpty()) "Queue message" else "Send",
-                    modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
             if (wideComposer && (state.isStreaming || state.queuedPrompts.isNotEmpty())) {
@@ -1897,6 +1887,52 @@ private fun AgentComposer(
                 }
             }
         }
+    }
+}
+
+/** Legacy agents expose individual selectors. Keep them behind one visible trigger in narrow docks. */
+@Composable
+private fun CompactComposerOptions(
+    state: AgentUiState,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    var open by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
+    var anchorHeight by remember { mutableStateOf(0) }
+    Box(Modifier.onSizeChanged { anchorHeight = it.height }) {
+        IntelliJButton(
+            text = "Options",
+            onClick = { open = true },
+            style = ButtonStyle.SECONDARY,
+            modifier = Modifier.semantics { contentDescription = "Composer options" },
+        )
+        PopupChromeMenu(expanded = open, onDismissRequest = { open = false }, offsetY = anchorHeight) {
+            Column(Modifier.padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                Text("Composer options", color = LocalIntelliJColors.current.textSecondary)
+                ComposerPickers(state, dispatch)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerPickers(
+    state: AgentUiState,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    if (state.agent != null) {
+        AgentPickerChip(state, dispatch)
+    }
+    if (state.configOptions == null && state.mode != null) {
+        ModePickerChip(state, dispatch)
+    }
+    if (state.configOptions == null && state.availableModels.isNotEmpty()) {
+        ModelPickerChip(state, dispatch)
+    }
+    if (state.fullAccess) {
+        FullAccessStatusChip(
+            active = state.effectiveFullAccess,
+            onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
+        )
     }
 }
 
@@ -1996,6 +2032,7 @@ private fun AddContextMenuButton(
 
 @Composable
 private fun ContextTriggerChip(
+    compact: Boolean,
     attachmentCount: Int,
     onClick: () -> Unit,
 ) {
@@ -2021,12 +2058,23 @@ private fun ContextTriggerChip(
             tint = if (attachmentCount > 0) colors.accent else colors.textMuted,
             modifier = Modifier.size(Dimensions.iconSm.dp),
         )
-        Text(
-            text = if (attachmentCount > 0) "Context ($attachmentCount)" else "Context",
-            color = colors.textPrimary,
-            fontSize = 11.sp,
-            maxLines = 1,
-        )
+        if (!compact || attachmentCount > 0) {
+            Text(
+                text =
+                    if (compact) {
+                        attachmentCount.toString()
+                    } else if (attachmentCount >
+                        0
+                    ) {
+                        "Context ($attachmentCount)"
+                    } else {
+                        "Context"
+                    },
+                color = colors.textPrimary,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
     }
 }
 

@@ -143,6 +143,7 @@ public fun FilePickerDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .height(Dimensions.dialogFilePickerListHeight.dp)
                         .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                         .border(

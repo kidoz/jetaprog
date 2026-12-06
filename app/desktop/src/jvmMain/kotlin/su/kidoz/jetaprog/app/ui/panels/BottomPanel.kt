@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -101,13 +102,19 @@ public fun BottomPanel(
     var isUserSized by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val height =
+        // This column also hosts the status bar and the editor row. Keep at least half the
+        // remaining workspace for the editor even when restoring a tall tool window.
+        val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(0.dp)
+        val limit = (available / 2).coerceAtMost(MAX_PANEL_HEIGHT.dp)
+        val desired =
             if (selectedTab == BottomTab.DATABASE && !isUserSized && constraints.hasBoundedHeight) {
                 val wanted = (maxHeight * DATABASE_TAB_HEIGHT_FRACTION).coerceAtMost(MAX_PANEL_HEIGHT.dp)
                 maxOf(panelHeight, wanted)
             } else {
                 panelHeight
             }
+
+        val height = desired.coerceAtMost(limit)
 
         Column(
             modifier =
@@ -122,7 +129,7 @@ public fun BottomPanel(
                     // A drag continues from the height on screen; later tabs keep what the user chose.
                     val shown = if (isUserSized) panelHeight else height
                     isUserSized = true
-                    panelHeight = (shown - delta).coerceIn(MIN_PANEL_HEIGHT.dp, MAX_PANEL_HEIGHT.dp)
+                    panelHeight = (shown - delta).coerceIn(MIN_PANEL_HEIGHT.dp.coerceAtMost(limit), limit)
                 },
             )
 
@@ -135,55 +142,56 @@ public fun BottomPanel(
                         .background(LocalIntelliJColors.current.surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BottomTabItem(
-                    icon = Icons.Filled.Terminal,
-                    label = "Terminal",
-                    selected = selectedTab == BottomTab.TERMINAL,
-                    onClick = { onSelectTab(BottomTab.TERMINAL) },
-                )
-                BottomTabItem(
-                    icon = Icons.Filled.Build,
-                    label = "Build",
-                    selected = selectedTab == BottomTab.BUILD,
-                    onClick = { onSelectTab(BottomTab.BUILD) },
-                )
-                BottomTabItem(
-                    icon = Icons.Filled.Science,
-                    label = "Tests",
-                    selected = selectedTab == BottomTab.TESTS,
-                    iconTint =
-                        if (failedTestsCount >
-                            0
-                        ) {
-                            LocalIntelliJColors.current.error
-                        } else {
-                            LocalIntelliJColors.current.textSecondary
-                        },
-                    badgeCount = failedTestsCount,
-                    badgeColor = LocalIntelliJColors.current.error,
-                    onClick = { onSelectTab(BottomTab.TESTS) },
-                )
-                BottomTabItem(
-                    icon = Icons.Filled.Warning,
-                    label = "Problems",
-                    selected = selectedTab == BottomTab.PROBLEMS,
-                    iconTint = LocalIntelliJColors.current.warning,
-                    badgeCount = problemsCount,
-                    onClick = { onSelectTab(BottomTab.PROBLEMS) },
-                )
-                BottomTabItem(
-                    icon = Icons.Filled.BugReport,
-                    label = "Debugger",
-                    selected = selectedTab == BottomTab.DEBUGGER,
-                    onClick = { onSelectTab(BottomTab.DEBUGGER) },
-                )
-                BottomTabItem(
-                    icon = Icons.Filled.Storage,
-                    label = "Query Results",
-                    selected = selectedTab == BottomTab.DATABASE,
-                    onClick = { onSelectTab(BottomTab.DATABASE) },
-                )
-                Spacer(modifier = Modifier.weight(1f))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    BottomTabItem(
+                        icon = Icons.Filled.Terminal,
+                        label = "Terminal",
+                        selected = selectedTab == BottomTab.TERMINAL,
+                        onClick = { onSelectTab(BottomTab.TERMINAL) },
+                    )
+                    BottomTabItem(
+                        icon = Icons.Filled.Build,
+                        label = "Build",
+                        selected = selectedTab == BottomTab.BUILD,
+                        onClick = { onSelectTab(BottomTab.BUILD) },
+                    )
+                    BottomTabItem(
+                        icon = Icons.Filled.Science,
+                        label = "Tests",
+                        selected = selectedTab == BottomTab.TESTS,
+                        iconTint =
+                            if (failedTestsCount >
+                                0
+                            ) {
+                                LocalIntelliJColors.current.error
+                            } else {
+                                LocalIntelliJColors.current.textSecondary
+                            },
+                        badgeCount = failedTestsCount,
+                        badgeColor = LocalIntelliJColors.current.error,
+                        onClick = { onSelectTab(BottomTab.TESTS) },
+                    )
+                    BottomTabItem(
+                        icon = Icons.Filled.Warning,
+                        label = "Problems",
+                        selected = selectedTab == BottomTab.PROBLEMS,
+                        iconTint = LocalIntelliJColors.current.warning,
+                        badgeCount = problemsCount,
+                        onClick = { onSelectTab(BottomTab.PROBLEMS) },
+                    )
+                    BottomTabItem(
+                        icon = Icons.Filled.BugReport,
+                        label = "Debugger",
+                        selected = selectedTab == BottomTab.DEBUGGER,
+                        onClick = { onSelectTab(BottomTab.DEBUGGER) },
+                    )
+                    BottomTabItem(
+                        icon = Icons.Filled.Storage,
+                        label = "Query Results",
+                        selected = selectedTab == BottomTab.DATABASE,
+                        onClick = { onSelectTab(BottomTab.DATABASE) },
+                    )
+                }
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier.size(Dimensions.tabHeight.dp),

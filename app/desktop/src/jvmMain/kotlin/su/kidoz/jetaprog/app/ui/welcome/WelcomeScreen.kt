@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,12 +23,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -104,57 +106,76 @@ public fun WelcomeScreen(
     val settingsState by settingsViewModel.state.collectAsState()
     var selectedRailIndex by remember { mutableStateOf(0) }
 
-    Row(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
-        WelcomeRail(
-            selectedIndex = selectedRailIndex,
-            onSelect = { selectedRailIndex = it },
-            onOpenSettings = onOpenSettings,
-        )
-        when (selectedRailIndex) {
-            0 -> {
-                MainPane(
-                    state = state,
-                    nowEpochMillis = nowEpochMillis,
-                    onIntent = viewModel::dispatch,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            2 -> {
-                PluginsPane(
-                    settingsState = settingsState,
-                    onTogglePlugin = { id, enabled ->
-                        settingsViewModel.dispatch(SettingsIntent.TogglePlugin(id, enabled))
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            3 -> {
-                CustomizePane(
-                    settingsState = settingsState,
-                    onSetTheme = { theme ->
-                        settingsViewModel.dispatch(SettingsIntent.SetTheme(theme))
-                        settingsViewModel.dispatch(SettingsIntent.Apply)
-                    },
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val compact = maxWidth < Dimensions.compactNavigationBreakpoint.dp
+        Row(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+            if (compact) {
+                Column(Modifier.width(Dimensions.activityBarWidth.dp).verticalScroll(rememberScrollState())) {
+                    (RAIL_ENTRIES + RailEntry("Settings", Icons.Filled.Settings)).forEachIndexed { index, entry ->
+                        androidx.compose.material3.IconButton(onClick = {
+                            if (index == RAIL_ENTRIES.size) onOpenSettings() else selectedRailIndex = index
+                        }) {
+                            Icon(
+                                entry.icon,
+                                contentDescription = entry.label,
+                                tint =
+                                    if (selectedRailIndex ==
+                                        index
+                                    ) {
+                                        LocalIntelliJColors.current.accent
+                                    } else {
+                                        LocalIntelliJColors.current.textSecondary
+                                    },
+                            )
+                        }
+                    }
+                }
+            } else {
+                WelcomeRail(
+                    selectedIndex = selectedRailIndex,
+                    onSelect = { selectedRailIndex = it },
                     onOpenSettings = onOpenSettings,
-                    modifier = Modifier.weight(1f),
                 )
             }
+            when (selectedRailIndex) {
+                0 -> {
+                    MainPane(
+                        state = state,
+                        nowEpochMillis = nowEpochMillis,
+                        onIntent = viewModel::dispatch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-            4 -> {
-                LearnPane(
-                    onIntent = viewModel::dispatch,
-                    onOpenSettings = onOpenSettings,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+                1 -> {
+                    PluginsPane(
+                        settingsState = settingsState,
+                        onTogglePlugin = { id, enabled ->
+                            settingsViewModel.dispatch(SettingsIntent.TogglePlugin(id, enabled))
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-            else -> {
-                RailPlaceholderPane(
-                    entry = RAIL_ENTRIES[selectedRailIndex],
-                    modifier = Modifier.weight(1f),
-                )
+                2 -> {
+                    CustomizePane(
+                        settingsState = settingsState,
+                        onSetTheme = { theme ->
+                            settingsViewModel.dispatch(SettingsIntent.SetTheme(theme))
+                            settingsViewModel.dispatch(SettingsIntent.Apply)
+                        },
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                3 -> {
+                    LearnPane(
+                        onIntent = viewModel::dispatch,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -172,7 +193,6 @@ private data class RailEntry(
 private val RAIL_ENTRIES =
     listOf(
         RailEntry("Projects", Icons.Filled.Folder),
-        RailEntry("Remote Development", Icons.Filled.Cloud),
         RailEntry("Plugins", Icons.Filled.Extension),
         RailEntry("Customize", Icons.Filled.Tune),
         RailEntry("Learn", Icons.Filled.School),
@@ -277,45 +297,6 @@ private fun RailItem(
     }
 }
 
-/** Placeholder main pane for rail tabs that are not implemented yet. */
-@Composable
-private fun RailPlaceholderPane(
-    entry: RailEntry,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier =
-            modifier
-                .fillMaxHeight()
-                .background(LocalIntelliJColors.current.background),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = entry.icon,
-                contentDescription = null,
-                tint = LocalIntelliJColors.current.textMuted,
-                modifier = Modifier.size(32.dp),
-            )
-            Spacer(Modifier.height(Spacing.md.dp))
-            Text(
-                text = entry.label,
-                color = LocalIntelliJColors.current.textSecondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = JetaProgFonts.jetBrainsMono,
-            )
-            Spacer(Modifier.height(Spacing.xs.dp))
-            Text(
-                text = "Coming soon.",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 12.sp,
-                fontFamily = JetaProgFonts.jetBrainsMono,
-            )
-        }
-    }
-}
-
 // ============================================================
 // MAIN PANE
 // ============================================================
@@ -327,36 +308,32 @@ private fun MainPane(
     onIntent: (WelcomeIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier =
-            modifier
-                .fillMaxHeight()
-                .background(LocalIntelliJColors.current.background)
-                .padding(horizontal = 40.dp, vertical = 30.dp),
+    LazyColumn(
+        modifier = modifier.fillMaxHeight().background(LocalIntelliJColors.current.background),
+        contentPadding = PaddingValues(horizontal = Spacing.xl.dp, vertical = Spacing.lg.dp),
     ) {
-        ActionBar(query = state.query, onIntent = onIntent)
-        Spacer(Modifier.height(28.dp))
-        Text(
-            text = "RECENT PROJECTS",
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 11.sp,
-            letterSpacing = 2.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
-        )
-        Spacer(Modifier.height(10.dp))
+        item { ActionBar(query = state.query, onIntent = onIntent) }
+        item {
+            Spacer(Modifier.height(Spacing.xl.dp))
+            Text(
+                text = "RECENT PROJECTS",
+                color = LocalIntelliJColors.current.textMuted,
+                fontSize = 11.sp,
+                letterSpacing = 2.sp,
+                fontFamily = JetaProgFonts.jetBrainsMono,
+            )
+            Spacer(Modifier.height(Spacing.sm.dp))
+        }
         if (state.filtered.isEmpty()) {
-            EmptyRecents(hasQuery = state.query.isNotBlank())
+            item { EmptyRecents(hasQuery = state.query.isNotBlank()) }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(state.filtered, key = { it.path }) { project ->
-                    RecentRow(
-                        project = project,
-                        nowEpochMillis = nowEpochMillis,
-                        onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
-                        onOpenInNewWindow = { onIntent(WelcomeIntent.OpenInNewWindow(project.path)) },
-                        onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
-                    )
-                }
+            items(state.filtered, key = { it.path }) { project ->
+                RecentRow(
+                    project = project,
+                    nowEpochMillis = nowEpochMillis,
+                    onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
+                    onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
+                )
             }
         }
     }
@@ -480,7 +457,6 @@ private fun RecentRow(
     project: RecentProject,
     nowEpochMillis: Long,
     onOpen: () -> Unit,
-    onOpenInNewWindow: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -556,7 +532,6 @@ private fun RecentRow(
                 expanded = menuExpanded,
                 offsetY = menuAnchorPx,
                 onDismiss = { menuExpanded = false },
-                onOpenInNewWindow = onOpenInNewWindow,
                 onCopyPath = { copyToClipboard(project.path) },
                 onRemove = onRemove,
             )
@@ -569,7 +544,6 @@ private fun RecentRowMenu(
     expanded: Boolean,
     offsetY: Int,
     onDismiss: () -> Unit,
-    onOpenInNewWindow: () -> Unit,
     onCopyPath: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -590,10 +564,6 @@ private fun RecentRowMenu(
                 RecentRowMenuItem(text = "Remove from list") {
                     onDismiss()
                     onRemove()
-                }
-                RecentRowMenuItem(text = "Open in new window") {
-                    onDismiss()
-                    onOpenInNewWindow()
                 }
                 RecentRowMenuItem(text = "Copy path") {
                     onDismiss()
