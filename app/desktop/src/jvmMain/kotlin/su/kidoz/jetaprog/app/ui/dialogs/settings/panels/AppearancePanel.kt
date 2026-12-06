@@ -39,6 +39,7 @@ public fun AppearancePanel(
                 description = "Choose the color theme for the IDE",
             ) {
                 IntelliJDropdown(
+                    accessibleLabel = "Color Theme",
                     items = Theme.entries.toList(),
                     selectedItem = settings.theme,
                     onItemSelected = { onIntent(SettingsIntent.SetTheme(it)) },
@@ -55,6 +56,7 @@ public fun AppearancePanel(
                 description = "Font used for the editor and UI",
             ) {
                 IntelliJDropdown(
+                    accessibleLabel = "Font Family",
                     items = AVAILABLE_FONTS,
                     selectedItem = settings.fontFamily,
                     onItemSelected = { onIntent(SettingsIntent.SetFontFamily(it)) },
@@ -101,6 +103,7 @@ public fun AppearancePanel(
                 description = "Scale factor for the user interface",
             ) {
                 IntelliJDropdown(
+                    accessibleLabel = "UI Scale",
                     items = UI_SCALES,
                     selectedItem = settings.uiScale,
                     onItemSelected = { onIntent(SettingsIntent.SetUiScale(it)) },
@@ -114,6 +117,7 @@ public fun AppearancePanel(
                 description = "Display text labels on toolbar buttons",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Show Toolbar Labels",
                     checked = settings.showToolbarLabels,
                     onCheckedChange = { onIntent(SettingsIntent.SetShowToolbarLabels(it)) },
                 )
@@ -124,6 +128,7 @@ public fun AppearancePanel(
                 description = "Reduce padding for more compact UI",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Compact Mode",
                     checked = settings.compactMode,
                     onCheckedChange = { onIntent(SettingsIntent.SetCompactMode(it)) },
                 )

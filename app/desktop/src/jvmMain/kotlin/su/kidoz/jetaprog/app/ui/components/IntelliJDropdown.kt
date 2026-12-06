@@ -30,6 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +60,7 @@ public fun <T> IntelliJDropdown(
     label: String? = null,
     itemToString: (T) -> String = { it.toString() },
     enabled: Boolean = true,
+    accessibleLabel: String? = label,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -99,7 +104,12 @@ public fun <T> IntelliJDropdown(
                         .background(backgroundColor)
                         .border(1.dp, borderColor, shape)
                         .hoverable(interactionSource)
-                        .clickable(enabled = enabled) { expanded = true }
+                        .semantics {
+                            val selection = itemToString(selectedItem)
+                            val menuState = if (expanded) "expanded" else "collapsed"
+                            accessibleLabel?.let { contentDescription = "$it, $selection, $menuState" }
+                            stateDescription = "$selection, $menuState"
+                        }.clickable(enabled = enabled, role = Role.DropdownList) { expanded = true }
                         .padding(horizontal = Spacing.md.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -118,7 +128,7 @@ public fun <T> IntelliJDropdown(
                 )
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Expand",
+                    contentDescription = null,
                     tint = LocalIntelliJColors.current.textSecondary,
                     modifier = Modifier.size(18.dp),
                 )

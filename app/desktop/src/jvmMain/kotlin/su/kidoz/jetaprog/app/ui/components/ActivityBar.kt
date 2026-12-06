@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -173,8 +175,10 @@ private fun ActivityBarButton(
                 .background(backgroundColor)
                 .hoverable(interactionSource)
                 // Published for assistive technology and UI tests.
-                .semantics { badge?.count?.takeIf { it > 0 }?.let { stateDescription = it.toString() } }
-                .clickable(onClick = onClick),
+                .semantics {
+                    selected = isSelected
+                    badge?.count?.takeIf { it > 0 }?.let { stateDescription = it.toString() }
+                }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         // Selection indicator (rounded pill on the left)
