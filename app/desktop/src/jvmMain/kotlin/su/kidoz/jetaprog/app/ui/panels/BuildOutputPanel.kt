@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -93,6 +94,7 @@ public fun BuildOutputPanel(
     onOpenDiagnostic: (GradleDiagnostic) -> Unit = {},
     modifier: Modifier = Modifier,
     embedded: Boolean = false,
+    onEditConfigurations: (() -> Unit)? = null,
 ) {
     if (!embedded && !state.isVisible) return
     val colors = buildPanelColors()
@@ -111,6 +113,16 @@ public fun BuildOutputPanel(
                     },
                 ).background(colors.background),
     ) {
+        if (state.project == null) {
+            Column(
+                modifier = Modifier.padding(Spacing.md.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                Text("No Gradle build detected in this project.", color = colors.textSecondary)
+                onEditConfigurations?.let { IntelliJButton("Edit run configurations", onClick = it) }
+            }
+            return@Column
+        }
         BuildToolbar(
             state = state,
             colors = colors,
@@ -187,15 +199,20 @@ private fun BuildToolbar(
                     .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            state.favoriteTasks.take(MAX_PINNED_TASKS).forEach { task ->
-                TaskButton(
-                    taskName = task,
-                    isRunning = state.isRunning && state.runningTask == task,
-                    enabled = !state.isRunning,
-                    colors = colors,
-                    onClick = { onRunTask(task) },
-                )
-            }
+            val tasks = state.project?.tasks.orEmpty()
+            state.favoriteTasks
+                .mapNotNull { favorite ->
+                    tasks.firstOrNull { it.path.removePrefix(":") == favorite.removePrefix(":") }?.path
+                }.take(MAX_PINNED_TASKS)
+                .forEach { task ->
+                    TaskButton(
+                        taskName = task,
+                        isRunning = state.isRunning && state.runningTask == task,
+                        enabled = !state.isRunning,
+                        colors = colors,
+                        onClick = { onRunTask(task) },
+                    )
+                }
         }
 
         TaskPicker(

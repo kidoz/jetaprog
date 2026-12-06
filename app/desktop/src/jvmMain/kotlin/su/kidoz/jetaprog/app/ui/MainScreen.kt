@@ -1377,6 +1377,7 @@ private fun MainScreenContent(
                         VcsMainArea(
                             viewModel = session.gitViewModel,
                             modifier = Modifier.fillMaxSize(),
+                            onReturnToEditor = revealEditor,
                             onOpenFile = { relativePath ->
                                 val fullPath = "$currentProjectPath/$relativePath"
                                 session.editorViewModel.dispatch(EditorIntent.OpenFile(fullPath, requestFocus = true))
@@ -1782,6 +1783,9 @@ private fun MainScreenContent(
                                                     ),
                                             ),
                                         )
+                                    },
+                                    onEditConfigurations = {
+                                        session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
                                     },
                                     embedded = true,
                                 )
@@ -2277,7 +2281,14 @@ private fun IntelliJMenuBar(
                         session.gradleViewModel.dispatch(GradleIntent.ToggleVisibility)
                     },
                     null,
-                    MenuEntry("Build Project") {
+                    MenuEntry(
+                        "Build Project",
+                        enabled =
+                            gradleState.project?.tasks.orEmpty().any {
+                                it.path.removePrefix(":") ==
+                                    "build"
+                            },
+                    ) {
                         session.gradleViewModel.dispatch(GradleIntent.RunTask("build"))
                         onOpenBuildTab()
                     },
@@ -2285,7 +2296,10 @@ private fun IntelliJMenuBar(
                         "Cancel Build",
                         enabled = gradleState.isRunning,
                     ) { session.gradleViewModel.dispatch(GradleIntent.CancelTask) },
-                    MenuEntry("Reload Gradle Project") { session.syncGradleProject() },
+                    MenuEntry(
+                        "Reload Gradle Project",
+                        enabled = gradleState.project != null,
+                    ) { session.syncGradleProject() },
                 ),
         )
         MenuBarItem(

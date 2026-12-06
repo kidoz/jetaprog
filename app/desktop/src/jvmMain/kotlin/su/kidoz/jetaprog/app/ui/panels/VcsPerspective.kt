@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -88,8 +89,19 @@ public fun VcsMainArea(
     modifier: Modifier = Modifier,
     onOpenFile: ((String) -> Unit)? = null,
     onCopyHash: ((String) -> Unit)? = null,
+    onReturnToEditor: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
+    if (!state.isRepository) {
+        Column(modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            Text(
+                "Open a Git repository to inspect its changes and history.",
+                color = LocalIntelliJColors.current.textSecondary,
+            )
+            onReturnToEditor?.let { IntelliJButton("Return to editor", onClick = it) }
+        }
+        return
+    }
     val target =
         remember(state.selected, state.selectedCommit, state.selectedCommitFile) {
             when {
@@ -190,6 +202,7 @@ public fun VcsMainArea(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             DiffBody(
                 target = target,
+                cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
                 isDiffLoading = state.isDiffLoading,
                 isDiffLoaded = state.isDiffLoaded,
                 rawDiff = state.diff,
@@ -223,6 +236,7 @@ public fun VcsMainArea(
 @Suppress("LongParameterList")
 private fun DiffBody(
     target: DiffTarget?,
+    cleanTree: Boolean,
     isDiffLoading: Boolean,
     isDiffLoaded: Boolean,
     rawDiff: String,
@@ -237,7 +251,7 @@ private fun DiffBody(
     if (target == null) {
         Box(modifier = Modifier.fillMaxSize().padding(Spacing.lg.dp)) {
             Text(
-                text = "Select a changed file to view its diff.",
+                text = if (cleanTree) "No local changes." else "Select a changed file to view its diff.",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 13.sp,
             )
