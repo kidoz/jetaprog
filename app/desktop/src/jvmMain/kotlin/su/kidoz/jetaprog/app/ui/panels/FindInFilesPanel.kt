@@ -213,11 +213,27 @@ public fun FindInFilesPanel(
 private fun replaceStatusText(state: TextSearchState): String? {
     val summary = state.replaceSummary
     return when {
-        state.isReplacing -> "Replacing…"
-        summary != null -> replaceSummaryText(summary)
-        state.isSearching -> "Searching files…"
-        state.totalMatches > 0 -> "${state.totalMatches} matches in ${state.results.size} files"
-        else -> null
+        state.isReplacing -> {
+            "Replacing…"
+        }
+
+        summary != null -> {
+            replaceSummaryText(summary)
+        }
+
+        state.isSearching -> {
+            "Searching files…"
+        }
+
+        state.totalMatches > 0 -> {
+            val matches = if (state.totalMatches == 1) "match" else "matches"
+            val files = if (state.results.size == 1) "file" else "files"
+            "${state.totalMatches} $matches in ${state.results.size} $files"
+        }
+
+        else -> {
+            null
+        }
     }
 }
 
