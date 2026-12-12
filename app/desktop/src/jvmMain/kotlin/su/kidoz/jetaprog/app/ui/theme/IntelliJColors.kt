@@ -423,6 +423,9 @@ public object Dimensions {
     /** Minimum source columns to reserve before showing secondary panes. */
     public const val editorMinColumns: Int = 40
 
+    /** Maximum width of the action list in an empty editor. */
+    public const val emptyEditorWidth: Int = 356
+
     /** File icon, close target, gaps and padding surrounding the tab label. */
     public const val tabContentInsets: Int = 88
 

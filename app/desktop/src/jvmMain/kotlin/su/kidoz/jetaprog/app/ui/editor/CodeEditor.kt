@@ -81,7 +81,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
@@ -1775,40 +1774,6 @@ internal fun TokenStyle.toSpanStyle(): SpanStyle =
         fontStyle = if (italic) FontStyle.Italic else null,
         textDecoration = if (underline) TextDecoration.Underline else null,
     )
-
-/**
- * Empty editor placeholder when no file is open.
- */
-@Composable
-public fun EmptyEditorPlaceholder(modifier: Modifier = Modifier) {
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(LocalIntelliJColors.current.editorBackground),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            androidx.compose.material3.Text(
-                "JetaProg",
-                fontSize = 36.sp,
-                color = LocalIntelliJColors.current.textSecondary,
-            )
-            androidx.compose.material3.Text(
-                "Welcome to JetaProg IDE",
-                fontSize = 16.sp,
-                color = LocalIntelliJColors.current.textSecondary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            androidx.compose.material3.Text(
-                "Open a file from the Project panel to get started",
-                fontSize = 14.sp,
-                color = LocalIntelliJColors.current.textSecondary,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-}
 
 /** Character offset of [position] within [content], clamped to its bounds. */
 private fun offsetOfPosition(

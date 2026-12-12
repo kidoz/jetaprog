@@ -1795,7 +1795,29 @@ private fun MainScreenContent(
                                     )
                                 }
                             } else {
-                                EmptyEditorPlaceholder(modifier = Modifier.fillMaxSize())
+                                val overrides by app.keymapManager.customShortcuts.collectAsState()
+                                val shortcuts = remember(app, overrides) { app.keymapManager.getAllShortcuts() }
+                                EmptyEditorPlaceholder(shortcuts = shortcuts) { action ->
+                                    when (action) {
+                                        CommandActions.COMMAND_PALETTE -> {
+                                            session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show)
+                                        }
+
+                                        ToolWindowActions.FIND_IN_FILES -> {
+                                            onSelectedActivityItemChange(ActivityBarItem.SEARCH)
+                                        }
+
+                                        NavigationActions.GOTO_FILE, NavigationActions.RECENT_FILES -> {
+                                            val intent =
+                                                if (action == NavigationActions.RECENT_FILES) {
+                                                    NavigationIntent.ShowRecentFiles
+                                                } else {
+                                                    NavigationIntent.ShowSearchPopup(SearchMode.FILES)
+                                                }
+                                            coroutineScope.launch { session.navigationViewModel.processIntent(intent) }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
