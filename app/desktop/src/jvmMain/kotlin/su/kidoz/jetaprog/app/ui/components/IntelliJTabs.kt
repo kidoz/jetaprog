@@ -15,20 +15,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,47 +88,104 @@ public fun IntelliJEditorTabs(
     projectRoot: String? = null,
 ) {
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
+    val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
+    val scroll = rememberScrollState()
     Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(Dimensions.tabHeight.dp)
-                .background(LocalIntelliJColors.current.surface)
-                .horizontalScroll(rememberScrollState()),
+        modifier.fillMaxWidth().height(Dimensions.tabHeight.dp).background(LocalIntelliJColors.current.surface),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEachIndexed { index, tab ->
-            val tabGitStatus =
-                if (gitStatuses.isEmpty() || normalizedRoot == null) {
-                    null
-                } else {
-                    tab.filePath
-                        ?.replace('\\', '/')
-                        ?.takeIf { it.startsWith("$normalizedRoot/") }
-                        ?.removePrefix("$normalizedRoot/")
-                        ?.let { gitStatuses[it] }
-                }
-            ContextMenuArea(
-                // Built when the menu opens, so the rows act on the tab as it is now.
-                items = {
-                    tabContextMenuItems(
-                        path = tab.filePath,
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(scroll),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                val tabGitStatus =
+                    if (gitStatuses.isEmpty() || normalizedRoot == null) {
+                        null
+                    } else {
+                        tab.filePath
+                            ?.replace('\\', '/')
+                            ?.takeIf { it.startsWith("$normalizedRoot/") }
+                            ?.removePrefix("$normalizedRoot/")
+                            ?.let { gitStatuses[it] }
+                    }
+                ContextMenuArea(
+                    // Built when the menu opens, so the rows act on the tab as it is now.
+                    items = {
+                        tabContextMenuItems(
+                            path = tab.filePath,
+                            onClose = { onTabClose(index) },
+                            onCloseOthers = onTabCloseOthers?.let { action -> { action(index) } },
+                            onCloseAll = onTabCloseAll,
+                            onCopyPath = onTabCopyPath,
+                        )
+                    },
+                ) {
+                    IntelliJTab(
+                        tab = tab,
+                        label = labels[index],
+                        viewport = scroll.viewportSize,
+                        isActive = index == activeTabIndex,
+                        gitStatus = tabGitStatus,
+                        onClick = { onTabClick(index) },
                         onClose = { onTabClose(index) },
-                        onCloseOthers = onTabCloseOthers?.let { action -> { action(index) } },
-                        onCloseAll = onTabCloseAll,
-                        onCopyPath = onTabCopyPath,
                     )
-                },
-            ) {
-                IntelliJTab(
-                    tab = tab,
-                    isActive = index == activeTabIndex,
-                    gitStatus = tabGitStatus,
-                    onClick = { onTabClick(index) },
-                    onClose = { onTabClose(index) },
-                )
+                }
             }
         }
+        if (tabs.size > 1) {
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                Icon(
+                    Icons.Default.KeyboardArrowDown,
+                    "Open files",
+                    modifier =
+                        Modifier
+                            .size(Dimensions.tabHeight.dp)
+                            .clickable {
+                                expanded =
+                                    true
+                            }.padding(Spacing.xs.dp),
+                    tint = LocalIntelliJColors.current.textPrimary,
+                )
+                PopupChromeMenu(
+                    expanded,
+                    {
+                        expanded = false
+                    },
+                    alignment = Alignment.TopEnd,
+                    offsetY =
+                        with(
+                            LocalDensity.current,
+                        ) { Dimensions.tabHeight.dp.roundToPx() },
+                ) {
+                    labels.forEachIndexed { index, label ->
+                        PopupListRow(index == activeTabIndex, onClick = {
+                            expanded = false
+                            onTabClick(index)
+                        }) {
+                            Text(
+                                label,
+                                color = LocalIntelliJColors.current.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Show only enough trailing path segments to resolve collisions. */
+internal fun distinctTabNames(paths: List<String>): List<String> {
+    val parts = paths.map { it.replace('\\', '/').split('/') }
+    val groups = parts.groupBy { it.last() }
+    return parts.map { path ->
+        val peers = groups.getValue(path.last())
+        val length = (1..path.size).firstOrNull { n -> peers.count { it.takeLast(n) == path.takeLast(n) } == 1 }
+        path.takeLast(length ?: path.size).joinToString("/")
     }
 }
 
@@ -152,12 +224,25 @@ private const val FILE_URI_PREFIX = "file://"
 @Composable
 private fun IntelliJTab(
     tab: EditorTab,
+    label: String,
+    viewport: Int,
     isActive: Boolean,
     gitStatus: GitChangeType?,
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
     val palette = LocalIntelliJColors.current
+    val reveal = remember { BringIntoViewRequester() }
+    val availableWidth = with(LocalDensity.current) { viewport.toDp() }
+    val labelLimit =
+        if (viewport > 0) {
+            (availableWidth - Dimensions.tabContentInsets.dp).coerceIn(Dimensions.iconLg.dp, Dimensions.menuWidth.dp)
+        } else {
+            Dimensions.menuWidth.dp
+        }
+    LaunchedEffect(isActive, tab.uri, label, viewport) {
+        if (isActive && viewport > 0) reveal.bringIntoView()
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -183,8 +268,19 @@ private fun IntelliJTab(
         modifier =
             Modifier
                 .height(Dimensions.tabHeight.dp)
+                .bringIntoViewRequester(reveal)
+                .semantics {
+                    selected = isActive
+                    if (tab.isDirty) stateDescription = "Unsaved changes"
+                }.drawWithContent {
+                    drawContent()
+                    if (isActive) {
+                        val rule = Dimensions.activeRule.dp.toPx()
+                        drawRect(palette.tabUnderline, Offset(0f, size.height - rule), Size(size.width, rule))
+                    }
+                }.focusOutline()
                 .hoverable(interactionSource)
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Tab, onClick = onClick)
                 .padding(horizontal = Spacing.xxs.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -203,7 +299,8 @@ private fun IntelliJTab(
 
             // File name
             Text(
-                text = tab.name,
+                text = label,
+                modifier = Modifier.widthIn(max = labelLimit),
                 color = textColor,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -212,7 +309,7 @@ private fun IntelliJTab(
 
             // Dirty indicator or close button
             Box(
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(Dimensions.compactActionSize.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
@@ -229,29 +326,15 @@ private fun IntelliJTab(
 
                     isHovered || isActive -> {
                         // Close button
-                        CloseButton(onClick = onClose)
+                        CloseButton(onClick = onClose, label = "Close $label")
                     }
                 }
             }
         }
-
-        // Active tab underline
-        if (isActive) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = Spacing.xs.dp)
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
-                        .background(LocalIntelliJColors.current.tabUnderline),
-            )
-        }
     }
 }
 
-/** A tab's 16dp close button, red on hover; [label] names what it closes for assistive technology. */
+/** A tab's compact close button, red on hover; [label] names what it closes for assistive technology. */
 @Composable
 internal fun CloseButton(
     onClick: () -> Unit,
@@ -263,12 +346,13 @@ internal fun CloseButton(
     Box(
         modifier =
             Modifier
-                .size(16.dp)
+                .size(Dimensions.compactActionSize.dp)
                 .clip(CircleShape)
                 .background(
                     if (isHovered) LocalIntelliJColors.current.error.copy(alpha = 0.15f) else Color.Transparent,
-                ).hoverable(interactionSource)
-                .clickable(onClick = onClick),
+                ).focusOutline()
+                .hoverable(interactionSource)
+                .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
