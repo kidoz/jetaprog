@@ -130,6 +130,7 @@ public sealed interface SettingsIntent : Intent {
 
     public data class SelectSubItem(
         val subItem: String?,
+        val category: SettingsCategory? = null,
     ) : SettingsIntent
 
     public data class SetScope(

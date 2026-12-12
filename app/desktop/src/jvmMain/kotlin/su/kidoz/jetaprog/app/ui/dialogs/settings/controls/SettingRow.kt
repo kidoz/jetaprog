@@ -1,12 +1,18 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.controls
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +33,7 @@ public fun SettingRow(
     Row(
         modifier =
             modifier
+                .revealSetting(label)
                 .fillMaxWidth()
                 .padding(vertical = Spacing.sm.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -62,7 +69,7 @@ public fun SettingSection(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Column(modifier = modifier.padding(bottom = Spacing.lg.dp)) {
+    Column(modifier = modifier.revealSetting(title).padding(bottom = Spacing.lg.dp)) {
         Text(
             text = title,
             color = LocalIntelliJColors.current.textSecondary,
@@ -71,4 +78,14 @@ public fun SettingSection(
         )
         content()
     }
+}
+
+internal val LocalSettingTarget = compositionLocalOf<String?> { null }
+
+@Composable
+private fun Modifier.revealSetting(name: String): Modifier {
+    if (!name.equals(LocalSettingTarget.current, ignoreCase = true)) return this
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(name) { requester.bringIntoView() }
+    return bringIntoViewRequester(requester).background(LocalIntelliJColors.current.treeSelectionInactive)
 }

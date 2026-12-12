@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +27,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,6 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -44,6 +50,7 @@ import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingTarget
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.AppearancePanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.EditorPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
@@ -83,7 +90,7 @@ public fun SettingsDialog(
                     ).clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                     .background(LocalIntelliJColors.current.toolWindowBackground),
         ) {
-            val narrow = maxWidth < Dimensions.compactNavigationBreakpoint.dp
+            val narrow = maxWidth < Dimensions.settingsTreeBreakpoint.dp
             var showCategories by remember(narrow) { mutableStateOf(false) }
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
@@ -91,7 +98,16 @@ public fun SettingsDialog(
                     onCategories = if (narrow) ({ showCategories = !showCategories }) else null,
                     searchQuery = state.searchQuery,
                     activeScope = state.activeScope,
-                    onSearchChange = { onIntent(SettingsIntent.Search(it)) },
+                    onSearchChange = {
+                        if (narrow) showCategories = it.isNotBlank()
+                        onIntent(SettingsIntent.Search(it))
+                    },
+                    onOpenMatch = {
+                        firstSettingMatch(state.searchQuery)?.let {
+                            onIntent(it)
+                            showCategories = false
+                        }
+                    },
                     onClearSearch = { onIntent(SettingsIntent.ClearSearch) },
                     onScopeChange = { onIntent(SettingsIntent.SetScope(it)) },
                 )
@@ -109,8 +125,8 @@ public fun SettingsDialog(
                                 onIntent(SettingsIntent.SelectCategory(it))
                                 showCategories = false
                             },
-                            onSelectSubItem = {
-                                onIntent(SettingsIntent.SelectSubItem(it))
+                            onSelectSubItem = { category, item ->
+                                onIntent(SettingsIntent.SelectSubItem(item, category))
                                 showCategories = false
                             },
                             searchQuery = state.searchQuery,
@@ -126,15 +142,19 @@ public fun SettingsDialog(
 
                     // Right: Settings panel
                     if (!narrow || !showCategories) {
-                        SettingsPanel(
-                            state = state,
-                            onIntent = onIntent,
-                            panelShortcuts = effectiveShortcuts,
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                        )
+                        CompositionLocalProvider(LocalSettingTarget provides state.selectedSubItem) {
+                            key(state.selectedCategory, state.selectedSubItem) {
+                                SettingsPanel(
+                                    state = state,
+                                    onIntent = onIntent,
+                                    panelShortcuts = effectiveShortcuts,
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -143,6 +163,12 @@ public fun SettingsDialog(
                 // Footer
                 SettingsFooter(
                     narrow = narrow,
+                    onResetScale =
+                        if (state.effectiveSettings.appearance.uiScale != 1f) {
+                            { onIntent(SettingsIntent.SetUiScale(1f)) }
+                        } else {
+                            null
+                        },
                     hasUnsavedChanges = state.hasUnsavedChanges,
                     onResetToDefaults = { onIntent(SettingsIntent.ResetToDefaults) },
                     onCancel = { onIntent(SettingsIntent.Cancel) },
@@ -160,21 +186,24 @@ private fun SettingsHeader(
     searchQuery: String,
     activeScope: SettingsScope,
     onSearchChange: (String) -> Unit,
+    onOpenMatch: () -> Unit,
     onClearSearch: () -> Unit,
     onScopeChange: (SettingsScope) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val compact = onCategories != null
+    val searchWidth = if (compact) Dimensions.toolbarBranchWidth else Dimensions.searchEverywhereWidth
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .then(if (onCategories != null) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                .padding(Spacing.md.dp),
+                .then(if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = Spacing.md.dp, vertical = if (compact) Spacing.xs.dp else Spacing.md.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onCategories != null) {
-            IntelliJButton("Categories", onClick = onCategories)
+            IntelliJButton("Categories", onClick = onCategories, modifier = Modifier.padding(end = Spacing.sm.dp))
         } else {
             Text(
                 text = "Settings",
@@ -187,21 +216,37 @@ private fun SettingsHeader(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Scope selector
-            ScopeSelector(
-                activeScope = activeScope,
-                onScopeChange = onScopeChange,
-            )
-
-            Spacer(modifier = Modifier.width(Spacing.md.dp))
+            if (onCategories == null) ScopeSelector(activeScope, onScopeChange)
 
             // Search field with a clear affordance once a query is typed
             Box {
                 IntelliJTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = "Search settings...",
-                    modifier = Modifier.width(200.dp),
+                    placeholder = if (onCategories == null) "Search settings..." else "Search",
+                    inputModifier =
+                        Modifier.onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || searchQuery.isBlank()) {
+                                false
+                            } else {
+                                when (event.key) {
+                                    Key.Enter -> {
+                                        onOpenMatch()
+                                        true
+                                    }
+
+                                    Key.Escape -> {
+                                        onClearSearch()
+                                        true
+                                    }
+
+                                    else -> {
+                                        false
+                                    }
+                                }
+                            }
+                        },
+                    modifier = Modifier.width(searchWidth.dp),
                 )
                 if (searchQuery.isNotEmpty()) {
                     Icon(
@@ -218,6 +263,7 @@ private fun SettingsHeader(
                     )
                 }
             }
+            if (onCategories != null) ScopeSelector(activeScope, onScopeChange)
         }
     }
 }
@@ -255,7 +301,14 @@ private fun ScopeSelector(
                         .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             ) {
                 Text(
-                    text = scope.name.lowercase().replaceFirstChar { it.uppercase() },
+                    text =
+                        if (scope.name ==
+                            "IDE"
+                        ) {
+                            "IDE"
+                        } else {
+                            scope.name.lowercase().replaceFirstChar { it.uppercase() }
+                        },
                     color =
                         if (isSelected) {
                             LocalIntelliJColors.current.textInverse
@@ -337,6 +390,7 @@ private fun SettingsFooter(
     narrow: Boolean,
     hasUnsavedChanges: Boolean,
     onResetToDefaults: () -> Unit,
+    onResetScale: (() -> Unit)?,
     onCancel: () -> Unit,
     onApply: () -> Unit,
     onOk: () -> Unit,
@@ -348,15 +402,20 @@ private fun SettingsFooter(
                 .fillMaxWidth()
                 .then(
                     if (narrow) Modifier.horizontalScroll(rememberScrollState(), reverseScrolling = true) else Modifier,
-                ).padding(Spacing.md.dp),
+                ).padding(horizontal = Spacing.md.dp, vertical = if (narrow) Spacing.xs.dp else Spacing.md.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IntelliJButton(
-            text = "Reset to Defaults",
-            onClick = onResetToDefaults,
-            style = ButtonStyle.SECONDARY,
-        )
+        if (narrow && onResetScale != null) {
+            IntelliJButton(text = "100%", onClick = onResetScale)
+        }
+        if (!narrow || onResetScale == null) {
+            IntelliJButton(
+                text = "Reset to Defaults",
+                onClick = onResetToDefaults,
+                style = ButtonStyle.SECONDARY,
+            )
+        }
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -366,12 +425,14 @@ private fun SettingsFooter(
                 onClick = onCancel,
                 style = ButtonStyle.SECONDARY,
             )
-            IntelliJButton(
-                text = "Apply",
-                onClick = onApply,
-                style = ButtonStyle.SECONDARY,
-                enabled = hasUnsavedChanges,
-            )
+            if (!narrow) {
+                IntelliJButton(
+                    text = "Apply",
+                    onClick = onApply,
+                    style = ButtonStyle.SECONDARY,
+                    enabled = hasUnsavedChanges,
+                )
+            }
             IntelliJButton(
                 text = "OK",
                 onClick = onOk,

@@ -48,7 +48,7 @@ public fun SettingsTree(
     selectedCategory: SettingsCategory,
     selectedSubItem: String?,
     onSelectCategory: (SettingsCategory) -> Unit,
-    onSelectSubItem: (String?) -> Unit,
+    onSelectSubItem: (SettingsCategory, String?) -> Unit,
     modifier: Modifier = Modifier,
     searchQuery: String = "",
 ) {
@@ -57,7 +57,7 @@ public fun SettingsTree(
         SettingsCategory.entries.filter { category ->
             query.isEmpty() ||
                 category.displayName.contains(query, ignoreCase = true) ||
-                getSubItems(category).any { it.contains(query, ignoreCase = true) }
+                matchingSettings(category, query).isNotEmpty()
         }
 
     Column(
@@ -80,7 +80,7 @@ public fun SettingsTree(
                 isSelected = selectedCategory == category,
                 selectedSubItem = if (selectedCategory == category) selectedSubItem else null,
                 onSelect = { onSelectCategory(category) },
-                onSelectSubItem = onSelectSubItem,
+                onSelectSubItem = { onSelectSubItem(category, it) },
                 searchQuery = query,
             )
         }
@@ -108,7 +108,7 @@ private fun CategoryTreeItem(
     val subItems =
         when {
             searchQuery.isEmpty() || categoryMatches -> allSubItems
-            else -> allSubItems.filter { it.contains(searchQuery, ignoreCase = true) }
+            else -> matchingSettings(category, searchQuery)
         }
     val hasSubItems = subItems.isNotEmpty()
     val isExpanded = if (searchQuery.isNotEmpty()) hasSubItems else userExpanded
@@ -241,9 +241,71 @@ private fun getCategoryIcon(category: SettingsCategory): ImageVector =
 private fun getSubItems(category: SettingsCategory): List<String> =
     when (category) {
         SettingsCategory.APPEARANCE -> listOf("Theme", "Font", "UI Scale")
-        SettingsCategory.EDITOR -> listOf("General", "Code Style", "Save Actions")
+        SettingsCategory.EDITOR -> listOf("Tabs & Indentation", "Display", "Code Folding", "Editing", "Save Actions")
         SettingsCategory.LANGUAGES -> listOf("Kotlin", "Vala", "LSP Servers")
         SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools")
         SettingsCategory.PLUGINS -> emptyList()
         SettingsCategory.KEYMAP -> listOf("Shortcuts")
     }
+
+private val searchableRows =
+    mapOf(
+        SettingsCategory.APPEARANCE to
+            listOf(
+                "Color Theme",
+                "Font Family",
+                "Font Size",
+                "Line Height",
+                "UI Scale",
+                "Show Toolbar Labels",
+                "Compact Mode",
+            ),
+        SettingsCategory.EDITOR to
+            listOf(
+                "Tab Size",
+                "Indentation Style",
+                "Max Line Length",
+                "Show Line Numbers",
+                "Show Minimap",
+                "Word Wrap",
+                "Show Whitespace",
+                "Highlight Current Line",
+                "Collapse imports by default",
+                "Bracket Matching",
+                "Auto-Close Brackets",
+                "Auto-Save",
+                "Auto-Save Delay",
+                "Trim Trailing Whitespace",
+                "Insert Final Newline",
+            ),
+        SettingsCategory.PLUGINS to listOf("Update Policy", "Allow Pre-release Versions", "Installed Plugins"),
+        SettingsCategory.TOOLS to listOf("Auto-detect Build Systems"),
+    )
+
+private fun String.searchKey(): String = filter { it.isLetterOrDigit() }.lowercase()
+
+internal fun matchingSettings(
+    category: SettingsCategory,
+    query: String,
+): List<String> {
+    val needle = query.searchKey()
+    if (needle.isEmpty()) return emptyList()
+    return (searchableRows[category].orEmpty() + getSubItems(category))
+        .distinct()
+        .filter { needle in it.searchKey() }
+}
+
+internal fun firstSettingMatch(query: String): SettingsIntent? {
+    if (query.isBlank()) return null
+    for (category in SettingsCategory.entries) {
+        if (category.displayName.contains(
+                query.trim(),
+                ignoreCase = true,
+            )
+        ) {
+            return SettingsIntent.SelectCategory(category)
+        }
+        matchingSettings(category, query).firstOrNull()?.let { return SettingsIntent.SelectSubItem(it, category) }
+    }
+    return null
+}

@@ -33,7 +33,7 @@ public class SettingsViewModel(
             }
 
             is SettingsIntent.SelectSubItem -> {
-                handleSelectSubItem(intent.subItem)
+                handleSelectSubItem(intent)
             }
 
             is SettingsIntent.SetScope -> {
@@ -260,8 +260,8 @@ public class SettingsViewModel(
         updateState { copy(selectedCategory = category, selectedSubItem = null) }
     }
 
-    private fun handleSelectSubItem(subItem: String?) {
-        updateState { copy(selectedSubItem = subItem) }
+    private fun handleSelectSubItem(intent: SettingsIntent.SelectSubItem) {
+        updateState { copy(selectedCategory = intent.category ?: selectedCategory, selectedSubItem = intent.subItem) }
     }
 
     private suspend fun handleSetScope(scope: su.kidoz.jetaprog.settings.SettingsScope) {
