@@ -26,6 +26,7 @@ public fun NavigationHost(
     notificationCenter: NotificationCenter,
     modifier: Modifier = Modifier,
     projectPath: String = "",
+    onOpenCommands: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -57,6 +58,15 @@ public fun NavigationHost(
         results = state.searchResults,
         projectPath = projectPath,
         showTabs = state.searchTabsVisible,
+        onOpenCommands =
+            onOpenCommands?.let { open ->
+                {
+                    scope.launch {
+                        viewModel.processIntent(NavigationIntent.HideSearchPopup)
+                        open()
+                    }
+                }
+            },
         canShowMore = state.canShowMoreResults,
         onExpand = {
             scope.launch {

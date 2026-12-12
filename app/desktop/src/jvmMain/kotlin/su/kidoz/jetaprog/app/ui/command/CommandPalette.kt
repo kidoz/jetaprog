@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,8 +50,10 @@ import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteState
 import su.kidoz.jetaprog.app.command.PaletteCommand
+import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -85,12 +88,14 @@ public fun CommandPalette(
     }
 
     Popup(
+        popupPositionProvider = NavigationPopupPosition,
         onDismissRequest = { onIntent(CommandPaletteIntent.Hide) },
         properties = PopupProperties(focusable = true),
     ) {
         Column(
             modifier =
                 modifier
+                    .padding(Spacing.sm.dp)
                     .width(Dimensions.popupSearchWidth.dp)
                     .popupChrome(),
         ) {
@@ -110,7 +115,13 @@ public fun CommandPalette(
             )
 
             if (state.results.isNotEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().heightIn(max = Dimensions.popupListMaxHeight.dp)) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(max = Dimensions.popupListMaxHeight.dp),
+                ) {
                     LazyColumn(
                         state = listState,
                         modifier =
@@ -126,15 +137,17 @@ public fun CommandPalette(
                             )
                         }
                     }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
+                    }
                 }
 
                 LaunchedEffect(selectedIndex) {
                     if (selectedIndex in state.results.indices) {
-                        listState.animateScrollToItem(selectedIndex)
+                        listState.revealSelection(selectedIndex)
                     }
                 }
             } else {
@@ -281,7 +294,9 @@ private fun CommandRow(
 
         Text(
             text = command.id,
-            color = LocalIntelliJColors.current.textMuted,
+            modifier = Modifier.weight(0.7f),
+            textAlign = TextAlign.End,
+            color = if (isSelected) LocalIntelliJColors.current.textPrimary else LocalIntelliJColors.current.textMuted,
             fontSize = FONT_SMALL.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

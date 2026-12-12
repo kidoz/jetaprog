@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.navigation
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,8 +48,11 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -60,8 +65,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.ui.components.FileIcon
+import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -97,6 +105,7 @@ public fun SearchPopup(
     showTabs: Boolean = false,
     canShowMore: Boolean = false,
     onExpand: () -> Unit = {},
+    onOpenCommands: (() -> Unit)? = null,
 ) {
     if (!isVisible) return
 
@@ -120,12 +129,14 @@ public fun SearchPopup(
     }
 
     Popup(
+        popupPositionProvider = NavigationPopupPosition,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         Column(
             modifier =
                 modifier
+                    .padding(Spacing.sm.dp)
                     .width(Dimensions.popupSearchWidth.dp)
                     .popupChrome(),
         ) {
@@ -136,6 +147,7 @@ public fun SearchPopup(
                 SearchModeTabs(
                     currentMode = mode,
                     onModeChange = onModeChange,
+                    onOpenCommands = onOpenCommands,
                 )
             }
 
@@ -202,6 +214,7 @@ public fun SearchPopup(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = Dimensions.popupListMaxHeight.dp),
                 ) {
                     LazyColumn(
@@ -225,16 +238,18 @@ public fun SearchPopup(
                             }
                         }
                     }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
+                    }
                 }
 
                 // Scroll to selected item
                 LaunchedEffect(selectedIndex) {
                     if (selectedIndex in results.indices) {
-                        listState.animateScrollToItem(selectedIndex)
+                        listState.revealSelection(selectedIndex)
                     }
                 }
             } else {
@@ -254,7 +269,7 @@ public fun SearchPopup(
             }
 
             // Footer with shortcut hints
-            SearchFooter(mode = mode)
+            SearchFooter(showTabs = showTabs)
         }
     }
 }
@@ -263,12 +278,14 @@ public fun SearchPopup(
 private fun SearchModeTabs(
     currentMode: SearchMode,
     onModeChange: (SearchMode) -> Unit,
+    onOpenCommands: (() -> Unit)?,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .background(LocalIntelliJColors.current.surfaceElevated)
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
     ) {
@@ -279,6 +296,9 @@ private fun SearchModeTabs(
                 onClick = { onModeChange(mode) },
             )
         }
+        if (onOpenCommands != null) {
+            TabButton(text = "Commands", isSelected = false, onClick = onOpenCommands, role = Role.Button)
+        }
     }
 }
 
@@ -287,8 +307,9 @@ private fun TabButton(
     text: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    role: Role = Role.Tab,
 ) {
-    val backgroundColor = if (isSelected) LocalIntelliJColors.current.accent else Color.Transparent
+    val backgroundColor = if (isSelected) LocalIntelliJColors.current.treeSelectionBackground else Color.Transparent
     val textColor = LocalIntelliJColors.current.textPrimary
 
     Box(
@@ -296,7 +317,9 @@ private fun TabButton(
             Modifier
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                 .background(backgroundColor)
-                .clickable(onClick = onClick)
+                .focusOutline()
+                .semantics { if (role == Role.Tab) selected = isSelected }
+                .clickable(role = role, onClick = onClick)
                 .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
     ) {
         Text(
@@ -345,7 +368,7 @@ private fun SearchInput(
                 Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onKeyEvent(onKeyEvent),
+                    .onPreviewKeyEvent(onKeyEvent),
             decorationBox = { innerTextField ->
                 Box {
                     if (query.isEmpty()) {
@@ -424,19 +447,20 @@ private fun SearchResultItem(
 }
 
 @Composable
-private fun SearchFooter(mode: SearchMode) {
+private fun SearchFooter(showTabs: Boolean) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .background(LocalIntelliJColors.current.surfaceElevated)
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
     ) {
         FooterHint("↑↓", "Navigate")
         FooterHint("Enter", "Open")
         FooterHint("Esc", "Close")
-        if (mode == SearchMode.ALL) {
+        if (showTabs) {
             FooterHint("Tab", "Switch tab")
         }
     }

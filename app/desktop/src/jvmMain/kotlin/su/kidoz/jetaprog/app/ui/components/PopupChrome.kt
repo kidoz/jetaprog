@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,10 +31,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.Elevation
@@ -97,6 +105,7 @@ public fun PopupListRow(
             modifier
                 .fillMaxWidth()
                 .height(height)
+                .semantics { this.selected = selected }
                 .background(background)
                 .focusOutline()
                 .hoverable(interactionSource)
@@ -173,5 +182,46 @@ public fun PopupChromeMenu(
                     .padding(vertical = Spacing.xs.dp),
             content = content,
         )
+    }
+}
+
+/** Keep nearby rows stationary when the keyboard selection is already fully visible. */
+internal suspend fun LazyListState.revealSelection(index: Int) {
+    val layout = layoutInfo
+    val rows = layout.visibleItemsInfo
+    val row = rows.firstOrNull { it.index == index }
+    val start = layout.viewportStartOffset
+    val end = layout.viewportEndOffset
+    when {
+        row == null && rows.isNotEmpty() && index > rows.last().index -> {
+            val inset = (end - rows.last().size).coerceAtLeast(0)
+            scrollToItem(index, -inset)
+        }
+
+        row == null -> {
+            scrollToItem(index)
+        }
+
+        row.offset < start -> {
+            scrollBy((row.offset - start).toFloat())
+        }
+
+        row.offset + row.size > end -> {
+            scrollBy((row.offset + row.size - end).toFloat())
+        }
+    }
+}
+
+/** Align searches and commands over the workspace without moving the input when results change. */
+internal object NavigationPopupPosition : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = (windowSize.width - popupContentSize.width) / 2
+        val y = minOf(windowSize.height / 8, windowSize.height - popupContentSize.height)
+        return IntOffset(x.coerceAtLeast(0), y.coerceAtLeast(0))
     }
 }

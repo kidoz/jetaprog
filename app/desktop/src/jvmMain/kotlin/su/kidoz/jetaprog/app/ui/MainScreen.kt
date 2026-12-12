@@ -2131,6 +2131,7 @@ private fun MainScreenContent(
         // Navigation popups (search, file structure, usages, quick definition)
         NavigationHost(
             viewModel = session.navigationViewModel,
+            onOpenCommands = { session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show) },
             onNavigate = { filePath, line, column, scroll ->
                 session.editorViewModel.dispatch(
                     EditorIntent.NavigateTo(path = filePath, position = TextPosition(line, column), scroll = scroll),
@@ -2351,6 +2352,9 @@ private fun IntelliJMenuBar(
                 listOf(
                     MenuEntry("Search Everywhere", keymapShortcut(NavigationActions.SEARCH_EVERYWHERE)) {
                         navigate(NavigationIntent.ShowSearchPopup(SearchMode.ALL))
+                    },
+                    MenuEntry("Command Palette", keymapShortcut(CommandActions.COMMAND_PALETTE)) {
+                        session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show)
                     },
                     MenuEntry("Go to Class", keymapShortcut(NavigationActions.GOTO_CLASS)) {
                         navigate(NavigationIntent.ShowSearchPopup(SearchMode.CLASSES))

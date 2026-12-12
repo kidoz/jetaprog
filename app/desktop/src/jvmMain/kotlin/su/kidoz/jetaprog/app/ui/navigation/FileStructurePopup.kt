@@ -43,8 +43,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,8 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -112,12 +116,14 @@ public fun FileStructurePopup(
     }
 
     Popup(
+        popupPositionProvider = NavigationPopupPosition,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         Column(
             modifier =
                 modifier
+                    .padding(Spacing.sm.dp)
                     .width(Dimensions.popupListWidth.dp)
                     .popupChrome(),
         ) {
@@ -143,7 +149,8 @@ public fun FileStructurePopup(
                 query = query,
                 focusRequester = focusRequester,
                 onQueryChange = { query = it },
-                onKeyEvent = { keyEvent ->
+                onKeyEvent = handle@{ keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@handle false
                     when (keyEvent.key) {
                         Key.DirectionDown -> {
                             if (filteredItems.isNotEmpty()) {
@@ -182,6 +189,7 @@ public fun FileStructurePopup(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = Dimensions.popupListMaxHeight.dp),
                 ) {
                     LazyColumn(
@@ -199,16 +207,18 @@ public fun FileStructurePopup(
                             )
                         }
                     }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
+                    }
                 }
 
                 // Scroll to selected item
                 LaunchedEffect(selectedIndex) {
                     if (selectedIndex in filteredItems.indices) {
-                        listState.animateScrollToItem(selectedIndex)
+                        listState.revealSelection(selectedIndex)
                     }
                 }
             } else {
@@ -270,7 +280,7 @@ private fun StructureSearchInput(
                 Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onKeyEvent(onKeyEvent),
+                    .onPreviewKeyEvent(onKeyEvent),
             decorationBox = { innerTextField ->
                 Box {
                     if (query.isEmpty()) {

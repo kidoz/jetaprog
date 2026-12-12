@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.navigation
 
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -47,8 +50,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.ui.components.FileIcon
+import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -102,16 +107,19 @@ public fun UsagesPopup(
     }
 
     Popup(
+        popupPositionProvider = NavigationPopupPosition,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         Column(
             modifier =
                 modifier
+                    .padding(Spacing.sm.dp)
                     .width(Dimensions.popupUsagesWidth.dp)
                     .popupChrome()
                     .focusRequester(focusRequester)
                     .onKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (keyEvent.key) {
                             Key.DirectionDown -> {
                                 if (visibleItems.isNotEmpty()) {
@@ -151,7 +159,7 @@ public fun UsagesPopup(
                                 false
                             }
                         }
-                    },
+                    }.focusable(),
         ) {
             // Header
             UsagesHeader(result = result, mode = mode)
@@ -162,6 +170,7 @@ public fun UsagesPopup(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = Dimensions.popupListMaxHeight.dp),
                 ) {
                     LazyColumn(
@@ -195,16 +204,18 @@ public fun UsagesPopup(
                             }
                         }
                     }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
+                    }
                 }
 
                 // Scroll to selected item
                 LaunchedEffect(selectedIndex) {
                     if (selectedIndex in visibleItems.indices) {
-                        listState.animateScrollToItem(selectedIndex)
+                        listState.revealSelection(selectedIndex)
                     }
                 }
             } else {

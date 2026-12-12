@@ -37,7 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,8 +47,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.ui.components.FileIcon
+import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -77,12 +79,13 @@ public fun RecentFilesPopup(
     val listState = rememberLazyListState()
 
     val filteredEntries =
-        remember(entries, query) {
+        remember(entries, query, projectPath) {
             if (query.isEmpty()) {
                 entries
             } else {
+                val needle = query.replace('\\', '/')
                 entries.filter { entry ->
-                    entry.filePath.substringAfterLast('/').contains(query, ignoreCase = true)
+                    searchResultPath(entry.filePath, projectPath).contains(needle, ignoreCase = true)
                 }
             }
         }
@@ -103,12 +106,14 @@ public fun RecentFilesPopup(
     }
 
     Popup(
+        popupPositionProvider = NavigationPopupPosition,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         Column(
             modifier =
                 modifier
+                    .padding(Spacing.sm.dp)
                     .width(Dimensions.popupListWidth.dp)
                     .popupChrome(),
         ) {
@@ -177,6 +182,7 @@ public fun RecentFilesPopup(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = Dimensions.popupListMaxHeight.dp),
                 ) {
                     LazyColumn(
@@ -195,16 +201,18 @@ public fun RecentFilesPopup(
                             )
                         }
                     }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
+                    }
                 }
 
                 // Keep the selected entry visible while navigating with the keyboard
                 LaunchedEffect(selectedIndex) {
                     if (selectedIndex in filteredEntries.indices) {
-                        listState.animateScrollToItem(selectedIndex)
+                        listState.revealSelection(selectedIndex)
                     }
                 }
             } else {
@@ -276,12 +284,12 @@ private fun RecentFilesFilterInput(
                 Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onKeyEvent(onKeyEvent),
+                    .onPreviewKeyEvent(onKeyEvent),
             decorationBox = { innerTextField ->
                 Box {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Filter by name...",
+                            text = "Filter by name or path...",
                             color = LocalIntelliJColors.current.textMuted,
                             fontSize = 13.sp,
                         )
@@ -300,12 +308,9 @@ private fun RecentFileRow(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    val fileName = entry.filePath.substringAfterLast('/')
-    val directory =
-        entry.filePath
-            .substringBeforeLast('/', missingDelimiterValue = "")
-            .removePrefix(projectPath)
-            .trimStart('/')
+    val path = searchResultPath(entry.filePath, projectPath)
+    val fileName = path.substringAfterLast('/')
+    val directory = path.substringBeforeLast('/', missingDelimiterValue = "")
 
     PopupListRow(
         selected = isSelected,
@@ -330,7 +335,12 @@ private fun RecentFileRow(
             if (directory.isNotEmpty()) {
                 Text(
                     text = directory,
-                    color = LocalIntelliJColors.current.textMuted,
+                    color =
+                        if (isSelected) {
+                            LocalIntelliJColors.current.textPrimary
+                        } else {
+                            LocalIntelliJColors.current.textMuted
+                        },
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
