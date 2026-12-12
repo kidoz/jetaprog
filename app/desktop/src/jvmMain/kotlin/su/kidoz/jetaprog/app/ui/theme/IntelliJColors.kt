@@ -34,7 +34,7 @@ public object IntelliJColors : IntelliJPalette {
     // ============================================================
     public override val textPrimary: Color = Color(0xFFD4D4D4)
     public override val textSecondary: Color = Color(0xFF9D9D9D)
-    public override val textMuted: Color = Color(0xFF6B6B6B)
+    public override val textMuted: Color = Color(0xFF95979C)
     public override val textDisabled: Color = Color(0xFF505050)
     public override val textLink: Color = Color(0xFF6BB3F8)
     public override val textInverse: Color = Color(0xFF1A1B1E)
@@ -144,8 +144,8 @@ public object IntelliJColors : IntelliJPalette {
     // ============================================================
     public override val inputBackground: Color = Color(0xFF1E1F22)
     public override val inputBackgroundHover: Color = Color(0xFF232427)
-    public override val inputBorder: Color = Color(0xFF3D3F42)
-    public override val inputBorderHover: Color = Color(0xFF4D4F52)
+    public override val inputBorder: Color = Color(0xFF70757C)
+    public override val inputBorderHover: Color = Color(0xFF90969D)
     public override val inputBorderFocused: Color = accent
     public override val inputPlaceholder: Color = textMuted
 
@@ -717,7 +717,7 @@ public object IntelliJLightColors : IntelliJPalette {
     // Text
     public override val textPrimary: Color = Color(0xFF1F1F1F)
     public override val textSecondary: Color = Color(0xFF555555)
-    public override val textMuted: Color = Color(0xFF8A8A8A)
+    public override val textMuted: Color = Color(0xFF64666A)
     public override val textDisabled: Color = Color(0xFFB0B0B0)
     public override val textLink: Color = Color(0xFF2470B3)
     public override val textInverse: Color = Color(0xFFFFFFFF)
@@ -801,8 +801,8 @@ public object IntelliJLightColors : IntelliJPalette {
     // Inputs
     public override val inputBackground: Color = Color(0xFFFFFFFF)
     public override val inputBackgroundHover: Color = Color(0xFFFAFAFA)
-    public override val inputBorder: Color = Color(0xFFC4C4C4)
-    public override val inputBorderHover: Color = Color(0xFF9D9D9D)
+    public override val inputBorder: Color = Color(0xFF85878C)
+    public override val inputBorderHover: Color = Color(0xFF686C72)
     public override val inputBorderFocused: Color = accent
     public override val inputPlaceholder: Color = textMuted
 
