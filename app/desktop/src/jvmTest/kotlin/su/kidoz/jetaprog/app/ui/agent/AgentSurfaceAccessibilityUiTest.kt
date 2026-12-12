@@ -52,6 +52,7 @@ class AgentSurfaceAccessibilityUiTest {
                         }
                     }
                 }
+                onNodeWithContentDescription("Toggle task panel").performClick()
                 onNodeWithContentDescription("Edit files permission")
                     .assertIsDisplayed()
                     .assert(hasStateDescription("Ask policy"))
@@ -63,7 +64,7 @@ class AgentSurfaceAccessibilityUiTest {
                     .performClick()
             }
             assertEquals(
-                listOf(AgentIntent.EnsureConnected, AgentIntent.SetPermission(PermissionKind.EDIT, policy)),
+                listOf<AgentIntent>(AgentIntent.SetPermission(PermissionKind.EDIT, policy)),
                 intents,
             )
         }

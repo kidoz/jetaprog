@@ -125,7 +125,7 @@ class AgentTaskStatusUiTest {
             onNodeWithText("Connection failed").assertIsDisplayed()
             onAllNodesWithText("Agent process exited.").assertCountEquals(1)
             onNodeWithText("Retry").performClick()
-            assertTrue(intents.count { it == AgentIntent.EnsureConnected } == 2)
+            assertTrue(intents.count { it == AgentIntent.EnsureConnected } == 1)
         }
 
     private fun busyState(): AgentUiState =

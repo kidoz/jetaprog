@@ -75,7 +75,6 @@ class AgentSessionSurfaceUiTest {
             }
             assertEquals(
                 listOf(
-                    AgentIntent.EnsureConnected,
                     AgentIntent.SetComposerInput("/review "),
                     AgentIntent.SetMode("code"),
                 ),
@@ -142,7 +141,6 @@ class AgentSessionSurfaceUiTest {
             }
             assertEquals(
                 listOf(
-                    AgentIntent.EnsureConnected,
                     AgentIntent.AttachCurrentFile,
                     AgentIntent.RemoveAttachment(path = "src/Reader.kt", selection = false),
                     AgentIntent.RemoveQueuedPrompt("queued-1"),
@@ -176,7 +174,6 @@ class AgentSessionSurfaceUiTest {
             }
             assertEquals(
                 listOf(
-                    AgentIntent.EnsureConnected,
                     AgentIntent.RestoreCheckpoint("user"),
                     AgentIntent.OpenDiff("d1"),
                 ),
@@ -217,8 +214,7 @@ class AgentSessionSurfaceUiTest {
                 if (dark) onRoot().saveUiArtifacts("agent-approval-choices")
             }
             assertEquals(
-                listOf(
-                    AgentIntent.EnsureConnected,
+                listOf<AgentIntent>(
                     AgentIntent.SelectApproval("call-1", "once"),
                     AgentIntent.SelectApproval("call-1", "always"),
                     AgentIntent.SelectApproval("call-1", "reject-once"),
@@ -455,7 +451,6 @@ class AgentSessionSurfaceUiTest {
         }
         assertEquals(
             listOf(
-                AgentIntent.EnsureConnected,
                 AgentIntent.RefreshAgents,
                 AgentIntent.SelectAgent("grok"),
             ),
@@ -521,7 +516,6 @@ class AgentSessionSurfaceUiTest {
         assertEquals(listOf("npm install -g zcode-acp-server"), copied)
         assertEquals(
             listOf(
-                AgentIntent.EnsureConnected,
                 AgentIntent.RefreshAgents,
                 AgentIntent.ReportAgentInstallCopy(copied = true),
             ),

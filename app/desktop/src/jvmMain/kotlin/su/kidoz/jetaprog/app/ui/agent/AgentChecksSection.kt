@@ -75,7 +75,7 @@ internal fun AgentWorkspaceContext(workspace: String) {
                     resolved,
                     modifier =
                         Modifier
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
                             .semantics { contentDescription = "Active workspace" },
                     fontSize = 11.sp,
                     fontFamily = JetaProgFonts.codeFont,

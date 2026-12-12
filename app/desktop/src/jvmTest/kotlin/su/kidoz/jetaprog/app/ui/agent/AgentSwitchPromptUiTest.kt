@@ -52,7 +52,7 @@ class AgentSwitchPromptUiTest {
 
             onNodeWithText("Start in worktree").performClick()
 
-            runOnIdle { assertEquals(listOf(AgentIntent.SwitchInWorktree), decisions(intents)) }
+            runOnIdle { assertEquals(listOf<AgentIntent>(AgentIntent.SwitchInWorktree), intents) }
         }
 
     @Test
@@ -70,7 +70,7 @@ class AgentSwitchPromptUiTest {
             onNodeWithText("Stop and switch").performClick()
 
             runOnIdle {
-                assertEquals(listOf(AgentIntent.CancelSwitch, AgentIntent.StopAndSwitch), decisions(intents))
+                assertEquals(listOf<AgentIntent>(AgentIntent.CancelSwitch, AgentIntent.StopAndSwitch), intents)
             }
         }
 
@@ -92,12 +92,8 @@ class AgentSwitchPromptUiTest {
             // The scrim over the header answers the click, not the button underneath.
             onNodeWithContentDescription("New chat").performClick()
 
-            runOnIdle { assertEquals(listOf(AgentIntent.CancelSwitch), decisions(intents)) }
+            runOnIdle { assertEquals(listOf<AgentIntent>(AgentIntent.CancelSwitch), intents) }
         }
-
-    /** The surface connects on first composition; only the answers to the prompt matter here. */
-    private fun decisions(intents: List<AgentIntent>): List<AgentIntent> =
-        intents.filter { it != AgentIntent.EnsureConnected }
 
     private fun ComposeUiTest.show(
         prompt: AgentSwitchPrompt,

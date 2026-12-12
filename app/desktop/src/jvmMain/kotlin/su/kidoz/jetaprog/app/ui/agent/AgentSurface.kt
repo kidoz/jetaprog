@@ -123,6 +123,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
@@ -249,7 +250,6 @@ internal fun AgentSurfaceContent(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
-    LaunchedEffect(Unit) { dispatch(AgentIntent.EnsureConnected) }
     val promptFocus = remember { FocusRequester() }
     val checks = agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
     val workspace = state.workspacePath.ifBlank { "Workspace unavailable" }
@@ -288,6 +288,9 @@ internal fun AgentSurfaceContent(
     val listsSessions = switcher != null && switcherActions != null
     BoxWithConstraints(modifier.fillMaxSize()) {
         val detailMaxHeight = maxHeight / 4
+        val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
+        var compactPanel by remember(compact) { mutableStateOf(false) }
+        val panelVisible = if (compact) compactPanel else state.taskPanelVisible
         Column(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
             // A project that is no Git repository shows the strip only once a worktree is open.
             if (
@@ -301,6 +304,10 @@ internal fun AgentSurfaceContent(
                 state = state,
                 dispatch = dispatch,
                 showRail = showRail,
+                panelVisible = panelVisible,
+                onTogglePanel = {
+                    if (compact) compactPanel = !compactPanel else dispatch(AgentIntent.ToggleTaskPanel)
+                },
                 checkoutLabel = checkoutLabel.takeIf { !listsSessions },
                 onSwitchCheckout = onSwitchCheckout.takeIf { !listsSessions },
                 layoutDocked = layoutDocked,
@@ -366,14 +373,17 @@ internal fun AgentSurfaceContent(
                         }
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             if (state.turns.isEmpty()) {
-                                EmptyState(dispatch, promptFocus)
+                                BoxWithConstraints(Modifier.fillMaxSize()) {
+                                    val short = maxHeight < Dimensions.agentIntroMinHeight.dp
+                                    EmptyState(dispatch, promptFocus, compact = short)
+                                }
                             } else {
                                 Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
                             }
                         }
                     }
                 }
-                if (showRail && !reviewing && state.taskPanelVisible) {
+                if (showRail && !reviewing && panelVisible) {
                     AgentTaskPanel(
                         state = state,
                         checks = checks,
@@ -546,6 +556,8 @@ private fun AgentHeader(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
     showRail: Boolean,
+    panelVisible: Boolean,
+    onTogglePanel: () -> Unit,
     checkoutLabel: String?,
     onSwitchCheckout: (() -> Unit)?,
     layoutDocked: Boolean?,
@@ -565,6 +577,8 @@ private fun AgentHeader(
     ) {
         val compact = maxWidth < HEADER_COMPACT_BREAKPOINT.dp
         val showOverflowInCompact = maxWidth >= HEADER_OVERFLOW_MIN_WIDTH.dp
+        val hideTitle =
+            maxWidth < Dimensions.toolWindowDefaultWidth.dp && state.connection == AgentConnection.DISCONNECTED
         Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
             Row(
                 modifier =
@@ -581,17 +595,32 @@ private fun AgentHeader(
                     cornerRadius = Dimensions.cornerRadius,
                 )
                 StatusDot(connectionDotColor(state.connection))
-                Text(
-                    text = title,
-                    color = colors.textPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                if (hideTitle) {
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    Text(
+                        text = title,
+                        color = colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (state.connection == AgentConnection.DISCONNECTED &&
+                    state.restoration != SessionRestoration.Pending
+                ) {
+                    StatusChip(
+                        text = "Connect",
+                        modifier =
+                            Modifier.focusOutline().clickable(role = Role.Button) {
+                                dispatch(AgentIntent.EnsureConnected)
+                            },
+                    )
+                }
                 if (!compact) {
-                    if (state.connection != AgentConnection.CONNECTED) {
+                    if (state.connection == AgentConnection.CONNECTING || state.connection == AgentConnection.ERROR) {
                         Text(
                             text = connectionStatusWord(state.connection),
                             color = subtitleColor(state),
@@ -623,9 +652,9 @@ private fun AgentHeader(
                     IconActionButton(
                         icon = Icons.AutoMirrored.Filled.ViewSidebar,
                         label = "Toggle task panel",
-                        onClick = { dispatch(AgentIntent.ToggleTaskPanel) },
-                        tint = if (state.taskPanelVisible) colors.accent else colors.textSecondary,
-                        selected = state.taskPanelVisible,
+                        onClick = onTogglePanel,
+                        tint = if (panelVisible) colors.accent else colors.textSecondary,
+                        selected = panelVisible,
                     )
                 } else if (!compact || showOverflowInCompact) {
                     AgentOverflowMenu(
@@ -1476,6 +1505,7 @@ private fun ThinkingBlock(block: Block.Text) {
 private fun EmptyState(
     dispatch: (AgentIntent) -> Unit,
     promptFocus: FocusRequester,
+    compact: Boolean,
 ) {
     val colors = LocalIntelliJColors.current
     val starterIcons =
@@ -1486,11 +1516,15 @@ private fun EmptyState(
             Icons.Default.CheckCircle,
         )
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.xl.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(if (compact) Spacing.sm.dp else Spacing.xl.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AgentAvatar(tileSize = 44, iconSize = 24)
+        if (!compact) AgentAvatar(tileSize = 44, iconSize = 24)
         Text(
             text = "Ask the agent to build, refactor, or explain your project",
             color = colors.textSecondary,

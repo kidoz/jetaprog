@@ -237,7 +237,7 @@ class ReviewFindingsUiTest {
                 onRoot().saveUiArtifacts("agent-error-and-prompts-$dark")
                 onNodeWithText("Write tests for the selected file").assertUnclippedText()
                 onNodeWithText("Retry").assertIsDisplayed().performClick()
-                runOnIdle { assertEquals(2, intents.count { it == AgentIntent.EnsureConnected }) }
+                runOnIdle { assertEquals(1, intents.count { it == AgentIntent.EnsureConnected }) }
             }
         }
     }
