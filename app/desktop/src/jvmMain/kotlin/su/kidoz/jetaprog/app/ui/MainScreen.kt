@@ -1294,6 +1294,7 @@ private fun MainScreenContent(
                             }
                             ProjectPanel(
                                 projectPath = currentProjectPath,
+                                activePath = editorState.activeDocumentUri?.value?.filePath(),
                                 // A single click reveals the editor and leaves the
                                 // keyboard in the tree, as IntelliJ does.
                                 onFileOpen = { path ->

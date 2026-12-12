@@ -43,6 +43,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -56,6 +57,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,9 +76,11 @@ import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
 import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileNameDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
@@ -118,13 +125,14 @@ public fun ProjectPanel(
     onAddToGitignore: ((String) -> Unit)? = null,
     onShowGitDiff: ((String) -> Unit)? = null,
     onFileCreated: ((String) -> Unit)? = null,
+    activePath: String? = null,
 ) {
     val projectName = remember(projectPath) { File(projectPath).name }
     var rootFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     val ownedExpandedDirs = remember { mutableStateMapOf<String, Boolean>() }
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
     val childrenCache = remember { mutableStateMapOf<String, List<File>>() }
-    var selectedPath by remember { mutableStateOf<String?>(null) }
+    val selectedPath = activePath
     var pendingAction by remember { mutableStateOf<ProjectFileAction?>(null) }
     var renamingPath by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -137,12 +145,6 @@ public fun ProjectPanel(
             projectGitignoreMatcher(projectPath)
         }
     val invalidateGitignore: () -> Unit = { gitignoreEpoch++ }
-
-    // Mark the clicked file as selected, then open it.
-    val handleFileClick: (String) -> Unit = { path ->
-        selectedPath = path
-        onFileOpen(path)
-    }
 
     // Reloads a directory listing after the tree or disk changes.
     val reloadDirectory: (String) -> Unit = { path ->
@@ -298,7 +300,7 @@ public fun ProjectPanel(
                     expandedDirs = expandedDirs,
                     childrenCache = childrenCache,
                     selectedPath = selectedPath,
-                    onFileClick = handleFileClick,
+                    onFileClick = onFileOpen,
                     fileSystem = fileSystem,
                     gitignore = gitignore,
                     gitStatuses = gitStatuses,
@@ -321,7 +323,7 @@ public fun ProjectPanel(
                 runAction {
                     actions.createFile(parent, name).also { result ->
                         if (result is FileActionResult.Success) {
-                            handleFileClick(result.path)
+                            onFileOpen(result.path)
                             onFileCreated?.invoke(result.path)
                         }
                     }
@@ -657,6 +659,7 @@ private fun ProjectTreeNode(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isDirectory = file.isDirectory
+    val focusManager = LocalFocusManager.current
     var menuOffset by remember { mutableStateOf<IntOffset?>(null) }
 
     val backgroundColor =
@@ -671,11 +674,35 @@ private fun ProjectTreeNode(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = Dimensions.treeNodeHeight.dp)
+                    .heightIn(min = treeRowHeight())
                     .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                     .background(backgroundColor)
                     .hoverable(interactionSource)
-                    .clickable { if (isDirectory) onToggleExpand() else onFileClick() }
+                    .focusOutline()
+                    .semantics {
+                        selected = isSelected
+                        if (isDirectory) stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+                    }.onPreviewKeyEvent {
+                        if (it.type != KeyEventType.KeyDown || isRenaming) return@onPreviewKeyEvent false
+                        when (it.key) {
+                            Key.DirectionUp -> {
+                                focusManager.moveFocus(FocusDirection.Up)
+                            }
+
+                            Key.DirectionDown -> {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            }
+
+                            Key.DirectionLeft, Key.DirectionRight -> {
+                                if (isDirectory && isExpanded == (it.key == Key.DirectionLeft)) onToggleExpand()
+                                isDirectory
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    }.clickable { if (isDirectory) onToggleExpand() else onFileClick() }
                     .pointerInput(file) {
                         awaitPointerEventScope {
                             while (true) {
@@ -699,12 +726,9 @@ private fun ProjectTreeNode(
             if (isDirectory) {
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    contentDescription = null,
                     tint = LocalIntelliJColors.current.textSecondary,
-                    modifier =
-                        Modifier
-                            .size(18.dp)
-                            .clickable(onClick = onToggleExpand),
+                    modifier = Modifier.size(Dimensions.toolbarIcon.dp),
                 )
             } else {
                 Box(modifier = Modifier.width(18.dp))
@@ -746,6 +770,8 @@ private fun ProjectTreeNode(
                             // Excluded by .gitignore — dimmed, the way IntelliJ and VS Code show it.
                             isIgnored -> LocalIntelliJColors.current.treeForegroundIgnored
 
+                            isSelected -> LocalIntelliJColors.current.textPrimary
+
                             gitStatus != null -> gitStatus.statusColor()
 
                             isRoot -> LocalIntelliJColors.current.textPrimary
@@ -780,7 +806,7 @@ private fun ProjectTreeNode(
                     Modifier
                         .align(Alignment.CenterStart)
                         .width(2.dp)
-                        .height(Dimensions.treeNodeHeight.dp)
+                        .height(treeRowHeight())
                         .background(LocalIntelliJColors.current.treeSelectionAccent),
             )
         }
@@ -863,7 +889,7 @@ private fun IndentGuide() {
         modifier =
             Modifier
                 .width(Spacing.lg.dp)
-                .height(Dimensions.treeNodeHeight.dp),
+                .height(treeRowHeight()),
     ) {
         Box(
             modifier =
@@ -875,3 +901,7 @@ private fun IndentGuide() {
         )
     }
 }
+
+@Composable
+private fun treeRowHeight() =
+    if (LocalAppearance.current.compactMode) Dimensions.compactActionSize.dp else Dimensions.treeNodeHeight.dp
