@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -48,8 +49,8 @@ class EditorMinimapUiTest {
     /** Rows that fit a 600dp minimap, two device px each. */
     private val rowsThatFit = 300
 
-    /** Middle of the minimap, which fills the last 80dp of a 400dp-wide editor. */
-    private val minimapX = 360f
+    /** Middle of the minimap, which fills the last 80dp of a 600dp-wide editor. */
+    private val minimapX = 560f
 
     private fun SemanticsNodeInteraction.scrollOffset(): Float =
         fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
@@ -60,12 +61,30 @@ class EditorMinimapUiTest {
     ) {
         setContent {
             JetaProgTheme(darkTheme = dark) {
-                Box(Modifier.size(400.dp, 300.dp)) {
+                Box(Modifier.size(600.dp, 300.dp)) {
                     CodeEditor(state = state(), onContentChange = {}, modifier = Modifier.fillMaxSize())
                 }
             }
         }
     }
+
+    @Test
+    fun shrinkingBelowTheCodeBudgetHidesTheMapUntilThereIsRoomAgain() =
+        runComposeUiTest {
+            val width = mutableStateOf(600.dp)
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(width.value, 300.dp)) {
+                        CodeEditor(EditorState(content = content), {}, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+            onNodeWithContentDescription("Minimap").assertExists()
+            runOnIdle { width.value = 400.dp }
+            onNodeWithContentDescription("Minimap").assertDoesNotExist()
+            runOnIdle { width.value = 600.dp }
+            onNodeWithContentDescription("Minimap").assertExists()
+        }
 
     @Test
     fun clickOnMinimapCentresTheViewportOnTheClick() =
@@ -295,7 +314,7 @@ class EditorMinimapUiTest {
             val hovers = mutableListOf<TextPosition>()
             setContent {
                 JetaProgTheme(darkTheme = true) {
-                    Box(Modifier.size(400.dp, 300.dp)) {
+                    Box(Modifier.size(600.dp, 300.dp)) {
                         CodeEditor(
                             state = EditorState(content = (1..40).joinToString("\n") { "x".repeat(300) }),
                             onContentChange = {},
@@ -317,7 +336,7 @@ class EditorMinimapUiTest {
             assertTrue(overText > 0, "moving over text should report the symbol under it")
 
             // Four pixels inside the content's right edge is the 8dp-wide vertical scrollbar.
-            onRoot().performMouseInput { moveTo(Offset(316f, 10f)) }
+            onRoot().performMouseInput { moveTo(Offset(516f, 10f)) }
             waitForIdle()
             assertEquals(overText, hovers.size, "the vertical scrollbar is not over text: $hovers")
 

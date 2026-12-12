@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.contextMenuOpenDetector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -68,7 +69,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -88,8 +88,8 @@ import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
-import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -179,13 +179,6 @@ public fun CodeEditor(
     val horizontalScrollState = remember(state.activeDocumentUri) { androidx.compose.foundation.ScrollState(0) }
 
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(focusRequest) {
-        if (focusRequest != 0) {
-            focusRequester.requestFocus()
-            onFocusRequestHandled()
-        }
-    }
-
     // The text field reveals its caret whenever it gains focus, using the caret it held
     // before the click that focused it (see EditorBringIntoViewSpec). Reveals stay muted
     // while the field is unfocused and for a couple of frames after focus arrives, which
@@ -200,17 +193,15 @@ public fun CodeEditor(
         repeat(FOCUS_REVEAL_GRACE_FRAMES) { withFrameNanos {} }
         bringIntoViewSpec.suppressed = false
     }
+    val grid = editorTextStyle()
     val textStyle =
-        remember {
-            TextStyle(
-                fontFamily = JetaProgFonts.codeFont,
-                fontSize = 14.sp,
+        remember(grid) {
+            grid.copy(
                 // Overlays (bracket match, caret line, inlay hints, pointer hit-testing)
                 // all position themselves on a fixed line grid, so the text has to use
                 // exactly that line height instead of whatever the font's metrics imply.
                 // Without this the two drift apart by a fraction of a line per line, and
                 // by the bottom of a screenful the highlight sits on the wrong row.
-                lineHeight = Dimensions.lineHeightCode.sp,
                 lineHeightStyle =
                     LineHeightStyle(
                         alignment = LineHeightStyle.Alignment.Center,
@@ -370,7 +361,7 @@ public fun CodeEditor(
 
     val scrollToLine: suspend (Int, CaretScroll) -> Unit = { line, scroll ->
         val viewportHeight = awaitViewport()
-        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
+        val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
         verticalScrollState.animateScrollTo(
             caretScrollOffset(
                 scroll = scroll,
@@ -384,7 +375,7 @@ public fun CodeEditor(
 
     /** Whether [line] lies wholly inside the viewport. */
     val lineOnScreen: (Int) -> Boolean = { line ->
-        val lineHeight = with(density) { Dimensions.lineHeightCode.sp.roundToPx() }
+        val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
         val top = revealedLine(line) * lineHeight
         val viewportTop = verticalScrollState.value
         top >= viewportTop && top + lineHeight <= viewportTop + verticalScrollState.viewportSize
@@ -519,7 +510,7 @@ public fun CodeEditor(
     // the float value, so multiplying a pre-rounded height under-shoots by the lost
     // fraction every line and the overlays drift a full row over a screenful on
     // fractional density scales (e.g. 125%).
-    val lineHeightPxF = with(density) { Dimensions.lineHeightCode.sp.toPx() }
+    val lineHeightPxF = with(density) { textStyle.lineHeight.toPx() }
     val editorPaddingStartPx = with(density) { 8.dp.roundToPx() }
     val editorPaddingTopPx = with(density) { 4.dp.roundToPx() }
     val charWidthDp = with(density) { charWidthPx.toDp() }
@@ -556,7 +547,22 @@ public fun CodeEditor(
                 onIntent = onIntent,
             )
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // The input must be composed before it can accept the initial focus request.
+            LaunchedEffect(focusRequest) {
+                if (focusRequest != 0) {
+                    focusRequester.requestFocus()
+                    onFocusRequestHandled()
+                }
+            }
+
+            val digits =
+                state.lineCount
+                    .toString()
+                    .length
+                    .coerceAtLeast(3)
+            val minimum = charWidthDp * (Dimensions.editorMinColumns + digits) + Dimensions.editorFixedInsets.dp
+            val minimapFits = maxWidth >= minimum + Dimensions.editorMinimapWidth.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 // Line numbers gutter
                 if (settings.showLineNumbers) {
@@ -597,7 +603,7 @@ public fun CodeEditor(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .pointerInput(state.activeDocumentUri) {
+                            .pointerInput(state.activeDocumentUri, charWidthPx, lineHeightPxF) {
                                 // Track the mouse to request hover info for the symbol under it
                                 var lastHoverPosition: TextPosition? = null
                                 var cachedText = ""
@@ -806,8 +812,8 @@ public fun CodeEditor(
                                     text = hint,
                                     color = LocalIntelliJColors.current.inlineValueText,
                                     fontStyle = FontStyle.Italic,
-                                    fontFamily = JetaProgFonts.codeFont,
-                                    fontSize = 13.sp,
+                                    fontFamily = grid.fontFamily,
+                                    fontSize = grid.fontSize,
                                 )
                             }
                         }
@@ -1372,7 +1378,7 @@ public fun CodeEditor(
                         offset = signatureHelpOffset,
                     )
                 }
-                if (settings.showMinimap) {
+                if (settings.showMinimap && minimapFits) {
                     EditorMinimap(
                         text = textFieldValue.text,
                         tokens = state.tokens,

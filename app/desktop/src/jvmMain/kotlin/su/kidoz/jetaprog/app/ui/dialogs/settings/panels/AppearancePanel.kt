@@ -6,7 +6,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
@@ -14,6 +21,8 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingRow
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.editorFontNames
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.Theme
 
@@ -53,12 +62,13 @@ public fun AppearancePanel(
         SettingSection(title = "FONT") {
             SettingRow(
                 label = "Font Family",
-                description = "Font used for the editor and UI",
+                description = "Installed code font for the editor",
             ) {
                 IntelliJDropdown(
                     accessibleLabel = "Font Family",
-                    items = AVAILABLE_FONTS,
-                    selectedItem = settings.fontFamily,
+                    items = editorFontNames,
+                    selectedItem =
+                        settings.fontFamily.takeIf { it in editorFontNames } ?: AppearanceSettings.DEFAULT_FONT_FAMILY,
                     onItemSelected = { onIntent(SettingsIntent.SetFontFamily(it)) },
                     itemToString = { it },
                     modifier = Modifier.width(180.dp),
@@ -67,32 +77,24 @@ public fun AppearancePanel(
 
             SettingRow(
                 label = "Font Size",
-                description = "Size in points",
+                description = "Editor font size (8–72)",
             ) {
-                IntelliJTextField(
-                    value = settings.fontSize.toString(),
-                    onValueChange = { value ->
-                        value.toIntOrNull()?.let {
-                            onIntent(SettingsIntent.SetFontSize(it.coerceIn(8, 72)))
-                        }
-                    },
-                    modifier = Modifier.width(80.dp),
-                )
+                NumericAppearanceField("Font Size", settings.fontSize.toString()) { draft ->
+                    draft.toIntOrNull()?.takeIf { it in 8..72 }?.let {
+                        onIntent(SettingsIntent.SetFontSize(it))
+                    }
+                }
             }
 
             SettingRow(
                 label = "Line Height",
-                description = "Line height multiplier",
+                description = "Line height multiplier (1–3)",
             ) {
-                IntelliJTextField(
-                    value = settings.lineHeight.toString(),
-                    onValueChange = { value ->
-                        value.toFloatOrNull()?.let {
-                            onIntent(SettingsIntent.SetLineHeight(it.coerceIn(1.0f, 3.0f)))
-                        }
-                    },
-                    modifier = Modifier.width(80.dp),
-                )
+                NumericAppearanceField("Line Height", settings.lineHeight.toString()) { draft ->
+                    draft.toFloatOrNull()?.takeIf { it in 1f..3f }?.let {
+                        onIntent(SettingsIntent.SetLineHeight(it))
+                    }
+                }
             }
         }
 
@@ -137,16 +139,26 @@ public fun AppearancePanel(
     }
 }
 
-private val AVAILABLE_FONTS =
-    listOf(
-        "JetBrains Mono",
-        "Fira Code",
-        "Source Code Pro",
-        "Consolas",
-        "Monaco",
-        "Menlo",
-        "Ubuntu Mono",
-        "Roboto Mono",
-    )
-
 private val UI_SCALES = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+/** Allow intermediate values such as an empty field or a trailing decimal point. */
+@Composable
+private fun NumericAppearanceField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+) {
+    var draft by remember { mutableStateOf<String?>(null) }
+    IntelliJTextField(
+        value = draft ?: value,
+        onValueChange = { input ->
+            draft = input
+            onChange(input)
+        },
+        inputModifier =
+            Modifier.semantics { contentDescription = label }.onFocusChanged {
+                if (!it.hasFocus) draft = null
+            },
+        modifier = Modifier.width(Dimensions.settingsNumericWidth.dp),
+    )
+}

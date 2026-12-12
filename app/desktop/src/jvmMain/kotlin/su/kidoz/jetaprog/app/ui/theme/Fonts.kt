@@ -1,10 +1,18 @@
 package su.kidoz.jetaprog.app.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import java.awt.GraphicsEnvironment
 
 /**
  * JetBrains Mono font family for code editing.
@@ -70,3 +78,35 @@ public object JetaProgFonts {
  */
 @Composable
 public fun codeFont(): FontFamily = JetaProgFonts.codeFont
+
+internal val LocalAppearance = compositionLocalOf { AppearanceSettings.DEFAULT }
+
+internal val editorFontNames by lazy {
+    val installed = GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
+    listOf(AppearanceSettings.DEFAULT_FONT_FAMILY) +
+        listOf("Fira Code", "Source Code Pro", "Consolas", "Monaco", "Menlo", "Ubuntu Mono", "Roboto Mono")
+            .filter { it in installed }
+}
+
+/** Snap the common glyph and overlay grid once, including at fractional display scales. */
+@Composable
+@OptIn(ExperimentalTextApi::class)
+internal fun editorTextStyle(): TextStyle {
+    val settings = LocalAppearance.current
+    val density = LocalDensity.current
+    return remember(settings, density) {
+        val size = settings.fontSize.coerceIn(8, 72)
+        val height = (size * settings.lineHeight.coerceIn(1f, 3f)).sp
+        val family = settings.fontFamily
+        TextStyle(
+            fontFamily =
+                if (family == AppearanceSettings.DEFAULT_FONT_FAMILY || family !in editorFontNames) {
+                    JetaProgFonts.codeFont
+                } else {
+                    FontFamily(family)
+                },
+            fontSize = size.sp,
+            lineHeight = with(density) { height.roundToPx().toSp() },
+        )
+    }
+}

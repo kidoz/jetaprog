@@ -12,7 +12,7 @@ public data class AppearanceSettings(
      */
     val theme: Theme = Theme.DARK,
     /**
-     * Font family for the editor and UI.
+     * Font family for the editor.
      */
     val fontFamily: String = DEFAULT_FONT_FAMILY,
     /**
@@ -38,7 +38,7 @@ public data class AppearanceSettings(
 ) {
     public companion object {
         public const val DEFAULT_FONT_FAMILY: String = "JetBrains Mono"
-        public const val DEFAULT_FONT_SIZE: Int = 13
+        public const val DEFAULT_FONT_SIZE: Int = 14
         public const val DEFAULT_LINE_HEIGHT: Float = 1.5f
         public const val DEFAULT_UI_SCALE: Float = 1.0f
 

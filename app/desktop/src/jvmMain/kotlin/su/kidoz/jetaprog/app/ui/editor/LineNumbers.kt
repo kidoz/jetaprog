@@ -33,10 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
-import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import kotlin.math.roundToInt
 
@@ -70,7 +69,9 @@ public fun LineNumbers(
 ) {
     // Calculate width based on number of digits
     val digits = lineCount.toString().length.coerceAtLeast(3)
-    val gutterWidth = (digits * 10 + 36).dp // Extra space for fold markers
+    val grid = editorTextStyle()
+    val digitWidth = with(LocalDensity.current) { (grid.fontSize * 0.65f).toDp() }
+    val gutterWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
 
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -79,10 +80,10 @@ public fun LineNumbers(
     // from the sp line height, so the gutter must convert through the density or it
     // scrolls at the wrong rate on HiDPI. The sub-line remainder goes into the item
     // offset so the gutter tracks the editor per pixel instead of snapping to rows.
-    val lineHeightPxF = with(density) { Dimensions.lineHeightCode.sp.toPx() }
+    val lineHeightPxF = with(density) { grid.lineHeight.toPx() }
     val rowHeight = with(density) { lineHeightPxF.toDp() }
 
-    LaunchedEffect(scrollState.value, visibleSourceLines) {
+    LaunchedEffect(scrollState.value, visibleSourceLines, lineHeightPxF) {
         val firstVisibleLine = (scrollState.value / lineHeightPxF).toInt()
         if (firstVisibleLine in visibleSourceLines.indices) {
             val remainderPx = (scrollState.value - firstVisibleLine * lineHeightPxF).roundToInt()
@@ -227,9 +228,7 @@ public fun LineNumbers(
                     }
                     Text(
                         text = lineNumber.toString(),
-                        fontFamily = JetaProgFonts.codeFont,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
+                        style = grid,
                         color =
                             if (isCurrentLine) {
                                 LocalIntelliJColors.current.lineNumberForegroundActive
