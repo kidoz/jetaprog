@@ -394,3 +394,10 @@ private fun AgentConfigOptionsPreview() {
 private fun ToolWindowHeaderPreview() {
     JetaProgTheme { ToolWindowHeaderSample() }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun DiagnosticListPreview() {
+    JetaProgTheme { DiagnosticListSample() }
+}

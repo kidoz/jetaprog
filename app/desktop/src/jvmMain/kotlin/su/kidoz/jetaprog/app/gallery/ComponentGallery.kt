@@ -68,10 +68,17 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.panels.Avatar
+import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
+import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
+import su.kidoz.jetaprog.editor.syntax.Diagnostic
 
 /** A named color for the palette swatch grid. */
 private data class Swatch(
@@ -380,6 +387,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             ToolWindowHeaderSample()
         }
 
+        GallerySection("Tool windows · Diagnostics") {
+            DiagnosticListSample()
+        }
+
         GallerySection("File icons · FileIcon") {
             FileIconSamples()
         }
@@ -639,4 +650,29 @@ internal fun ToolWindowHeaderSample() {
             modifier = Modifier.padding(Spacing.sm.dp),
         )
     }
+}
+
+@Composable
+internal fun DiagnosticListSample() {
+    val diagnostics =
+        remember {
+            DiagnosticSeverity.entries.mapIndexed { index, severity ->
+                val start = TextPosition(index, 0)
+                val message =
+                    when (severity) {
+                        DiagnosticSeverity.ERROR -> "Unresolved reference 'session'"
+                        DiagnosticSeverity.WARNING -> "Parameter 'item' is never used"
+                        DiagnosticSeverity.INFORMATION -> "Declaration can be simplified"
+                        DiagnosticSeverity.HINT -> "Consider a named argument"
+                    }
+                WorkspaceDiagnostic(
+                    DocumentUri.fromPath("/project/src/Session.kt"),
+                    Diagnostic(TextRange(start, start), message, severity, "Kotlin"),
+                )
+            }
+        }
+    ProblemsContent(
+        diagnostics,
+        modifier = Modifier.size(Dimensions.toolWindowMaxWidth.dp, Dimensions.toolWindowDefaultBottomHeight.dp),
+    )
 }

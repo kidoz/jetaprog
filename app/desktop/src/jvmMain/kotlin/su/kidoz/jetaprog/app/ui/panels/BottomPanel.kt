@@ -1,7 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,8 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
@@ -60,13 +57,13 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.filePath
-import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import kotlin.math.roundToInt
 
 /** The tool shown in the unified bottom panel. */
 public enum class BottomTab {
     TERMINAL,
+    RUN,
     BUILD,
     TESTS,
     PROBLEMS,
@@ -90,7 +87,7 @@ private const val DATABASE_TAB_HEIGHT_FRACTION = 0.5f
  * a SQL editor and a summary line above the grid; that lasts until the user drags the panel.
  *
  * @param selectedTab The currently foreground tab.
- * @param problemsCount Total problems (errors + warnings) for the Problems badge.
+ * @param problemsCount Total workspace diagnostics for the Problems badge.
  * @param failedTestsCount Failed tests shown on the Tests badge.
  * @param onSelectTab Invoked when a tab is clicked.
  * @param onClose Invoked when the panel close button is pressed.
@@ -350,48 +347,19 @@ public fun ProblemsContent(
         }
         return
     }
-    LazyColumn(modifier = modifier.fillMaxSize().padding(vertical = Spacing.xs.dp)) {
-        items(diagnostics) { workspaceDiagnostic ->
-            val diagnostic = workspaceDiagnostic.diagnostic
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenDiagnostic(workspaceDiagnostic) }
-                        .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                val isError = diagnostic.severity == DiagnosticSeverity.ERROR
-                Icon(
-                    imageVector = if (isError) Icons.Filled.Error else Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = if (isError) LocalIntelliJColors.current.error else LocalIntelliJColors.current.warning,
-                    modifier = Modifier.size(Dimensions.iconSm.dp),
+    val entries =
+        remember(diagnostics) {
+            diagnostics.map { problem ->
+                val diagnostic = problem.diagnostic
+                DiagnosticEntry(
+                    problem,
+                    diagnostic.severity,
+                    problem.uri.value.filePath(),
+                    diagnostic.range.start,
+                    diagnostic.message,
+                    diagnostic.source,
                 )
-                Text(
-                    text =
-                        workspaceDiagnostic.uri.value
-                            .filePath()
-                            .substringAfterLast('/'),
-                    color = LocalIntelliJColors.current.textSecondary,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = "${diagnostic.range.start.line + 1}:${diagnostic.range.start.column + 1}",
-                    color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = diagnostic.message,
-                    color = LocalIntelliJColors.current.textPrimary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                diagnostic.source?.let { source ->
-                    Text(text = source, color = LocalIntelliJColors.current.textMuted, fontSize = 12.sp)
-                }
             }
         }
-    }
+    DiagnosticList(entries, onOpenDiagnostic, modifier)
 }

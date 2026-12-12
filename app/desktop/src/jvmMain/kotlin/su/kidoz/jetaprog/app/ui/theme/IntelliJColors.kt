@@ -602,6 +602,15 @@ public object Dimensions {
     // Editor area
     public const val tabHeight: Int = 32
     public const val panelHeaderHeight: Int = 32
+
+    /** Upper bound for the breakpoints list under the call stack. */
+    public const val breakpointListMaxHeight: Int = 172
+
+    /** Reserved file and location columns in a diagnostic row. */
+    public const val diagnosticFileWidth: Int = 152
+
+    /** Minimum room for line and column without moving short messages. */
+    public const val diagnosticPositionWidth: Int = 56
     public const val breadcrumbsHeight: Int = 24
     public const val editorGuideWidth: Int = 1
     public const val editorMinimapWidth: Int = 80

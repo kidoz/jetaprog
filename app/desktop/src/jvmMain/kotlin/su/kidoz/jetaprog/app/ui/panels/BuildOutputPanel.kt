@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,19 +30,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -80,6 +83,7 @@ import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.state.OutputLine
 import su.kidoz.jetaprog.build.gradle.state.OutputType
+import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 
 /** Build output panel for Gradle tasks. */
 @Composable
@@ -127,17 +131,25 @@ public fun BuildOutputPanel(
             onRefresh = { onIntent(GradleIntent.RefreshTasks) },
         )
 
-        DiagnosticsList(
-            diagnostics = state.diagnostics,
-            colors = colors,
-            onOpenDiagnostic = onOpenDiagnostic,
-        )
-
-        BuildOutputArea(
-            output = state.output,
-            colors = colors,
-            modifier = Modifier.weight(1f),
-        )
+        if (state.diagnostics.isEmpty()) {
+            BuildOutputArea(state.output, colors, Modifier.weight(1f))
+        } else {
+            val entries =
+                remember(state.diagnostics) {
+                    state.diagnostics.map { issue ->
+                        val severity =
+                            when (issue.severity) {
+                                GradleDiagnosticSeverity.ERROR -> DiagnosticSeverity.ERROR
+                                GradleDiagnosticSeverity.WARNING -> DiagnosticSeverity.WARNING
+                                GradleDiagnosticSeverity.INFO -> DiagnosticSeverity.INFORMATION
+                            }
+                        DiagnosticEntry(issue, severity, issue.filePath, issue.position, issue.message, issue.code)
+                    }
+                }
+            DiagnosticList(entries, onOpenDiagnostic, Modifier.weight(1f)) {
+                BuildOutputArea(state.output, colors)
+            }
+        }
     }
 }
 
@@ -481,87 +493,6 @@ private fun TaskPickerMessage(
 }
 
 @Composable
-private fun DiagnosticsList(
-    diagnostics: List<GradleDiagnostic>,
-    colors: BuildPanelColors,
-    onOpenDiagnostic: (GradleDiagnostic) -> Unit,
-) {
-    if (diagnostics.isEmpty()) return
-
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(colors.elevated)
-                .border(Dimensions.splitterThickness.dp, colors.divider),
-    ) {
-        diagnostics.take(MAX_VISIBLE_DIAGNOSTICS).forEach { diagnostic ->
-            DiagnosticRow(
-                diagnostic = diagnostic,
-                colors = colors,
-                onClick = { onOpenDiagnostic(diagnostic) },
-            )
-        }
-        if (diagnostics.size > MAX_VISIBLE_DIAGNOSTICS) {
-            Text(
-                text = "+${diagnostics.size - MAX_VISIBLE_DIAGNOSTICS} more diagnostics",
-                color = colors.textMuted,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiagnosticRow(
-    diagnostic: GradleDiagnostic,
-    colors: BuildPanelColors,
-    onClick: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val severityColor = diagnostic.severity.color(colors)
-    val severityIcon = diagnostic.severity.icon()
-    val displayPath = diagnostic.filePath.substringAfterLast('/').substringAfterLast('\\')
-    val position = "${diagnostic.position.line + 1}:${diagnostic.position.column + 1}"
-
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.treeNodeHeight.dp)
-                .background(if (isHovered) colors.hover else Color.Transparent)
-                .hoverable(interactionSource)
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        Icon(
-            imageVector = severityIcon,
-            contentDescription = diagnostic.severity.name.lowercase(),
-            tint = severityColor,
-            modifier = Modifier.size(Dimensions.iconSm.dp),
-        )
-        Text(
-            text = "$displayPath:$position",
-            color = severityColor,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-        )
-        Text(
-            text = diagnostic.message,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
 private fun TaskButton(
     taskName: String,
     isRunning: Boolean,
@@ -858,20 +789,6 @@ private fun formatBuildDuration(durationMs: Long): String =
         "${durationMs / MILLIS_PER_SECOND}.${(durationMs % MILLIS_PER_SECOND) / TENTHS_DIVISOR}s"
     }
 
-private fun GradleDiagnosticSeverity.icon(): ImageVector =
-    when (this) {
-        GradleDiagnosticSeverity.ERROR -> Icons.Default.Error
-        GradleDiagnosticSeverity.WARNING -> Icons.Default.Warning
-        GradleDiagnosticSeverity.INFO -> Icons.Default.Info
-    }
-
-private fun GradleDiagnosticSeverity.color(colors: BuildPanelColors): Color =
-    when (this) {
-        GradleDiagnosticSeverity.ERROR -> colors.error
-        GradleDiagnosticSeverity.WARNING -> colors.warning
-        GradleDiagnosticSeverity.INFO -> colors.info
-    }
-
 @Composable
 private fun buildPanelColors(): BuildPanelColors =
     BuildPanelColors(
@@ -932,6 +849,5 @@ private val PRIORITY_TASKS =
 
 private const val MAX_PINNED_TASKS = 5
 private const val MAX_PICKER_TASKS = 50
-private const val MAX_VISIBLE_DIAGNOSTICS = 5
 private const val MILLIS_PER_SECOND = 1_000L
 private const val TENTHS_DIVISOR = 100L
