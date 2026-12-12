@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +75,8 @@ public fun IntelliJStatusBar(
     onBranchClick: (() -> Unit)? = null,
     onEncodingClick: (() -> Unit)? = null,
     onLanguageClick: (() -> Unit)? = null,
+    onProblemsClick: (() -> Unit)? = null,
+    onBuildClick: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val full = maxWidth >= Dimensions.fullStatusWidth.dp
@@ -94,13 +98,15 @@ public fun IntelliJStatusBar(
                 if (isBuilding) {
                     StatusBarItem(
                         icon = Icons.Default.Sync,
-                        text = "Building...",
+                        text = "Building…",
+                        onClick = onBuildClick,
                         iconColor = LocalIntelliJColors.current.info,
                     )
                 } else {
                     buildStatus?.let { status ->
                         StatusBarItem(
                             icon = if (status.success) Icons.Default.CheckCircle else Icons.Default.Error,
+                            onClick = onBuildClick,
                             text = if (status.success) "Build successful" else "Build failed",
                             iconColor =
                                 if (status.success) {
@@ -152,11 +158,15 @@ public fun IntelliJStatusBar(
                     StatusBarItem(
                         icon = Icons.Default.Warning,
                         text = warningCount.toString(),
+                        modifier = Modifier.semantics { contentDescription = "Warnings, $warningCount" },
+                        onClick = onProblemsClick,
                         iconColor = LocalIntelliJColors.current.warning,
                     )
                     StatusBarItem(
                         icon = Icons.Default.Error,
                         text = errorCount.toString(),
+                        modifier = Modifier.semantics { contentDescription = "Errors, $errorCount" },
+                        onClick = onProblemsClick,
                         iconColor = LocalIntelliJColors.current.error,
                     )
                 }
@@ -282,7 +292,7 @@ private fun StatusBarItem(
         modifier =
             modifier
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.focusOutline().clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,

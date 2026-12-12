@@ -2014,6 +2014,8 @@ private fun MainScreenContent(
                         null
                     },
                 isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
+                onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
+                onBuildClick = openBuildTab,
                 errorCount =
                     editorState.workspaceDiagnostics.count {
                         it.diagnostic.severity == DiagnosticSeverity.ERROR
