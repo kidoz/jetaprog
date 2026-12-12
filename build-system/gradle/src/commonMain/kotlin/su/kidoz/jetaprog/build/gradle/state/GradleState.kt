@@ -24,6 +24,8 @@ public data class GradleState(
     val testRun: GradleTestRun? = null,
     /** Whether the panel is visible. */
     val isVisible: Boolean = false,
+    /** Last task stopped by the user, cleared when the next task starts. */
+    val cancelledTask: String? = null,
     /** Favorite/pinned tasks for quick access. */
     val favoriteTasks: List<String> = listOf(":app:desktop:run", "build", "test", "ktlintCheck", "detekt"),
 )

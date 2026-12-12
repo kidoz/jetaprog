@@ -90,6 +90,7 @@ public class GradleViewModel(
                 output = emptyList(),
                 diagnostics = emptyList(),
                 lastBuildResult = null,
+                cancelledTask = null,
                 testRun = null,
                 isVisible = true,
             )
@@ -107,7 +108,14 @@ public class GradleViewModel(
                     .catch { error ->
                         if (error is CancellationException) throw error
                         appendOutput("Failed to start build: ${error.message}", OutputType.ERROR)
-                        _state.update { it.copy(isRunning = false, runningTask = null) }
+                        val durationMs = System.currentTimeMillis() - buildStartTime
+                        _state.update {
+                            it.copy(
+                                isRunning = false,
+                                runningTask = null,
+                                lastBuildResult = BuildResult(false, -1, taskPath, durationMs, it.diagnostics.size),
+                            )
+                        }
                     }.collect { event ->
                         when (event) {
                             is GradleExecutionEvent.Output -> {
@@ -200,11 +208,16 @@ public class GradleViewModel(
     }
 
     private suspend fun cancelTask() {
+        val task = _state.value.runningTask ?: return
+        val job = buildJob
         executionService.cancel()
-        buildJob?.cancelAndJoin()
+        job?.cancelAndJoin()
+        if (buildJob !== job) return
         buildJob = null
-        appendOutput("Build cancelled", OutputType.ERROR)
-        _state.update { it.copy(isRunning = false, runningTask = null) }
+        appendOutput("Build cancelled", OutputType.INFO)
+        _state.update {
+            it.copy(isRunning = false, runningTask = null, cancelledTask = task, lastBuildResult = null)
+        }
     }
 
     private fun clearOutput() {

@@ -162,95 +162,74 @@ private fun BuildToolbar(
     onClear: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.panelHeaderHeight.dp)
-                .background(colors.header)
-                .border(
-                    width = Dimensions.splitterThickness.dp,
-                    color = colors.divider,
-                ).padding(horizontal = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-    ) {
-        BuildStatus(
-            isRunning = state.isRunning,
-            runningTask = state.runningTask,
-            lastResult = state.lastBuildResult,
-            colors = colors,
-            modifier = Modifier.weight(1f),
-        )
-
-        val diagnosticsSummary = diagnosticSummary(state.diagnostics)
-        if (diagnosticsSummary.isNotEmpty()) {
-            val diagnosticsColor =
-                if (state.diagnostics.any { it.severity == GradleDiagnosticSeverity.ERROR }) {
-                    colors.error
-                } else {
-                    colors.warning
-                }
-            Text(
-                text = diagnosticsSummary,
-                color = diagnosticsColor,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-            )
-        }
-
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val pinnedWidth =
+            (maxWidth - Dimensions.compactNavigationBreakpoint.dp)
+                .coerceAtMost(Dimensions.popupCompletionWidth.dp)
         Row(
             modifier =
                 Modifier
-                    .widthIn(max = Dimensions.popupCompletionWidth.dp)
-                    .horizontalScroll(rememberScrollState()),
+                    .fillMaxWidth()
+                    .height(Dimensions.panelHeaderHeight.dp)
+                    .background(colors.header)
+                    .border(
+                        width = Dimensions.splitterThickness.dp,
+                        color = colors.divider,
+                    ).padding(horizontal = Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            val tasks = state.project?.tasks.orEmpty()
-            state.favoriteTasks
-                .mapNotNull { favorite ->
-                    tasks.firstOrNull { it.path.removePrefix(":") == favorite.removePrefix(":") }?.path
-                }.take(MAX_PINNED_TASKS)
-                .forEach { task ->
-                    TaskButton(
-                        taskName = task,
-                        isRunning = state.isRunning && state.runningTask == task,
-                        enabled = !state.isRunning,
-                        colors = colors,
-                        onClick = { onRunTask(task) },
-                    )
-                }
-        }
-
-        TaskPicker(
-            tasks = state.project?.tasks.orEmpty(),
-            favoriteTasks = state.favoriteTasks,
-            enabled = !state.isRunning,
-            colors = colors,
-            onRunTask = onRunTask,
-        )
-
-        BuildActionButton(
-            icon = Icons.Default.Refresh,
-            contentDescription = "Refresh Gradle tasks",
-            enabled = !state.isRunning,
-            colors = colors,
-            onClick = onRefresh,
-        )
-        BuildActionButton(
-            icon = Icons.Default.Clear,
-            contentDescription = "Clear build output",
-            colors = colors,
-            onClick = onClear,
-        )
-        if (state.isRunning) {
-            BuildActionButton(
-                icon = Icons.Default.Stop,
-                contentDescription = "Cancel build",
-                tint = colors.error,
+            BuildStatus(
+                isRunning = state.isRunning,
+                runningTask = state.runningTask,
+                lastResult = state.lastBuildResult,
+                cancelledTask = state.cancelledTask,
                 colors = colors,
-                onClick = onCancel,
+                modifier = Modifier.weight(1f),
             )
+
+            if (pinnedWidth >= Dimensions.toolWindowMinWidth.dp) {
+                Row(
+                    modifier =
+                        Modifier
+                            .widthIn(max = pinnedWidth)
+                            .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    val tasks = state.project?.tasks.orEmpty()
+                    state.favoriteTasks
+                        .mapNotNull { favorite ->
+                            tasks.firstOrNull { it.path.removePrefix(":") == favorite.removePrefix(":") }?.path
+                        }.take(MAX_PINNED_TASKS)
+                        .forEach { task ->
+                            TaskButton(
+                                taskName = task,
+                                isRunning = state.isRunning && state.runningTask == task,
+                                enabled = !state.isRunning,
+                                colors = colors,
+                                onClick = { onRunTask(task) },
+                            )
+                        }
+                }
+            }
+            TaskPicker(
+                tasks = state.project?.tasks.orEmpty(),
+                favoriteTasks = state.favoriteTasks,
+                enabled = !state.isRunning,
+                colors = colors,
+                onRunTask = onRunTask,
+            )
+
+            ToolWindowButton(Icons.Default.Refresh, onRefresh, "Refresh Gradle tasks", enabled = !state.isRunning)
+            ToolWindowButton(
+                Icons.Default.DeleteSweep,
+                onClear,
+                "Clear build output",
+                enabled = state.output.isNotEmpty() || state.diagnostics.isNotEmpty(),
+            )
+            if (state.isRunning) {
+                ToolWindowButton(Icons.Default.Stop, onCancel, "Cancel build", tint = colors.error)
+            }
         }
     }
 }
@@ -260,6 +239,7 @@ private fun BuildStatus(
     isRunning: Boolean,
     runningTask: String?,
     lastResult: BuildResult?,
+    cancelledTask: String?,
     colors: BuildPanelColors,
     modifier: Modifier = Modifier,
 ) {
@@ -271,6 +251,12 @@ private fun BuildStatus(
             icon = Icons.Default.Build
             tint = colors.accent
             label = "RUNNING · ${runningTask ?: "Gradle"}"
+        }
+
+        cancelledTask != null -> {
+            icon = Icons.Default.Stop
+            label = "CANCELLED · $cancelledTask"
+            tint = colors.textSecondary
         }
 
         lastResult?.success == true -> {
@@ -336,6 +322,7 @@ private fun TaskPicker(
                         .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                         .background(if (isHovered || expanded) colors.buttonHover else colors.button)
                         .hoverable(interactionSource)
+                        .focusOutline()
                         .clickable(
                             enabled = enabled,
                             role = Role.Button,
@@ -545,38 +532,6 @@ private fun TaskButton(
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BuildActionButton(
-    icon: ImageVector,
-    contentDescription: String,
-    colors: BuildPanelColors,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    tint: Color = colors.textSecondary,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    ToolWindowTooltip(contentDescription) {
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier =
-                Modifier
-                    .size(Dimensions.toolbarIcon.dp)
-                    .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                    .background(if (isHovered && enabled) colors.hover else Color.Transparent)
-                    .hoverable(interactionSource),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) tint else colors.textDisabled,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
             )
         }
     }

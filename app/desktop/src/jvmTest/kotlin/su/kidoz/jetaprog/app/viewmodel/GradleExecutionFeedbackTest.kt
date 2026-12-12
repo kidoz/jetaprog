@@ -1,0 +1,74 @@
+package su.kidoz.jetaprog.app.viewmodel
+
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.build.gradle.state.OutputType
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The toolbar must reflect task outcomes even when no BuildFinished event arrives. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class GradleExecutionFeedbackTest {
+    private val service = mockk<GradleExecutionService>(relaxUnitFun = true)
+    private lateinit var model: GradleViewModel
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        coEvery { service.discoverTasks(any()) } answers { Result.success(firstArg()) }
+        model = GradleViewModel(service)
+        model.dispatch(GradleIntent.Initialize("/atlas"))
+    }
+
+    @AfterTest
+    fun tearDown() {
+        model.dispose()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun launchFailureIsReportedAsFailed() {
+        every { service.runTask(any(), any(), any(), any()) } returns flow { error("Missing wrapper") }
+        model.dispatch(GradleIntent.RunTask(":build"))
+        val state = model.state.value
+        assertFalse(state.isRunning)
+        assertEquals(false, state.lastBuildResult?.success)
+        assertEquals(":build", state.lastBuildResult?.taskPath)
+        assertTrue(
+            state.output
+                .last()
+                .text
+                .contains("Missing wrapper"),
+        )
+    }
+
+    @Test
+    fun cancellationIsDistinctFromFailureAndResetsOnNextBuild() {
+        every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }
+        model.dispatch(GradleIntent.RunTask(":test"))
+        model.dispatch(GradleIntent.CancelTask)
+        val stopped = model.state.value
+        assertFalse(stopped.isRunning)
+        assertEquals(":test", stopped.cancelledTask)
+        assertNull(stopped.lastBuildResult)
+        assertEquals(OutputType.INFO, stopped.output.last().type)
+        model.dispatch(GradleIntent.RunTask(":build"))
+        assertTrue(model.state.value.isRunning)
+        assertNull(model.state.value.cancelledTask)
+    }
+}
