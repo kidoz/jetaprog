@@ -7,12 +7,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
@@ -60,8 +62,8 @@ public fun IntelliJStatusBar(
     warningCount: Int = 0,
     lineInfo: String? = null,
     indentInfo: String? = null,
-    encodingInfo: String = "UTF-8",
-    lineEnding: String = "LF",
+    encodingInfo: String? = null,
+    lineEnding: String? = null,
     languageInfo: String? = null,
     isBuilding: Boolean = false,
     buildStatus: BuildStatus? = null,
@@ -72,114 +74,129 @@ public fun IntelliJStatusBar(
     onEncodingClick: (() -> Unit)? = null,
     onLanguageClick: (() -> Unit)? = null,
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(Dimensions.statusBarHeight.dp)
-                .background(LocalIntelliJColors.current.statusBarBackground),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // ---- Left group: build status · branch · dirty dot ----
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val full = maxWidth >= Dimensions.fullStatusWidth.dp
+        val medium = maxWidth >= Dimensions.settingsTreeBreakpoint.dp
         Row(
-            modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Dimensions.statusBarHeight.dp)
+                    .background(LocalIntelliJColors.current.statusBarBackground),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (isBuilding) {
-                StatusBarItem(
-                    icon = Icons.Default.Sync,
-                    text = "Building...",
-                    iconColor = LocalIntelliJColors.current.info,
-                )
-            } else {
-                buildStatus?.let { status ->
+            // ---- Left group: build status · branch · dirty dot ----
+            Row(
+                modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isBuilding) {
                     StatusBarItem(
-                        icon = if (status.success) Icons.Default.CheckCircle else Icons.Default.Error,
-                        text = if (status.success) "Build successful" else "Build failed",
-                        iconColor =
-                            if (status.success) {
-                                LocalIntelliJColors.current.success
-                            } else {
-                                LocalIntelliJColors.current.error
+                        icon = Icons.Default.Sync,
+                        text = "Building...",
+                        iconColor = LocalIntelliJColors.current.info,
+                    )
+                } else {
+                    buildStatus?.let { status ->
+                        StatusBarItem(
+                            icon = if (status.success) Icons.Default.CheckCircle else Icons.Default.Error,
+                            text = if (status.success) "Build successful" else "Build failed",
+                            iconColor =
+                                if (status.success) {
+                                    LocalIntelliJColors.current.success
+                                } else {
+                                    LocalIntelliJColors.current.error
+                                },
+                        )
+                    }
+                }
+
+                gradleSyncStatus?.let { status ->
+                    StatusBarItem(
+                        icon =
+                            when {
+                                isGradleSyncing -> Icons.Default.Sync
+                                hasGradleSyncError -> Icons.Default.Error
+                                else -> Icons.Default.CheckCircle
                             },
+                        text = status,
+                        iconColor =
+                            when {
+                                hasGradleSyncError -> LocalIntelliJColors.current.error
+                                isGradleSyncing -> LocalIntelliJColors.current.info
+                                else -> LocalIntelliJColors.current.success
+                            },
+                    )
+                }
+
+                gitBranch?.let { branch ->
+                    StatusBarItem(
+                        icon = Icons.Default.AccountTree,
+                        text = branch,
+                        iconColor = LocalIntelliJColors.current.success,
+                        onClick = onBranchClick,
+                    )
+                }
+                if (isDirty) {
+                    Dot(color = LocalIntelliJColors.current.warning)
+                }
+            }
+
+            // ---- Center group: problems ----
+            if (errorCount > 0 || warningCount > 0) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusBarItem(
+                        icon = Icons.Default.Warning,
+                        text = warningCount.toString(),
+                        iconColor = LocalIntelliJColors.current.warning,
+                    )
+                    StatusBarItem(
+                        icon = Icons.Default.Error,
+                        text = errorCount.toString(),
+                        iconColor = LocalIntelliJColors.current.error,
                     )
                 }
             }
 
-            gradleSyncStatus?.let { status ->
-                StatusBarItem(
-                    icon =
-                        when {
-                            isGradleSyncing -> Icons.Default.Sync
-                            hasGradleSyncError -> Icons.Default.Error
-                            else -> Icons.Default.CheckCircle
-                        },
-                    text = status,
-                    iconColor =
-                        when {
-                            hasGradleSyncError -> LocalIntelliJColors.current.error
-                            isGradleSyncing -> LocalIntelliJColors.current.info
-                            else -> LocalIntelliJColors.current.success
-                        },
-                )
-            }
-
-            gitBranch?.let { branch ->
-                StatusBarItem(
-                    icon = Icons.Default.AccountTree,
-                    text = branch,
-                    iconColor = LocalIntelliJColors.current.success,
-                    onClick = onBranchClick,
-                )
-            }
-            if (isDirty) {
-                Dot(color = LocalIntelliJColors.current.warning)
-            }
-        }
-
-        // ---- Center group: problems ----
-        if (errorCount > 0 || warningCount > 0) {
+            // ---- Right group: caret pos · indent · encoding · EOL · language · memory ----
             Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusBarItem(
-                    icon = Icons.Default.Warning,
-                    text = warningCount.toString(),
-                    iconColor = LocalIntelliJColors.current.warning,
-                )
-                StatusBarItem(
-                    icon = Icons.Default.Error,
-                    text = errorCount.toString(),
-                    iconColor = LocalIntelliJColors.current.error,
-                )
+                lineInfo?.let { info ->
+                    StatusBarItem(text = info)
+                }
+                if (medium) {
+                    indentInfo?.let {
+                        StatusBarDivider()
+                        StatusBarItem(text = it)
+                    }
+                    encodingInfo?.let {
+                        StatusBarDivider()
+                        StatusBarItem(text = it, onClick = onEncodingClick)
+                    }
+                }
+                lineEnding?.let {
+                    StatusBarDivider()
+                    StatusBarItem(text = it)
+                }
+                if (medium) {
+                    languageInfo?.let {
+                        StatusBarDivider()
+                        StatusBarItem(
+                            text = it,
+                            onClick = onLanguageClick,
+                            modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+                        )
+                    }
+                }
+                if (full) MemoryChip()
             }
-        }
-
-        // ---- Right group: caret pos · indent · encoding · EOL · language · memory ----
-        Row(
-            modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            lineInfo?.let { info ->
-                StatusBarItem(text = info)
-                StatusBarDivider()
-            }
-            indentInfo?.let { indent ->
-                StatusBarItem(text = indent)
-                StatusBarDivider()
-            }
-            StatusBarItem(text = encodingInfo, onClick = onEncodingClick)
-            StatusBarDivider()
-            StatusBarItem(text = lineEnding)
-            StatusBarDivider()
-            languageInfo?.let { lang ->
-                StatusBarItem(text = lang, onClick = onLanguageClick)
-                StatusBarDivider()
-            }
-            MemoryChip()
         }
     }
 }
@@ -306,3 +323,34 @@ public data class BuildStatus(
     val success: Boolean,
     val message: String = "",
 )
+
+/** Report actual delimiters. A one-line document has no established separator. */
+internal fun documentLineEnding(text: String): String? {
+    if ('\r' !in text) return "LF".takeIf { '\n' in text }
+    var found: String? = null
+    var index = 0
+    while (index < text.length) {
+        val next =
+            when (text[index++]) {
+                '\r' -> {
+                    if (text.getOrNull(index) == '\n') {
+                        index++
+                        "CRLF"
+                    } else {
+                        "CR"
+                    }
+                }
+
+                '\n' -> {
+                    "LF"
+                }
+
+                else -> {
+                    continue
+                }
+            }
+        if (found != null && found != next) return "Mixed"
+        found = next
+    }
+    return found
+}

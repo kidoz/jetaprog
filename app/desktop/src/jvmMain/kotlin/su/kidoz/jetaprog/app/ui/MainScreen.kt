@@ -104,6 +104,7 @@ import su.kidoz.jetaprog.app.ui.components.VerticalDragHandle
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
+import su.kidoz.jetaprog.app.ui.components.documentLineEnding
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
@@ -1849,6 +1850,20 @@ private fun MainScreenContent(
             // Status bar
             IntelliJStatusBar(
                 gitBranch = gitState.branch,
+                lineEnding =
+                    if (showingEditor && editorState.activeTab != null) {
+                        remember(editorState.content) { documentLineEnding(editorState.content) }
+                    } else {
+                        null
+                    },
+                encodingInfo =
+                    if (showingEditor &&
+                        editorState.activeDocumentUri?.value?.startsWith("file:") == true
+                    ) {
+                        "UTF-8"
+                    } else {
+                        null
+                    },
                 isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
                 errorCount =
                     editorState.workspaceDiagnostics.count {
