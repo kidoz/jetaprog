@@ -1346,6 +1346,7 @@ private fun MainScreenContent(
                             DebugSidePanel(
                                 state = debugState,
                                 dispatch = { intent -> session.debugViewModel.dispatch(intent) },
+                                onShowBreakpoints = { showBreakpointsDialog = true },
                                 modifier = panelModifier,
                             )
                         }
@@ -1966,6 +1967,22 @@ private fun MainScreenContent(
                                     session.configurationViewModel.dispatch(ConfigurationIntent.Restart)
                                 },
                                 onShowBreakpoints = { showBreakpointsDialog = true },
+                                onOpenLocation = { location ->
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.NavigateTo(
+                                            path = location.path,
+                                            position = TextPosition((location.line - 1).coerceAtLeast(0), 0),
+                                        ),
+                                    )
+                                },
+                                onStart =
+                                    if (!configurationState.isRunning &&
+                                        configurationState.activeConfiguration != null
+                                    ) {
+                                        debugActiveConfiguration
+                                    } else {
+                                        null
+                                    },
                             )
                         }
 

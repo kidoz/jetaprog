@@ -1,10 +1,14 @@
 package su.kidoz.jetaprog.app.ui.debug
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +20,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -59,14 +65,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -79,6 +97,7 @@ public fun DebugSidePanel(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     modifier: Modifier = Modifier,
+    onShowBreakpoints: (() -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxHeight().background(LocalIntelliJColors.current.surface)) {
         Row(
@@ -90,8 +109,13 @@ public fun DebugSidePanel(
             DebugStateChip(state.status)
         }
         if (state.threads.isNotEmpty()) ThreadSelector(state, dispatch)
-        Box(modifier = Modifier.weight(1f)) { CallStack(state, dispatch) }
-        BreakpointsSection(state, dispatch)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val cap = (maxHeight / 2).coerceAtMost(Dimensions.breakpointListMaxHeight.dp)
+            Column {
+                Box(Modifier.weight(1f)) { CallStack(state, dispatch) }
+                BreakpointsSection(state, dispatch, onShowBreakpoints, Modifier.heightIn(max = cap))
+            }
+        }
     }
 }
 
@@ -256,7 +280,9 @@ private fun CallStack(
                                 } else {
                                     Color.Transparent
                                 },
-                            ).clickable { dispatch(DebugIntent.SelectFrame(frame.id)) }
+                            ).semantics { selected = frame.isCurrent }
+                            .focusOutline()
+                            .clickable { dispatch(DebugIntent.SelectFrame(frame.id)) }
                             .padding(horizontal = Spacing.md.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -279,11 +305,15 @@ private fun CallStack(
                     )
                     Text(
                         frame.method,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                         color = LocalIntelliJColors.current.textPrimary,
                         fontSize = 12.5.sp,
                     )
                     Text(
                         frame.location,
+                        overflow = TextOverflow.Ellipsis,
                         color = LocalIntelliJColors.current.textMuted,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -299,8 +329,10 @@ private fun CallStack(
 private fun BreakpointsSection(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
+    onShowBreakpoints: (() -> Unit)?,
+    modifier: Modifier,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().height(172.dp)) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
         Row(
             modifier = Modifier.fillMaxWidth().height(30.dp).padding(horizontal = Spacing.md.dp),
@@ -308,19 +340,19 @@ private fun BreakpointsSection(
         ) {
             Text("Breakpoints", color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
-            Icon(
+            ToolWindowButton(
                 Icons.Default.DoNotDisturbOn,
-                contentDescription = null,
-                tint = LocalIntelliJColors.current.activityBarForeground,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
+                { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
+                if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
+                enabled = state.breakpoints.isNotEmpty(),
+                tint =
+                    if (state.breakpointsMuted) {
+                        LocalIntelliJColors.current.warning
+                    } else {
+                        LocalIntelliJColors.current.iconDefault
+                    },
             )
-            Spacer(Modifier.width(Spacing.sm.dp))
-            Icon(
-                Icons.Default.Tune,
-                contentDescription = null,
-                tint = LocalIntelliJColors.current.activityBarForeground,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
+            onShowBreakpoints?.let { ToolWindowButton(Icons.Default.Tune, it, "View breakpoints") }
         }
         if (state.breakpoints.isEmpty()) {
             Text(
@@ -388,13 +420,23 @@ public fun DebugBottomContent(
     onRestart: () -> Unit,
     onShowBreakpoints: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenLocation: ((SourceLocation) -> Unit)? = null,
+    onStart: (() -> Unit)? = null,
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
-        DebugToolbar(state, dispatch, onRestart, onShowBreakpoints)
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) { VariablesTree(state, dispatch) }
-            Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(LocalIntelliJColors.current.divider))
-            Box(modifier = Modifier.width(300.dp).fillMaxHeight()) { WatchesPanel(state, dispatch) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val compact = maxHeight < (Dimensions.panelHeaderHeight * 4).dp
+        Column(Modifier.fillMaxSize()) {
+            DebugToolbar(state, dispatch, onRestart, onShowBreakpoints, onOpenLocation, onStart)
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) { VariablesTree(state, dispatch, compact) }
+                Box(
+                    Modifier
+                        .width(Dimensions.dividerThickness.dp)
+                        .fillMaxHeight()
+                        .background(LocalIntelliJColors.current.divider),
+                )
+                Box(Modifier.weight(1f).fillMaxHeight()) { WatchesPanel(state, dispatch, compact) }
+            }
         }
     }
 }
@@ -405,6 +447,8 @@ private fun DebugToolbar(
     dispatch: (DebugIntent) -> Unit,
     onRestart: () -> Unit,
     onShowBreakpoints: () -> Unit,
+    onOpenLocation: ((SourceLocation) -> Unit)?,
+    onStart: (() -> Unit)?,
 ) {
     val paused = state.status == DebugStatus.PAUSED
     val running = state.status == DebugStatus.RUNNING
@@ -412,72 +456,125 @@ private fun DebugToolbar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .background(LocalIntelliJColors.current.background)
-                .padding(horizontal = 10.dp),
+                .height(Dimensions.panelHeaderHeight.dp)
+                .background(LocalIntelliJColors.current.toolWindowHeader)
+                .padding(horizontal = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        ToolbarButton(Icons.Default.PlayArrow, "Resume", enabled = paused, tint = LocalIntelliJColors.current.success) {
-            dispatch(DebugIntent.Resume)
-        }
-        ToolbarButton(
-            Icons.Default.Pause,
-            "Pause",
-            enabled = running,
-            tint = LocalIntelliJColors.current.textSecondary,
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
-            dispatch(DebugIntent.Pause)
-        }
-        ToolbarButton(
-            Icons.Default.Stop,
-            "Stop",
-            enabled = state.hasSession,
-            tint = LocalIntelliJColors.current.error,
-        ) {
-            dispatch(DebugIntent.Stop)
-        }
-        ToolbarButton(
-            Icons.Default.RestartAlt,
-            "Restart",
-            enabled = state.hasSession,
-            tint = LocalIntelliJColors.current.textSecondary,
-        ) { onRestart() }
-        ToolbarDivider()
-        ToolbarButton(
-            Icons.AutoMirrored.Filled.ArrowForward,
-            "Step over",
-            enabled = paused,
-        ) { dispatch(DebugIntent.StepOver) }
-        ToolbarButton(Icons.Default.ArrowDownward, "Step into", enabled = paused) { dispatch(DebugIntent.StepInto) }
-        ToolbarButton(Icons.Default.ArrowUpward, "Step out", enabled = paused) { dispatch(DebugIntent.StepOut) }
-        ToolbarDivider()
-        ToolbarButton(
-            Icons.Default.DoNotDisturbOn,
-            if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
-            enabled = state.breakpoints.isNotEmpty(),
-            tint =
-                if (state.breakpointsMuted) {
-                    LocalIntelliJColors.current.warning
-                } else {
-                    LocalIntelliJColors.current.textPrimary
-                },
-        ) { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) }
-        ToolbarButton(
-            Icons.AutoMirrored.Filled.FormatListBulleted,
-            "View breakpoints",
-            enabled = state.breakpoints.isNotEmpty(),
-        ) { onShowBreakpoints() }
-        Spacer(Modifier.weight(1f))
-        val statusText =
-            when {
-                paused -> state.stoppedAt?.let { "Paused · ${it.path.substringAfterLast('/')}:${it.line}" } ?: "Paused"
-                running -> "Running"
-                else -> ""
+            if (!state.hasSession && onStart != null) {
+                ToolWindowButton(
+                    Icons.Default.PlayArrow,
+                    onStart,
+                    "Start debugging",
+                    tint = LocalIntelliJColors.current.success,
+                )
+            } else {
+                ToolbarButton(
+                    Icons.Default.PlayArrow,
+                    "Resume",
+                    enabled = paused,
+                    tint = LocalIntelliJColors.current.success,
+                ) {
+                    dispatch(DebugIntent.Resume)
+                }
             }
-        Text(statusText, color = LocalIntelliJColors.current.debugPausedText, fontSize = 11.sp)
+            ToolbarButton(
+                Icons.Default.Pause,
+                "Pause",
+                enabled = running,
+                tint = LocalIntelliJColors.current.textSecondary,
+            ) {
+                dispatch(DebugIntent.Pause)
+            }
+            ToolbarButton(
+                Icons.Default.Stop,
+                "Stop",
+                enabled = state.hasSession,
+                tint = LocalIntelliJColors.current.error,
+            ) {
+                dispatch(DebugIntent.Stop)
+            }
+            ToolbarButton(
+                Icons.Default.RestartAlt,
+                "Restart",
+                enabled = state.hasSession,
+                tint = LocalIntelliJColors.current.textSecondary,
+            ) { onRestart() }
+            ToolbarDivider()
+            ToolbarButton(
+                Icons.AutoMirrored.Filled.ArrowForward,
+                "Step over",
+                enabled = paused,
+            ) { dispatch(DebugIntent.StepOver) }
+            ToolbarButton(Icons.Default.ArrowDownward, "Step into", enabled = paused) { dispatch(DebugIntent.StepInto) }
+            ToolbarButton(Icons.Default.ArrowUpward, "Step out", enabled = paused) { dispatch(DebugIntent.StepOut) }
+            ToolbarDivider()
+            ToolbarButton(
+                Icons.Default.DoNotDisturbOn,
+                if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
+                enabled = state.breakpoints.isNotEmpty(),
+                tint =
+                    if (state.breakpointsMuted) {
+                        LocalIntelliJColors.current.warning
+                    } else {
+                        LocalIntelliJColors.current.textPrimary
+                    },
+            ) { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) }
+            ToolbarButton(
+                Icons.AutoMirrored.Filled.FormatListBulleted,
+                "View breakpoints",
+                enabled = state.breakpoints.isNotEmpty(),
+            ) { onShowBreakpoints() }
+        }
+        val location = state.stoppedAt?.takeIf { paused }
+        val label =
+            when {
+                location != null -> {
+                    val name = location.path.substringAfterLast('/').substringAfterLast('\\')
+                    "Paused · $name:${location.line}"
+                }
+
+                paused -> {
+                    "Paused"
+                }
+
+                running -> {
+                    "Running"
+                }
+
+                else -> {
+                    "Idle"
+                }
+            }
+        val colors = LocalIntelliJColors.current
+        val statusColor =
+            when {
+                paused -> colors.debugPausedText
+                running -> colors.debugRunningText
+                else -> colors.textSecondary
+            }
+        val action =
+            if (location != null && onOpenLocation != null) {
+                Modifier.focusOutline().clickable(onClickLabel = "Open paused location") { onOpenLocation(location) }
+            } else {
+                Modifier
+            }
+        Text(
+            text = label,
+            color = statusColor,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = Dimensions.toolWindowMinWidth.dp).then(action).padding(Spacing.xs.dp),
+        )
     }
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
+    HorizontalDivider(color = LocalIntelliJColors.current.divider)
 }
 
 @Composable
@@ -488,17 +585,7 @@ private fun ToolbarButton(
     tint: Color = LocalIntelliJColors.current.textPrimary,
     onClick: () -> Unit,
 ) {
-    Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint = if (enabled) tint else LocalIntelliJColors.current.scrollbarThumb,
-        modifier =
-            Modifier
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(Spacing.xs.dp)
-                .size(Dimensions.iconLg.dp),
-    )
+    ToolWindowButton(icon, onClick, label, enabled = enabled, tint = tint)
 }
 
 @Composable
@@ -506,9 +593,9 @@ private fun ToolbarDivider() {
     Box(
         modifier =
             Modifier
-                .padding(horizontal = 6.dp)
-                .width(1.dp)
-                .height(16.dp)
+                .padding(horizontal = Spacing.xs.dp)
+                .width(Dimensions.dividerThickness.dp)
+                .height(Dimensions.iconMd.dp)
                 .background(LocalIntelliJColors.current.divider),
     )
 }
@@ -517,12 +604,13 @@ private fun ToolbarDivider() {
 private fun VariablesTree(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
+    compact: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        SectionLabel("VARIABLES")
+        if (!compact) SectionLabel("VARIABLES")
         if (state.status != DebugStatus.PAUSED) {
             Row(
-                modifier = Modifier.padding(horizontal = Spacing.lg.dp, vertical = Spacing.md.dp),
+                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
@@ -533,21 +621,25 @@ private fun VariablesTree(
                     modifier = Modifier.size(Dimensions.iconMd.dp),
                 )
                 Text(
-                    if (state.status ==
-                        DebugStatus.RUNNING
-                    ) {
-                        "Pause to inspect variables."
-                    } else {
-                        "Start debugging to inspect variables."
-                    },
+                    if (state.status == DebugStatus.RUNNING) "Pause to inspect variables" else "No active session",
                     color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
             }
             return
         }
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(state.variables, key = { "${it.depth}:${it.name}:${it.reference}" }) { v -> VariableRow(v, dispatch) }
+        if (state.variables.isEmpty()) {
+            Text(
+                "No variables available",
+                color = LocalIntelliJColors.current.textMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp),
+            )
+        } else {
+            // Different expanded objects can have identically named primitive children.
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(state.variables) { v -> VariableRow(v, dispatch) }
+            }
         }
     }
 }
@@ -561,9 +653,10 @@ private fun VariableRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(23.dp)
+                .height(Dimensions.toolWindowHeaderHeight.dp)
+                .focusOutline()
                 .clickable(enabled = v.expandable) { dispatch(DebugIntent.ToggleVariable(v.reference)) }
-                .padding(start = (v.depth * 16 + 8).dp, end = Spacing.md.dp),
+                .padding(start = (v.depth * Spacing.lg + Spacing.sm).dp, end = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
@@ -589,6 +682,9 @@ private fun VariableRow(
         )
         Text(
             v.name,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
             color = LocalIntelliJColors.current.debugVarName,
             fontSize = 12.5.sp,
             fontFamily = JetaProgFonts.codeFont,
@@ -601,6 +697,8 @@ private fun VariableRow(
         )
         Text(
             v.value,
+            modifier = Modifier.weight(1f, fill = false),
+            overflow = TextOverflow.Ellipsis,
             color = varValueColor(v.kind),
             fontSize = 12.5.sp,
             fontFamily = JetaProgFonts.codeFont,
@@ -613,100 +711,143 @@ private fun VariableRow(
 private fun WatchesPanel(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
+    compact: Boolean,
 ) {
     var input by remember { mutableStateOf("") }
+    val submit = {
+        val expression = input.trim()
+        if (expression.isNotEmpty()) {
+            dispatch(DebugIntent.AddWatch(expression))
+            input = ""
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
-        SectionLabel("WATCHES")
+        if (!compact) SectionLabel("WATCHES")
         LazyColumn(modifier = Modifier.weight(1f)) {
             items(state.watches, key = { it.id }) { w -> WatchRow(w, dispatch) }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = Spacing.md.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Dimensions.panelHeaderHeight.dp)
+                    .background(LocalIntelliJColors.current.inputBackground)
+                    .padding(horizontal = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            Icon(
-                Icons.Default.Add,
-                contentDescription = "Add watch",
-                tint = LocalIntelliJColors.current.activityBarForeground,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                if (input.isEmpty()) {
-                    Text(
-                        "Add expression…",
-                        color = LocalIntelliJColors.current.textMuted,
+            BasicTextField(
+                value = input,
+                onValueChange = { input = it },
+                singleLine = true,
+                textStyle =
+                    TextStyle(
+                        color = LocalIntelliJColors.current.textPrimary,
                         fontSize = 12.sp,
                         fontFamily = JetaProgFonts.codeFont,
-                    )
-                }
-                BasicTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    textStyle =
-                        TextStyle(
-                            color = LocalIntelliJColors.current.textPrimary,
-                            fontSize = 12.sp,
-                            fontFamily = JetaProgFonts.codeFont,
-                        ),
-                    cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (input.isNotBlank()) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Confirm",
-                    tint = LocalIntelliJColors.current.accent,
-                    modifier =
-                        Modifier
-                            .clickable {
-                                dispatch(DebugIntent.AddWatch(input.trim()))
-                                input = ""
-                            }.size(Dimensions.iconMd.dp),
-                )
-            }
+                    ),
+                cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .focusOutline()
+                        .semantics { contentDescription = "Watch expression" }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Enter, Key.NumPadEnter -> {
+                                    submit()
+                                    true
+                                }
+
+                                Key.Escape -> {
+                                    if (input.isEmpty()) return@onPreviewKeyEvent false
+                                    input = ""
+                                    true
+                                }
+
+                                else -> {
+                                    false
+                                }
+                            }
+                        }.padding(Spacing.xs.dp),
+                decorationBox = { field ->
+                    Box {
+                        if (input.isEmpty()) {
+                            Text(
+                                "Add watch…",
+                                color = LocalIntelliJColors.current.textMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        field()
+                    }
+                },
+            )
+            ToolWindowButton(Icons.Default.Add, submit, "Add watch", enabled = input.isNotBlank())
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchRow(
     w: WatchView,
     dispatch: (DebugIntent) -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     Row(
-        modifier = Modifier.fillMaxWidth().height(23.dp).padding(horizontal = Spacing.md.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(Dimensions.treeNodeHeight.dp)
+                .padding(horizontal = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             Icons.Default.Visibility,
             contentDescription = null,
-            tint = LocalIntelliJColors.current.iconFile,
-            modifier = Modifier.padding(end = 6.dp).size(14.dp),
+            tint = colors.iconFile,
+            modifier = Modifier.padding(end = Spacing.xs.dp).size(Dimensions.iconSm.dp),
         )
-        Text(w.expr, color = LocalIntelliJColors.current.info, fontSize = 12.5.sp, fontFamily = JetaProgFonts.codeFont)
-        Text(
-            " = ",
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 12.5.sp,
-            fontFamily = JetaProgFonts.codeFont,
-        )
-        Text(
-            w.value,
-            color = if (w.error) LocalIntelliJColors.current.error else LocalIntelliJColors.current.debugVarNumber,
-            fontSize = 12.5.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            maxLines = 1,
+        TooltipArea(
             modifier = Modifier.weight(1f),
-        )
-        Icon(
-            Icons.Default.Close,
-            contentDescription = "Remove watch",
-            tint = LocalIntelliJColors.current.textMuted,
-            modifier = Modifier.clickable { dispatch(DebugIntent.RemoveWatch(w.id)) }.size(Dimensions.iconSm.dp),
-        )
+            tooltip = {
+                Text(
+                    "${w.expr} = ${w.value}",
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.popupChrome().padding(Spacing.sm.dp),
+                )
+            },
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val maxValueWidth = maxWidth / 2
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        w.expr,
+                        color = colors.info,
+                        fontSize = 12.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(" = ", color = colors.textMuted, fontSize = 12.sp)
+                    Text(
+                        w.value,
+                        color = if (w.error) colors.error else colors.debugVarNumber,
+                        fontSize = 12.sp,
+                        fontFamily = JetaProgFonts.codeFont,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = maxValueWidth),
+                    )
+                }
+            }
+        }
+        ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
     }
 }
 
