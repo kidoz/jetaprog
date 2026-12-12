@@ -387,3 +387,10 @@ private fun AgentConfigOptionsPreview() {
         )
     }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun ToolWindowHeaderPreview() {
+    JetaProgTheme { ToolWindowHeaderSample() }
+}

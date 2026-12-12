@@ -43,17 +43,11 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -321,7 +316,7 @@ private fun TaskPicker(
     val isHovered by interactionSource.collectIsHoveredAsState()
 
     Box {
-        BuildTooltip(text = "Find and run a Gradle task", colors = colors) {
+        ToolWindowTooltip("Find and run a Gradle task") {
             Row(
                 modifier =
                     Modifier
@@ -590,7 +585,7 @@ private fun TaskButton(
             else -> colors.textDisabled
         }
 
-    BuildTooltip(text = taskName, colors = colors) {
+    ToolWindowTooltip(taskName) {
         Row(
             modifier =
                 Modifier
@@ -635,7 +630,7 @@ private fun BuildActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
-    BuildTooltip(text = contentDescription, colors = colors) {
+    ToolWindowTooltip(contentDescription) {
         IconButton(
             onClick = onClick,
             enabled = enabled,
@@ -708,7 +703,7 @@ private fun BuildOutputArea(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             )
             if (listState.canScrollForward) {
-                BuildTooltip(text = "Jump to latest output", colors = colors) {
+                ToolWindowTooltip("Jump to latest output") {
                     IconButton(
                         onClick = {
                             coroutineScope.launch {
@@ -762,29 +757,6 @@ private fun OutputLineRow(
         maxLines = 1,
         softWrap = false,
         modifier = Modifier.padding(vertical = Spacing.xxs.dp),
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BuildTooltip(
-    text: String,
-    colors: BuildPanelColors,
-    content: @Composable () -> Unit,
-) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = {
-            PlainTooltip(
-                shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                containerColor = colors.popupBackground,
-                contentColor = colors.textPrimary,
-            ) {
-                Text(text = text, style = MaterialTheme.typography.labelMedium)
-            }
-        },
-        state = rememberTooltipState(),
-        content = content,
     )
 }
 

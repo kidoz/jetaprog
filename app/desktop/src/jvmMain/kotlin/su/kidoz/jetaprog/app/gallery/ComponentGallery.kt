@@ -18,7 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +63,9 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.JetaProgLogo
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
+import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.panels.Avatar
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -371,6 +376,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             }
         }
 
+        GallerySection("Tool windows · Header actions") {
+            ToolWindowHeaderSample()
+        }
+
         GallerySection("File icons · FileIcon") {
             FileIconSamples()
         }
@@ -612,5 +621,22 @@ internal fun FileIconSamples() {
                 Text(text = name, color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
             }
         }
+    }
+}
+
+@Composable
+internal fun ToolWindowHeaderSample() {
+    Column(Modifier.width(Dimensions.projectPanelWidth.dp)) {
+        ToolWindowHeader("Project") {
+            ToolWindowButton(Icons.Default.Refresh, {}, "Refresh")
+            ToolWindowButton(Icons.Default.UnfoldLess, {}, "Collapse all folders", enabled = false)
+        }
+        ToolWindowPath(
+            path = "src/Session.kt",
+            parent = "src",
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(Spacing.sm.dp),
+        )
     }
 }

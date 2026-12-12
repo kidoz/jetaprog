@@ -274,32 +274,3 @@ private fun BoxScope.ActivityBadgeMark(
         )
     }
 }
-
-/**
- * Tool window header (title bar for panels).
- */
-@Composable
-public fun ToolWindowHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    actions: @Composable () -> Unit = {},
-) {
-    Box(
-        modifier =
-            modifier
-                .height(Dimensions.panelHeaderHeight.dp)
-                .background(LocalIntelliJColors.current.toolWindowHeader)
-                .padding(horizontal = Spacing.md.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = title,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-            modifier = Modifier.align(Alignment.CenterStart),
-        )
-        Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-            actions()
-        }
-    }
-}
