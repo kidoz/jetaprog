@@ -1015,6 +1015,9 @@ private fun MainScreenContent(
                 onSelectBottomTab = { selectedBottomTab = it },
                 onOpenTerminalTab = openTerminalTab,
                 onOpenBuildTab = openBuildTab,
+                onToggleBuildTab = {
+                    if (selectedBottomTab == BottomTab.BUILD) closeBottomPanel() else openBuildTab()
+                },
                 onOpenTestsTab = openTestsTab,
                 onOpenDebuggerTab = openDebuggerTab,
                 onNewProject = {
@@ -2265,6 +2268,7 @@ private fun IntelliJMenuBar(
     onSelectBottomTab: (BottomTab?) -> Unit,
     onOpenTerminalTab: () -> Unit,
     onOpenBuildTab: () -> Unit,
+    onToggleBuildTab: () -> Unit,
     onOpenTestsTab: () -> Unit,
     onOpenDebuggerTab: () -> Unit,
     onNewProject: () -> Unit,
@@ -2449,9 +2453,7 @@ private fun IntelliJMenuBar(
             text = "Build",
             entries =
                 listOf(
-                    MenuEntry("Toggle Build Tool Window") {
-                        session.gradleViewModel.dispatch(GradleIntent.ToggleVisibility)
-                    },
+                    MenuEntry("Toggle Build Tool Window", onClick = onToggleBuildTab),
                     null,
                     MenuEntry(
                         "Build Project",
