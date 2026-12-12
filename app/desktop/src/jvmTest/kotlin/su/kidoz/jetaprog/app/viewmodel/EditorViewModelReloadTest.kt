@@ -14,12 +14,15 @@ import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EditorViewModelReloadTest {
@@ -88,5 +91,35 @@ class EditorViewModelReloadTest {
             val state = viewModel.state.first { it.content == "short" }
             assertEquals(TextPosition(0, 5), state.cursor.position)
             viewModel.dispose()
+        }
+
+    @Test
+    fun savingThroughALinkKeepsItAndRejectsRetargeting() =
+        runTest {
+            val dir = Files.createTempDirectory("link-save")
+            val vm = EditorViewModel(JvmFileSystem(), settingsService, workspacePath = dir.toString())
+            try {
+                val original = Files.writeString(dir.resolve("first.txt"), "initial")
+                val other = Files.writeString(dir.resolve("other.txt"), "edited\n")
+                val link = dir.resolve("linked.txt")
+                try {
+                    Files.createSymbolicLink(link, original.fileName)
+                } catch (_: java.nio.file.FileSystemException) {
+                    return@runTest
+                }
+                vm.perform(EditorIntent.OpenFile(link.toString()))
+                vm.perform(EditorIntent.UpdateContent("edited"))
+                vm.perform(EditorIntent.Save)
+                assertTrue(Files.isSymbolicLink(link))
+                assertEquals("edited\n", Files.readString(original))
+                Files.delete(link)
+                Files.createSymbolicLink(link, other.fileName)
+                vm.perform(EditorIntent.UpdateContent("different"))
+                assertTrue(vm.perform(EditorIntent.Save).hasUnsavedChanges)
+                assertEquals("edited\n", Files.readString(other))
+            } finally {
+                vm.dispose()
+                dir.toFile().deleteRecursively()
+            }
         }
 }

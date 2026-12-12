@@ -4,6 +4,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,11 +17,18 @@ import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.lsp.protocol.LspPosition
+import su.kidoz.jetaprog.lsp.protocol.LspRange
+import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
+import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentEdit
+import su.kidoz.jetaprog.lsp.protocol.VersionedTextDocumentIdentifier
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeAction
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
+import su.kidoz.jetaprog.plugins.support.WorkspaceEditListener
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import kotlin.test.AfterTest
@@ -193,5 +201,88 @@ class EditorViewModelQuickFixTest {
             // Caret sits after the inserted word, ready for the next keystroke.
             assertEquals(TextPosition(0, 14), state.cursor.position)
             viewModel.dispose()
+        }
+
+    private val replaceFirst = LspTextEdit(LspRange(LspPosition(0, 0), LspPosition(0, 3)), "var")
+
+    @Test
+    fun staleEditCannotChangeAnOpenBufferOrWriteAnotherFile() =
+        runTest {
+            val listener = slot<WorkspaceEditListener>()
+            every { languageRegistry.onWorkspaceEdit(capture(listener)) } returns mockk()
+            val vm = openEditor()
+            try {
+                val uri =
+                    vm.state.value.activeDocumentUri!!
+                        .value
+                vm.perform(EditorIntent.UpdateContent("val local = 1"))
+
+                fun edit(version: Int) =
+                    TextDocumentEdit(VersionedTextDocumentIdentifier(uri, version), listOf(replaceFirst))
+                val stale =
+                    LspWorkspaceEdit(
+                        changes = mapOf("file:///other.kt" to listOf(replaceFirst)),
+                        documentChanges = listOf(edit(1)),
+                    )
+                assertFalse(listener.captured(null, stale))
+                assertEquals("val local = 1", vm.state.value.content)
+                coVerify(exactly = 0) { fileSystem.writeText(any(), any(), any()) }
+                assertTrue(listener.captured(null, LspWorkspaceEdit(documentChanges = listOf(edit(2)))))
+                assertEquals("var local = 1", vm.state.value.content)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun laterWriteFailureRestoresEarlierFilesAndLeavesBuffersUntouched() =
+        runTest {
+            val listener = slot<WorkspaceEditListener>()
+            every { languageRegistry.onWorkspaceEdit(capture(listener)) } returns mockk()
+            val vm = openEditor()
+            var first = "val a = 1"
+            coEvery { fileSystem.readText("/a.kt", any()) } answers { Result.success(first) }
+            coEvery { fileSystem.writeText("/a.kt", any(), any()) } answers {
+                first = secondArg()
+                Result.success(Unit)
+            }
+            coEvery { fileSystem.writeText("/b.kt", any(), any()) } returns
+                Result.failure(IllegalStateException("Full"))
+            try {
+                val files =
+                    listOf(
+                        "file:///a.kt",
+                        "file:///b.kt",
+                        vm.state.value.activeDocumentUri!!
+                            .value,
+                    )
+                val edit = LspWorkspaceEdit(changes = files.associateWith { listOf(replaceFirst) })
+                assertFalse(listener.captured(null, edit))
+                assertEquals("val a = 1", first)
+                assertEquals("fun main() {}\n", vm.state.value.content)
+                coVerify { fileSystem.writeText("/a.kt", "var a = 1", any()) }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun escapedUriResolvesToTheOpenDirtyBuffer() =
+        runTest {
+            val listener = slot<WorkspaceEditListener>()
+            every { languageRegistry.onWorkspaceEdit(capture(listener)) } returns mockk()
+            val vm = openEditor()
+            try {
+                val file = java.io.File("folder with spaces", "Résumé #100%.kt").absoluteFile
+                vm.perform(EditorIntent.OpenFile(file.path))
+                vm.perform(EditorIntent.UpdateContent("val local = 1"))
+                val uri = file.toURI().toASCIIString()
+                val edit = LspWorkspaceEdit(changes = mapOf(uri to listOf(replaceFirst)))
+                assertTrue(listener.captured(null, edit))
+                assertEquals("var local = 1", vm.openDocumentContent(file.path))
+                coVerify(exactly = 0) { fileSystem.writeText(any(), any(), any()) }
+            } finally {
+                vm.dispose()
+            }
         }
 }

@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -19,6 +20,7 @@ import su.kidoz.jetaprog.common.completion.CompletionList
 import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.completion.usageKey
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -93,7 +95,8 @@ import su.kidoz.jetaprog.plugins.support.formatters.YamlFormatter
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import java.io.File
-import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit as LanguageWorkspaceEdit
 
@@ -140,6 +143,7 @@ public class EditorViewModel(
         val lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
         val version: Int = 1,
         val diskContent: String = content,
+        val linkTarget: Path? = null,
     )
 
     /**
@@ -207,7 +211,11 @@ public class EditorViewModel(
                 diagnostics.map { it.toEditorDiagnostic() }
             refreshDiagnosticsState()
         }
-        languageRegistry?.onWorkspaceEdit { label, edit -> applyWorkspaceEdit(label, edit) }
+        languageRegistry?.onWorkspaceEdit { label, edit ->
+            withContext(Dispatchers.Main) {
+                withIntentLock { applyWorkspaceEdit(label, edit) }
+            }
+        }
 
         // Plugins activate lazily when their language is first opened, so the
         // initial lint pass can run before their rules exist. Re-lint whenever
@@ -677,10 +685,7 @@ public class EditorViewModel(
         updateState { copy(isLoading = true, error = null) }
 
         try {
-            val content =
-                withContext(Dispatchers.IO) {
-                    fileSystem.readText(path).getOrThrow()
-                }
+            val (content, linkTarget) = readDocument(path)
 
             val languageId = detectLanguage(fileName)
 
@@ -699,6 +704,7 @@ public class EditorViewModel(
                 DocumentSession(
                     content = content,
                     languageId = languageId,
+                    linkTarget = linkTarget,
                 )
 
             updateState {
@@ -816,10 +822,15 @@ public class EditorViewModel(
         if (index < 0 || (currentState.tabs[index].isDirty && !discardChanges)) return
 
         val previous = documentSessions[uri.value] ?: return
-        val content =
-            withContext(Dispatchers.IO) {
-                fileSystem.readText(path).getOrNull()
-            } ?: return
+        val (content, target) =
+            try {
+                readDocument(path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (discardChanges) emitEffect(EditorEffect.ShowError("Could not reload file: ${failure.message}"))
+                return
+            }
         val tabIndex = currentState.tabs.indexOfFirst { it.uri == uri }
         if (tabIndex < 0 || (currentState.tabs[tabIndex].isDirty && !discardChanges) ||
             documentSessions[uri.value] != previous
@@ -835,38 +846,42 @@ public class EditorViewModel(
         undoManagers.remove(uri.value)
         incrementalTokenizers.remove(uri.value)
 
-        if (tabIndex == currentState.activeTabIndex) {
-            reloadActiveDocument(uri, languageId, content)
+        val active = tabIndex == currentState.activeTabIndex
+        val cursor = if (active) currentState.cursor else previous.cursor
+        val scroll = if (active) currentState.scrollLine else previous.scrollLine
+        val refreshed =
+            previous.copy(
+                content = content,
+                diskContent = content,
+                languageId = languageId,
+                version = previous.version + 1,
+                linkTarget = target,
+                cursor = clampCursorToContent(content, cursor),
+                scrollLine = scroll.coerceIn(0, content.count { it == '\n' }),
+                lineChangeMarkers = emptyMap(),
+            )
+        documentSessions[uri.value] = refreshed
+        if (active) {
+            reloadActiveDocument(uri, refreshed)
         } else {
-            snapshotActiveDocument()
-            documentSessions[uri.value] =
-                DocumentSession(
-                    content = content,
-                    languageId = languageId,
-                )
+            syncDocumentChanged(uri, languageId, content)
         }
     }
 
     private fun reloadActiveDocument(
         uri: DocumentUri,
-        languageId: LanguageId,
-        content: String,
+        session: DocumentSession,
     ) {
-        val cursor = clampCursorToContent(content, currentState.cursor)
-        val lastLine = content.count { it == '\n' }
-        documentSessions[uri.value] =
-            DocumentSession(
-                content = content,
-                languageId = languageId,
-                cursor = cursor,
-                scrollLine = currentState.scrollLine.coerceIn(0, lastLine),
-            )
+        val content = session.content
+        val languageId = session.languageId
+        val cursor = session.cursor
         layeredHighlighter.clearSemanticTokens()
         val tokens = tokenize(content, languageId, documentKey = uri.value)
         updateState {
             copy(
                 content = content,
-                documentVersion = 1,
+                documentVersion = session.version,
+                scrollLine = session.scrollLine,
                 languageId = languageId,
                 tokens = tokens,
                 cursor = cursor,
@@ -957,6 +972,32 @@ public class EditorViewModel(
 
     private class ExternalFileChangeException : IllegalStateException("File changed on disk")
 
+    private suspend fun readDocument(path: String): Pair<String, Path?> =
+        withContext(Dispatchers.IO) {
+            val target = linkedDestination(path)
+            val text = fileSystem.readText(target?.toString() ?: path).getOrThrow()
+            check(linkedDestination(path) == target) { "File link changed while reading" }
+            text to target
+        }
+
+    private fun linkedDestination(path: String): Path? {
+        val file = Path.of(path)
+        return if (Files.isSymbolicLink(file)) file.toRealPath() else null
+    }
+
+    private fun saveDestination(
+        path: String,
+        session: DocumentSession,
+    ): String {
+        val target = linkedDestination(path)
+        check(target == session.linkTarget) { "File link changed. Reopen the file or use Save As." }
+        if (target == null) return path
+        workspacePath?.let { root ->
+            check(target.startsWith(Path.of(root).toRealPath())) { "Link points outside the project. Use Save As." }
+        }
+        return target.toString()
+    }
+
     private suspend fun saveCurrentFile() {
         saveDocument(currentState.activeDocumentUri ?: return)
     }
@@ -982,9 +1023,10 @@ public class EditorViewModel(
 
         try {
             withContext(Dispatchers.IO) {
-                val currentDiskContent = fileSystem.readText(path).getOrThrow()
+                val destination = saveDestination(path, session)
+                val currentDiskContent = fileSystem.readText(destination).getOrThrow()
                 if (currentDiskContent != diskContent) throw ExternalFileChangeException()
-                fileSystem.writeText(path, contentToSave).getOrThrow()
+                fileSystem.writeText(destination, contentToSave).getOrThrow()
             }
             documentSessions.computeIfPresent(uri.value) { _, session -> session.copy(diskContent = contentToSave) }
 
@@ -1114,7 +1156,8 @@ public class EditorViewModel(
                     content = contentToSave,
                     diskContent = contentToSave,
                     languageId = languageId,
-                    version = oldSession.version + 1,
+                    version = 1,
+                    linkTarget = null,
                 )
             undoManagers.remove(sourceUri.value)?.let { undoManagers[uri.value] = it }
             incrementalTokenizers.keys.removeAll { it.startsWith("${sourceUri.value}:") }
@@ -1135,6 +1178,7 @@ public class EditorViewModel(
                 copy(
                     tabs = updatedTabs,
                     activeDocumentUri = uri,
+                    documentVersion = 1,
                     languageId = languageId,
                     tokens = tokens,
                     diagnostics = emptyList(),
@@ -2032,12 +2076,15 @@ public class EditorViewModel(
         runCatching {
             val editsByUri = mutableMapOf<String, MutableList<LspTextEdit>>()
             edit.changes.orEmpty().forEach { (uri, edits) ->
-                editsByUri.getOrPut(uri, ::mutableListOf).addAll(edits)
+                editsByUri.getOrPut(workspaceEditUri(uri), ::mutableListOf).addAll(edits)
             }
             edit.documentChanges.orEmpty().forEach { documentEdit ->
-                editsByUri
-                    .getOrPut(documentEdit.textDocument.uri, ::mutableListOf)
-                    .addAll(documentEdit.edits)
+                val document = documentEdit.textDocument
+                val uri = workspaceEditUri(document.uri)
+                require(documentSessions[uri]?.version == document.version) {
+                    "Stale workspace edit for $uri"
+                }
+                editsByUri.getOrPut(uri, ::mutableListOf).addAll(documentEdit.edits)
             }
             if (editsByUri.isEmpty()) return@runCatching true
 
@@ -2045,12 +2092,7 @@ public class EditorViewModel(
                 editsByUri.map { (uri, edits) ->
                     val path = workspaceEditPath(uri)
                     val session = documentSessions[uri]
-                    val content =
-                        when {
-                            currentState.activeDocumentUri?.value == uri -> currentState.content
-                            session != null -> session.content
-                            else -> withContext(Dispatchers.IO) { fileSystem.readText(path).getOrThrow() }
-                        }
+                    val content = session?.content ?: fileSystem.readText(path).getOrThrow()
                     PreparedWorkspaceEdit(
                         uri = DocumentUri(uri),
                         path = path,
@@ -2059,21 +2101,8 @@ public class EditorViewModel(
                         openSession = session,
                     )
                 }
-
-            val closedChanges = prepared.filter { it.openSession == null }
-            if (closedChanges.isNotEmpty()) {
-                withContext(Dispatchers.IO) {
-                    closedChanges.forEach { change ->
-                        fileSystem.writeText(change.path, change.updatedContent).getOrThrow()
-                    }
-                }
-            }
-            val openChanges = prepared.filter { it.openSession != null }
-            if (openChanges.isNotEmpty()) {
-                withContext(Dispatchers.Main) {
-                    openChanges.forEach(::applyOpenWorkspaceEdit)
-                }
-            }
+            require(prepared.distinctBy { it.path }.size == prepared.size) { "Duplicate workspace file" }
+            applyPreparedEdits(prepared)
             prepared.forEach { clearDiagnostics(it.uri) }
             emitEffect(
                 EditorEffect.ShowNotification(
@@ -2083,17 +2112,62 @@ public class EditorViewModel(
             )
             true
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
             logger.warn(error) { "Failed to apply LSP workspace edit" }
             emitEffect(EditorEffect.ShowError("Could not apply workspace edit: ${error.message}"))
             false
         }
 
+    private fun workspaceEditUri(uri: String): String {
+        val path = workspaceEditPath(uri)
+        val requested = DocumentUri.file(uri.filePath()).value
+        if (requested in documentSessions.keys) return requested
+        return documentSessions.keys.firstOrNull {
+            it.startsWith("file:") && File(it.filePath()).canonicalPath == path
+        } ?: DocumentUri.file(path).value
+    }
+
+    private suspend fun applyPreparedEdits(prepared: List<PreparedWorkspaceEdit>) {
+        val written = mutableListOf<PreparedWorkspaceEdit>()
+        try {
+            for (change in prepared.filter { it.openSession == null }) {
+                check(workspaceEditPath(change.uri.value) == change.path) { "Workspace edit target changed" }
+                check(fileSystem.readText(change.path).getOrThrow() == change.originalContent) {
+                    "File changed on disk: ${change.path}"
+                }
+                // Record a successful write even if cancellation arrives while IO is returning.
+                withContext(NonCancellable) {
+                    fileSystem.writeText(change.path, change.updatedContent).getOrThrow()
+                    written.add(change)
+                }
+            }
+            prepared.filter { it.openSession != null }.forEach(::applyOpenWorkspaceEdit)
+        } catch (cancelled: CancellationException) {
+            rollbackEdits(written)
+            throw cancelled
+        } catch (failure: Exception) {
+            val incomplete = rollbackEdits(written)
+            if (incomplete.isNotEmpty()) {
+                error("Could not roll back changes to ${incomplete.joinToString { it.path }}")
+            }
+            throw failure
+        }
+    }
+
+    private suspend fun rollbackEdits(written: List<PreparedWorkspaceEdit>): List<PreparedWorkspaceEdit> =
+        withContext(NonCancellable) {
+            written.asReversed().filterNot { change ->
+                fileSystem.readText(change.path).getOrNull() == change.updatedContent &&
+                    fileSystem.writeText(change.path, change.originalContent).isSuccess
+            }
+        }
+
     private fun workspaceEditPath(uri: String): String {
         require(uri.startsWith("file:")) { "Only file workspace edits are supported" }
-        val target = File(URI(uri)).canonicalFile
+        val target = File(uri.filePath()).canonicalFile
         workspacePath?.let { rootPath ->
             val root = File(rootPath).canonicalFile
-            require(target == root || target.path.startsWith(root.path + File.separator)) {
+            require(target.toPath().startsWith(root.toPath())) {
                 "Workspace edit targets a file outside the project"
             }
         }
@@ -3465,7 +3539,7 @@ public class EditorViewModel(
 
     private fun DocumentUri.toPath(): String? =
         if (value.startsWith("file://")) {
-            value.removePrefix("file://")
+            value.filePath()
         } else {
             null
         }

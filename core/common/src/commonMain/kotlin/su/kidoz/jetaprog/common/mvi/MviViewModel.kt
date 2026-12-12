@@ -80,6 +80,9 @@ public abstract class MviViewModel<I : Intent, S : State, E : Effect>(
         return _state.value
     }
 
+    /** Serializes external mutations with dispatch and perform. Never call from an intent handler. */
+    protected suspend fun <T> withIntentLock(block: suspend () -> T): T = intentMutex.withLock { block() }
+
     /**
      * Handles an intent. Override this to implement intent handling logic.
      * @param intent The intent to handle
