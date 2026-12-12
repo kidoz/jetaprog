@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.state.EditorState
 import kotlin.math.min
@@ -20,7 +21,7 @@ internal fun editorSnippet(
 ): EditorSnippet? {
     val uri = state.activeDocumentUri?.value ?: return null
     if (!uri.startsWith("file://")) return null
-    val absolute = uri.removePrefix("file://")
+    val absolute = uri.filePath()
     val root = workspacePath.trimEnd('/', '\\')
     val relative =
         when {

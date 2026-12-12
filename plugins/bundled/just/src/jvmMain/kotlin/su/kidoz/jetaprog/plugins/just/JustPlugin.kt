@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.just
 import io.github.oshai.kotlinlogging.KotlinLogging
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
@@ -242,5 +243,5 @@ private fun languageContribution(): LanguageContribution =
 /** A definition or a use as the editor addresses it; null for a buffer that is not saved. */
 private fun JustLocation.asEditorLocation(): Location? =
     path?.let {
-        Location("file://$it", TextRange(TextPosition(start.line, start.column), TextPosition(end.line, end.column)))
+        Location(fileUri(it), TextRange(TextPosition(start.line, start.column), TextPosition(end.line, end.column)))
     }

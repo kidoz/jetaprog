@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.editor.navigation
 
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspHover
@@ -182,5 +183,5 @@ public class LspNavigationAdapter {
     /**
      * Path for a `file://` URI; null for any other scheme (`jdt://`, `jar:`, `zipfile:`).
      */
-    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.removePrefix("file://")
+    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.filePath()
 }

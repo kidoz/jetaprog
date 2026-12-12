@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.kotlin.providers
 
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionItemKind
@@ -26,7 +27,7 @@ public class KotlinSemanticCompletionProvider(
         position: TextPosition,
         context: CompletionContext,
     ): CompletionList {
-        val filePath = document.uri.value.removePrefix("file://")
+        val filePath = document.uri.value.filePath()
         if (!analyzer.isReady(filePath)) return EMPTY
 
         val text = document.getText()

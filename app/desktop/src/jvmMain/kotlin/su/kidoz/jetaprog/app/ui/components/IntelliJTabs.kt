@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.vcs.GitChangeType
 
@@ -144,7 +145,7 @@ internal fun tabContextMenuItems(
 
 /** The absolute path of the tab's file, or null for a document without one. */
 private val EditorTab.filePath: String?
-    get() = uri.value.takeIf { it.startsWith(FILE_URI_PREFIX) }?.removePrefix(FILE_URI_PREFIX)
+    get() = uri.value.takeIf { it.startsWith(FILE_URI_PREFIX) }?.filePath()
 
 private const val FILE_URI_PREFIX = "file://"
 

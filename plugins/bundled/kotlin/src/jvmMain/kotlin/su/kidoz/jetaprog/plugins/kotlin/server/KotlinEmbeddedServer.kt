@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.plugins.kotlin.server
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
@@ -417,9 +419,9 @@ public class KotlinEmbeddedServer(
         return LspPosition(line, column)
     }
 
-    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.removePrefix("file://")
+    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.filePath()
 
-    private fun pathToUri(path: String): String = if (path.startsWith("file://")) path else "file://$path"
+    private fun pathToUri(path: String): String = if (path.startsWith("file://")) path else fileUri(path)
 
     private fun KotlinSymbol.toDocumentSymbol(children: List<LspDocumentSymbol> = emptyList()): LspDocumentSymbol =
         LspDocumentSymbol(

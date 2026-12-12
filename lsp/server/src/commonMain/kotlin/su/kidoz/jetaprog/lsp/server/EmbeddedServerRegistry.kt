@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.lsp.server
 
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.filePath
 
 /**
  * Registry for embedded LSP servers.
@@ -109,5 +110,5 @@ public data class EmbeddedServerConfig(
      *
      * @return Root path or null if not a file URI
      */
-    public fun rootPath(): String? = if (rootUri.startsWith("file://")) rootUri.removePrefix("file://") else null
+    public fun rootPath(): String? = if (rootUri.startsWith("file://")) rootUri.filePath() else null
 }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.plugins.api.services.EditorService
 import su.kidoz.jetaprog.plugins.api.services.OpenOptions
@@ -51,7 +52,7 @@ public class EditorServiceImpl(
         path: String,
         options: OpenOptions,
     ): TextEditor {
-        val uri = DocumentUri("file://$path")
+        val uri = DocumentUri(fileUri(path))
         return openDocument(uri, options)
     }
 

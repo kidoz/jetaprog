@@ -166,6 +166,7 @@ import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
@@ -437,7 +438,7 @@ private fun MainScreenContent(
     val goToDeclaration: (String, TextPosition) -> Unit = { uri, position ->
         coroutineScope.launch {
             session.navigationViewModel.processIntent(
-                NavigationIntent.GoToDeclaration(uri.removePrefix("file://"), position.line, position.column),
+                NavigationIntent.GoToDeclaration(uri.filePath(), position.line, position.column),
             )
         }
     }
@@ -445,7 +446,7 @@ private fun MainScreenContent(
     val findUsages: (String, TextPosition) -> Unit = { uri, position ->
         coroutineScope.launch {
             session.navigationViewModel.processIntent(
-                NavigationIntent.ShowUsages(uri.removePrefix("file://"), position.line, position.column),
+                NavigationIntent.ShowUsages(uri.filePath(), position.line, position.column),
             )
         }
     }
@@ -812,7 +813,7 @@ private fun MainScreenContent(
         val activeFile =
             editorState.activeDocumentUri
                 ?.value
-                ?.removePrefix("file://")
+                ?.filePath()
                 ?.let(::File)
         showFilePicker(
             FilePickerRequest.saveFileAs(
@@ -1207,7 +1208,7 @@ private fun MainScreenContent(
                                 dirtyOpenPaths =
                                     editorState.tabs
                                         .filter { it.isDirty }
-                                        .map { tab -> tab.uri.value.removePrefix("file://") }
+                                        .map { tab -> tab.uri.value.filePath() }
                                         .toSet(),
                                 onFilesReplaced = { paths ->
                                     paths.forEach { path ->
@@ -1421,7 +1422,7 @@ private fun MainScreenContent(
                             activeTab != null && isSqlDocument(activeTab.uri, editorState.languageId)
                         if (activeTab != null && !isVirtualSqlConsole) {
                             val projectName = currentProjectPath.substringAfterLast('/')
-                            val filePath = activeTab.uri.value.removePrefix("file://")
+                            val filePath = activeTab.uri.value.filePath()
                             val pathBreadcrumbs =
                                 remember(filePath, currentProjectPath) {
                                     createBreadcrumbsFromPath(currentProjectPath, projectName, filePath)
@@ -1681,7 +1682,7 @@ private fun MainScreenContent(
                                         debug =
                                             editorState.activeDocumentUri
                                                 ?.value
-                                                ?.removePrefix("file://")
+                                                ?.filePath()
                                                 ?.let { path ->
                                                     EditorDebugInfo(
                                                         breakpointLines =
@@ -1812,7 +1813,7 @@ private fun MainScreenContent(
                                 onOpenDiagnostic = { workspaceDiagnostic ->
                                     session.editorViewModel.dispatch(
                                         EditorIntent.NavigateTo(
-                                            path = workspaceDiagnostic.uri.value.removePrefix("file://"),
+                                            path = workspaceDiagnostic.uri.value.filePath(),
                                             position = workspaceDiagnostic.diagnostic.range.start,
                                         ),
                                     )

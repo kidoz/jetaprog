@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.lsp.server
 
 import kotlinx.coroutines.flow.StateFlow
+import su.kidoz.jetaprog.common.filePath
 
 /**
  * Manages document state for an embedded LSP server.
@@ -100,7 +101,7 @@ public data class OpenDocument(
      *
      * @return File path or null if not a file URI
      */
-    public fun toPath(): String? = if (uri.startsWith("file://")) uri.removePrefix("file://") else null
+    public fun toPath(): String? = if (uri.startsWith("file://")) uri.filePath() else null
 
     /**
      * Get lines of the document.

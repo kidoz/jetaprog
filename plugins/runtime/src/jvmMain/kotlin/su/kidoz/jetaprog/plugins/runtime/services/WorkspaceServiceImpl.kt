@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
@@ -37,7 +38,7 @@ public class WorkspaceServiceImpl(
     override suspend fun getWorkspaceFolders(): List<WorkspaceFolder> =
         listOf(
             WorkspaceFolder(
-                uri = "file://$workspacePath",
+                uri = fileUri(workspacePath),
                 name = name ?: "workspace",
                 index = 0,
             ),

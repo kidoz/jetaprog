@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
@@ -206,7 +207,7 @@ public class LanguageRegistry(
                 workspaceFolders =
                     workspaceFolders.map { path ->
                         WorkspaceFolder(
-                            uri = "file://$path",
+                            uri = fileUri(path),
                             name = path.substringAfterLast('/'),
                         )
                     },

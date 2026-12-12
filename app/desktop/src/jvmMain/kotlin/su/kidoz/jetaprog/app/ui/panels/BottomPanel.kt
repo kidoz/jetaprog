@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 
@@ -338,7 +339,7 @@ public fun ProblemsContent(
                 Text(
                     text =
                         workspaceDiagnostic.uri.value
-                            .removePrefix("file://")
+                            .filePath()
                             .substringAfterLast('/'),
                     color = LocalIntelliJColors.current.textSecondary,
                     fontSize = 12.sp,

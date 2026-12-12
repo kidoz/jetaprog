@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.plugins.kotlin
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
@@ -133,7 +135,7 @@ public class KotlinPlugin(
             .registerHoverProvider(
                 selector = selector,
                 provider = { document, position ->
-                    service.getHover(document.uri.value.removePrefix("file://"), position)
+                    service.getHover(document.uri.value.filePath(), position)
                 },
             ).also { context.subscriptions.add(it) }
 
@@ -144,14 +146,14 @@ public class KotlinPlugin(
                 provider = { document, position ->
                     val location =
                         service.goToDefinition(
-                            document.uri.value.removePrefix("file://"),
+                            document.uri.value.filePath(),
                             position,
                             document.getText(),
                         )
                     location?.let {
                         listOf(
                             su.kidoz.jetaprog.plugins.api.language.Location(
-                                uri = "file://${it.filePath}",
+                                uri = fileUri(it.filePath),
                                 range = it.range,
                             ),
                         )

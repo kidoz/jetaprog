@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.navigation
 
 import su.kidoz.jetaprog.app.adapter.SnapshotTextDocument
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.CamelHumpMatcher
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -771,12 +773,12 @@ public class DefaultNavigationService(
      * Convert file path to file:// URI.
      */
     private fun pathToUri(filePath: String): String =
-        if (filePath.startsWith("file://")) filePath else "file://$filePath"
+        if (filePath.startsWith("file://")) filePath else fileUri(filePath)
 
     /**
      * Convert file:// URI to path.
      */
-    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.removePrefix("file://")
+    private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.filePath()
 
     /**
      * Detect language ID from the file name via the language definition registry.

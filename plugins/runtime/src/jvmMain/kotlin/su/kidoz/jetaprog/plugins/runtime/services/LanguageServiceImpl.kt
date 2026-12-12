@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.plugins.runtime.services
 
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.DisposableCollection
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.language.LanguageDefinition
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
@@ -198,7 +199,7 @@ public class LanguageServiceImpl(
                 languageIds = languageIds,
             )
 
-        val rootUri = "file://$workspacePath"
+        val rootUri = fileUri(workspacePath)
         val workspaceFolders = listOf(workspacePath)
 
         languageRegistry.registerLspServer(lspConfig, rootUri, workspaceFolders)

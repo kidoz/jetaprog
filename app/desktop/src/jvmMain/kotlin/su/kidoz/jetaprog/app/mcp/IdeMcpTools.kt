@@ -16,6 +16,7 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.build.gradle.GradleTaskPath
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -164,7 +165,7 @@ public fun registerIdeTools(
                     diagnostics.joinToString("\n") { workspaceDiagnostic ->
                         val diagnostic = workspaceDiagnostic.diagnostic
                         val tag = if (diagnostic.severity == DiagnosticSeverity.ERROR) "ERROR" else "WARN"
-                        val path = workspaceDiagnostic.uri.value.removePrefix("file://")
+                        val path = workspaceDiagnostic.uri.value.filePath()
                         "[$tag] $path:${diagnostic.range.start.line + 1}: ${diagnostic.message}"
                     },
                 )
@@ -533,7 +534,7 @@ private fun editorFilePath(session: ProjectSession): String? {
         session.editorViewModel.state.value.activeDocumentUri
             ?.value ?: return null
     if (!uri.startsWith("file://")) return null
-    return uri.removePrefix("file://")
+    return uri.filePath()
 }
 
 private fun samePath(

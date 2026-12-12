@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.document
 
 import kotlinx.serialization.Serializable
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 
@@ -18,12 +19,12 @@ public value class DocumentUri(
         /**
          * Creates a DocumentUri from a file path.
          */
-        public fun fromPath(path: String): DocumentUri = DocumentUri("file://$path")
+        public fun fromPath(path: String): DocumentUri = DocumentUri(fileUri(path))
 
         /**
          * Creates a DocumentUri from a file path.
          */
-        public fun file(path: String): DocumentUri = DocumentUri("file://$path")
+        public fun file(path: String): DocumentUri = DocumentUri(fileUri(path))
 
         /**
          * Creates a DocumentUri for an untitled document.

@@ -90,6 +90,8 @@ import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionStatistics
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
@@ -242,8 +244,8 @@ public class ProjectSession(
 
     private val embeddedServerConfig: EmbeddedServerConfig =
         EmbeddedServerConfig(
-            rootUri = "file://$projectPath",
-            workspaceFolders = listOf("file://$projectPath"),
+            rootUri = fileUri(projectPath),
+            workspaceFolders = listOf(fileUri(projectPath)),
         )
 
     /**
@@ -280,14 +282,14 @@ public class ProjectSession(
             // The index stores plain paths while tabs expose file:// URIs; compare like with like.
             openFilesProvider = {
                 editorViewModel.state.value.tabs
-                    .map { it.uri.value.removePrefix("file://") }
+                    .map { it.uri.value.filePath() }
                     .toSet()
             },
             activeFileProvider = {
                 editorViewModel.state.value.activeTab
                     ?.uri
                     ?.value
-                    ?.removePrefix("file://")
+                    ?.filePath()
             },
         )
 
@@ -427,7 +429,7 @@ public class ProjectSession(
     public fun startRename() {
         sessionScope.launch {
             val state = editorViewModel.state.value
-            val path = state.activeDocumentUri?.value?.removePrefix("file://")
+            val path = state.activeDocumentUri?.value?.filePath()
             if (path == null) {
                 notify("Open a file to rename a symbol in it.")
                 return@launch
@@ -488,14 +490,14 @@ public class ProjectSession(
     public fun closeTabFor(path: String) {
         val index =
             editorViewModel.state.value.tabs.indexOfFirst { tab ->
-                tab.uri.value.removePrefix("file://") == path
+                tab.uri.value.filePath() == path
             }
         if (index >= 0) editorViewModel.dispatch(EditorIntent.CloseTab(index))
     }
 
     private fun isDirty(path: String): Boolean =
         editorViewModel.state.value.tabs.any { tab ->
-            tab.uri.value.removePrefix("file://") == path && tab.isDirty
+            tab.uri.value.filePath() == path && tab.isDirty
         }
 
     private suspend fun notify(message: String) {
@@ -998,7 +1000,7 @@ public class ProjectSession(
                 editorState.activeTab
                     ?.uri
                     ?.value
-                    ?.removePrefix("file://") ?: "",
+                    ?.filePath() ?: "",
             currentFileName = editorState.activeTab?.name ?: "",
             currentLine = cursor.line,
             currentColumn = cursor.column,
@@ -1078,7 +1080,9 @@ public class ProjectSession(
             agentSessionViewModel.setCheckUnsavedEdits(
                 state.tabs.any {
                     it.isDirty &&
-                        it.uri.value.startsWith("file://$projectPath/")
+                        it.uri.value
+                            .filePath()
+                            .startsWith(projectPath + File.separator)
                 },
             )
             val worktree = agentSessionHost.worktree.value
@@ -1086,10 +1090,12 @@ public class ProjectSession(
             worktree?.setCheckUnsavedEdits(
                 state.tabs.any {
                     it.isDirty &&
-                        it.uri.value.startsWith("file://$worktreePath/")
+                        it.uri.value
+                            .filePath()
+                            .startsWith(worktreePath + File.separator)
                 },
             )
-            val path = state.activeDocumentUri?.value?.removePrefix("file://") ?: return@collect
+            val path = state.activeDocumentUri?.value?.filePath() ?: return@collect
             val previous = versions.put(path, state.documentVersion)
             val dirty = state.tabs.any { it.uri == state.activeDocumentUri && it.isDirty }
             if (dirty && previous != state.documentVersion) {
@@ -1127,7 +1133,7 @@ public class ProjectSession(
         // keep the last markers until the next save.
         if (isDirty) return
 
-        val path = uri.removePrefix("file://").removePrefix("$projectPath/")
+        val path = uri.filePath().removePrefix("$projectPath/")
         val markers =
             gitViewModel
                 .lineChanges(path)
@@ -1191,7 +1197,7 @@ public class ProjectSession(
             editorState.tabs.mapNotNull { tab ->
                 val uri = tab.uri.value
                 if (!uri.startsWith("file://")) return@mapNotNull null
-                val path = uri.removePrefix("file://")
+                val path = uri.filePath()
                 val position = editorViewModel.openDocumentCursor(tab.uri) ?: TextPosition.Zero
                 val cursor = CursorState(line = position.line, column = position.column)
                 TabState(

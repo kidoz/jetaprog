@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.plugins.just
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.lint.engine.LintContext
 import su.kidoz.jetaprog.lint.model.AbstractLintRule
@@ -103,4 +104,4 @@ public class JustLintAnalysis(
 }
 
 /** The path in a document's URI, or null for a document that is no file, which is checked on its own. */
-internal fun pathOf(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.removePrefix("file://")
+internal fun pathOf(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.filePath()

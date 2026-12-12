@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.kotlin.providers
 
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.plugins.api.language.Location
@@ -22,7 +23,7 @@ public class KotlinSemanticDefinitionProvider(
         document: TextDocument,
         position: TextPosition,
     ): List<Location> {
-        val filePath = document.uri.value.removePrefix("file://")
+        val filePath = document.uri.value.filePath()
         if (!analyzer.isReady(filePath)) return emptyList()
         val text = document.getText()
         val offset = position.toOffset(text)

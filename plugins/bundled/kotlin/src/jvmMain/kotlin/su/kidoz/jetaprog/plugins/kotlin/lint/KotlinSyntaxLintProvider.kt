@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.kotlin.lint
 
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.lint.engine.LintContext
 import su.kidoz.jetaprog.lint.model.AbstractLintRule
 import su.kidoz.jetaprog.lint.model.LintCategory
@@ -122,7 +123,7 @@ public class KotlinSemanticRule(
     private val nominator: KotlinContextNominator? = null,
 ) : AbstractLintRule(DESCRIPTOR) {
     override suspend fun check(context: LintContext): List<LintResult> {
-        val filePath = context.uri.removePrefix("file://")
+        val filePath = context.uri.filePath()
         if (!analyzer.isReady(filePath)) return emptyList()
         val contextFiles = nominator?.nominate(context.content, filePath, MAX_CONTEXT_FILES).orEmpty()
         return analyzer

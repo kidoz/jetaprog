@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.adapter
 
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.viewmodel.EditorViewModel
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -222,7 +223,7 @@ private data class Replacement(
     val text: String,
 )
 
-private fun DocumentUri.filePathOrNull(): String? = value.takeIf { it.startsWith("file://") }?.removePrefix("file://")
+private fun DocumentUri.filePathOrNull(): String? = value.takeIf { it.startsWith("file://") }?.filePath()
 
 private fun positionToOffset(
     content: String,
