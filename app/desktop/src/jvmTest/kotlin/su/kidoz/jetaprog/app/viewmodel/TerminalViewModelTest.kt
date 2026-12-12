@@ -22,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -71,6 +72,26 @@ class TerminalViewModelTest {
         }
 
     @Test
+    fun closingLastTerminalClearsTheOutputFilter() =
+        runTest {
+            val backend = FakeTerminalBackend()
+            val viewModel = viewModelWith(backend)
+            viewModel.dispatch(TerminalIntent.CreateTerminal())
+            viewModel.dispatch(TerminalIntent.ToggleSearch)
+            viewModel.dispatch(TerminalIntent.SetSearchQuery("missing"))
+            viewModel.dispatch(
+                TerminalIntent.CloseTerminal(
+                    viewModel.state.value.tabs
+                        .single()
+                        .id,
+                ),
+            )
+            assertEquals("", viewModel.state.value.searchQuery)
+            assertFalse(viewModel.state.value.isSearchVisible)
+            viewModel.dispose()
+        }
+
+    @Test
     fun closingBackgroundTabKeepsActiveTerminalIdentity() =
         runTest {
             val first = FakeTerminalBackend()
@@ -80,14 +101,15 @@ class TerminalViewModelTest {
             repeat(3) { viewModel.dispatch(TerminalIntent.CreateTerminal()) }
             val initialState = viewModel.state.value
             val activeId = initialState.activeTab?.id
+            val tabIds = initialState.tabs.map { it.id }
 
-            viewModel.dispatch(TerminalIntent.CloseTerminal(first.id))
+            viewModel.dispatch(TerminalIntent.CloseTerminal(tabIds.first()))
 
             val state = viewModel.state.value
-            assertEquals(third.id, state.activeTab?.id)
+            assertEquals(tabIds.last(), state.activeTab?.id)
             assertEquals(activeId, state.activeTab?.id)
             assertEquals(1, state.activeTabIndex)
-            assertEquals(listOf(second.id, third.id), state.tabs.map { it.id })
+            assertEquals(tabIds.drop(1), state.tabs.map { it.id })
             assertEquals(1, first.disposeCount)
             assertEquals(0, second.disposeCount)
             assertEquals(0, third.disposeCount)
@@ -196,8 +218,6 @@ private class FakeTerminalBackend(
     var disposeCount: Int = 0
         private set
 
-    val id: Int = nextId++
-
     override suspend fun write(bytes: ByteArray) {
         writeFailure?.let { throw it }
     }
@@ -220,9 +240,5 @@ private class FakeTerminalBackend(
 
     fun emit(event: TerminalBackendOutput) {
         events.trySend(event).getOrThrow()
-    }
-
-    private companion object {
-        private var nextId = 1
     }
 }

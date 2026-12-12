@@ -19,27 +19,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,12 +60,14 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -85,6 +90,10 @@ import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -136,21 +145,26 @@ public fun TerminalPanel(
             isSearchVisible = state.isSearchVisible,
         )
 
-        // Search bar
-        if (state.isSearchVisible) {
+        val activeTab = state.activeTab
+        val lines = state.filteredStyledLines
+        val errors = state.filteredErrors
+        if (state.isSearchVisible && activeTab != null) {
             SearchBar(
                 query = state.searchQuery,
+                count = lines.size + errors.size,
+                tabId = activeTab.id,
                 onQueryChange = { onIntent(TerminalIntent.SetSearchQuery(it)) },
                 onClose = { onIntent(TerminalIntent.ToggleSearch) },
             )
         }
 
         // Terminal content
-        val activeTab = state.activeTab
         if (activeTab != null) {
             TerminalContent(
                 tab = activeTab,
-                lines = state.filteredStyledLines,
+                lines = lines,
+                errors = errors,
+                searching = state.isSearchVisible,
                 showCursor = state.searchQuery.isEmpty() && activeTab.isCursorVisible,
                 onInput = { input -> onIntent(TerminalIntent.SendInput(input)) },
                 onViewportResize = { columns, rows -> onIntent(TerminalIntent.ResizeTerminal(columns, rows)) },
@@ -164,25 +178,11 @@ public fun TerminalPanel(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Terminal,
-                        contentDescription = null,
-                        tint = LocalIntelliJColors.current.textMuted,
-                        modifier = Modifier.size(48.dp).padding(bottom = Spacing.md.dp),
-                    )
-                    Text(
-                        "No terminal open",
-                        color = LocalIntelliJColors.current.textSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Click + to create a new terminal",
-                        color = LocalIntelliJColors.current.textMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = Spacing.xs.dp),
-                    )
-                }
+                IntelliJButton(
+                    text = "New Terminal",
+                    onClick = { onIntent(TerminalIntent.CreateTerminal()) },
+                    icon = Icons.Default.Add,
+                )
             }
         }
     }
@@ -222,89 +222,46 @@ private fun TerminalTabBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(Dimensions.panelHeaderHeight.dp)
                 .background(LocalIntelliJColors.current.terminalHeader),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Tabs
-        Row(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-        ) {
+        val scroll = rememberScrollState()
+        Row(Modifier.weight(1f).horizontalScroll(scroll)) {
             tabs.forEachIndexed { index, tab ->
-                TerminalTabItem(
-                    tab = tab,
-                    isActive = index == activeTabIndex,
-                    onClick = { onTabClick(index) },
-                    onClose = { onTabClose(tab.id) },
-                )
+                key(tab.id) {
+                    TerminalTabItem(
+                        tab = tab,
+                        viewport = scroll.viewportSize,
+                        isActive = index == activeTabIndex,
+                        onClick = { onTabClick(index) },
+                        onClose = { onTabClose(tab.id) },
+                    )
+                }
             }
         }
 
-        // Action buttons
         Row(
             modifier = Modifier.padding(horizontal = Spacing.xs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
-            // New terminal button
-            IconButton(
-                onClick = onNewTerminal,
-                modifier = Modifier.size(24.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "New terminal",
-                    tint = LocalIntelliJColors.current.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            // Search toggle
-            IconButton(
-                onClick = onToggleSearch,
-                modifier = Modifier.size(24.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
+            ToolWindowButton(Icons.Default.Add, onNewTerminal, "New terminal")
+            if (tabs.isNotEmpty()) {
+                ToolWindowButton(
+                    Icons.Default.Search,
+                    onToggleSearch,
+                    "Filter terminal output",
                     tint =
                         if (isSearchVisible) {
                             LocalIntelliJColors.current.accent
                         } else {
-                            LocalIntelliJColors.current.textSecondary
+                            LocalIntelliJColors.current.iconDefault
                         },
-                    modifier = Modifier.size(16.dp),
                 )
+                ToolWindowButton(Icons.Default.DeleteSweep, onClear, "Clear terminal output")
             }
-
-            // Clear
-            IconButton(
-                onClick = onClear,
-                modifier = Modifier.size(24.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Clear,
-                    contentDescription = "Clear",
-                    tint = LocalIntelliJColors.current.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            // Kill process (only shown when running)
             if (isRunning) {
-                IconButton(
-                    onClick = onKill,
-                    modifier = Modifier.size(24.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = "Kill process",
-                        tint = LocalIntelliJColors.current.error,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                ToolWindowButton(Icons.Default.Stop, onKill, "Kill process", tint = LocalIntelliJColors.current.error)
             }
         }
     }
@@ -313,6 +270,7 @@ private fun TerminalTabBar(
 @Composable
 private fun TerminalTabItem(
     tab: TerminalTab,
+    viewport: Int,
     isActive: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -320,6 +278,10 @@ private fun TerminalTabItem(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
+    val reveal = remember { BringIntoViewRequester() }
+    LaunchedEffect(isActive, viewport, tab.terminalTitle) {
+        if (isActive && viewport > 0) reveal.bringIntoView()
+    }
     val backgroundColor =
         when {
             isActive -> LocalIntelliJColors.current.terminalBackground
@@ -331,9 +293,16 @@ private fun TerminalTabItem(
     Row(
         modifier =
             Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                .background(backgroundColor)
+                .height(Dimensions.panelHeaderHeight.dp)
+                .bringIntoViewRequester(reveal)
+                .semantics { selected = isActive }
+                .focusOutline()
+                .clip(
+                    RoundedCornerShape(
+                        topStart = Dimensions.cornerRadiusSmall.dp,
+                        topEnd = Dimensions.cornerRadiusSmall.dp,
+                    ),
+                ).background(backgroundColor)
                 .hoverable(interactionSource)
                 .clickable(onClick = onClick)
                 .padding(horizontal = Spacing.md.dp),
@@ -344,7 +313,7 @@ private fun TerminalTabItem(
             imageVector = Icons.Default.Terminal,
             contentDescription = null,
             tint = LocalIntelliJColors.current.terminalGreen,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(Dimensions.iconSm.dp),
         )
 
         Box(modifier = Modifier.width(6.dp))
@@ -362,6 +331,9 @@ private fun TerminalTabItem(
 
         Text(
             text = tab.terminalTitle ?: tab.name,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.widthIn(max = Dimensions.toolWindowMinWidth.dp),
             color = textColor,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -388,16 +360,17 @@ private fun TerminalTabItem(
         if (isActive || isHovered) {
             Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = "Close",
+                contentDescription = "Close ${tab.name}",
                 tint = textColor.copy(alpha = 0.6f),
                 modifier =
                     Modifier
-                        .padding(start = Spacing.sm.dp)
-                        .size(12.dp)
-                        .clickable(onClick = onClose),
+                        .size(Dimensions.compactActionSize.dp)
+                        .focusOutline()
+                        .clickable(onClick = onClose)
+                        .padding(Spacing.xs.dp),
             )
         } else {
-            Box(modifier = Modifier.width(Spacing.sm.dp + 12.dp))
+            Box(modifier = Modifier.width(Dimensions.compactActionSize.dp))
         }
     }
 }
@@ -405,12 +378,14 @@ private fun TerminalTabItem(
 @Composable
 private fun SearchBar(
     query: String,
+    count: Int,
+    tabId: Int,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(tabId) {
         focusRequester.requestFocus()
     }
 
@@ -418,7 +393,7 @@ private fun SearchBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(Dimensions.panelHeaderHeight.dp)
                 .background(LocalIntelliJColors.current.surfaceElevated)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -428,7 +403,7 @@ private fun SearchBar(
             imageVector = Icons.Default.Search,
             contentDescription = null,
             tint = LocalIntelliJColors.current.textSecondary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(Dimensions.iconMd.dp),
         )
 
         BasicTextField(
@@ -446,8 +421,9 @@ private fun SearchBar(
                 Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onKeyEvent { keyEvent ->
-                        if (keyEvent.key == Key.Escape) {
+                    .semantics { contentDescription = "Filter output" }
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
                             onClose()
                             true
                         } else {
@@ -458,7 +434,7 @@ private fun SearchBar(
                 Box {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search terminal output...",
+                            text = "Filter terminal output",
                             color = LocalIntelliJColors.current.textMuted,
                             fontSize = 13.sp,
                         )
@@ -468,17 +444,20 @@ private fun SearchBar(
             },
         )
 
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier.size(20.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Close search",
-                tint = LocalIntelliJColors.current.textSecondary,
-                modifier = Modifier.size(14.dp),
+        if (query.isNotEmpty()) {
+            Text(
+                text =
+                    when (count) {
+                        0 -> "No matches"
+                        1 -> "1 line"
+                        else -> "$count lines"
+                    },
+                color = LocalIntelliJColors.current.textSecondary,
+                fontFamily = JetaProgFonts.codeFont,
+                fontSize = 12.sp,
             )
         }
+        ToolWindowButton(Icons.Default.Close, onClose, "Close filter")
     }
 }
 
@@ -495,6 +474,8 @@ private fun SearchBar(
 private fun TerminalContent(
     tab: TerminalTab,
     lines: List<TerminalStyledLine>,
+    errors: List<String>,
+    searching: Boolean,
     showCursor: Boolean,
     onInput: (String) -> Unit,
     onViewportResize: (Int, Int) -> Unit,
@@ -530,14 +511,14 @@ private fun TerminalContent(
             applicationKeypad = tab.applicationKeypad,
         )
 
-    LaunchedEffect(tab.id) {
-        focusRequester.requestFocus()
+    LaunchedEffect(tab.id, searching) {
+        if (!searching) focusRequester.requestFocus()
     }
 
     // Auto-scroll to bottom when content changes. Keyed on the cheap [revision] counter so it
     // also fires when the last line updates in place (progress bars, spinners), and uses a
     // non-animated jump to keep up with fast output.
-    val totalItems = lines.size + tab.errorMessages.size
+    val totalItems = lines.size + errors.size
     val following = !listState.canScrollForward
     LaunchedEffect(tab.revision) {
         if (following && totalItems > 0) {
@@ -589,7 +570,7 @@ private fun TerminalContent(
                             horizontalScrollState = horizontalScrollState,
                         )
                     }
-                    itemsIndexed(tab.errorMessages, key = { index, _ -> "error$index" }) { _, message ->
+                    itemsIndexed(errors, key = { index, _ -> "error$index" }) { _, message ->
                         TerminalErrorLine(text = message, horizontalScrollState = horizontalScrollState)
                     }
                 }
@@ -638,7 +619,8 @@ private fun TerminalInputCapture(
         singleLine = true,
         modifier =
             modifier
-                .size(1.dp)
+                .size(Dimensions.dividerThickness.dp)
+                .semantics { contentDescription = "Terminal input" }
                 .focusRequester(focusRequester)
                 .onFocusChanged { focusState ->
                     if (hasFocus != focusState.isFocused) {

@@ -87,6 +87,14 @@ public data class TerminalState(
             }
         }
 
+    /** Terminal diagnostics follow the same output filter as grid rows. */
+    internal val filteredErrors: List<String>
+        get() {
+            val messages = activeTab?.errorMessages.orEmpty()
+            if (searchQuery.isEmpty()) return messages
+            return messages.filter { it.contains(searchQuery, ignoreCase = true) }
+        }
+
     /**
      * Styled grid rows filtered with the same rules as [filteredLines].
      */
@@ -245,7 +253,12 @@ public class TerminalViewModel(
                     else -> tabIndex
                 }
 
-            state.copy(tabs = newTabs, activeTabIndex = newActiveIndex)
+            state.copy(
+                tabs = newTabs,
+                activeTabIndex = newActiveIndex,
+                isSearchVisible = newTabs.isNotEmpty() && state.isSearchVisible,
+                searchQuery = if (newTabs.isEmpty()) "" else state.searchQuery,
+            )
         }
     }
 
