@@ -162,20 +162,24 @@ public fun BottomPanel(
                         .background(LocalIntelliJColors.current.surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                val tabScroll = rememberScrollState()
+                Row(Modifier.weight(1f).horizontalScroll(tabScroll)) {
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.Terminal,
                         label = "Terminal",
                         selected = selectedTab == BottomTab.TERMINAL,
                         onClick = { onSelectTab(BottomTab.TERMINAL) },
                     )
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.Build,
                         label = "Build",
                         selected = selectedTab == BottomTab.BUILD,
                         onClick = { onSelectTab(BottomTab.BUILD) },
                     )
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.Science,
                         label = "Tests",
                         selected = selectedTab == BottomTab.TESTS,
@@ -192,6 +196,7 @@ public fun BottomPanel(
                         onClick = { onSelectTab(BottomTab.TESTS) },
                     )
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.Warning,
                         label = "Problems",
                         selected = selectedTab == BottomTab.PROBLEMS,
@@ -200,12 +205,14 @@ public fun BottomPanel(
                         onClick = { onSelectTab(BottomTab.PROBLEMS) },
                     )
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.BugReport,
                         label = "Debugger",
                         selected = selectedTab == BottomTab.DEBUGGER,
                         onClick = { onSelectTab(BottomTab.DEBUGGER) },
                     )
                     BottomTabItem(
+                        viewport = tabScroll.viewportSize,
                         icon = Icons.Filled.Storage,
                         label = "Query Results",
                         selected = selectedTab == BottomTab.DATABASE,
@@ -235,6 +242,7 @@ public fun BottomPanel(
 
 @Composable
 private fun BottomTabItem(
+    viewport: Int,
     icon: ImageVector,
     label: String,
     selected: Boolean,
@@ -245,9 +253,15 @@ private fun BottomTabItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val reveal = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected, viewport) {
+        if (selected && viewport > 0) reveal.bringIntoView()
+    }
     Box(
         modifier =
             Modifier
+                .bringIntoViewRequester(reveal)
+                .focusOutline()
                 .fillMaxHeightTabStrip()
                 .width(IntrinsicSize.Max)
                 .background(

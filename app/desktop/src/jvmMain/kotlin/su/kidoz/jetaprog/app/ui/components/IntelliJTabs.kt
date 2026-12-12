@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,18 +37,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.filePath
@@ -90,8 +103,11 @@ public fun IntelliJEditorTabs(
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
     val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
     val scroll = rememberScrollState()
+    val focusTargets = remember(tabs.size) { List(tabs.size) { FocusRequester() } }
+    val compact = LocalAppearance.current.compactMode
+    val tabHeight = if (compact) Dimensions.popupRowHeight.dp else Dimensions.tabHeight.dp
     Row(
-        modifier.fillMaxWidth().height(Dimensions.tabHeight.dp).background(LocalIntelliJColors.current.surface),
+        modifier.fillMaxWidth().height(tabHeight).background(LocalIntelliJColors.current.surface),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -125,6 +141,27 @@ public fun IntelliJEditorTabs(
                         tab = tab,
                         label = labels[index],
                         viewport = scroll.viewportSize,
+                        modifier =
+                            Modifier.focusRequester(focusTargets[index]).onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown || event.isAltPressed ||
+                                    event.isCtrlPressed || event.isMetaPressed
+                                ) {
+                                    return@onPreviewKeyEvent false
+                                }
+                                val target =
+                                    when (event.key) {
+                                        Key.DirectionLeft -> index - 1
+                                        Key.DirectionRight -> index + 1
+                                        Key.MoveHome -> 0
+                                        Key.MoveEnd -> tabs.lastIndex
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                if (target in tabs.indices && target != index) {
+                                    focusTargets[target].requestFocus()
+                                    onTabClick(target)
+                                }
+                                true
+                            },
                         isActive = index == activeTabIndex,
                         gitStatus = tabGitStatus,
                         onClick = { onTabClick(index) },
@@ -141,11 +178,10 @@ public fun IntelliJEditorTabs(
                     "Open files",
                     modifier =
                         Modifier
-                            .size(Dimensions.tabHeight.dp)
-                            .clickable {
-                                expanded =
-                                    true
-                            }.padding(Spacing.xs.dp),
+                            .size(tabHeight)
+                            .focusOutline()
+                            .clickable(role = Role.Button) { expanded = true }
+                            .padding(Spacing.xs.dp),
                     tint = LocalIntelliJColors.current.textPrimary,
                 )
                 PopupChromeMenu(
@@ -154,10 +190,7 @@ public fun IntelliJEditorTabs(
                         expanded = false
                     },
                     alignment = Alignment.TopEnd,
-                    offsetY =
-                        with(
-                            LocalDensity.current,
-                        ) { Dimensions.tabHeight.dp.roundToPx() },
+                    offsetY = with(LocalDensity.current) { tabHeight.roundToPx() },
                 ) {
                     labels.forEachIndexed { index, label ->
                         PopupListRow(index == activeTabIndex, onClick = {
@@ -226,12 +259,14 @@ private fun IntelliJTab(
     tab: EditorTab,
     label: String,
     viewport: Int,
+    modifier: Modifier,
     isActive: Boolean,
     gitStatus: GitChangeType?,
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
     val palette = LocalIntelliJColors.current
+    val compact = LocalAppearance.current.compactMode
     val reveal = remember { BringIntoViewRequester() }
     val availableWidth = with(LocalDensity.current) { viewport.toDp() }
     val labelLimit =
@@ -254,20 +289,24 @@ private fun IntelliJTab(
         }
 
     val textColor =
-        when (gitStatus) {
-            GitChangeType.ADDED -> palette.success
-            GitChangeType.MODIFIED -> palette.info
-            GitChangeType.DELETED -> palette.error
-            GitChangeType.RENAMED, GitChangeType.COPIED -> palette.warning
-            GitChangeType.UNTRACKED -> palette.vcsUntracked
-            GitChangeType.CONFLICTED -> palette.error
-            else -> if (isActive || isHovered) palette.textPrimary else palette.textSecondary
+        if (isActive) {
+            palette.textPrimary
+        } else {
+            when (gitStatus) {
+                GitChangeType.ADDED -> palette.success
+                GitChangeType.MODIFIED -> palette.info
+                GitChangeType.DELETED -> palette.error
+                GitChangeType.RENAMED, GitChangeType.COPIED -> palette.warning
+                GitChangeType.UNTRACKED -> palette.vcsUntracked
+                GitChangeType.CONFLICTED -> palette.error
+                else -> if (isHovered) palette.textPrimary else palette.textSecondary
+            }
         }
 
     Box(
         modifier =
-            Modifier
-                .height(Dimensions.tabHeight.dp)
+            modifier
+                .fillMaxHeight()
                 .bringIntoViewRequester(reveal)
                 .semantics {
                     selected = isActive
@@ -290,9 +329,10 @@ private fun IntelliJTab(
                 Modifier
                     .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                     .background(backgroundColor)
-                    .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    .fillMaxHeight()
+                    .padding(horizontal = if (compact) Spacing.sm.dp else Spacing.md.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) Spacing.xs.dp else Spacing.sm.dp),
         ) {
             // File icon
             FileIcon(fileName = tab.name)
@@ -302,6 +342,7 @@ private fun IntelliJTab(
                 text = label,
                 modifier = Modifier.widthIn(max = labelLimit),
                 color = textColor,
+                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -318,7 +359,7 @@ private fun IntelliJTab(
                         Box(
                             modifier =
                                 Modifier
-                                    .size(8.dp)
+                                    .size(Spacing.sm.dp)
                                     .clip(CircleShape)
                                     .background(LocalIntelliJColors.current.accent),
                         )
@@ -359,7 +400,7 @@ internal fun CloseButton(
             imageVector = Icons.Default.Close,
             contentDescription = label,
             tint = if (isHovered) LocalIntelliJColors.current.error else LocalIntelliJColors.current.textSecondary,
-            modifier = Modifier.size(12.dp),
+            modifier = Modifier.size(Dimensions.iconXs.dp),
         )
     }
 }
