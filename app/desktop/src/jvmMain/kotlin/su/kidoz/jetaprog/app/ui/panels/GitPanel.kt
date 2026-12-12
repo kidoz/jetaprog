@@ -84,7 +84,11 @@ import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
+import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -585,91 +589,18 @@ private fun CommitHeader(
     onExpandAll: () -> Unit,
     onCollapseAll: () -> Unit,
 ) {
-    val palette = LocalIntelliJColors.current
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.panelHeaderHeight.dp)
-                .background(palette.toolWindowHeader)
-                .padding(start = Spacing.md.dp, end = Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "Commit",
-            color = palette.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(
-            onClick = onRefresh,
-            enabled = !isBusy,
-            modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "Refresh Git status",
-                tint = if (isBusy) palette.textDisabled else palette.iconDefault,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
-        }
-        IconButton(
-            onClick = onRevertSelected,
-            enabled = canRevertSelected,
-            modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Undo,
-                contentDescription = "Revert",
-                tint = if (canRevertSelected) palette.iconDefault else palette.textDisabled,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
-        }
-        IconButton(
+    val flat = viewMode == GitChangesViewMode.FLAT
+    ToolWindowHeader("Commit") {
+        ToolWindowButton(Icons.Default.Refresh, onRefresh, "Refresh Git status", enabled = !isBusy)
+        ToolWindowButton(Icons.AutoMirrored.Filled.Undo, onRevertSelected, "Revert", enabled = canRevertSelected)
+        ToolWindowButton(
+            icon = if (flat) Icons.Default.AccountTree else Icons.AutoMirrored.Filled.ViewList,
             onClick = onToggleViewMode,
-            modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
-        ) {
-            Icon(
-                imageVector =
-                    if (viewMode == GitChangesViewMode.FLAT) {
-                        Icons.Default.AccountTree
-                    } else {
-                        Icons.AutoMirrored.Filled.ViewList
-                    },
-                contentDescription =
-                    if (viewMode == GitChangesViewMode.FLAT) {
-                        "Group changes by directory"
-                    } else {
-                        "Show changes as a flat list"
-                    },
-                tint = palette.iconDefault,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
-        }
-        if (viewMode == GitChangesViewMode.DIRECTORY_TREE && hasDirectories) {
-            IconButton(
-                onClick = onExpandAll,
-                modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.UnfoldMore,
-                    contentDescription = "Expand all directories",
-                    tint = palette.iconDefault,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
-            }
-            IconButton(
-                onClick = onCollapseAll,
-                modifier = Modifier.size(Dimensions.gitToolWindowButtonSize.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.UnfoldLess,
-                    contentDescription = "Collapse all directories",
-                    tint = palette.iconDefault,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
-            }
+            contentDescription = if (flat) "Group changes by directory" else "Show changes as a flat list",
+        )
+        if (!flat && hasDirectories) {
+            ToolWindowButton(Icons.Default.UnfoldMore, onExpandAll, "Expand all directories")
+            ToolWindowButton(Icons.Default.UnfoldLess, onCollapseAll, "Collapse all directories")
         }
     }
 }
@@ -739,6 +670,7 @@ private fun ChangeSectionHeader(
                 .fillMaxWidth()
                 .height(Dimensions.gitChangeRowHeight.dp)
                 .background(palette.surface)
+                .focusOutline()
                 .clickable(onClick = onToggleExpanded)
                 .padding(horizontal = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -758,6 +690,8 @@ private fun ChangeSectionHeader(
         )
         Text(
             text = title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = titleColor,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -813,9 +747,14 @@ private fun StageCheckbox(
                 .background(if (isSelected) LocalIntelliJColors.current.accent else Color.Transparent)
                 .border(
                     Dimensions.gitStageCheckboxBorderWidth.dp,
-                    if (enabled) LocalIntelliJColors.current.accent else LocalIntelliJColors.current.border,
+                    when {
+                        !enabled -> LocalIntelliJColors.current.border
+                        isSelected -> LocalIntelliJColors.current.accent
+                        else -> LocalIntelliJColors.current.iconDefault
+                    },
                     RoundedCornerShape(Dimensions.gitStageCheckboxCornerRadius.dp),
                 ).semantics { this.contentDescription = contentDescription }
+                .focusOutline(filled = isSelected)
                 .triStateToggleable(
                     state = toggleableState,
                     enabled = enabled,
@@ -884,6 +823,7 @@ private fun ChangeRow(
                     .fillMaxWidth()
                     .height(Dimensions.gitChangeRowHeight.dp)
                     .background(backgroundColor)
+                    .focusOutline()
                     .semantics { selected = isSelected }
                     .hoverable(interactionSource)
                     .pointerInput(change) {
@@ -906,7 +846,7 @@ private fun ChangeRow(
                         onClick(modifiers.isCtrlPressed || modifiers.isMetaPressed, modifiers.isShiftPressed)
                     }.padding(start = (Spacing.md + depth * Spacing.lg).dp, end = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
             StageCheckbox(
                 selection = if (change.staged) StageSelection.CHECKED else StageSelection.UNCHECKED,
@@ -915,25 +855,18 @@ private fun ChangeRow(
                 onToggle = onToggle,
             )
             FileBadge(fileName = change.fileName())
-            Text(
-                text = change.fileName(),
-                color = if (isSelected) LocalIntelliJColors.current.textPrimary else change.type.statusColor(),
+            ToolWindowPath(
+                path = change.path,
+                parent = if (showParentPath) change.parentPath() else "",
+                color =
+                    if (isSelected || isUntracked) {
+                        LocalIntelliJColors.current.textPrimary
+                    } else {
+                        change.type.statusColor()
+                    },
                 fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            if (showParentPath) {
-                Text(
-                    text = change.parentPath(),
-                    color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Box(modifier = Modifier.weight(1f))
-            }
             Box(modifier = Modifier.size(Dimensions.iconLg.dp)) {
                 if (isHovered || isSelected) {
                     IconButton(

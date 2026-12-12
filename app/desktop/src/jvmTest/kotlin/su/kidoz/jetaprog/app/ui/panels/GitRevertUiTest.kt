@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,6 +29,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.GitChangesViewMode
 import su.kidoz.jetaprog.app.viewmodel.GitState
@@ -35,6 +37,7 @@ import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class GitRevertUiTest {
@@ -47,6 +50,21 @@ class GitRevertUiTest {
 
     @Test
     fun selectedRevertRequiresConfirmationInLightTheme() = checkSelectedRevert(dark = false)
+
+    @Test
+    fun longFileNameLeavesRoomForRevertAndStatusInNarrowPanel() =
+        runComposeUiTest {
+            val change = unstaged.copy(path = "src/LongSessionAnalysisReportWithDetails.kt")
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns MutableStateFlow(GitState(unstaged = listOf(change), selected = change))
+            setContent { JetaProgTheme { GitPanel(vm, Modifier.width(Dimensions.toolWindowMinWidth.dp)) } }
+            onNodeWithContentDescription(change.path).assertIsDisplayed()
+            val action = onNodeWithContentDescription("Revert uncommitted changes in ${change.path}")
+            action.assertIsDisplayed()
+            val status = onNodeWithText("M", useUnmergedTree = true)
+            status.assertIsDisplayed()
+            assertTrue(action.getBoundsInRoot().right <= status.getBoundsInRoot().left)
+        }
 
     private fun checkSelectedRevert(dark: Boolean) =
         runComposeUiTest {
