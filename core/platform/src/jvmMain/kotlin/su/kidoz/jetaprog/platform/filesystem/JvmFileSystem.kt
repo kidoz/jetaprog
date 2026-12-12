@@ -31,8 +31,13 @@ import kotlin.io.path.name
 
 /**
  * JVM implementation of FileSystem using Java NIO.
+ *
+ * @param privateStorage Restrict text writes and their containing directories to the owner.
+ * Use only for dedicated user data directories.
  */
-public class JvmFileSystem : FileSystem {
+public class JvmFileSystem(
+    private val privateStorage: Boolean = false,
+) : FileSystem {
     override suspend fun readBytes(path: String): Result<ByteArray> =
         withContext(Dispatchers.IO) {
             runCatching { Files.readAllBytes(Paths.get(path)) }
@@ -67,15 +72,18 @@ public class JvmFileSystem : FileSystem {
         withContext(Dispatchers.IO) {
             runCatching {
                 val target = Paths.get(path).toAbsolutePath()
+                require(!Files.isSymbolicLink(target)) { "Refusing to replace a symbolic link. Choose a regular file." }
                 val parent = checkNotNull(target.parent) { "Cannot replace a filesystem root" }
                 Files.createDirectories(parent)
+                if (privateStorage) restrictToOwner(parent)
                 val encoding = Charset.forName(charset)
                 var temporary: Path? = null
                 try {
                     val temporaryFile = Files.createTempFile(parent, ".${target.fileName}.", ".tmp")
                     temporary = temporaryFile
+                    if (privateStorage) restrictToOwner(temporaryFile)
                     Files.writeString(temporaryFile, content, encoding)
-                    carryOverPermissions(temporaryFile, target)
+                    if (!privateStorage) carryOverPermissions(temporaryFile, target)
                     replaceFile(temporaryFile, target)
                     Unit
                 } finally {
@@ -172,7 +180,8 @@ public class JvmFileSystem : FileSystem {
     override suspend fun createDirectory(path: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                Files.createDirectories(Paths.get(path))
+                val directory = Files.createDirectories(Paths.get(path))
+                if (privateStorage) restrictToOwner(directory)
                 Unit
             }
         }
