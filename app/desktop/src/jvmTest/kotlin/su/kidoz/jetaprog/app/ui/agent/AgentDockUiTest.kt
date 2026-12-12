@@ -1,0 +1,160 @@
+package su.kidoz.jetaprog.app.ui.agent
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Exercise constrained layouts through real pointer and keyboard targets. */
+@OptIn(ExperimentalTestApi::class)
+class AgentDockUiTest {
+    private val dock =
+        AgentUiState(
+            connection = AgentConnection.CONNECTED,
+            workspacePath = "/project",
+            agent = AgentOption("codex", "Codex"),
+            docked = true,
+        )
+
+    @Test
+    fun approvalKeepsBothActionsReachable() {
+        for (width in listOf(180, 250, 264, 420)) {
+            val longCommand = "./gradlew :app:desktop:jvmTest --tests AgentApprovalTest"
+            val command = if (width == 250) "gradle test" else longCommand
+            val request =
+                Block.Approval(
+                    "test",
+                    "Run tests",
+                    command,
+                    choices = listOf(ApprovalChoice("once", "Allow once", ApprovalChoiceRole.ALLOW_ONCE)),
+                )
+            val state = dock.copy(isStreaming = true, turns = listOf(Turn.Agent("agent", "", listOf(request))))
+            val intents = mutableListOf<AgentIntent>()
+            runComposeUiTest {
+                setContent {
+                    JetaProgTheme(darkTheme = width != 250) {
+                        Box(Modifier.size(width.dp, 640.dp)) {
+                            AgentSurfaceContent(state, { intents += it }, showRail = false)
+                        }
+                    }
+                }
+                val review = onNodeWithText("Review request").assertIsDisplayed().assertWidthIsAtLeast(100.dp)
+                val stop = onNodeWithText("Stop").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+                onRoot().saveUiArtifacts("agent-approval-dock-$width")
+                review.performClick()
+                onNodeWithText("Allow once").performScrollTo().assertIsDisplayed().performClick()
+                assertEquals(AgentIntent.SelectApproval("test", "once"), intents.last())
+                stop.performClick()
+                assertEquals(AgentIntent.Stop, intents.last())
+            }
+        }
+    }
+
+    @Test
+    fun permissionDialogAndWarningRemainActionableInShortDock() {
+        val state = mutableStateOf(dock)
+        val intents = mutableListOf<AgentIntent>()
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    Box(Modifier.size(250.dp, 360.dp)) {
+                        AgentSurfaceContent(state.value, { intents += it }, showRail = false)
+                    }
+                }
+            }
+            onNodeWithContentDescription("More options").performClick()
+            onNodeWithContentDescription("Full access").performClick()
+            onNodeWithText("Cancel").assertIsDisplayed().assertHeightIsAtLeast(32.dp)
+            onRoot().saveUiArtifacts("agent-permission-confirm-dock")
+            onNodeWithText("Enable Full access").assertIsDisplayed().assertHeightIsAtLeast(32.dp).performClick()
+            assertEquals(AgentIntent.SetFullAccess(true), intents.last())
+            runOnIdle { state.value = dock.copy(fullAccess = true) }
+            onNodeWithText("Full access").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-permission-active-dock")
+            runOnIdle { state.value = state.value.copy(mode = ModeOption("plan", "Plan")) }
+            onNodeWithText("Full access (Plan)").assertIsDisplayed().performClick()
+            assertEquals(AgentIntent.SetFullAccess(false), intents.last())
+        }
+    }
+
+    @Test
+    fun commandsScrollWithKeyboardAndKeepComposerVisible() =
+        runComposeUiTest {
+            val state =
+                dock.copy(
+                    composerInput = "/",
+                    commands = (1..24).map { AgentCommand("test$it", "Command $it") },
+                )
+            val intents = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(264.dp, 360.dp)) {
+                        AgentSurfaceContent(state, { intents += it }, showRail = false)
+                    }
+                }
+            }
+            onNodeWithContentDescription("Send").assertIsDisplayed().assertHeightIsAtLeast(24.dp)
+            val prompt = onNodeWithContentDescription("Agent prompt")
+            prompt.assertIsDisplayed().assertHeightIsAtLeast(24.dp)
+            prompt.performClick().performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("/test24").assertIsDisplayed().assertIsSelected()
+            prompt.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("/goal").assertIsDisplayed().assertIsSelected()
+            prompt.performKeyInput { repeat(21) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("/test18").assertIsDisplayed().assertIsSelected()
+            onRoot().saveUiArtifacts("agent-slash-dock")
+            prompt.performKeyInput { pressKey(Key.Tab) }
+            assertEquals(AgentIntent.SetComposerInput("/test18 "), intents.last())
+            prompt.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("/test18").assertDoesNotExist()
+            prompt.assertIsFocused()
+        }
+
+    @Test
+    fun starterFocusesDraftAndUnavailableEditorActionsDoNotInterceptFileSelection() =
+        runComposeUiTest {
+            val state = mutableStateOf(dock)
+            val intents = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(264.dp, 640.dp)) {
+                        AgentSurfaceContent(state.value, { intents += it }, showRail = false)
+                    }
+                }
+            }
+            onNodeWithText(FILE_TEST_PROMPT).performScrollTo().performClick()
+            assertEquals(AgentIntent.PrepareFileTests, intents.last())
+            val prompt = onNodeWithContentDescription("Agent prompt").assertIsFocused()
+            runOnIdle {
+                state.value =
+                    dock.copy(
+                        composerInput = "@Reader",
+                        mentionFiles = listOf(MentionMatch("Reader.kt", "src/Reader.kt")),
+                    )
+            }
+            onNodeWithText("Current file").assertDoesNotExist()
+            onNodeWithText("Current selection").assertDoesNotExist()
+            prompt.performKeyInput { pressKey(Key.Tab) }
+            assertEquals(AgentIntent.AttachMention("src/Reader.kt", "Reader.kt"), intents.last())
+        }
+}

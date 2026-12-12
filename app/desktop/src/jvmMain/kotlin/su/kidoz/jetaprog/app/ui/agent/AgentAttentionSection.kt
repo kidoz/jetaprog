@@ -2,15 +2,14 @@ package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -90,25 +89,25 @@ internal fun AgentAttentionSection(
             .background(if (needsUser) colors.warning.copy(alpha = 0.06f) else colors.toolCardBackground),
         verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(
-                        min = Dimensions.popupRowHeightCompact.dp,
-                    ).padding(horizontal = Spacing.md.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusDot(statusTone.color())
-            Text(
-                statusText,
-                color = colors.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            // Activity detail stays quiet and yields space to the actions on a narrow dock.
+            Row(
+                modifier = Modifier.heightIn(min = Dimensions.popupRowHeightCompact.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusDot(statusTone.color())
+                Text(
+                    statusText,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null &&
                 !waitingForInput
             ) {
@@ -117,17 +116,6 @@ internal fun AgentAttentionSection(
                 Spacer(Modifier.weight(1f))
             }
             if (approval != null) {
-                // The collapsed request names what is being asked, so the click is a choice, not a search.
-                if (!showingRequest) {
-                    Text(
-                        text = approval.command ?: approval.title,
-                        color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp).horizontalScroll(rememberScrollState()),
-                    )
-                }
                 AttentionButton(
                     if (showingRequest) "Hide request" else "Review request",
                     expanded = showingRequest,
@@ -143,6 +131,16 @@ internal fun AgentAttentionSection(
             if (connectionFailed) {
                 AttentionButton("Retry", onClick = { dispatch(AgentIntent.EnsureConnected) })
             }
+        }
+        if (approval != null && !showingRequest) {
+            Text(
+                text = approval.command ?: approval.title,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            )
         }
         if (attention.execution == AgentExecution.INTERRUPTED) {
             Text(

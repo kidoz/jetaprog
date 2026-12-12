@@ -1619,6 +1619,8 @@ private fun AgentComposer(
     Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp)) {
         val wideComposer = maxWidth >= HEADER_COMPACT_BREAKPOINT.dp
+        val separateAccessRow = maxWidth < Dimensions.toolWindowMaxWidth.dp
+        val disableAccess = { dispatch(AgentIntent.SetFullAccess(false)) }
         val containerShape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
         Column(
             modifier =
@@ -1633,6 +1635,9 @@ private fun AgentComposer(
                     ).padding(if (wideComposer) Spacing.md.dp else Spacing.sm.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
+            if (state.fullAccess && separateAccessRow) {
+                FullAccessStatusChip(state.effectiveFullAccess, disableAccess)
+            }
             AgentQueueSection(state.queuedPrompts, state.queuePaused, dispatch)
             if (state.composerAttachments.isNotEmpty() || state.composerImages.isNotEmpty()) {
                 AttachmentRow(state.composerAttachments, state.composerImages, dispatch)
@@ -1824,8 +1829,7 @@ private fun AgentComposer(
                 val compactOptions =
                     !wideComposer && !hasConfig &&
                         (
-                            state.agent != null || state.mode != null || state.availableModels.isNotEmpty() ||
-                                state.fullAccess
+                            state.agent != null || state.mode != null || state.availableModels.isNotEmpty()
                         )
                 Row(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -1857,6 +1861,9 @@ private fun AgentComposer(
                             dispatch = dispatch,
                         )
                     }
+                }
+                if (state.fullAccess && !separateAccessRow) {
+                    FullAccessStatusChip(state.effectiveFullAccess, disableAccess)
                 }
                 SendButton(
                     enabled =
@@ -1920,12 +1927,6 @@ private fun ComposerPickers(
     }
     if (state.configOptions == null && state.availableModels.isNotEmpty()) {
         ModelPickerChip(state, dispatch)
-    }
-    if (state.fullAccess) {
-        FullAccessStatusChip(
-            active = state.effectiveFullAccess,
-            onDisable = { dispatch(AgentIntent.SetFullAccess(false)) },
-        )
     }
 }
 
@@ -2605,7 +2606,7 @@ private fun FullAccessConfirmDialog(
     val colors = LocalIntelliJColors.current
     DialogOverlay(isVisible = true, onDismiss = onCancel) {
         DialogContainer(modifier = Modifier.width(CONFIRM_DIALOG_WIDTH.dp)) {
-            Column(modifier = Modifier.padding(Spacing.lg.dp)) {
+            Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text(
                     text = "Enable Full access?",
                     color = colors.textPrimary,
@@ -2629,24 +2630,23 @@ private fun FullAccessConfirmDialog(
                     color = colors.textMuted,
                     fontSize = 12.sp,
                 )
-                Spacer(Modifier.height(Spacing.lg.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IntelliJButton(
-                        text = "Cancel",
-                        onClick = onCancel,
-                        style = ButtonStyle.SECONDARY,
-                    )
-                    Spacer(Modifier.width(Spacing.sm.dp))
-                    IntelliJButton(
-                        text = "Enable Full access",
-                        onClick = onConfirm,
-                        style = ButtonStyle.DANGER,
-                    )
-                }
+            }
+            Spacer(Modifier.height(Spacing.md.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                IntelliJButton(
+                    text = "Cancel",
+                    onClick = onCancel,
+                    style = ButtonStyle.SECONDARY,
+                )
+                IntelliJButton(
+                    text = "Enable Full access",
+                    onClick = onConfirm,
+                    style = ButtonStyle.DANGER,
+                )
             }
         }
     }
