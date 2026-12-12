@@ -4,10 +4,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
+import su.kidoz.jetaprog.app.launchProblem
+import su.kidoz.jetaprog.app.validationProblem
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
@@ -42,7 +46,9 @@ import su.kidoz.jetaprog.configuration.execution.ExecutionResult
 import su.kidoz.jetaprog.configuration.execution.GoTestJsonAccumulator
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugState
+import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessOutput
 import java.io.File
 
 /**
@@ -271,8 +277,9 @@ public class ConfigurationViewModel(
     }
 
     private suspend fun rejectUnavailableConfiguration(config: RunConfiguration): Boolean {
-        val reason = config.type.unavailableReason ?: return false
+        val reason = config.launchProblem ?: return false
         updateState { copy(error = reason) }
+        if (config.settings is ConfigurationSettings.Application) editConfiguration(config.id)
         emitEffect(ConfigurationEffect.ShowError(reason))
         return true
     }
@@ -295,7 +302,21 @@ public class ConfigurationViewModel(
         try {
             emitEffect(ConfigurationEffect.ConfigurationStarted(config))
 
-            val result = executeConfiguration(config)
+            val result =
+                try {
+                    executeConfiguration(config)
+                } catch (failure: Exception) {
+                    Result.failure(failure)
+                }
+            result.exceptionOrNull()?.let { failure ->
+                if (failure is CancellationException) throw failure
+                val message = "${config.name}: ${failure.message ?: "Could not start process"}"
+                if (currentState.outputConfigurationId == id) {
+                    appendExecutionOutput(RunOutputLine(message, RunOutputType.ERROR))
+                } else {
+                    emitEffect(ConfigurationEffect.ShowError(message))
+                }
+            }
             val exitCode = result.getOrNull() ?: -1
             if (currentState.outputConfigurationId == id) {
                 updateState { copy(lastExecutionExitCode = exitCode) }
@@ -413,6 +434,7 @@ public class ConfigurationViewModel(
             }
 
             is ConfigurationSettings.Application -> {
+                prepareExecutionOutput(config.id)
                 executeApplication(settings)
             }
 
@@ -753,18 +775,40 @@ public class ConfigurationViewModel(
     }
 
     private suspend fun executeApplication(settings: ConfigurationSettings.Application): Result<Int> {
-        val command =
-            buildList {
-                add(settings.executablePath)
-                addAll(settings.programArguments)
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
+        val config =
+            ProcessConfig(
+                command = listOf(settings.executablePath) + settings.programArguments,
                 workingDirectory = settings.workingDirectory ?: projectPath,
                 environment = settings.environment,
-            ).map { it.exitCode }
+            )
+        return processExecutor.start(config).map { process ->
+            try {
+                process.closeStdin()
+                var exitCode: Int? = null
+                process.output.buffer(MAX_EXECUTION_OUTPUT_LINES).collect { event ->
+                    when (event) {
+                        is ProcessOutput.Stdout -> {
+                            appendExecutionOutput(
+                                RunOutputLine(event.line, RunOutputType.STDOUT),
+                            )
+                        }
+
+                        is ProcessOutput.Stderr -> {
+                            appendExecutionOutput(
+                                RunOutputLine(event.line, RunOutputType.STDERR),
+                            )
+                        }
+
+                        is ProcessOutput.Exited -> {
+                            exitCode = event.exitCode
+                        }
+                    }
+                }
+                exitCode ?: process.waitFor()
+            } finally {
+                if (process.isAlive) process.kill()
+            }
+        }
     }
 
     private suspend fun executeShellScript(settings: ConfigurationSettings.ShellScript): Result<Int> {
@@ -1114,7 +1158,7 @@ public class ConfigurationViewModel(
     }
 
     private fun createRecommendedConfiguration() {
-        val recommendedType = detectRecommendedType() ?: ConfigurationType.APPLICATION
+        val recommendedType = detectRecommendedType() ?: return openDialog()
         val recommendedConfig = createConfigurationForType(recommendedType, recommendedNameForType(recommendedType))
         updateState { copy(isDialogOpen = true, editingConfiguration = recommendedConfig) }
     }
@@ -1713,6 +1757,10 @@ public class ConfigurationViewModel(
     }
 
     private suspend fun saveFromDialog(configuration: RunConfiguration) {
+        configuration.validationProblem?.let { reason ->
+            emitEffect(ConfigurationEffect.ShowError(reason))
+            return
+        }
         val isNew = currentState.configurations.none { it.id == configuration.id }
         if (isNew) {
             createConfiguration(configuration)
@@ -1877,5 +1925,4 @@ private val JAVA_BUILD_PLUGIN_PATTERN =
     Regex("""(?m)(\bjava\b|id\s*\(\s*["']java(?:-library)?["']\s*\)|id\s+["']java(?:-library)?["'])""")
 private val JAVA_GRADLE_MAIN_PATTERN = Regex("""mainClass(?:\.set\s*\(|\s*=\s*)["']([^"']+)["']""")
 private val JAVA_MAVEN_MAIN_PATTERN = Regex("""<mainClass>\s*([^<]+)\s*</mainClass>""")
-private const val CANCELLED_EXECUTION_EXIT_CODE = -1
 private const val MAX_EXECUTION_OUTPUT_LINES = 5_000

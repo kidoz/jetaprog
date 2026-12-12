@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
@@ -35,13 +38,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import su.kidoz.jetaprog.app.pathProblem
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
@@ -57,8 +65,10 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.validationProblem
 import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -97,51 +107,68 @@ public fun RunConfigurationDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier
-                    .size(800.dp, 600.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(Dimensions.configurationWidth.dp, Dimensions.configurationHeight.dp)
+                    .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                     .background(LocalIntelliJColors.current.background),
         ) {
+            val narrow = maxWidth < Dimensions.configurationSplitWidth.dp
+            var listOpen by remember(narrow, editingConfig?.id) { mutableStateOf(false) }
             Column(modifier = Modifier.fillMaxSize()) {
-                // Dialog header
-                DialogHeader(onClose = onClose)
+                DialogHeader(
+                    onClose = onClose,
+                    onToggle = if (narrow && state.configurations.isNotEmpty()) ({ listOpen = !listOpen }) else null,
+                    showingList = listOpen,
+                    hasSelection = editingConfig != null,
+                )
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
 
                 // Main content
                 Row(modifier = Modifier.weight(1f)) {
-                    // Left panel - configuration list
-                    ConfigurationListPanel(
-                        configurations = state.configurations,
-                        selectedId = editingConfig?.id,
-                        onSelect = { id ->
-                            editingConfig = state.configurations.find { it.id == id }
-                            onSelect(id)
-                        },
-                        onDelete = onDelete,
-                        onDuplicate = onDuplicate,
-                        onCreateNew = onCreateNew,
-                        onCreateRecommended = onCreateRecommended,
-                        modifier = Modifier.width(250.dp).fillMaxHeight(),
-                    )
+                    if (!narrow || listOpen) {
+                        ConfigurationListPanel(
+                            configurations = state.configurations,
+                            selectedId = editingConfig?.id,
+                            onSelect = { id ->
+                                editingConfig = state.configurations.find { it.id == id }
+                                listOpen = false
+                                onSelect(id)
+                            },
+                            onDelete = onDelete,
+                            onDuplicate = onDuplicate,
+                            onCreateNew = onCreateNew,
+                            onCreateRecommended = onCreateRecommended,
+                            modifier =
+                                if (narrow) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier.width(Dimensions.configurationListWidth.dp).fillMaxHeight()
+                                },
+                        )
+                    }
 
-                    // Vertical divider
-                    Box(
-                        modifier =
-                            Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(LocalIntelliJColors.current.border),
-                    )
-
-                    // Right panel - configuration editor
-                    ConfigurationEditorPanel(
-                        configuration = editingConfig,
-                        onConfigurationChange = { editingConfig = it },
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
+                    if (!narrow) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(LocalIntelliJColors.current.border),
+                        )
+                    }
+                    if (!narrow || !listOpen) {
+                        key(editingConfig?.id) {
+                            ConfigurationEditorPanel(
+                                configuration = editingConfig,
+                                onCreateNew = onCreateNew,
+                                onConfigurationChange = { editingConfig = it },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
@@ -156,7 +183,7 @@ public fun RunConfigurationDialog(
                         editingConfig?.let { onSave(it) }
                         onClose()
                     },
-                    canApply = editingConfig != null,
+                    canApply = editingConfig?.let { it.validationProblem == null } == true,
                 )
             }
         }
@@ -164,7 +191,12 @@ public fun RunConfigurationDialog(
 }
 
 @Composable
-private fun DialogHeader(onClose: () -> Unit) {
+private fun DialogHeader(
+    onClose: () -> Unit,
+    onToggle: (() -> Unit)?,
+    showingList: Boolean,
+    hasSelection: Boolean,
+) {
     Row(
         modifier =
             Modifier
@@ -174,13 +206,22 @@ private fun DialogHeader(onClose: () -> Unit) {
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "Run/Debug Configurations",
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-
+        if (onToggle != null) {
+            val label =
+                when {
+                    !showingList -> "Configurations…"
+                    hasSelection -> "Edit configuration"
+                    else -> "New configuration…"
+                }
+            IntelliJButton(label, onToggle)
+        } else {
+            Text(
+                text = "Run/Debug Configurations",
+                color = LocalIntelliJColors.current.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         Spacer(modifier = Modifier.weight(1f))
 
         Icon(
@@ -419,19 +460,29 @@ private fun ConfigurationListItem(
 @Composable
 private fun ConfigurationEditorPanel(
     configuration: RunConfiguration?,
+    onCreateNew: (ConfigurationType) -> Unit,
     onConfigurationChange: (RunConfiguration) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (configuration == null) {
-        Box(
-            modifier = modifier.background(LocalIntelliJColors.current.background),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "Select a configuration to edit",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 13.sp,
-            )
+        LazyColumn(modifier = modifier.padding(Spacing.md.dp)) {
+            item {
+                Text(
+                    text = "Choose a configuration type",
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = Spacing.sm.dp),
+                )
+            }
+            configurationCreationTypes.forEach { type ->
+                item(key = type.name) {
+                    PopupListRow(selected = false, onClick = { onCreateNew(type) }) {
+                        Icon(type.toIcon(), null, Modifier.size(Dimensions.iconMd.dp))
+                        Spacer(Modifier.width(Spacing.sm.dp))
+                        Text(type.displayName, color = LocalIntelliJColors.current.textPrimary)
+                    }
+                }
+            }
         }
         return
     }
@@ -440,6 +491,7 @@ private fun ConfigurationEditorPanel(
         modifier =
             modifier
                 .background(LocalIntelliJColors.current.background)
+                .verticalScroll(rememberScrollState())
                 .padding(Spacing.md.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
@@ -630,49 +682,17 @@ private fun ConfigurationEditorPanel(
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-
         HorizontalDivider(color = LocalIntelliJColors.current.border)
-
-        // Common options
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = configuration.storeAsProjectFile,
-                onCheckedChange = { onConfigurationChange(configuration.copy(storeAsProjectFile = it)) },
-                colors =
-                    CheckboxDefaults.colors(
-                        checkedColor = LocalIntelliJColors.current.accent,
-                        uncheckedColor = LocalIntelliJColors.current.textSecondary,
-                    ),
-            )
-            Spacer(modifier = Modifier.width(Spacing.xs.dp))
-            Text(
-                text = "Store as project file",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
-            )
-
-            Spacer(modifier = Modifier.width(Spacing.lg.dp))
-
-            Checkbox(
-                checked = configuration.allowParallelRun,
-                onCheckedChange = { onConfigurationChange(configuration.copy(allowParallelRun = it)) },
-                colors =
-                    CheckboxDefaults.colors(
-                        checkedColor = LocalIntelliJColors.current.accent,
-                        uncheckedColor = LocalIntelliJColors.current.textSecondary,
-                    ),
-            )
-            Spacer(modifier = Modifier.width(Spacing.xs.dp))
-            Text(
-                text = "Allow parallel run",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
-            )
-        }
+        IntelliJCheckbox(
+            checked = configuration.storeAsProjectFile,
+            onCheckedChange = { onConfigurationChange(configuration.copy(storeAsProjectFile = it)) },
+            label = "Store as project file",
+        )
+        IntelliJCheckbox(
+            checked = configuration.allowParallelRun,
+            onCheckedChange = { onConfigurationChange(configuration.copy(allowParallelRun = it)) },
+            label = "Allow parallel run",
+        )
     }
 }
 
@@ -828,9 +848,15 @@ private fun ApplicationSettingsEditor(
     settings: ConfigurationSettings.Application,
     onSettingsChange: (ConfigurationSettings.Application) -> Unit,
 ) {
+    val executableFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (settings.pathProblem != null) executableFocus.requestFocus()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         IntelliJTextField(
             value = settings.executablePath,
+            error = settings.pathProblem,
+            inputModifier = Modifier.focusRequester(executableFocus),
             onValueChange = { onSettingsChange(settings.copy(executablePath = it)) },
             label = "Executable path:",
             placeholder = "/path/to/executable",

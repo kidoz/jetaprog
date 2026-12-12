@@ -2,9 +2,11 @@ package su.kidoz.jetaprog.app.viewmodel
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -13,14 +15,20 @@ import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
+import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationState
 import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.RunOutputType
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessOutput
+import su.kidoz.jetaprog.platform.process.RunningProcess
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,6 +71,75 @@ class ConfigurationAvailabilityTest {
                         .contains("not available"),
                 )
                 coVerify(exactly = 0) { debugger.startDebugSession(any(), any()) }
+            } finally {
+                vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun applicationReportsLaunchFailuresAndProgramOutputInTheRunPanel() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val config =
+                RunConfiguration(
+                    id = ConfigurationId("app"),
+                    name = "Sample",
+                    type = ConfigurationType.APPLICATION,
+                    settings = ConfigurationSettings.Application("my-program"),
+                )
+            val state = ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
+            val manager = mockk<ConfigurationManager>()
+            coEvery { manager.initialize(any()) } returns Result.success(state)
+            coEvery { manager.selectConfiguration(config.id) } returns Result.success(state)
+            val executor = mockk<ProcessExecutor>()
+            coEvery { executor.start(any()) } returns Result.failure(IllegalStateException("Executable missing"))
+            val vm = ConfigurationViewModel(manager, executor, mockk(), mockk(), mockk(), mockk())
+            try {
+                vm.perform(ConfigurationIntent.Initialize("/project"))
+                vm.perform(ConfigurationIntent.RunActive)
+                advanceUntilIdle()
+                assertFalse(vm.state.value.isRunning)
+                assertEquals(config.id, vm.state.value.outputConfigurationId)
+                assertEquals(
+                    RunOutputType.ERROR,
+                    vm.state.value.executionOutput
+                        .single()
+                        .type,
+                )
+                assertTrue(
+                    vm.state.value.executionOutput
+                        .single()
+                        .text
+                        .contains("Executable missing"),
+                )
+                val process = mockk<RunningProcess>()
+                coEvery { process.closeStdin() } returns Unit
+                every { process.isAlive } returns false
+                every { process.output } returns
+                    flowOf(
+                        ProcessOutput.Stdout("ready"),
+                        ProcessOutput.Stderr("warning"),
+                        ProcessOutput.Exited(7),
+                    )
+                coEvery { executor.start(any()) } returns Result.success(process)
+                vm.perform(ConfigurationIntent.Run(config.id))
+                advanceUntilIdle()
+                assertEquals(7, vm.state.value.lastExecutionExitCode)
+                assertEquals(
+                    listOf("ready", "warning"),
+                    vm.state.value.executionOutput
+                        .map { it.text },
+                )
+                assertEquals(
+                    RunOutputType.STDERR,
+                    vm.state.value.executionOutput
+                        .last()
+                        .type,
+                )
+                vm.perform(ConfigurationIntent.CreateRecommended)
+                assertTrue(vm.state.value.isDialogOpen)
+                assertNull(vm.state.value.editingConfiguration)
             } finally {
                 vm.dispose()
                 Dispatchers.resetMain()

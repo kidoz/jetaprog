@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -57,12 +59,14 @@ public fun RunOutputPanel(
     onStop: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onEdit: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val horizontalScrollState = rememberScrollState()
 
-    LaunchedEffect(output.size) {
-        if (output.isNotEmpty()) listState.scrollToItem(output.lastIndex)
+    val following = !listState.canScrollForward
+    LaunchedEffect(output) {
+        if (following && output.isNotEmpty()) listState.scrollToItem(output.lastIndex)
     }
 
     Column(
@@ -74,13 +78,14 @@ public fun RunOutputPanel(
             exitCode = exitCode,
             onStop = onStop,
             onClear = onClear,
+            onEdit = onEdit,
         )
         HorizontalDivider(color = LocalIntelliJColors.current.divider)
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (output.isEmpty()) {
                 Text(
-                    text = "No run output.",
+                    text = if (isRunning) "Waiting for output…" else "No run output.",
                     color = LocalIntelliJColors.current.textMuted,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.align(Alignment.Center),
@@ -125,6 +130,7 @@ private fun RunOutputToolbar(
     exitCode: Int?,
     onStop: () -> Unit,
     onClear: () -> Unit,
+    onEdit: (() -> Unit)?,
 ) {
     val status = runOutputStatus(isRunning, exitCode)
     Row(
@@ -151,9 +157,19 @@ private fun RunOutputToolbar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (!isRunning && onEdit != null) {
+            IconButton(onClick = onEdit, modifier = Modifier.size(Dimensions.compactActionSize.dp)) {
+                Icon(
+                    Icons.Default.Edit,
+                    "Edit configuration",
+                    tint = LocalIntelliJColors.current.textSecondary,
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
+                )
+            }
+        }
         IconButton(
             onClick = onClear,
-            modifier = Modifier.size(Dimensions.toolbarIcon.dp),
+            modifier = Modifier.size(Dimensions.compactActionSize.dp),
         ) {
             Icon(
                 imageVector = Icons.Default.Clear,
@@ -165,7 +181,7 @@ private fun RunOutputToolbar(
         if (isRunning) {
             IconButton(
                 onClick = onStop,
-                modifier = Modifier.size(Dimensions.toolbarIcon.dp),
+                modifier = Modifier.size(Dimensions.compactActionSize.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.Stop,
@@ -184,10 +200,33 @@ private fun runOutputStatus(
     exitCode: Int?,
 ): RunOutputStatus =
     when {
-        isRunning -> RunOutputStatus("RUNNING", Icons.Default.PlayArrow, LocalIntelliJColors.current.accent)
-        exitCode == 0 -> RunOutputStatus("SUCCESS", Icons.Default.CheckCircle, LocalIntelliJColors.current.success)
-        exitCode != null -> RunOutputStatus("FAILED", Icons.Default.Error, LocalIntelliJColors.current.error)
-        else -> RunOutputStatus("READY", Icons.Default.PlayArrow, LocalIntelliJColors.current.textSecondary)
+        isRunning -> {
+            RunOutputStatus("RUNNING", Icons.Default.PlayArrow, LocalIntelliJColors.current.accent)
+        }
+
+        exitCode == 0 -> {
+            RunOutputStatus("SUCCESS · 0", Icons.Default.CheckCircle, LocalIntelliJColors.current.success)
+        }
+
+        exitCode == CANCELLED_EXECUTION_EXIT_CODE -> {
+            RunOutputStatus("STOPPED", Icons.Default.Stop, LocalIntelliJColors.current.textSecondary)
+        }
+
+        exitCode == -1 -> {
+            RunOutputStatus("FAILED", Icons.Default.Error, LocalIntelliJColors.current.error)
+        }
+
+        exitCode != null -> {
+            RunOutputStatus(
+                "FAILED · $exitCode",
+                Icons.Default.Error,
+                LocalIntelliJColors.current.error,
+            )
+        }
+
+        else -> {
+            RunOutputStatus("READY", Icons.Default.PlayArrow, LocalIntelliJColors.current.textSecondary)
+        }
     }
 
 @Composable

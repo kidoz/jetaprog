@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.launchProblem
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -74,6 +76,7 @@ public fun RunConfigurationSelector(
     onEditConfigurations: () -> Unit,
     onCreateRecommended: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -84,6 +87,7 @@ public fun RunConfigurationSelector(
     ) {
         // Configuration dropdown
         ConfigurationDropdown(
+            compact = compact,
             activeConfiguration = state.activeConfiguration,
             configurations = state.configurations,
             expanded = expanded,
@@ -106,7 +110,7 @@ public fun RunConfigurationSelector(
         ToolbarButton(
             icon = Icons.Default.PlayArrow,
             contentDescription = "Run",
-            enabled = state.activeConfiguration?.let { it.type.unavailableReason == null } == true && !state.isRunning,
+            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
             onClick = onRun,
             tint = LocalIntelliJColors.current.success,
         )
@@ -115,7 +119,7 @@ public fun RunConfigurationSelector(
         ToolbarButton(
             icon = Icons.Default.BugReport,
             contentDescription = "Debug",
-            enabled = state.activeConfiguration?.let { it.type.unavailableReason == null } == true && !state.isRunning,
+            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
             onClick = onDebug,
             tint = LocalIntelliJColors.current.accent,
         )
@@ -133,6 +137,7 @@ public fun RunConfigurationSelector(
 
 @Composable
 private fun ConfigurationDropdown(
+    compact: Boolean,
     activeConfiguration: RunConfiguration?,
     configurations: List<RunConfiguration>,
     expanded: Boolean,
@@ -158,9 +163,12 @@ private fun ConfigurationDropdown(
                             Color.Transparent
                         },
                     ).hoverable(interactionSource)
+                    .focusOutline()
                     .clickable { onExpandedChange(!expanded) }
                     .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)
-                    .widthIn(min = 150.dp, max = 250.dp),
+                    .widthIn(
+                        max = if (compact) Dimensions.compactRunSelectorWidth.dp else Dimensions.runSelectorWidth.dp,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Configuration icon
@@ -182,18 +190,7 @@ private fun ConfigurationDropdown(
 
             // Configuration name
             Text(
-                text =
-                    activeConfiguration?.let {
-                        it.name +
-                            if (it.type.unavailableReason !=
-                                null
-                            ) {
-                                " (unavailable)"
-                            } else {
-                                ""
-                            }
-                    }
-                        ?: "Add Configuration...",
+                text = activeConfiguration?.displayName() ?: "Add Configuration...",
                 color =
                     if (activeConfiguration != null) {
                         LocalIntelliJColors.current.textPrimary
@@ -321,7 +318,7 @@ private fun ConfigurationMenuItem(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = configuration.name + if (configuration.type.unavailableReason != null) " (unavailable)" else "",
+                text = configuration.displayName(),
                 color = LocalIntelliJColors.current.textPrimary,
                 fontSize = 12.sp,
                 fontStyle = if (configuration.isTemporary) FontStyle.Italic else FontStyle.Normal,
@@ -415,6 +412,7 @@ private fun ToolbarButton(
                         Color.Transparent
                     },
                 ).hoverable(interactionSource)
+                .focusOutline()
                 .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -427,9 +425,8 @@ private fun ToolbarButton(
     }
 }
 
-/**
- * Extract a subtitle string from the configuration settings for display.
- */
+private fun RunConfiguration.displayName(): String = if (launchProblem != null) "$name (unavailable)" else name
+
 private fun RunConfiguration.subtitle(): String? =
     when (val s = settings) {
         is ConfigurationSettings.Gradle -> {
