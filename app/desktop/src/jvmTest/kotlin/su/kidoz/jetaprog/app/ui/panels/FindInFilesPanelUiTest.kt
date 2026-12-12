@@ -1,10 +1,15 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -21,6 +26,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -86,6 +92,52 @@ class FindInFilesPanelUiTest {
             runOnIdle { viewModel.cancelReplaceAll() }
             runOnIdle { assertFalse(viewModel.state.value.awaitingReplaceConfirmation) }
             runOnIdle { viewModel.dispose() }
+        }
+
+    @Test
+    fun searchFocusAndGroupedResultsPreserveNavigationCoordinates() =
+        runComposeUiTest {
+            val vm = TextSearchViewModel("/proj", stubFileSystem())
+            var opened: Triple<String, Int, Int>? = null
+            setContent {
+                JetaProgTheme {
+                    FindInFilesPanel(vm, { path, line, column -> opened = Triple(path, line, column) })
+                }
+            }
+            val field = onNodeWithContentDescription("Search project text")
+            field.assertIsFocused().performTextInput("old")
+            waitUntil("search results") { vm.state.value.searched }
+            onNodeWithText("src").assertIsDisplayed()
+            field.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("a.kt").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            onNodeWithText("val old", substring = true).assertDoesNotExist()
+            onNodeWithText("a.kt").performClick()
+            onNodeWithText("val old", substring = true).performClick()
+            assertEquals(Triple("/proj/src/a.kt", 0, 4), opened)
+            onNodeWithContentDescription("Clear search").performClick()
+            field.assertIsFocused()
+            runOnIdle {
+                assertTrue(
+                    vm.state.value.results
+                        .isEmpty(),
+                )
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun invalidExpressionHasDistinctFeedbackAndEscapeClearsIt() =
+        runComposeUiTest {
+            val vm = TextSearchViewModel("/proj", stubFileSystem())
+            setContent { JetaProgTheme { FindInFilesPanel(vm, { _, _, _ -> }) } }
+            onNodeWithContentDescription("Regular expression").performClick()
+            val field = onNodeWithContentDescription("Search project text")
+            field.performClick().performTextInput("[")
+            onNodeWithText("Invalid regular expression").assertIsDisplayed()
+            onNodeWithText("No matches found").assertDoesNotExist()
+            field.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Invalid regular expression").assertDoesNotExist()
+            runOnIdle { vm.dispose() }
         }
 
     private fun stubFileSystem(): FileSystem {
