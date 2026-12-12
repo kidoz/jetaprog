@@ -19,27 +19,37 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -60,10 +70,13 @@ public fun RunOutputPanel(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     onEdit: (() -> Unit)? = null,
+    onRerun: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val horizontalScrollState = rememberScrollState()
 
+    var wrap by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
     val following = !listState.canScrollForward
     LaunchedEffect(output) {
         if (following && output.isNotEmpty()) listState.scrollToItem(output.lastIndex)
@@ -79,6 +92,16 @@ public fun RunOutputPanel(
             onStop = onStop,
             onClear = onClear,
             onEdit = onEdit,
+            onRerun = onRerun,
+            wrap = wrap,
+            onWrap = { wrap = !wrap },
+            hasOutput = output.isNotEmpty(),
+            onLatest =
+                if (listState.canScrollForward && output.isNotEmpty()) {
+                    { scope.launch { listState.scrollToItem(output.lastIndex) } }
+                } else {
+                    null
+                },
         )
         HorizontalDivider(color = LocalIntelliJColors.current.divider)
 
@@ -91,33 +114,37 @@ public fun RunOutputPanel(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(horizontalScrollState)
-                            .padding(Spacing.sm.dp),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
-                ) {
-                    items(output) { line ->
-                        Text(
-                            text = line.text,
-                            color = line.type.outputColor(),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = JetaProgFonts.codeFont,
-                            softWrap = false,
-                        )
+                SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .then(if (wrap) Modifier else Modifier.horizontalScroll(horizontalScrollState))
+                                .padding(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+                    ) {
+                        items(output) { line ->
+                            Text(
+                                text = line.text,
+                                color = line.type.outputColor(),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = JetaProgFonts.codeFont,
+                                softWrap = wrap,
+                            )
+                        }
                     }
                 }
                 VerticalScrollbar(
                     adapter = rememberScrollbarAdapter(listState),
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                 )
-                HorizontalScrollbar(
-                    adapter = rememberScrollbarAdapter(horizontalScrollState),
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                )
+                if (!wrap) {
+                    HorizontalScrollbar(
+                        adapter = rememberScrollbarAdapter(horizontalScrollState),
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -131,6 +158,11 @@ private fun RunOutputToolbar(
     onStop: () -> Unit,
     onClear: () -> Unit,
     onEdit: (() -> Unit)?,
+    onRerun: (() -> Unit)?,
+    onLatest: (() -> Unit)?,
+    wrap: Boolean,
+    onWrap: () -> Unit,
+    hasOutput: Boolean,
 ) {
     val status = runOutputStatus(isRunning, exitCode)
     Row(
@@ -157,38 +189,25 @@ private fun RunOutputToolbar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (!isRunning && onEdit != null) {
-            IconButton(onClick = onEdit, modifier = Modifier.size(Dimensions.compactActionSize.dp)) {
-                Icon(
-                    Icons.Default.Edit,
-                    "Edit configuration",
-                    tint = LocalIntelliJColors.current.textSecondary,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
-            }
-        }
-        IconButton(
-            onClick = onClear,
-            modifier = Modifier.size(Dimensions.compactActionSize.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Clear,
-                contentDescription = "Clear run output",
-                tint = LocalIntelliJColors.current.textSecondary,
-                modifier = Modifier.size(Dimensions.iconMd.dp),
-            )
-        }
+        onLatest?.let { ToolWindowButton(Icons.Default.KeyboardArrowDown, it, "Jump to latest output") }
+        ToolWindowButton(
+            Icons.AutoMirrored.Filled.WrapText,
+            onWrap,
+            if (wrap) "Disable line wrap" else "Wrap lines",
+            tint = if (wrap) LocalIntelliJColors.current.accent else LocalIntelliJColors.current.iconDefault,
+        )
+        ToolWindowButton(Icons.Default.DeleteSweep, onClear, "Clear run output", enabled = hasOutput)
         if (isRunning) {
-            IconButton(
-                onClick = onStop,
-                modifier = Modifier.size(Dimensions.compactActionSize.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = "Stop run configuration",
-                    tint = LocalIntelliJColors.current.error,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
+            ToolWindowButton(
+                Icons.Default.Stop,
+                onStop,
+                "Stop run configuration",
+                tint = LocalIntelliJColors.current.error,
+            )
+        } else {
+            onEdit?.let { ToolWindowButton(Icons.Default.Edit, it, "Edit configuration") }
+            onRerun?.let {
+                ToolWindowButton(Icons.Default.Refresh, it, "Rerun $configurationName")
             }
         }
     }
@@ -205,7 +224,7 @@ private fun runOutputStatus(
         }
 
         exitCode == 0 -> {
-            RunOutputStatus("SUCCESS · 0", Icons.Default.CheckCircle, LocalIntelliJColors.current.success)
+            RunOutputStatus("SUCCESS · Exit 0", Icons.Default.CheckCircle, LocalIntelliJColors.current.success)
         }
 
         exitCode == CANCELLED_EXECUTION_EXIT_CODE -> {
@@ -218,7 +237,7 @@ private fun runOutputStatus(
 
         exitCode != null -> {
             RunOutputStatus(
-                "FAILED · $exitCode",
+                "FAILED · Exit $exitCode",
                 Icons.Default.Error,
                 LocalIntelliJColors.current.error,
             )

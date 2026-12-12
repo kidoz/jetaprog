@@ -110,17 +110,28 @@ public fun BottomPanel(
     var preferredHeight by remember { mutableStateOf(initialHeight?.dp) }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // This column also hosts the status bar and the editor row. Keep at least half the
-        // remaining workspace for the editor even when restoring a tall tool window.
+        // Reserve one row below the toolbars in short windows while keeping the editor visible.
         val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(0.dp)
-        val limit = (available / 2).coerceAtMost(MAX_PANEL_HEIGHT.dp)
+        val minEditor = (Dimensions.tabHeight + Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight).dp
+        val inspectionHeight =
+            (
+                Dimensions.tabHeight + Dimensions.splitterHandleHitArea +
+                    Dimensions.panelHeaderHeight * 2 + Dimensions.treeNodeHeight
+            ).dp
+        val preferredMinimum =
+            when (selectedTab) {
+                BottomTab.BUILD, BottomTab.DEBUGGER -> inspectionHeight
+                else -> MIN_PANEL_HEIGHT.dp
+            }
+        val floor = minOf(preferredMinimum, available - minEditor)
+        val limit = maxOf(available / 2, floor).coerceAtMost(MAX_PANEL_HEIGHT.dp)
         val automatic =
             if (selectedTab == BottomTab.DATABASE && constraints.hasBoundedHeight) {
                 maxOf(DEFAULT_PANEL_HEIGHT.dp, maxHeight * DATABASE_TAB_HEIGHT_FRACTION)
             } else {
                 DEFAULT_PANEL_HEIGHT.dp
             }
-        val minimum = minOf(MIN_PANEL_HEIGHT.dp, limit)
+        val minimum = minOf(preferredMinimum, limit)
         val height = (preferredHeight ?: automatic).coerceIn(minimum, limit)
         val resize: (Dp) -> Unit = { delta ->
             val shown = (preferredHeight ?: automatic).coerceIn(minimum, limit)
@@ -167,6 +178,13 @@ public fun BottomPanel(
                         label = "Terminal",
                         selected = selectedTab == BottomTab.TERMINAL,
                         onClick = { onSelectTab(BottomTab.TERMINAL) },
+                    )
+                    BottomTabItem(
+                        viewport = tabScroll.viewportSize,
+                        icon = Icons.Filled.PlayArrow,
+                        label = "Run",
+                        selected = selectedTab == BottomTab.RUN,
+                        onClick = { onSelectTab(BottomTab.RUN) },
                     )
                     BottomTabItem(
                         viewport = tabScroll.viewportSize,

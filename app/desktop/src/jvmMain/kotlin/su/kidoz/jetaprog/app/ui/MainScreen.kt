@@ -103,6 +103,7 @@ import su.kidoz.jetaprog.app.ui.components.BreadcrumbType
 import su.kidoz.jetaprog.app.ui.components.Breadcrumbs
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
 import su.kidoz.jetaprog.app.ui.components.FileMenu
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
@@ -183,6 +184,8 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.SpringBootDevServerSettings
+import su.kidoz.jetaprog.configuration.SpringBootSettings
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -813,13 +816,16 @@ private fun MainScreenContent(
                     val settings = effect.configuration.settings
                     if (
                         settings is ConfigurationSettings.Application ||
+                        settings is ConfigurationSettings.CMakeBuild ||
+                        settings is SpringBootSettings ||
+                        settings is SpringBootDevServerSettings ||
                         settings is ConfigurationSettings.Node ||
                         settings is ConfigurationSettings.Java ||
                         settings is ConfigurationSettings.DotNetBuild ||
                         settings is ConfigurationSettings.DotNetRun ||
                         settings is ConfigurationSettings.DotNetTest
                     ) {
-                        selectedBottomTab = BottomTab.BUILD
+                        selectedBottomTab = BottomTab.RUN
                     }
                 }
 
@@ -882,7 +888,6 @@ private fun MainScreenContent(
     val runActiveConfiguration: () -> Unit = {
         val gradleSettings = configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
         if (gradleSettings != null) {
-            session.configurationViewModel.dispatch(ConfigurationIntent.ClearExecutionOutput)
             // Route Gradle runs through the Build panel so output streams live
             session.gradleViewModel.dispatch(
                 su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
@@ -1835,6 +1840,7 @@ private fun MainScreenContent(
                     onSelectTab = { newTab ->
                         when (newTab) {
                             BottomTab.TERMINAL -> openTerminalTab()
+                            BottomTab.RUN -> selectedBottomTab = BottomTab.RUN
                             BottomTab.BUILD -> openBuildTab()
                             BottomTab.TESTS -> openTestsTab()
                             BottomTab.PROBLEMS -> selectedBottomTab = BottomTab.PROBLEMS
@@ -1853,7 +1859,7 @@ private fun MainScreenContent(
                             )
                         }
 
-                        BottomTab.BUILD -> {
+                        BottomTab.RUN -> {
                             val outputConfiguration =
                                 configurationState.outputConfigurationId?.let { id ->
                                     configurationState.configurations.find { it.id == id }
@@ -1861,6 +1867,16 @@ private fun MainScreenContent(
                             if (outputConfiguration != null) {
                                 RunOutputPanel(
                                     configurationName = outputConfiguration.name,
+                                    onRerun =
+                                        if (!configurationState.isRunning) {
+                                            {
+                                                session.configurationViewModel.dispatch(
+                                                    ConfigurationIntent.Run(outputConfiguration.id),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
                                     onEdit = {
                                         session.configurationViewModel.dispatch(
                                             ConfigurationIntent.EditConfiguration(outputConfiguration.id),
@@ -1879,32 +1895,39 @@ private fun MainScreenContent(
                                     },
                                 )
                             } else {
-                                BuildOutputPanel(
-                                    state = gradleState,
-                                    onIntent = { intent ->
-                                        if (intent is su.kidoz.jetaprog.build.gradle.state.GradleIntent.RefreshTasks) {
-                                            session.syncGradleProject()
-                                        }
-                                        session.gradleViewModel.dispatch(intent)
-                                    },
-                                    onOpenDiagnostic = { diagnostic ->
-                                        session.editorViewModel.dispatch(
-                                            EditorIntent.NavigateTo(
-                                                path = diagnostic.filePath,
-                                                position =
-                                                    TextPosition(
-                                                        diagnostic.position.line,
-                                                        diagnostic.position.column,
-                                                    ),
-                                            ),
-                                        )
-                                    },
-                                    onEditConfigurations = {
-                                        session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
-                                    },
-                                    embedded = true,
-                                )
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    IntelliJButton(
+                                        text = "Edit run configurations",
+                                        onClick = {
+                                            session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
+                                        },
+                                    )
+                                }
                             }
+                        }
+
+                        BottomTab.BUILD -> {
+                            BuildOutputPanel(
+                                state = gradleState,
+                                onIntent = { intent ->
+                                    if (intent is su.kidoz.jetaprog.build.gradle.state.GradleIntent.RefreshTasks) {
+                                        session.syncGradleProject()
+                                    }
+                                    session.gradleViewModel.dispatch(intent)
+                                },
+                                onOpenDiagnostic = { diagnostic ->
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.NavigateTo(
+                                            path = File(currentProjectPath).resolve(diagnostic.filePath).path,
+                                            position = diagnostic.position,
+                                        ),
+                                    )
+                                },
+                                onEditConfigurations = {
+                                    session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
+                                },
+                                embedded = true,
+                            )
                         }
 
                         BottomTab.TESTS -> {
@@ -2340,6 +2363,7 @@ private fun IntelliJMenuBar(
                     },
                     null,
                     MenuEntry("Terminal", keymapShortcut(ToolWindowActions.TERMINAL), onClick = onOpenTerminalTab),
+                    MenuEntry("Run", null) { onSelectBottomTab(BottomTab.RUN) },
                     MenuEntry("Build", onClick = onOpenBuildTab),
                     MenuEntry("Tests", onClick = onOpenTestsTab),
                     MenuEntry("Debugger", onClick = onOpenDebuggerTab),
