@@ -183,7 +183,7 @@ public object IntelliJColors : IntelliJPalette {
     // GUTTER COLORS
     // ============================================================
     public override val gutterBackground: Color = editorGutter
-    public override val lineNumberForeground: Color = Color(0xFF5A5D63)
+    public override val lineNumberForeground: Color = textMuted
     public override val lineNumberForegroundActive: Color = Color(0xFFC9CDD2)
 
     // ============================================================
@@ -440,6 +440,11 @@ public object Dimensions {
 
     /** Fold controls and insets in the gutter. */
     public const val gutterInsets: Int = 36
+
+    /** Gutter marks for breakpoints and source changes. */
+    public const val breakpointDiameter: Int = 10
+    public const val gutterChangeWidth: Int = 3
+    public const val gutterDeletionHeight: Int = 5
 
     /** Back and forward buttons, padding and a divider. */
     public const val toolbarHistoryWidth: Int = 72
@@ -835,7 +840,7 @@ public object IntelliJLightColors : IntelliJPalette {
 
     // Gutter
     public override val gutterBackground: Color = editorGutter
-    public override val lineNumberForeground: Color = Color(0xFF999999)
+    public override val lineNumberForeground: Color = textMuted
     public override val lineNumberForegroundActive: Color = Color(0xFF333333)
 
     // Breadcrumbs

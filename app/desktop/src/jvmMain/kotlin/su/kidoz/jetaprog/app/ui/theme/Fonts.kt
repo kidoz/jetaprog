@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import java.awt.GraphicsEnvironment
@@ -107,6 +108,8 @@ internal fun editorTextStyle(): TextStyle {
                 },
             fontSize = size.sp,
             lineHeight = with(density) { height.roundToPx().toSp() },
+            // Gutter, text, caret and overlays use the same untrimmed first and last row.
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
         )
     }
 }

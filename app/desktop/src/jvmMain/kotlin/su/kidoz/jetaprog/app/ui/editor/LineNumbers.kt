@@ -3,12 +3,16 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,10 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import kotlin.math.roundToInt
@@ -91,34 +98,41 @@ public fun LineNumbers(
         }
     }
 
+    // One virtualized row per source line keeps the hit targets, change markers and
+    // numbers together. Wheel events here must move the document, never just the gutter.
     Row(
         modifier =
             modifier
                 .width(gutterWidth)
-                .background(LocalIntelliJColors.current.gutterBackground),
+                .background(LocalIntelliJColors.current.gutterBackground)
+                .scrollable(scrollState, Orientation.Vertical, reverseDirection = true),
     ) {
-        // Fold markers column
-        Box(
-            modifier =
-                Modifier
-                    .width(16.dp)
-                    .fillMaxHeight(),
+        LazyColumn(
+            state = listState,
+            userScrollEnabled = false,
+            contentPadding = PaddingValues(top = Spacing.xs.dp),
+            modifier = Modifier.weight(1f),
         ) {
-            LazyColumn(state = listState) {
-                items(visibleSourceLines.size) { index ->
-                    val lineNumber = visibleSourceLines[index] + 1
-                    val foldRegion = foldRegions.find { it.startLine == lineNumber }
-
+            items(visibleSourceLines.size) { index ->
+                val lineNumber = visibleSourceLines[index] + 1
+                val isCurrentLine = lineNumber == currentLine
+                val foldRegion = foldRegions.find { it.startLine == lineNumber }
+                val background = if (isCurrentLine) LocalIntelliJColors.current.editorCaretRow else Color.Transparent
+                Row(Modifier.fillMaxWidth().height(rowHeight).background(background)) {
                     Box(
                         modifier =
                             Modifier
-                                .height(rowHeight)
-                                .width(16.dp)
+                                .width(Dimensions.iconMd.dp)
+                                .fillMaxHeight()
                                 .then(
-                                    if (foldRegion == null) {
-                                        Modifier.clickable { onToggleBreakpoint(lineNumber) }
+                                    if (foldRegion != null) {
+                                        Modifier.clickable { onToggleFold(foldRegion) }
                                     } else {
+                                        val action = if (lineNumber in breakpointLines) "Remove" else "Set"
                                         Modifier
+                                            .semantics {
+                                                contentDescription = "$action breakpoint on line $lineNumber"
+                                            }.clickable { onToggleBreakpoint(lineNumber) }
                                     },
                                 ),
                         contentAlignment = Alignment.Center,
@@ -149,9 +163,8 @@ public fun LineNumbers(
                                         },
                                     modifier =
                                         Modifier
-                                            .size(12.dp)
-                                            .hoverable(interactionSource)
-                                            .clickable { onToggleFold(foldRegion) },
+                                            .size(Dimensions.iconXs.dp)
+                                            .hoverable(interactionSource),
                                 )
                             }
 
@@ -160,7 +173,7 @@ public fun LineNumbers(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowRightAlt,
                                     contentDescription = "Execution line",
                                     tint = LocalIntelliJColors.current.warning,
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(Dimensions.iconMd.dp),
                                 )
                             }
 
@@ -168,85 +181,49 @@ public fun LineNumbers(
                                 Box(
                                     modifier =
                                         Modifier
-                                            .size(10.dp)
+                                            .size(Dimensions.breakpointDiameter.dp)
                                             .clip(CircleShape)
                                             .background(LocalIntelliJColors.current.breakpointRed),
                                 )
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // Divider line
-        Box(
-            modifier =
-                Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(LocalIntelliJColors.current.divider),
-        )
-
-        // Line numbers column
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-        ) {
-            items(visibleSourceLines.size) { index ->
-                val lineNumber = visibleSourceLines[index] + 1
-                val isCurrentLine = lineNumber == currentLine
-
-                Box(
-                    modifier =
-                        Modifier
-                            .height(rowHeight)
-                            .padding(end = 8.dp)
-                            .background(
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        lineChangeMarkers[lineNumber - 1]?.let { marker ->
+                            val deleted = marker == LineChangeMarker.DELETED
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .align(if (deleted) Alignment.BottomStart else Alignment.CenterStart)
+                                        .width(Dimensions.gutterChangeWidth.dp)
+                                        .height(if (deleted) Dimensions.gutterDeletionHeight.dp else rowHeight)
+                                        .background(marker.toGutterColor()),
+                            )
+                        }
+                        Text(
+                            text = lineNumber.toString(),
+                            style = grid,
+                            color =
                                 if (isCurrentLine) {
-                                    LocalIntelliJColors.current.editorCaretRow
+                                    LocalIntelliJColors.current.lineNumberForegroundActive
                                 } else {
-                                    Color.Transparent
+                                    LocalIntelliJColors.current.lineNumberForeground
                                 },
-                            ),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    lineChangeMarkers[lineNumber - 1]?.let { marker ->
-                        Box(
-                            modifier =
-                                Modifier
-                                    .align(
-                                        if (marker == LineChangeMarker.DELETED) {
-                                            Alignment.BottomStart
-                                        } else {
-                                            Alignment.CenterStart
-                                        },
-                                    ).width(3.dp)
-                                    .height(if (marker == LineChangeMarker.DELETED) 5.dp else rowHeight)
-                                    .background(marker.toGutterColor()),
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
                         )
                     }
-                    Text(
-                        text = lineNumber.toString(),
-                        style = grid,
-                        color =
-                            if (isCurrentLine) {
-                                LocalIntelliJColors.current.lineNumberForegroundActive
-                            } else {
-                                LocalIntelliJColors.current.lineNumberForeground
-                            },
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
                 }
             }
         }
-
-        // Right edge border
         Box(
             modifier =
                 Modifier
-                    .width(1.dp)
+                    .width(Dimensions.dividerThickness.dp)
                     .fillMaxHeight()
                     .background(LocalIntelliJColors.current.divider),
         )

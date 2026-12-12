@@ -76,7 +76,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
@@ -88,6 +87,7 @@ import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
@@ -192,22 +192,7 @@ public fun CodeEditor(
         repeat(FOCUS_REVEAL_GRACE_FRAMES) { withFrameNanos {} }
         bringIntoViewSpec.suppressed = false
     }
-    val grid = editorTextStyle()
-    val textStyle =
-        remember(grid) {
-            grid.copy(
-                // Overlays (bracket match, caret line, inlay hints, pointer hit-testing)
-                // all position themselves on a fixed line grid, so the text has to use
-                // exactly that line height instead of whatever the font's metrics imply.
-                // Without this the two drift apart by a fraction of a line per line, and
-                // by the bottom of a screenful the highlight sits on the wrong row.
-                lineHeightStyle =
-                    LineHeightStyle(
-                        alignment = LineHeightStyle.Alignment.Center,
-                        trim = LineHeightStyle.Trim.None,
-                    ),
-            )
-        }
+    val textStyle = editorTextStyle()
     val editorSelectionColors =
         remember(palette) {
             TextSelectionColors(
@@ -510,8 +495,8 @@ public fun CodeEditor(
     // fraction every line and the overlays drift a full row over a screenful on
     // fractional density scales (e.g. 125%).
     val lineHeightPxF = with(density) { textStyle.lineHeight.toPx() }
-    val editorPaddingStartPx = with(density) { 8.dp.roundToPx() }
-    val editorPaddingTopPx = with(density) { 4.dp.roundToPx() }
+    val editorPaddingStartPx = with(density) { Spacing.sm.dp.roundToPx() }
+    val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
     val charWidthDp = with(density) { charWidthPx.toDp() }
     val lineHeightDp = with(density) { lineHeightPxF.toDp() }
 
@@ -811,8 +796,8 @@ public fun CodeEditor(
                                     text = hint,
                                     color = LocalIntelliJColors.current.inlineValueText,
                                     fontStyle = FontStyle.Italic,
-                                    fontFamily = grid.fontFamily,
-                                    fontSize = grid.fontSize,
+                                    fontFamily = textStyle.fontFamily,
+                                    fontSize = textStyle.fontSize,
                                 )
                             }
                         }
@@ -1017,7 +1002,7 @@ public fun CodeEditor(
                                         } else {
                                             scrollModifier.horizontalScroll(horizontalScrollState)
                                         }
-                                    }.padding(start = 8.dp, top = 4.dp)
+                                    }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
                                     .onPreviewKeyEvent { keyEvent ->
                                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
