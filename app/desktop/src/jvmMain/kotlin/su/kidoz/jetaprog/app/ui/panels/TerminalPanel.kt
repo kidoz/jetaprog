@@ -538,8 +538,9 @@ private fun TerminalContent(
     // also fires when the last line updates in place (progress bars, spinners), and uses a
     // non-animated jump to keep up with fast output.
     val totalItems = lines.size + tab.errorMessages.size
+    val following = !listState.canScrollForward
     LaunchedEffect(tab.revision) {
-        if (totalItems > 0) {
+        if (following && totalItems > 0) {
             listState.scrollToItem(totalItems - 1)
         }
     }
