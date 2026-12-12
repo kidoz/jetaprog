@@ -65,6 +65,18 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - MCP tools cover file access, project context, diagnostics/inspections, search, debug,
   run-configuration discovery, and Gradle tasks; resources expose project/editor context
 
+### Project permissions and agent data
+- Gradle discovery, sync and tasks share an approval prompt each time you open a Gradle project.
+  Deny to keep editing without Gradle. Reopen to reconsider. This controls the IDE's Gradle
+  integration, not commands you run in a terminal.
+- Agent permissions, conversation history and checkpoints live under the IDE user directory
+  in `config/projects/<SHA-256 of canonical project path>/`. Existing valid history records move
+  there on first load. Review older checkout files if migration conflicts or fails.
+- Each open project gets a fresh MCP credential. External clients can use the generated
+  `mcp.json` in that private directory while the project is open. The IDE leaves the checkout's
+  `.mcp.json` untouched. Remove stale JetaProg entries from older clients and reconfigure them
+  to load the private file when connecting.
+
 ### Database tools
 - PostgreSQL and StarRocks connection profiles, schema browsing, SQL execution,
   cancellation, and query results
