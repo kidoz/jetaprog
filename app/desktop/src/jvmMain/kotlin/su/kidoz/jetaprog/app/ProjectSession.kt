@@ -677,15 +677,7 @@ public class ProjectSession(
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, projectPath),
             ideMcpEndpoint = ideMcpEndpoint,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
-            mentionSearch = { query ->
-                navigationService
-                    .searchFiles(query, SearchScope.PROJECT, MENTION_FILE_LIMIT)
-                    .map { result ->
-                        val path = result.target.filePath
-                        val label = path.substringAfterLast('/').substringAfterLast('\\').ifBlank { result.target.name }
-                        MentionMatch(label = label, path = path)
-                    }
-            },
+            mentionSearch = agentFileSearch(navigationService),
             openInIdeDiff = { absolutePath ->
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
             },
@@ -696,7 +688,7 @@ public class ProjectSession(
             worktreeLauncher = worktreeLauncher,
             onWorktreeReady = { tree -> agentHostSlot?.attach(tree) },
             agentChoice = agentChoice,
-        )
+        ).also { it.observeEditorAvailability(editorViewModel.state) }
 
     private val agentCheckoutStore = AgentCheckoutStore(fileSystem, processExecutor, projectPath)
     private val worktreeWatchers = java.util.concurrent.ConcurrentHashMap<String, Job>()
@@ -1246,6 +1238,14 @@ public class ProjectSession(
         sessionScope.launch { loadKotlinClasspath() }
     }
 
+    private fun agentFileSearch(service: NavigationService): suspend (String) -> List<MentionMatch> =
+        { query ->
+            service.searchFiles(query, SearchScope.PROJECT, MENTION_FILE_LIMIT).map { result ->
+                val path = result.target.filePath
+                MentionMatch(label = File(path).name.ifBlank { result.target.name }, path = path)
+            }
+        }
+
     /**
      * The second agent session. Its working directory is the linked checkout, and it does not
      * receive the main project's editor context or IDE tools.
@@ -1256,8 +1256,11 @@ public class ProjectSession(
             fileSystem = fileSystem,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, tree.path),
             ideMcpEndpoint = { null },
-            editorContext = { null },
-            mentionSearch = { emptyList() },
+            editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },
+            mentionSearch =
+                agentFileSearch(
+                    DefaultNavigationService(lspClient = null, fileSystem = fileSystem, workspacePath = tree.path),
+                ),
             openInIdeDiff = { absolutePath ->
                 editorViewModel.dispatch(EditorIntent.OpenFile(absolutePath))
             },
@@ -1273,6 +1276,7 @@ public class ProjectSession(
             agentChoice = AgentChoice(agentChoice.launch),
             remembersAgentChoice = false,
         ).also { agent ->
+            agent.observeEditorAvailability(editorViewModel.state)
             val watchJob =
                 sessionScope.launch {
                     fileSystem.watch(tree.path, recursive = true).collect { event ->

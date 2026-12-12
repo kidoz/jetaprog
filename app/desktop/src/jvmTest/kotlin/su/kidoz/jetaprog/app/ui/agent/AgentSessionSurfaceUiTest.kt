@@ -581,6 +581,7 @@ class AgentSessionSurfaceUiTest {
                 listOf(
                     QueuedFollowUp(prompt = "Add tests", attachments = emptyList(), steer = true, id = "queued-1"),
                 ),
+            editorAvailability = AgentEditorAvailability.SELECTION,
             mentionFiles = listOf(MentionMatch(label = "Reader.kt", path = "src/Reader.kt")),
             commands = listOf(AgentCommand(name = "review", description = "Review the diff")),
             turns = listOf(Turn.User(id = "user", text = "Build it", timeLabel = "")),

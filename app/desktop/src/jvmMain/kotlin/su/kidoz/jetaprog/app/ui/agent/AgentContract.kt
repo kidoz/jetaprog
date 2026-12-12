@@ -292,6 +292,11 @@ public data class EditorSnippet(
     val selection: String? = null,
 )
 
+/** Editor actions available to the active checkout without copying editor contents into UI state. */
+public enum class AgentEditorAvailability { NONE, FILE, SELECTION }
+
+internal const val FILE_TEST_PROMPT = "Write tests for the selected file"
+
 /**
  * One follow-up waiting to be sent after the running turn.
  *
@@ -762,6 +767,10 @@ public data class AgentUiState(
     /** Delivery is paused after Stop, failure, or an explicit pause. */
     val queuePaused: Boolean = false,
     val mentionFiles: List<MentionMatch> = emptyList(),
+    /** Search progress or an explanation when no file can be selected. */
+    val mentionStatus: String? = null,
+    /** Whether this checkout can use the current editor file or selection. */
+    val editorAvailability: AgentEditorAvailability = AgentEditorAvailability.NONE,
     val restoration: SessionRestoration? = null,
     /** Persisted conversations, most recent first (loaded on History). */
     val sessionHistory: List<AgentSessionRecord> = emptyList(),
@@ -1172,10 +1181,13 @@ public sealed interface AgentIntent {
         val view: AgentConversationView,
     ) : AgentIntent
 
-    /** Attach the editor's current file. Does nothing when no file is open. */
+    /** Prepare a test prompt with its target visible before the user sends it. */
+    public data object PrepareFileTests : AgentIntent
+
+    /** Attach the editor's current file if it belongs to this checkout. */
     public data object AttachCurrentFile : AgentIntent
 
-    /** Attach the editor's current selection. Does nothing when there is no selection. */
+    /** Attach the current selection when available. */
     public data object AttachCurrentSelection : AgentIntent
 
     /**

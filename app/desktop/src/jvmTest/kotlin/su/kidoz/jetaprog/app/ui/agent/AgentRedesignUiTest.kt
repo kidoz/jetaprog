@@ -105,6 +105,7 @@ class AgentRedesignUiTest {
                             Turn.User("u1", "First prompt", "1m"),
                             Turn.User("u2", "Second prompt", "now"),
                         ),
+                    editorAvailability = AgentEditorAvailability.SELECTION,
                     mentionFiles = listOf(MentionMatch("Reader.kt", "src/Reader.kt")),
                 ),
             )

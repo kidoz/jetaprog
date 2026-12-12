@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -21,10 +22,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.ui.agent.AgentEditorAvailability
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
+import su.kidoz.jetaprog.app.ui.agent.FILE_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import kotlin.test.AfterTest
@@ -374,6 +380,102 @@ class AgentComposerQueueTest {
                     .firstOrNull(),
             )
             assertEquals(listOf("Build it"), agent.prompts)
+        }
+
+    @Test
+    fun fileStarterPreviewsTheEditorFileAndSendsItWithTheDraft() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = false)
+            val vm = viewModel(agent)
+            vm.dispatch(AgentIntent.SetComposerInput("Cover the empty case."))
+            vm.dispatch(AgentIntent.PrepareFileTests)
+            runCurrent()
+            val draft = vm.state.value
+            assertTrue(agent.prompts.isEmpty())
+            assertEquals("Cover the empty case.\n$FILE_TEST_PROMPT", draft.composerInput)
+            assertEquals("src/Reader.kt", draft.composerAttachments.single().path)
+            vm.dispatch(AgentIntent.Send(draft.composerInput))
+            advanceUntilIdle()
+            assertEquals("Context:\nFile: src/Reader.kt\n\n${draft.composerInput}", agent.prompts.single())
+        }
+
+    @Test
+    fun fileStarterPrefersAnExplicitAttachmentOverTheActiveEditor() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = false)
+            val vm = viewModel(agent)
+            vm.dispatch(AgentIntent.AttachMention("src/Other.kt", "Other.kt"))
+            vm.dispatch(AgentIntent.PrepareFileTests)
+            runCurrent()
+            assertEquals(FILE_TEST_PROMPT, vm.state.value.composerInput)
+            vm.dispatch(AgentIntent.Send(vm.state.value.composerInput))
+            advanceUntilIdle()
+            assertEquals("Context:\nFile: src/Other.kt\n\n$FILE_TEST_PROMPT", agent.prompts.single())
+        }
+
+    @Test
+    fun worktreeStarterAndMentionsExcludeTheMainCheckout() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = false)
+            val editor = MutableStateFlow(EditorState(activeDocumentUri = DocumentUri.file("/main/Reader.kt")))
+            val vm =
+                AgentSessionViewModel(
+                    projectPath = "/wt",
+                    fileSystem = fileSystem,
+                    transportFactory = { agent },
+                    checkout = AgentCheckout.WORKTREE,
+                    editorContext = { editorSnippet("/wt", editor.value) },
+                    mentionSearch = { query ->
+                        listOf(MentionMatch("Reader.kt", "/main/Reader.kt"), MentionMatch("Other.kt", "/wt/Other.kt"))
+                            .filter { it.label.startsWith(query) }
+                    },
+                )
+            viewModels += vm
+            vm.observeEditorAvailability(editor)
+            vm.dispatch(AgentIntent.PrepareFileTests)
+            runCurrent()
+            assertEquals(AgentEditorAvailability.NONE, vm.state.value.editorAvailability)
+            assertEquals("$FILE_TEST_PROMPT @", vm.state.value.composerInput)
+            assertTrue(
+                vm.state.value.composerAttachments
+                    .isEmpty(),
+            )
+            vm.dispatch(AgentIntent.AttachCurrentFile)
+            vm.dispatch(AgentIntent.AttachMention("/main/Reader.kt", "Reader.kt"))
+            vm.dispatch(AgentIntent.SetComposerInput("$FILE_TEST_PROMPT @Re"))
+            runCurrent()
+            assertTrue(
+                vm.state.value.composerAttachments
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.state.value.mentionFiles
+                    .isEmpty(),
+            )
+            assertEquals("No matching files in this checkout.", vm.state.value.mentionStatus)
+            vm.dispatch(AgentIntent.SetComposerInput("$FILE_TEST_PROMPT @Ot"))
+            runCurrent()
+            val file =
+                vm.state.value.mentionFiles
+                    .single()
+            assertEquals("/wt/Other.kt", file.path)
+            vm.dispatch(AgentIntent.AttachMention(file.path, file.label))
+            runCurrent()
+            assertEquals(FILE_TEST_PROMPT, vm.state.value.composerInput)
+            vm.dispatch(AgentIntent.Send(vm.state.value.composerInput))
+            advanceUntilIdle()
+            assertEquals("Context:\nFile: /wt/Other.kt\n\n$FILE_TEST_PROMPT", agent.prompts.single())
+            editor.value = EditorState(activeDocumentUri = DocumentUri.file("/wt/Local.kt"))
+            runCurrent()
+            assertEquals(AgentEditorAvailability.FILE, vm.state.value.editorAvailability)
+            vm.dispatch(AgentIntent.AttachCurrentFile)
+            runCurrent()
+            assertEquals(
+                "Local.kt",
+                vm.state.value.composerAttachments
+                    .single()
+                    .path,
+            )
         }
 
     @Test

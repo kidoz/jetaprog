@@ -14,7 +14,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -133,6 +135,7 @@ import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
 import su.kidoz.jetaprog.app.ui.agent.AgentCommand
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
+import su.kidoz.jetaprog.app.ui.agent.AgentEditorAvailability
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentMenuRow
 import su.kidoz.jetaprog.app.ui.agent.AgentOption
@@ -158,6 +161,7 @@ import su.kidoz.jetaprog.app.ui.agent.DiffDecision
 import su.kidoz.jetaprog.app.ui.agent.DiffLine
 import su.kidoz.jetaprog.app.ui.agent.DiffLineKind
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
+import su.kidoz.jetaprog.app.ui.agent.FILE_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.FollowUpDelivery
 import su.kidoz.jetaprog.app.ui.agent.GOAL_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_CAP_NOTICE
@@ -220,6 +224,8 @@ import su.kidoz.jetaprog.app.ui.agent.toAgentConfigOption
 import su.kidoz.jetaprog.app.ui.agent.validReviewLines
 import su.kidoz.jetaprog.app.ui.agent.withoutMentionToken
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
@@ -347,6 +353,7 @@ public class AgentSessionViewModel(
     private var turnGeneration = 0
 
     /** Drops mention results that belong to an older `@` query. */
+    private var mentionSearchJob: Job? = null
     private var mentionGeneration = 0
 
     /** When true, [endTurn] sends the queued follow-up. Stop clears this. */
@@ -811,6 +818,10 @@ public class AgentSessionViewModel(
 
             is AgentIntent.SetComposerInput -> {
                 updateComposerInput(intent.text, intent.selectionStart, intent.selectionEnd, intent.editId)
+            }
+
+            AgentIntent.PrepareFileTests -> {
+                prepareFileTests()
             }
 
             AgentIntent.AttachCurrentFile -> {
@@ -2650,37 +2661,94 @@ public class AgentSessionViewModel(
                     ),
                 composerSelectionText = text,
                 composerEditId = editId,
-                mentionFiles = if (query.isNullOrEmpty()) emptyList() else st.mentionFiles,
+                mentionFiles = if (textChanged) emptyList() else st.mentionFiles,
+                mentionStatus =
+                    when {
+                        !textChanged -> st.mentionStatus
+                        query.isNullOrEmpty() -> null
+                        else -> "Searching files…"
+                    },
             )
         }
         rememberDraft()
         if (!textChanged) return
-        if (query.isNullOrEmpty()) {
-            mentionGeneration++
-            return
-        }
+        mentionSearchJob?.cancel()
         val generation = ++mentionGeneration
-        scope.launch {
-            val matches =
-                try {
-                    mentionSearch(query)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
+        if (query.isNullOrEmpty()) return
+        mentionSearchJob =
+            scope.launch {
+                val matches =
+                    try {
+                        mentionSearch(query)
+                            .filter { resolvedPath(it.path) != null }
+                            .distinctBy { it.path }
+                            .take(MENTION_RESULT_LIMIT)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                if (generation != mentionGeneration || mentionQuery(_state.value.composerInput) != query) return@launch
+                _state.update { st ->
+                    st.copy(
+                        mentionFiles = matches.orEmpty(),
+                        mentionStatus =
+                            when {
+                                matches == null -> "File search failed. Try again."
+                                matches.isEmpty() -> "No matching files in this checkout."
+                                else -> null
+                            },
+                    )
                 }
-            if (generation != mentionGeneration) return@launch
-            if (mentionQuery(_state.value.composerInput) != query) return@launch
-            _state.update { st ->
-                st.copy(mentionFiles = matches.distinctBy { it.path }.take(MENTION_RESULT_LIMIT))
             }
+    }
+
+    /** Observe only changes affecting the menu. Read the actual snippet again on attachment. */
+    internal fun observeEditorAvailability(editor: StateFlow<EditorState>) {
+        scope.launch {
+            editor
+                .map { it.activeDocumentUri to it.cursor.hasSelection }
+                .distinctUntilChanged()
+                .collect { (uri, selected) ->
+                    val path = uri?.value?.takeIf { it.startsWith("file://") }?.filePath()
+                    val availability =
+                        when {
+                            path == null || resolvedPath(path) == null -> AgentEditorAvailability.NONE
+                            selected -> AgentEditorAvailability.SELECTION
+                            else -> AgentEditorAvailability.FILE
+                        }
+                    _state.update { it.copy(editorAvailability = availability) }
+                }
         }
     }
 
+    private fun currentEditorFile(): EditorSnippet? =
+        editorContext()?.takeIf { it.path.isNotBlank() && resolvedPath(it.path) != null }
+
+    private fun prepareFileTests() {
+        val state = _state.value
+        val file = if (state.composerAttachments.isEmpty()) currentEditorFile() else null
+        val draft =
+            buildString {
+                if (state.composerInput.isNotBlank()) appendLine(state.composerInput)
+                append(FILE_TEST_PROMPT)
+                if (file == null && state.composerAttachments.isEmpty()) append(" @")
+            }
+        updateComposerInput(draft, draft.length, draft.length, null)
+        if (file != null) acceptAttachment(ComposerAttachment(file.label, file.path))
+    }
+
     private fun attachFromEditor(selection: Boolean) {
-        val snippet = editorContext() ?: return
-        val excerpt = if (selection) snippet.selection?.takeIf { it.isNotBlank() } ?: return else null
-        if (snippet.path.isBlank()) return
+        val snippet = currentEditorFile()
+        val excerpt = if (selection) snippet?.selection?.takeIf { it.isNotBlank() } else null
+        if (snippet == null || (selection && excerpt == null)) {
+            _state.update {
+                it.copy(
+                    agentNotice = if (selection) "Select text in this checkout." else "Open a file in this checkout.",
+                )
+            }
+            return
+        }
         acceptAttachment(
             ComposerAttachment(
                 label = snippet.label.ifBlank { snippet.path.substringAfterLast('/') },
@@ -2694,7 +2762,10 @@ public class AgentSessionViewModel(
         path: String,
         label: String,
     ) {
-        if (path.isBlank()) return
+        if (path.isBlank() || resolvedPath(path) == null) {
+            _state.update { it.copy(mentionStatus = "Choose a file in this checkout.") }
+            return
+        }
         acceptAttachment(
             ComposerAttachment(
                 label = label.ifBlank { path.substringAfterLast('/') },
@@ -2710,6 +2781,7 @@ public class AgentSessionViewModel(
                 composerAttachments = addAttachment(st.composerAttachments, attachment),
                 composerInput = withoutMentionToken(st.composerInput),
                 mentionFiles = emptyList(),
+                mentionStatus = null,
             )
         }
         rememberDraft()
@@ -2872,6 +2944,7 @@ public class AgentSessionViewModel(
                         )
                     },
                 mentionFiles = emptyList(),
+                mentionStatus = null,
             )
         }
     }

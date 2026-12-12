@@ -91,6 +91,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -146,7 +147,7 @@ private val EXAMPLE_PROMPTS =
         "Explain how this project is structured",
         "Add a feature and wire it into the UI",
         "Find and fix a bug",
-        "Write tests for the selected file",
+        FILE_TEST_PROMPT,
     )
 
 /** Holds agent input until the saved checkout pair has been validated. */
@@ -249,6 +250,7 @@ internal fun AgentSurfaceContent(
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
     LaunchedEffect(Unit) { dispatch(AgentIntent.EnsureConnected) }
+    val promptFocus = remember { FocusRequester() }
     val checks = agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
     val workspace = state.workspacePath.ifBlank { "Workspace unavailable" }
     val files = reviewFiles(state.turns, state.reviewCounts, state.reviewConflicts)
@@ -364,7 +366,7 @@ internal fun AgentSurfaceContent(
                         }
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             if (state.turns.isEmpty()) {
-                                EmptyState(dispatch)
+                                EmptyState(dispatch, promptFocus)
                             } else {
                                 Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
                             }
@@ -415,7 +417,7 @@ internal fun AgentSurfaceContent(
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
             state.configError?.let { AgentStatusMessage(it, isError = true) }
-            AgentComposer(state, dispatch)
+            AgentComposer(state, promptFocus, dispatch)
         }
         if (state.contextVisible) AgentContextInspector(state, dispatch)
         if (confirmFullAccess) {
@@ -1471,7 +1473,10 @@ private fun ThinkingBlock(block: Block.Text) {
 }
 
 @Composable
-private fun EmptyState(dispatch: (AgentIntent) -> Unit) {
+private fun EmptyState(
+    dispatch: (AgentIntent) -> Unit,
+    promptFocus: FocusRequester,
+) {
     val colors = LocalIntelliJColors.current
     val starterIcons =
         listOf(
@@ -1511,8 +1516,14 @@ private fun EmptyState(dispatch: (AgentIntent) -> Unit) {
                                 if (hovered) colors.border else colors.divider,
                                 shape,
                             ).hoverable(interactionSource)
-                            .clickable(role = Role.Button) { dispatch(AgentIntent.Send(prompt)) }
-                            .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                            .clickable(role = Role.Button) {
+                                if (prompt == FILE_TEST_PROMPT) {
+                                    dispatch(AgentIntent.PrepareFileTests)
+                                    promptFocus.requestFocus()
+                                } else {
+                                    dispatch(AgentIntent.Send(prompt))
+                                }
+                            }.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
@@ -1554,6 +1565,7 @@ private fun ShortcutHintChip(
 @Composable
 private fun AgentComposer(
     state: AgentUiState,
+    promptFocus: FocusRequester,
     dispatch: (AgentIntent) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -1574,48 +1586,19 @@ private fun AgentComposer(
                 .map { it.text }
                 .asReversed()
         }
-    val mentionOpen = mentionQuery(input) != null
-    val slashMatches =
-        remember(input, state.commands) {
-            val q = slashCommandQuery(input)
-            if (q ==
-                null
-            ) {
-                emptyList()
-            } else {
-                slashCommands(state.commands).filter { it.name.startsWith(q, ignoreCase = true) }
-            }
+    val mention = mentionQuery(input)
+    val suggestions =
+        remember(input, state.commands, state.mentionFiles, state.editorAvailability) {
+            composerSuggestions(input, state)
         }
-    val mentionItemCount = if (mentionOpen) 2 + state.mentionFiles.size else 0
-    val activeMenuCount = if (mentionOpen) mentionItemCount else slashMatches.size
-    var menuIndex by remember(input, mentionOpen, activeMenuCount) { mutableStateOf(0) }
-    var menuNavigated by remember(input, mentionOpen) { mutableStateOf(false) }
+    val activeMenuCount = suggestions.size
+    var menuIndex by remember(input, suggestions) { mutableStateOf(0) }
+    var menuNavigated by remember(input, suggestions) { mutableStateOf(false) }
     var menuDismissedFor by remember { mutableStateOf<String?>(null) }
-    val showingMention = mentionOpen && menuDismissedFor != input
-    val showingSlash = !mentionOpen && slashMatches.isNotEmpty() && menuDismissedFor != input
-
+    val menuOpen = menuDismissedFor != input && (mention != null || suggestions.isNotEmpty())
+    val hasChoices = menuOpen && activeMenuCount > 0
     val applyMenuSelection: (Int) -> Unit = { idx ->
-        if (showingMention) {
-            when (idx) {
-                0 -> {
-                    dispatch(AgentIntent.AttachCurrentFile)
-                }
-
-                1 -> {
-                    dispatch(AgentIntent.AttachCurrentSelection)
-                }
-
-                else -> {
-                    state.mentionFiles.getOrNull(idx - 2)?.let { file ->
-                        dispatch(AgentIntent.AttachMention(path = file.path, label = file.label))
-                    }
-                }
-            }
-        } else if (showingSlash) {
-            slashMatches.getOrNull(idx)?.let { cmd ->
-                dispatch(AgentIntent.SetComposerInput("/${cmd.name} "))
-            }
-        }
+        suggestions.getOrNull(idx)?.let { dispatch(it.intent) }
     }
     val composerScope = rememberCoroutineScope()
     val hasSendableContent = editor.value.text.isNotBlank() || state.composerImages.isNotEmpty()
@@ -1654,10 +1637,19 @@ private fun AgentComposer(
             if (state.composerAttachments.isNotEmpty() || state.composerImages.isNotEmpty()) {
                 AttachmentRow(state.composerAttachments, state.composerImages, dispatch)
             }
-            if (showingMention) {
-                MentionMenu(state.mentionFiles, highlightedIndex = menuIndex, dispatch = dispatch)
-            } else if (showingSlash) {
-                SlashCommandMenu(slashMatches, highlightedIndex = menuIndex, dispatch = dispatch)
+            if (menuOpen) {
+                ComposerSuggestions(
+                    suggestions = suggestions,
+                    highlightedIndex = menuIndex,
+                    message =
+                        when {
+                            mention == null -> null
+                            mention.isEmpty() -> "Type a file name to search this checkout."
+                            else -> state.mentionStatus
+                        },
+                    dispatch = dispatch,
+                    modifier = Modifier.weight(1f, fill = false).heightIn(max = this@BoxWithConstraints.maxHeight / 2),
+                )
             }
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (input.isEmpty()) {
@@ -1693,6 +1685,7 @@ private fun AgentComposer(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = Dimensions.inputHeight.dp)
+                            .focusRequester(promptFocus)
                             .onFocusChanged { focused = it.isFocused }
                             .semantics { contentDescription = "Agent prompt" }
                             .onPreviewKeyEvent { event ->
@@ -1704,7 +1697,6 @@ private fun AgentComposer(
                                         !event.isCtrlPressed &&
                                         !event.isMetaPressed &&
                                         !event.isAltPressed
-                                val menuOpen = showingMention || showingSlash
                                 when {
                                     cycleMode -> {
                                         if (event.type == KeyEventType.KeyDown) dispatch(AgentIntent.SetMode(nextMode))
@@ -1716,23 +1708,23 @@ private fun AgentComposer(
                                         true
                                     }
 
-                                    menuOpen && event.key == Key.DirectionDown -> {
-                                        if (event.type == KeyEventType.KeyDown && activeMenuCount > 0) {
+                                    hasChoices && event.key == Key.DirectionDown -> {
+                                        if (event.type == KeyEventType.KeyDown) {
                                             menuIndex = (menuIndex + 1) % activeMenuCount
                                             menuNavigated = true
                                         }
                                         true
                                     }
 
-                                    menuOpen && event.key == Key.DirectionUp -> {
-                                        if (event.type == KeyEventType.KeyDown && activeMenuCount > 0) {
+                                    hasChoices && event.key == Key.DirectionUp -> {
+                                        if (event.type == KeyEventType.KeyDown) {
                                             menuIndex = (menuIndex - 1 + activeMenuCount) % activeMenuCount
                                             menuNavigated = true
                                         }
                                         true
                                     }
 
-                                    menuOpen && event.key == Key.Tab && !event.isShiftPressed -> {
+                                    hasChoices && event.key == Key.Tab && !event.isShiftPressed -> {
                                         if (event.type == KeyEventType.KeyDown) applyMenuSelection(menuIndex)
                                         true
                                     }
@@ -1841,6 +1833,7 @@ private fun AgentComposer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AddContextMenuButton(
+                        availability = state.editorAvailability,
                         input = input,
                         imageAttachmentsSupported = state.imageAttachmentsSupported,
                         workspacePath = state.workspacePath,
@@ -1938,6 +1931,7 @@ private fun ComposerPickers(
 
 @Composable
 private fun AddContextMenuButton(
+    availability: AgentEditorAvailability,
     input: String,
     imageAttachmentsSupported: Boolean,
     workspacePath: String,
@@ -1959,25 +1953,29 @@ private fun AddContextMenuButton(
             onDismissRequest = { open = false },
             offsetY = anchorHeightPx,
         ) {
-            PopupListRow(
-                selected = false,
-                height = Dimensions.popupRowHeightCompact.dp,
-                onClick = {
-                    open = false
-                    dispatch(AgentIntent.AttachCurrentFile)
-                },
-            ) {
-                Text("Current file", color = colors.textPrimary, fontSize = 12.sp)
+            editorSuggestions(availability).forEach { option ->
+                PopupListRow(
+                    selected = false,
+                    height = Dimensions.popupRowHeightCompact.dp,
+                    onClick = {
+                        open = false
+                        dispatch(option.intent)
+                    },
+                ) {
+                    Text(option.title, color = colors.textPrimary, fontSize = 12.sp)
+                }
             }
-            PopupListRow(
-                selected = false,
-                height = Dimensions.popupRowHeightCompact.dp,
-                onClick = {
-                    open = false
-                    dispatch(AgentIntent.AttachCurrentSelection)
-                },
-            ) {
-                Text("Current selection", color = colors.textPrimary, fontSize = 12.sp)
+            if (availability != AgentEditorAvailability.SELECTION) {
+                Text(
+                    if (availability == AgentEditorAvailability.NONE) {
+                        "Open a file in this checkout to attach it."
+                    } else {
+                        "Select text to attach a selection."
+                    },
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(Spacing.sm.dp),
+                    fontSize = 11.sp,
+                )
             }
             PopupListRow(
                 selected = false,
@@ -2078,44 +2076,91 @@ private fun ContextTriggerChip(
     }
 }
 
+private data class ComposerSuggestion(
+    val title: String,
+    val detail: String?,
+    val intent: AgentIntent,
+)
+
+private fun editorSuggestions(availability: AgentEditorAvailability): List<ComposerSuggestion> =
+    buildList {
+        if (availability != AgentEditorAvailability.NONE) {
+            add(ComposerSuggestion("Current file", "Attach the open file", AgentIntent.AttachCurrentFile))
+        }
+        if (availability == AgentEditorAvailability.SELECTION) {
+            add(ComposerSuggestion("Current selection", "Attach the selected text", AgentIntent.AttachCurrentSelection))
+        }
+    }
+
+private fun composerSuggestions(
+    input: String,
+    state: AgentUiState,
+): List<ComposerSuggestion> {
+    if (mentionQuery(input) != null) {
+        return editorSuggestions(state.editorAvailability) +
+            state.mentionFiles.map { file ->
+                ComposerSuggestion(file.label, file.path, AgentIntent.AttachMention(file.path, file.label))
+            }
+    }
+    val query = slashCommandQuery(input) ?: return emptyList()
+    return slashCommands(state.commands)
+        .filter { it.name.startsWith(query, ignoreCase = true) }
+        .map { ComposerSuggestion("/${it.name}", it.description, AgentIntent.SetComposerInput("/${it.name} ")) }
+}
+
 @Composable
-private fun SlashCommandMenu(
-    matches: List<AgentCommand>,
+private fun ComposerSuggestions(
+    suggestions: List<ComposerSuggestion>,
     highlightedIndex: Int,
+    message: String?,
     dispatch: (AgentIntent) -> Unit,
+    modifier: Modifier,
 ) {
-    if (matches.isEmpty()) return
     val colors = LocalIntelliJColors.current
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val scroll = rememberScrollState()
+    val height = Dimensions.popupRowHeightCompact.dp
+    val rowPixels = with(LocalDensity.current) { height.roundToPx() }
+    // Focus stays in the input, so keyboard navigation must also move the scroll viewport.
+    LaunchedEffect(highlightedIndex, scroll.viewportSize, rowPixels, suggestions) {
+        val top = highlightedIndex * rowPixels
+        val bottom = top + rowPixels
+        when {
+            top < scroll.value -> scroll.scrollTo(top)
+            bottom > scroll.value + scroll.viewportSize -> scroll.scrollTo(bottom - scroll.viewportSize)
+        }
+    }
     Column(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(colors.surfaceElevated)
                 .border(Dimensions.dividerThickness.dp, colors.border, shape)
                 .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = Spacing.xs.dp),
+                .verticalScroll(scroll),
     ) {
-        matches.forEachIndexed { index, command ->
+        suggestions.forEachIndexed { index, suggestion ->
             PopupListRow(
                 selected = index == highlightedIndex,
-                height = Dimensions.popupRowHeightCompact.dp,
-                onClick = { dispatch(AgentIntent.SetComposerInput("/${command.name} ")) },
+                modifier = Modifier.semantics { selected = index == highlightedIndex },
+                height = height,
+                onClick = { dispatch(suggestion.intent) },
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
+                if (suggestion.intent is AgentIntent.AttachMention) FileBadge(suggestion.title)
                 Text(
-                    text = "/${command.name}",
+                    text = suggestion.title,
                     color = colors.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                val description = command.description
-                if (!description.isNullOrBlank()) {
+                suggestion.detail?.let {
                     Text(
-                        text = description,
-                        color = colors.textMuted,
+                        it,
+                        color = colors.textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2123,83 +2168,9 @@ private fun SlashCommandMenu(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MentionMenu(
-    files: List<MentionMatch>,
-    highlightedIndex: Int,
-    dispatch: (AgentIntent) -> Unit,
-) {
-    val colors = LocalIntelliJColors.current
-    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(colors.surfaceElevated)
-                .border(Dimensions.dividerThickness.dp, colors.border, shape)
-                .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = Spacing.xs.dp),
-    ) {
-        MentionRow(
-            title = "Current file",
-            detail = "Attach the open file",
-            selected = highlightedIndex == 0,
-            fileBadge = null,
-        ) {
-            dispatch(AgentIntent.AttachCurrentFile)
+        message?.let {
+            Text(it, color = colors.textSecondary, fontSize = 11.sp, modifier = Modifier.padding(Spacing.sm.dp))
         }
-        MentionRow(
-            title = "Current selection",
-            detail = "Attach the selected text",
-            selected = highlightedIndex == 1,
-            fileBadge = null,
-        ) {
-            dispatch(AgentIntent.AttachCurrentSelection)
-        }
-        files.forEachIndexed { idx, file ->
-            MentionRow(
-                title = file.label,
-                detail = file.path,
-                selected = highlightedIndex == idx + 2,
-                fileBadge = file.label,
-            ) {
-                dispatch(AgentIntent.AttachMention(path = file.path, label = file.label))
-            }
-        }
-    }
-}
-
-@Composable
-private fun MentionRow(
-    title: String,
-    detail: String,
-    selected: Boolean,
-    fileBadge: String?,
-    onClick: () -> Unit,
-) {
-    PopupListRow(
-        selected = selected,
-        height = Dimensions.popupRowHeightCompact.dp,
-        onClick = onClick,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        if (fileBadge != null) {
-            FileBadge(fileBadge)
-        }
-        Text(title, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp, maxLines = 1)
-        Text(
-            text = detail,
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 
