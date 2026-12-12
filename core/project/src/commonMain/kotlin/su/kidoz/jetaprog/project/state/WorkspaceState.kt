@@ -174,6 +174,8 @@ public data class PanelLayout(
      * null when the left tool window is hidden.
      */
     val sidebarItem: String? = null,
+    /** User-selected height of the shared bottom panel in dp. Null uses the automatic tab height. */
+    val bottomPanelHeight: Int? = null,
 )
 
 /**

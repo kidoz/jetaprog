@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui
 
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
+import su.kidoz.jetaprog.project.state.PanelLayout
 
 /** The activity-bar button a tool-window action drives, or null for any other action. */
 internal fun toolWindowItemFor(action: String): ActivityBarItem? =
@@ -54,3 +55,20 @@ internal fun editorRevealFor(
         selectedItem == ActivityBarItem.AGENT && !agentDocked -> EditorReveal.DockAgent
         else -> null
     }
+
+/** A fresh workspace opens Project. An explicitly closed sidebar stays closed. */
+internal fun PanelLayout.restoredSidebar(): ActivityBarItem? {
+    val item = ActivityBarItem.entries.firstOrNull { it.name == sidebarItem }
+    return when (item) {
+        null, ActivityBarItem.SETTINGS, ActivityBarItem.BUILD, ActivityBarItem.TERMINAL -> {
+            ActivityBarItem.PROJECT.takeIf { projectPanelVisible }
+        }
+
+        else -> {
+            item
+        }
+    }
+}
+
+internal fun PanelLayout.withSidebar(item: ActivityBarItem?): PanelLayout =
+    copy(sidebarItem = item?.name, projectPanelVisible = item == ActivityBarItem.PROJECT)

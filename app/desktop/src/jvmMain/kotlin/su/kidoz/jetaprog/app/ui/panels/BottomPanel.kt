@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,15 +50,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
+import kotlin.math.roundToInt
 
 /** The tool shown in the unified bottom panel. */
 public enum class BottomTab {
@@ -87,6 +94,8 @@ private const val DATABASE_TAB_HEIGHT_FRACTION = 0.5f
  * @param failedTestsCount Failed tests shown on the Tests badge.
  * @param onSelectTab Invoked when a tab is clicked.
  * @param onClose Invoked when the panel close button is pressed.
+ * @param initialHeight Last height chosen in this workspace in dp, or null for automatic sizing.
+ * @param onHeightChange Persists a user resize in dp, or null when reset.
  * @param content Renders the body for the given [BottomTab].
  */
 @Composable
@@ -97,25 +106,31 @@ public fun BottomPanel(
     onSelectTab: (BottomTab) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    initialHeight: Int? = null,
+    onHeightChange: (Int?) -> Unit = {},
     content: @Composable (BottomTab) -> Unit,
 ) {
-    var panelHeight by remember { mutableStateOf(DEFAULT_PANEL_HEIGHT.dp) }
-    var isUserSized by remember { mutableStateOf(false) }
+    var preferredHeight by remember { mutableStateOf(initialHeight?.dp) }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // This column also hosts the status bar and the editor row. Keep at least half the
         // remaining workspace for the editor even when restoring a tall tool window.
         val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(0.dp)
         val limit = (available / 2).coerceAtMost(MAX_PANEL_HEIGHT.dp)
-        val desired =
-            if (selectedTab == BottomTab.DATABASE && !isUserSized && constraints.hasBoundedHeight) {
-                val wanted = (maxHeight * DATABASE_TAB_HEIGHT_FRACTION).coerceAtMost(MAX_PANEL_HEIGHT.dp)
-                maxOf(panelHeight, wanted)
+        val automatic =
+            if (selectedTab == BottomTab.DATABASE && constraints.hasBoundedHeight) {
+                maxOf(DEFAULT_PANEL_HEIGHT.dp, maxHeight * DATABASE_TAB_HEIGHT_FRACTION)
             } else {
-                panelHeight
+                DEFAULT_PANEL_HEIGHT.dp
             }
-
-        val height = desired.coerceAtMost(limit)
+        val minimum = minOf(MIN_PANEL_HEIGHT.dp, limit)
+        val height = (preferredHeight ?: automatic).coerceIn(minimum, limit)
+        val resize: (Dp) -> Unit = { delta ->
+            val shown = (preferredHeight ?: automatic).coerceIn(minimum, limit)
+            val next = (shown - delta).coerceIn(minimum, limit)
+            preferredHeight = next
+            onHeightChange(next.value.roundToInt())
+        }
 
         Column(
             modifier =
@@ -126,12 +141,16 @@ public fun BottomPanel(
         ) {
             // Top resize handle: 1dp visible line centered in the shared wide hit area.
             HorizontalDragHandle(
-                onDelta = { delta ->
-                    // A drag continues from the height on screen; later tabs keep what the user chose.
-                    val shown = if (isUserSized) panelHeight else height
-                    isUserSized = true
-                    panelHeight = (shown - delta).coerceIn(MIN_PANEL_HEIGHT.dp.coerceAtMost(limit), limit)
-                },
+                onDelta = resize,
+                modifier =
+                    Modifier.workspaceResize(
+                        sidebar = false,
+                        onDelta = resize,
+                        onReset = {
+                            preferredHeight = null
+                            onHeightChange(null)
+                        },
+                    ),
             )
 
             // Tab strip.

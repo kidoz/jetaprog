@@ -67,11 +67,13 @@ import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.AgentActions
+import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
@@ -108,10 +110,10 @@ import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.VerticalDragHandle
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
-import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
 import su.kidoz.jetaprog.app.ui.components.documentLineEnding
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
@@ -190,10 +192,12 @@ import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.NotificationType
+import su.kidoz.jetaprog.project.state.PanelLayout
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Activity-bar items that render a panel in the left tool window. */
 private val SIDEBAR_PANEL_ITEMS =
@@ -388,9 +392,7 @@ public fun MainScreen(app: JetaProgApplication) {
         val narrow = panelBudget < Dimensions.toolWindowMinWidth.dp
         // Preserve the saved selection while space is temporarily constrained.
         var selectedActivityItem by remember(currentSession) {
-            val name = currentSession.panelLayout.value.sidebarItem
-            val restored = ActivityBarItem.entries.firstOrNull { it.name == name && it != ActivityBarItem.SETTINGS }
-            mutableStateOf<ActivityBarItem?>(restored ?: ActivityBarItem.PROJECT)
+            mutableStateOf(currentSession.panelLayout.value.restoredSidebar())
         }
         var compactItem by remember(currentSession, narrow) {
             val initial =
@@ -404,10 +406,18 @@ public fun MainScreen(app: JetaProgApplication) {
         MainScreenContent(
             app = app,
             panelBudget = panelBudget,
+            workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp,
             session = currentSession,
             settingsState = settingsState,
             selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
-            onSelectedActivityItemChange = { if (narrow) compactItem = it else selectedActivityItem = it },
+            onSelectedActivityItemChange = { item ->
+                if (narrow) {
+                    compactItem = item
+                } else {
+                    selectedActivityItem = item
+                    currentSession.panelLayout.update { it.withSidebar(item) }
+                }
+            },
             browseLocation = browseLocation,
             coroutineScope = coroutineScope,
         )
@@ -454,6 +464,7 @@ private suspend fun handlePickedPath(
 private fun MainScreenContent(
     app: JetaProgApplication,
     panelBudget: Dp,
+    workspaceWidth: Dp,
     session: ProjectSession,
     settingsState: su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState,
     selectedActivityItem: ActivityBarItem?,
@@ -580,10 +591,6 @@ private fun MainScreenContent(
         onDispose { notificationId?.let(notificationCenter::dismiss) }
     }
 
-    LaunchedEffect(selectedActivityItem, narrowWorkspace) {
-        if (narrowWorkspace) return@LaunchedEffect
-        session.panelLayout.update { it.copy(sidebarItem = selectedActivityItem?.name) }
-    }
     val selectActivity by rememberUpdatedState(onSelectedActivityItemChange)
     LaunchedEffect(session) {
         session.gitViewModel.diffFocus.collect {
@@ -1239,12 +1246,33 @@ private fun MainScreenContent(
                     val minWidth = Dimensions.toolWindowMinWidth.dp
                     val maxWidth =
                         when {
-                            narrowWorkspace -> Dimensions.toolWindowDefaultWidth.dp
-                            sidebarItem == ActivityBarItem.VCS -> Dimensions.toolWindowMaxWidth.dp
-                            else -> minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
+                            sidebarItem == ActivityBarItem.VCS -> {
+                                (workspaceWidth / 2).coerceIn(minWidth, Dimensions.toolWindowMaxWidth.dp)
+                            }
+
+                            narrowWorkspace -> {
+                                Dimensions.toolWindowDefaultWidth.dp
+                            }
+
+                            else -> {
+                                minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
+                            }
                         }
-                    val layout by session.panelLayout.collectAsState()
-                    val leftPanelWidth = layout.projectPanelWidth.dp.coerceInDp(minWidth, maxWidth)
+                    // Accumulate every drag event, including multiple sub-dp movements between frames.
+                    var preferredWidth by remember(session, narrowWorkspace) {
+                        mutableStateOf(session.panelLayout.value.projectPanelWidth.dp)
+                    }
+                    val leftPanelWidth = preferredWidth.coerceIn(minWidth, maxWidth)
+                    val setWidth: (Dp) -> Unit = { width ->
+                        preferredWidth = width
+                        if (!narrowWorkspace) {
+                            session.panelLayout.update { it.copy(projectPanelWidth = width.value.roundToInt()) }
+                        }
+                    }
+                    val resize: (Dp) -> Unit = { delta ->
+                        val shown = preferredWidth.coerceIn(minWidth, maxWidth)
+                        setWidth((shown + delta).coerceIn(minWidth, maxWidth))
+                    }
                     val panelModifier = Modifier.width(leftPanelWidth).fillMaxHeight()
                     when (sidebarItem) {
                         ActivityBarItem.SEARCH -> {
@@ -1340,10 +1368,11 @@ private fun MainScreenContent(
                             ProjectPanel(
                                 projectPath = currentProjectPath,
                                 activePath = editorState.activeDocumentUri?.value?.filePath(),
-                                // A single click reveals the editor and leaves the
-                                // keyboard in the tree, as IntelliJ does.
+                                // Keep focus in the tree only when it stays on screen.
                                 onFileOpen = { path ->
-                                    session.editorViewModel.dispatch(EditorIntent.OpenFile(path, requestFocus = false))
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
+                                    )
                                 },
                                 modifier = panelModifier,
                                 fileSystem = app.fileSystem,
@@ -1400,10 +1429,13 @@ private fun MainScreenContent(
                         }
                     }
                     VerticalDragHandle(
-                        onDelta = { delta ->
-                            val next = (leftPanelWidth + delta).coerceInDp(minWidth, maxWidth)
-                            session.panelLayout.update { it.copy(projectPanelWidth = next.value.toInt()) }
-                        },
+                        onDelta = resize,
+                        modifier =
+                            Modifier.workspaceResize(
+                                sidebar = true,
+                                onDelta = resize,
+                                onReset = { setWidth(PanelLayout().projectPanelWidth.dp) },
+                            ),
                     )
                 }
 
@@ -1774,6 +1806,8 @@ private fun MainScreenContent(
             selectedBottomTab?.let { tab ->
                 BottomPanel(
                     selectedTab = tab,
+                    initialHeight = session.panelLayout.value.bottomPanelHeight,
+                    onHeightChange = { height -> session.panelLayout.update { it.copy(bottomPanelHeight = height) } },
                     problemsCount = editorState.workspaceDiagnostics.size,
                     failedTestsCount = gradleState.testRun?.failedCount ?: 0,
                     onSelectTab = { newTab ->
