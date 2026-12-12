@@ -230,7 +230,7 @@ private fun CallStack(
     if (state.frames.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(Spacing.md.dp)) {
             Text(
-                if (state.status == DebugStatus.RUNNING) "Running…" else "Not paused",
+                if (state.status == DebugStatus.RUNNING) "Running…" else "No active session",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 12.sp,
             )
@@ -533,7 +533,13 @@ private fun VariablesTree(
                     modifier = Modifier.size(Dimensions.iconMd.dp),
                 )
                 Text(
-                    "Variables are unavailable while the program is running.",
+                    if (state.status ==
+                        DebugStatus.RUNNING
+                    ) {
+                        "Pause to inspect variables."
+                    } else {
+                        "Start debugging to inspect variables."
+                    },
                     color = LocalIntelliJColors.current.textMuted,
                     fontSize = 12.5.sp,
                 )

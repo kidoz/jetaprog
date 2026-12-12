@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.welcome
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -67,6 +68,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.JetaProgLogo
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
@@ -312,7 +314,7 @@ private fun MainPane(
         modifier = modifier.fillMaxHeight().background(LocalIntelliJColors.current.background),
         contentPadding = PaddingValues(horizontal = Spacing.xl.dp, vertical = Spacing.lg.dp),
     ) {
-        item { ActionBar(query = state.query, onIntent = onIntent) }
+        item { ActionBar(query = state.query, onIntent = onIntent, showSearch = state.recents.isNotEmpty()) }
         item {
             Spacer(Modifier.height(Spacing.xl.dp))
             Text(
@@ -343,6 +345,7 @@ private fun MainPane(
 internal fun ActionBar(
     query: String,
     onIntent: (WelcomeIntent) -> Unit,
+    showSearch: Boolean = true,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         if (maxWidth >= Dimensions.welcomeActionsBreakpoint.dp) {
@@ -350,20 +353,24 @@ internal fun ActionBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
             ) {
-                SearchField(
-                    query = query,
-                    onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
-                    modifier = Modifier.weight(1f),
-                )
+                if (showSearch) {
+                    SearchField(
+                        query = query,
+                        onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 WelcomeActions(onIntent)
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
-                SearchField(
-                    query = query,
-                    onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (showSearch) {
+                    SearchField(
+                        query = query,
+                        onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -469,6 +476,7 @@ private fun RecentRow(
                 .height(Dimensions.welcomeRecentRowHeight.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                 .background(if (isHovered) LocalIntelliJColors.current.welcomeRecentRowHover else Color.Transparent)
+                .focusOutline()
                 .hoverable(interactionSource)
                 .clickable(onClick = onOpen)
                 .padding(horizontal = Spacing.md.dp),
@@ -503,11 +511,11 @@ private fun RecentRow(
             )
             Text(
                 text = project.path,
-                color = LocalIntelliJColors.current.textMuted,
+                color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 12.sp,
                 fontFamily = JetaProgFonts.jetBrainsMono,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)),
             )
         }
         Text(

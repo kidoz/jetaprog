@@ -132,6 +132,10 @@ public fun DatabaseToolWindow(
     var pendingDeleteProfile by remember { mutableStateOf<DatabaseConnectionProfile?>(null) }
     var connectionsHeight by remember { mutableStateOf(Dimensions.databaseConnectionListHeight.dp) }
 
+    val addConnection = {
+        dispatch(DatabaseIntent.ClearDialogTestState)
+        dialogRequest = ConnectionDialogRequest(DatabaseConnectionProfile.create(), isNew = true)
+    }
     ToolWindow(
         title = "Database",
         isVisible = true,
@@ -141,10 +145,7 @@ public fun DatabaseToolWindow(
         actions = {
             ToolWindowButton(
                 icon = Icons.Default.Add,
-                onClick = {
-                    dispatch(DatabaseIntent.ClearDialogTestState)
-                    dialogRequest = ConnectionDialogRequest(DatabaseConnectionProfile.create(), isNew = true)
-                },
+                onClick = addConnection,
                 contentDescription = "Add connection",
             )
             ToolWindowButton(
@@ -181,34 +182,45 @@ public fun DatabaseToolWindow(
         },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            ConnectionList(
-                state = state,
-                height = connectionsHeight,
-                dispatch = dispatch,
-                onEdit = { profile ->
-                    dispatch(DatabaseIntent.ClearDialogTestState)
-                    dialogRequest = ConnectionDialogRequest(profile, isNew = false)
-                },
-            )
-            HorizontalDragHandle(
-                onDelta = { delta ->
-                    connectionsHeight =
-                        (connectionsHeight + delta).coerceInDp(
-                            min = Dimensions.databaseConnectionListMinHeight.dp,
-                            max = Dimensions.databaseConnectionListMaxHeight.dp,
-                        )
-                },
-            )
-            ConnectionToolbar(state = state, dispatch = dispatch)
-            DatabaseSchemaTree(
-                profile = state.selectedProfile,
-                schemas = state.schemas,
-                filter = state.schemaFilter,
-                includeSystemSchemas = state.includeSystemSchemas,
-                isLoading = state.operation == DatabaseOperation.INTROSPECTING,
-                dispatch = dispatch,
-                modifier = Modifier.weight(1f),
-            )
+            if (state.profiles.isEmpty() && !state.isLoadingProfiles) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).padding(Spacing.md.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.CenterVertically),
+                ) {
+                    Text("Connect to PostgreSQL or StarRocks", color = LocalIntelliJColors.current.textSecondary)
+                    IntelliJButton("Add connection", onClick = addConnection, style = ButtonStyle.PRIMARY)
+                }
+            } else {
+                ConnectionList(
+                    state = state,
+                    height = connectionsHeight,
+                    dispatch = dispatch,
+                    onEdit = { profile ->
+                        dispatch(DatabaseIntent.ClearDialogTestState)
+                        dialogRequest = ConnectionDialogRequest(profile, isNew = false)
+                    },
+                )
+                HorizontalDragHandle(
+                    onDelta = { delta ->
+                        connectionsHeight =
+                            (connectionsHeight + delta).coerceInDp(
+                                min = Dimensions.databaseConnectionListMinHeight.dp,
+                                max = Dimensions.databaseConnectionListMaxHeight.dp,
+                            )
+                    },
+                )
+                ConnectionToolbar(state = state, dispatch = dispatch)
+                DatabaseSchemaTree(
+                    profile = state.selectedProfile,
+                    schemas = state.schemas,
+                    filter = state.schemaFilter,
+                    includeSystemSchemas = state.includeSystemSchemas,
+                    isLoading = state.operation == DatabaseOperation.INTROSPECTING,
+                    dispatch = dispatch,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             state.error?.let { error ->
                 DatabaseErrorBanner(
                     message = error,
@@ -271,13 +283,6 @@ private fun ConnectionList(
                 rowHeight = Dimensions.databaseSchemaRowHeight.dp,
                 count = 3,
                 modifier = Modifier.fillMaxWidth().height(height),
-            )
-        }
-
-        state.profiles.isEmpty() -> {
-            EmptyNavigatorMessage(
-                text = "No connections. Use + to add PostgreSQL or StarRocks.",
-                modifier = Modifier.height(height),
             )
         }
 

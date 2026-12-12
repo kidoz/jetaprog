@@ -109,7 +109,7 @@ public fun FindInFilesPanel(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
                 singleLine = true,
-                placeholder = "Search files",
+                placeholder = "Find text in project",
                 trailingContent = {
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp)) {
                         SearchFieldAction(

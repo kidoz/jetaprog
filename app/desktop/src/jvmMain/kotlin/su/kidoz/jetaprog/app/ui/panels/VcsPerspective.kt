@@ -90,6 +90,7 @@ public fun VcsMainArea(
     onOpenFile: ((String) -> Unit)? = null,
     onCopyHash: ((String) -> Unit)? = null,
     onReturnToEditor: (() -> Unit)? = null,
+    onOpenProject: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     if (!state.isRepository) {
@@ -98,6 +99,7 @@ public fun VcsMainArea(
                 "Open a Git repository to inspect its changes and history.",
                 color = LocalIntelliJColors.current.textSecondary,
             )
+            onOpenProject?.let { IntelliJButton("Open project…", onClick = it) }
             onReturnToEditor?.let { IntelliJButton("Return to editor", onClick = it) }
         }
         return
