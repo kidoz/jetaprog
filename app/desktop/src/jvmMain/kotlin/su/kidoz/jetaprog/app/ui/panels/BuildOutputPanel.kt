@@ -593,7 +593,7 @@ private fun BuildOutputArea(
     val coroutineScope = rememberCoroutineScope()
     val shouldFollowOutput = !listState.canScrollForward
 
-    LaunchedEffect(output.size) {
+    LaunchedEffect(output) {
         if (output.isNotEmpty() && shouldFollowOutput) {
             listState.scrollToItem(output.lastIndex)
         }
@@ -608,21 +608,23 @@ private fun BuildOutputArea(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .horizontalScroll(horizontalState)
-                        .padding(
-                            start = Spacing.sm.dp,
-                            top = Spacing.sm.dp,
-                            end = Spacing.lg.dp,
-                            bottom = Spacing.lg.dp,
-                        ),
-                state = listState,
-            ) {
-                items(output) { line ->
-                    OutputLineRow(line = line, colors = colors)
+            SelectionContainer {
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(horizontalState)
+                            .padding(
+                                start = Spacing.sm.dp,
+                                top = Spacing.sm.dp,
+                                end = Spacing.lg.dp,
+                                bottom = Spacing.lg.dp,
+                            ),
+                    state = listState,
+                ) {
+                    items(output) { line ->
+                        OutputLineRow(line = line, colors = colors)
+                    }
                 }
             }
             VerticalScrollbar(
@@ -634,32 +636,33 @@ private fun BuildOutputArea(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             )
             if (listState.canScrollForward) {
-                ToolWindowTooltip("Jump to latest output") {
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(output.lastIndex)
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(Spacing.md.dp)
-                                .size(Dimensions.buttonHeight.dp)
-                                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                .background(colors.elevated)
-                                .border(
-                                    Dimensions.splitterThickness.dp,
-                                    colors.divider,
-                                    RoundedCornerShape(Dimensions.cornerRadius.dp),
-                                ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Jump to latest output",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(Dimensions.iconMd.dp),
-                        )
+                Box(Modifier.align(Alignment.BottomEnd)) {
+                    ToolWindowTooltip("Jump to latest output") {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(output.lastIndex)
+                                }
+                            },
+                            modifier =
+                                Modifier
+                                    .padding(Spacing.md.dp)
+                                    .size(Dimensions.buttonHeight.dp)
+                                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                    .background(colors.elevated)
+                                    .border(
+                                        Dimensions.splitterThickness.dp,
+                                        colors.divider,
+                                        RoundedCornerShape(Dimensions.cornerRadius.dp),
+                                    ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Jump to latest output",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(Dimensions.iconMd.dp),
+                            )
+                        }
                     }
                 }
             }
