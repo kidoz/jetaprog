@@ -117,6 +117,7 @@ public fun EditorPanel(
                 description = "Display line numbers in the gutter",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Show Line Numbers",
                     checked = settings.showLineNumbers,
                     onCheckedChange = { onIntent(SettingsIntent.SetShowLineNumbers(it)) },
                 )
@@ -127,6 +128,7 @@ public fun EditorPanel(
                 description = "Display minimap on the right side",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Show Minimap",
                     checked = settings.showMinimap,
                     onCheckedChange = { onIntent(SettingsIntent.SetShowMinimap(it)) },
                 )
@@ -137,6 +139,7 @@ public fun EditorPanel(
                 description = "Wrap long lines at the viewport edge",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Word Wrap",
                     checked = settings.wordWrap,
                     onCheckedChange = { onIntent(SettingsIntent.SetWordWrap(it)) },
                 )
@@ -147,6 +150,7 @@ public fun EditorPanel(
                 description = "Display whitespace characters (spaces, tabs)",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Show Whitespace",
                     checked = settings.showWhitespace,
                     onCheckedChange = { onIntent(SettingsIntent.SetShowWhitespace(it)) },
                 )
@@ -157,6 +161,7 @@ public fun EditorPanel(
                 description = "Highlight the line with the cursor",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Highlight Current Line",
                     checked = settings.highlightCurrentLine,
                     onCheckedChange = { onIntent(SettingsIntent.SetHighlightCurrentLine(it)) },
                 )
@@ -169,6 +174,7 @@ public fun EditorPanel(
                 description = "Display import and include blocks on one line",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Collapse imports by default",
                     checked = settings.collapseImportsByDefault,
                     onCheckedChange = { onIntent(SettingsIntent.SetCollapseImportsByDefault(it)) },
                 )
@@ -182,6 +188,7 @@ public fun EditorPanel(
                 description = "Highlight matching brackets",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Bracket Matching",
                     checked = settings.bracketMatching,
                     onCheckedChange = { onIntent(SettingsIntent.SetBracketMatching(it)) },
                 )
@@ -192,6 +199,7 @@ public fun EditorPanel(
                 description = "Automatically close brackets and quotes",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Auto-Close Brackets",
                     checked = settings.autoCloseBrackets,
                     onCheckedChange = { onIntent(SettingsIntent.SetAutoCloseBrackets(it)) },
                 )
@@ -205,6 +213,7 @@ public fun EditorPanel(
                 description = "Automatically save files after a delay",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Auto-Save",
                     checked = settings.autoSave,
                     onCheckedChange = { onIntent(SettingsIntent.SetAutoSave(it)) },
                 )
@@ -232,6 +241,7 @@ public fun EditorPanel(
                 description = "Remove trailing whitespace when saving",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Trim Trailing Whitespace",
                     checked = settings.trimTrailingWhitespace,
                     onCheckedChange = { onIntent(SettingsIntent.SetTrimTrailingWhitespace(it)) },
                 )
@@ -242,6 +252,7 @@ public fun EditorPanel(
                 description = "Ensure files end with a newline",
             ) {
                 IntelliJCheckbox(
+                    accessibleLabel = "Insert Final Newline",
                     checked = settings.insertFinalNewline,
                     onCheckedChange = { onIntent(SettingsIntent.SetInsertFinalNewline(it)) },
                 )

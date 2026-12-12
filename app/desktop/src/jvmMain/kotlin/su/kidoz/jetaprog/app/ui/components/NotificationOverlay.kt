@@ -124,7 +124,7 @@ private fun NotificationToast(
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    notification.autoDismissMs?.let { ms ->
+    notification.autoDismissMs?.takeIf { notification.actions.isEmpty() }?.let { ms ->
         LaunchedEffect(notification.id) {
             delay(ms)
             onDismiss()

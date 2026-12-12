@@ -103,6 +103,7 @@ public fun <T> IntelliJDropdown(
                         .clip(shape)
                         .background(backgroundColor)
                         .border(1.dp, borderColor, shape)
+                        .focusOutline()
                         .hoverable(interactionSource)
                         .semantics {
                             val selection = itemToString(selectedItem)
@@ -187,6 +188,7 @@ private fun DropdownMenuItem(
                 .fillMaxWidth()
                 .heightIn(min = Dimensions.treeNodeHeight.dp)
                 .background(backgroundColor)
+                .focusOutline()
                 .hoverable(interactionSource)
                 .clickable(onClick = onClick)
                 .padding(horizontal = Spacing.md.dp),

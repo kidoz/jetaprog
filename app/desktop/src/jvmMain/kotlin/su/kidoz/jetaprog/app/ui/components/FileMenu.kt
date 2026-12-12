@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -47,6 +49,7 @@ public fun FileMenu(
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    shortcut: (String) -> String? = { DefaultKeymap.getShortcut(it)?.toDisplayString(DefaultKeymap.isMac) },
 ) {
     var expanded by remember { mutableStateOf(false) }
     var triggerHeightPx by remember { mutableStateOf(0) }
@@ -68,7 +71,8 @@ public fun FileMenu(
                         } else {
                             Color.Transparent
                         },
-                    ).hoverable(interactionSource)
+                    ).focusOutline()
+                    .hoverable(interactionSource)
                     .clickable { expanded = !expanded }
                     .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         ) {
@@ -104,7 +108,7 @@ public fun FileMenu(
                     )
                     FileMenuItem(
                         text = "Open Project...",
-                        shortcut = "Ctrl+Shift+O",
+                        shortcut = shortcut(FileActions.OPEN_PROJECT),
                         onClick = {
                             expanded = false
                             onOpenProject()
@@ -113,7 +117,7 @@ public fun FileMenu(
                     MenuDivider()
                     FileMenuItem(
                         text = "Open File...",
-                        shortcut = "Ctrl+O",
+                        shortcut = shortcut(FileActions.OPEN_FILE),
                         onClick = {
                             expanded = false
                             onOpenFile()
@@ -122,7 +126,7 @@ public fun FileMenu(
                     MenuDivider()
                     FileMenuItem(
                         text = "Save",
-                        shortcut = "Ctrl+S",
+                        shortcut = shortcut(FileActions.SAVE),
                         onClick = {
                             expanded = false
                             onSave()
@@ -130,7 +134,7 @@ public fun FileMenu(
                     )
                     FileMenuItem(
                         text = "Save As...",
-                        shortcut = "Ctrl+Shift+S",
+                        shortcut = shortcut(FileActions.SAVE_AS),
                         onClick = {
                             expanded = false
                             onSaveAs()
@@ -139,7 +143,7 @@ public fun FileMenu(
                     MenuDivider()
                     FileMenuItem(
                         text = "Settings...",
-                        shortcut = "Ctrl+,",
+                        shortcut = shortcut(FileActions.SETTINGS),
                         onClick = {
                             expanded = false
                             onSettings()
@@ -177,7 +181,8 @@ private fun FileMenuItem(
                 .fillMaxWidth()
                 .background(
                     if (isHovered) LocalIntelliJColors.current.menuItemHover else Color.Transparent,
-                ).hoverable(interactionSource)
+                ).focusOutline()
+                .hoverable(interactionSource)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

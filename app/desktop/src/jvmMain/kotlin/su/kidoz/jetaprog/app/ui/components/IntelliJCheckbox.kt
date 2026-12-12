@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +72,7 @@ public fun IntelliJCheckbox(
     Row(
         modifier =
             modifier
+                .focusOutline()
                 .hoverable(interactionSource)
                 .semantics { accessibleLabel?.let { contentDescription = it } }
                 .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
@@ -97,7 +97,7 @@ public fun IntelliJCheckbox(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = LocalIntelliJColors.current.buttonPrimaryForeground,
                     modifier = Modifier.size(14.dp),
                 )
             }

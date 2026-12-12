@@ -98,6 +98,7 @@ public fun PopupListRow(
                 .fillMaxWidth()
                 .height(height)
                 .background(background)
+                .focusOutline()
                 .hoverable(interactionSource)
                 .clickable(onClick = onClick),
     ) {

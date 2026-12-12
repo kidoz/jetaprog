@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,9 +75,15 @@ public fun IntelliJButton(
                 .heightIn(min = Dimensions.buttonHeight.dp)
                 .clip(shape)
                 .background(backgroundColor)
+                .focusOutline(filled = style != ButtonStyle.SECONDARY)
                 .hoverable(interactionSource)
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = Spacing.lg.dp, vertical = Spacing.sm.dp),
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ).padding(horizontal = Spacing.lg.dp, vertical = Spacing.sm.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
