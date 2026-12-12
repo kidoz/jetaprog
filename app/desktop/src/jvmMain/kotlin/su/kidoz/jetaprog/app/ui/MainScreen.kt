@@ -2026,6 +2026,7 @@ private fun MainScreenContent(
         // last children so they sit above everything except modals.
         PluginDialogHost(requestQueue = app.pluginDialogRequests)
         McpApprovalHost(requests = app.mcpApprovals)
+        McpApprovalHost(requests = app.gradleApprovals)
         // Above the dialogs that open it (New Project, Clone Repository).
         FilePickerHost(viewModel = app.filePickerViewModel)
         NotificationOverlay(

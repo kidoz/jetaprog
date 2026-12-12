@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
+import su.kidoz.jetaprog.app.gradle.TrustedGradleExecutionService
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
 import su.kidoz.jetaprog.app.keymap.CommandActions
@@ -192,6 +193,7 @@ import java.io.File
  * @param databaseProfileStore Global password-free database profile persistence.
  * @param databaseCredentialStore Process-only database credential storage.
  * @param ideMcpEndpoint Supplies the session's embedded MCP endpoint for the agent.
+ * @param approveGradle Asks the user before the first Gradle operation in this session.
  */
 public class ProjectSession(
     public val projectPath: String,
@@ -210,9 +212,11 @@ public class ProjectSession(
     /** Application-wide keymap honoring user shortcut overrides. */
     private val keymapManager: KeymapManager,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
+    approveGradle: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val gradleExecutionService = JvmGradleExecutionService(processExecutor)
+    private val gradleExecutionService =
+        TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
     private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope)
     private val databaseExecutionService = JvmDatabaseExecutionService()
 

@@ -93,6 +93,7 @@ public class JetaProgApplication(
     public var mcpServer: EmbeddedMcpServer = newProjectMcpServer()
         private set
 
+    internal val gradleApprovals = McpApprovalRequests()
     private var clientConfig: File? = null
 
     /**
@@ -268,6 +269,15 @@ public class JetaProgApplication(
                     keymapManager = keymapManager,
                     ideMcpEndpoint = {
                         server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
+                    },
+                    approveGradle = {
+                        gradleApprovals.confirm(
+                            title = "Allow Gradle for this project?",
+                            message =
+                                "Gradle can run code from $projectPath on your computer. " +
+                                    "Allow builds and sync for this session only if you trust this project. " +
+                                    "Deny to continue editing without Gradle.",
+                        )
                     },
                 )
             starting = newSession
