@@ -1539,28 +1539,33 @@ private fun MainScreenContent(
                                             )
                                         }
                             }
-                            Breadcrumbs(
-                                segments = pathBreadcrumbs + symbolBreadcrumbs,
-                                onSegmentClick = { segment ->
-                                    val position = segment.position
-                                    when {
-                                        segment.type == BreadcrumbType.SYMBOL && position != null -> {
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.NavigateTo(path = segment.path, position = position),
-                                            )
-                                        }
+                            // If the bottom panel leaves room for only a few lines, prioritize the source.
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val reserve = Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight * 2
+                                if (maxHeight < reserve.dp) return@BoxWithConstraints
+                                Breadcrumbs(
+                                    segments = pathBreadcrumbs + symbolBreadcrumbs,
+                                    onSegmentClick = { segment ->
+                                        val position = segment.position
+                                        when {
+                                            segment.type == BreadcrumbType.SYMBOL && position != null -> {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.NavigateTo(path = segment.path, position = position),
+                                                )
+                                            }
 
-                                        segment.type == BreadcrumbType.FILE -> {
-                                            session.editorViewModel.dispatch(EditorIntent.OpenFile(segment.path))
-                                        }
+                                            segment.type == BreadcrumbType.FILE -> {
+                                                session.editorViewModel.dispatch(EditorIntent.OpenFile(segment.path))
+                                            }
 
-                                        segment.type == BreadcrumbType.DIRECTORY ||
-                                            segment.type == BreadcrumbType.PROJECT -> {
-                                            breadcrumbPopupDirectory = segment.path
+                                            segment.type == BreadcrumbType.DIRECTORY ||
+                                                segment.type == BreadcrumbType.PROJECT -> {
+                                                breadcrumbPopupDirectory = segment.path
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                             breadcrumbPopupDirectory?.let { directory ->
                                 BreadcrumbDirectoryPopup(
                                     directory = directory,
