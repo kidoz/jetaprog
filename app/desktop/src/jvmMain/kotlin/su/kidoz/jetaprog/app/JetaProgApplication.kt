@@ -4,12 +4,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -146,6 +150,7 @@ public class JetaProgApplication(
 
     /** Long-lived scope for application-level observers (settings → keymap). */
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val transitions = ProjectTransitionQueue(appScope)
 
     /**
      * The appearance settings stream, used to drive the IDE color theme.
@@ -249,7 +254,7 @@ public class JetaProgApplication(
      * @param projectPath The root path of the project to open.
      */
     public suspend fun openProject(projectPath: String) {
-        projectTransitions.openProject(projectPath)
+        transitions.run { projectTransitions.openProject(projectPath) }
     }
 
     private suspend fun replaceProject(projectPath: String) {
@@ -292,7 +297,7 @@ public class JetaProgApplication(
      * Prompts for unsaved changes, then closes the project and returns to the Welcome Hub.
      */
     public suspend fun closeProject() {
-        projectTransitions.closeProject()
+        transitions.run { projectTransitions.closeProject() }
     }
 
     private suspend fun closeCurrentProject() {
@@ -304,7 +309,7 @@ public class JetaProgApplication(
     }
 
     internal fun requestExit(onExit: () -> Unit) {
-        projectTransitions.requestExit(onExit)
+        appScope.launch { transitions.run { projectTransitions.requestExit(onExit) } }
     }
 
     internal fun cancelPendingProjectTransition() {
@@ -312,10 +317,10 @@ public class JetaProgApplication(
     }
 
     internal suspend fun discardPendingProjectTransition(): PendingProjectTransition? =
-        projectTransitions.discardPending()
+        transitions.run { projectTransitions.discardPending() }
 
     internal suspend fun saveAllAndResumePendingProjectTransition(): PendingProjectTransition? =
-        projectTransitions.saveAllAndResumePending()
+        transitions.run { projectTransitions.saveAllAndResumePending() }
 
     /**
      * Initializes the application.
@@ -373,8 +378,10 @@ public class JetaProgApplication(
      * Shuts down the application.
      */
     public suspend fun shutdown() {
+        appScope.cancel()
         _session.value?.shutdown()
         mcpServer.stop()
+        cloneRepositoryViewModel.dispose()
         welcomeViewModel.dispose()
         newProjectViewModel.dispose()
         filePickerViewModel.dispose()
@@ -401,6 +408,15 @@ public class JetaProgApplication(
             message = exception.message,
         )
     }
+}
+
+/** The project lifetime belongs to the application, independent of the requesting screen. */
+internal class ProjectTransitionQueue(
+    private val applicationScope: CoroutineScope,
+) {
+    private val mutex = Mutex()
+
+    suspend fun <T> run(block: suspend () -> T): T = applicationScope.async { mutex.withLock { block() } }.await()
 }
 
 internal sealed interface PendingProjectTransition {

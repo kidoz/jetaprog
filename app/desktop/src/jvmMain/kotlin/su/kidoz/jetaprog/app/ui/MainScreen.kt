@@ -304,6 +304,23 @@ public fun MainScreen(app: JetaProgApplication) {
         }
     }
 
+    // Project startup must survive removal of the Welcome Hub.
+    LaunchedEffect(app.cloneRepositoryViewModel) {
+        app.cloneRepositoryViewModel.effects.collect { effect ->
+            when (effect) {
+                is CloneRepositoryEffect.Cloned -> {
+                    app.openProject(effect.projectPath)
+                    if (app.session.value?.projectPath == effect.projectPath) {
+                        app.notificationCenter.info(
+                            title = "Repository cloned",
+                            message = "Opened ${File(effect.projectPath).name}.",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     val currentSession = session
     if (currentSession == null) {
         // No project open — show the Welcome Hub.
@@ -339,19 +356,6 @@ public fun MainScreen(app: JetaProgApplication) {
             )
             // Above the dialogs that open it.
             FilePickerHost(viewModel = app.filePickerViewModel)
-            LaunchedEffect(app.cloneRepositoryViewModel) {
-                app.cloneRepositoryViewModel.effects.collect { effect ->
-                    when (effect) {
-                        is CloneRepositoryEffect.Cloned -> {
-                            app.notificationCenter.info(
-                                title = "Repository cloned",
-                                message = "Opened ${effect.projectPath.substringAfterLast('/')}.",
-                            )
-                            app.openProject(effect.projectPath)
-                        }
-                    }
-                }
-            }
         }
         return
     }
