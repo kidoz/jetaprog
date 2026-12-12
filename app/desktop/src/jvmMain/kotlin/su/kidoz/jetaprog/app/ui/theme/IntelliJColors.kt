@@ -419,6 +419,59 @@ public object Spacing {
 public object Dimensions {
     // Shell
     public const val activityBarWidth: Int = 48
+
+    /** Minimum source columns to reserve before showing secondary panes. */
+    public const val editorMinColumns: Int = 40
+
+    /** File icon, close target, gaps and padding surrounding the tab label. */
+    public const val tabContentInsets: Int = 88
+
+    /** Omit the decorative avatar before it displaces the first prompt. */
+    public const val agentIntroMinHeight: Int = 180
+
+    /** Gutter icons and editor insets, excluding digits. */
+    public const val editorFixedInsets: Int = 56
+
+    /** Minimum measured gutter digit advance. */
+    public const val gutterDigitWidth: Int = 10
+
+    /** Fold controls and insets in the gutter. */
+    public const val gutterInsets: Int = 36
+
+    /** Back and forward buttons, padding and a divider. */
+    public const val toolbarHistoryWidth: Int = 72
+
+    /** Room for navigation, branch, update and push buttons including badges. */
+    public const val toolbarGitActionsWidth: Int = 360
+
+    /** Narrow configuration selector width. */
+    public const val compactRunSelectorWidth: Int = 96
+
+    /** Maximum space reserved for the default configuration label. */
+    public const val runSelectorWidth: Int = 250
+
+    /** Width at which to show the full status group. */
+    public const val fullStatusWidth: Int = 960
+
+    /** Width available for a conversation and its task panel. */
+    public const val agentInspectorBreakpoint: Int = 760
+
+    /** Minimum width for the settings tree alongside the form. */
+    public const val settingsTreeBreakpoint: Int = 600
+
+    /** Width of a short numeric preference field. */
+    public const val settingsNumericWidth: Int = 80
+
+    /** Minimum pointer target for compact actions. */
+    public const val compactActionSize: Int = 24
+
+    /** Active and focused control indicator thickness. */
+    public const val activeRule: Int = 2
+
+    /** Preferred first window dimensions. */
+    public const val initialWidth: Int = 1280
+    public const val initialHeight: Int = 800
+    public const val trafficLightDiameter: Int = 12
     public const val titleBarHeight: Int = 30
     public const val statusBarHeight: Int = 24
     public const val menuBarHeight: Int = 32
@@ -596,6 +649,12 @@ public object Dimensions {
 
     // Dialogs
     public const val dialogNewProjectWidth: Int = 600
+
+    /** Run configuration form bounds and the optional list beside it. */
+    public const val configurationWidth: Int = 800
+    public const val configurationHeight: Int = 600
+    public const val configurationListWidth: Int = 250
+    public const val configurationSplitWidth: Int = 620
     public const val dialogSettingsWidth: Int = 900
     public const val dialogSettingsHeight: Int = 650
     public const val dialogSettingsNavWidth: Int = 220
