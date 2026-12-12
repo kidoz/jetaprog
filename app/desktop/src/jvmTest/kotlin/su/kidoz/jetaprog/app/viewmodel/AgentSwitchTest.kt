@@ -33,6 +33,7 @@ import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COMMAND
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
+import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
@@ -180,7 +181,7 @@ class AgentSwitchTest {
             assertEquals(null, state.agentNotice)
             assertEquals(listOf("/bin/grok", "agent", "stdio"), configs.last().command)
             assertEquals("claude", jsonAgentId(files.entries.first { it.key.contains("agent-history") }.value))
-            assertEquals("grok", jsonAgentId(files.getValue("/proj/.jetaprog/agent-prefs.json")))
+            assertEquals("grok", jsonAgentId(files.getValue("${projectUserData("/proj").path}/agent-prefs.json")))
             assertTrue(files.values.any { it.contains("Build it") })
         }
 
@@ -224,7 +225,7 @@ class AgentSwitchTest {
     @Test
     fun anOlderChatWithoutAnAgentIdStaysOnClaude() =
         runTest {
-            files["/proj/.jetaprog/agent-history/old.json"] =
+            files["${projectUserData("/proj").path}/agent-history/old.json"] =
                 """{"id":"old","title":"Old","savedAtEpochMillis":1,"agentSessionId":"saved","messages":[{"role":"USER","text":"Build it"}]}"""
             val configs = mutableListOf<StdioAgentConfig>()
             val transports = mutableListOf<SwitchTransport>()
@@ -254,7 +255,7 @@ class AgentSwitchTest {
     @Test
     fun aSavedChatReconnectsToItsOwnAgent() =
         runTest {
-            files["/proj/.jetaprog/agent-history/kimi.json"] =
+            files["${projectUserData("/proj").path}/agent-history/kimi.json"] =
                 """{"id":"kimi","title":"Kimi","savedAtEpochMillis":2,"agentSessionId":"kimi-session","agentId":"kimi","messages":[{"role":"USER","text":"Explain"}]}"""
             val configs = mutableListOf<StdioAgentConfig>()
             val transports = mutableListOf<SwitchTransport>()
@@ -281,7 +282,7 @@ class AgentSwitchTest {
     @Test
     fun aMissingSavedAgentStaysClosed() =
         runTest {
-            files["/proj/.jetaprog/agent-history/kimi.json"] =
+            files["${projectUserData("/proj").path}/agent-history/kimi.json"] =
                 """{"id":"kimi","title":"Kimi","savedAtEpochMillis":2,"agentSessionId":"kimi-session","agentId":"kimi","messages":[{"role":"USER","text":"Explain"}]}"""
             val configs = mutableListOf<StdioAgentConfig>()
             val transports = mutableListOf<SwitchTransport>()
@@ -578,7 +579,7 @@ class AgentSwitchTest {
             )
             assertNull(viewModel.state.value.error)
 
-            val saved = files.getValue("/proj/.jetaprog/agent-prefs.json")
+            val saved = files.getValue("${projectUserData("/proj").path}/agent-prefs.json")
             assertTrue(saved.contains("claude-model"))
             assertTrue(saved.contains("grok-model"))
         }

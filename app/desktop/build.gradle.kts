@@ -69,6 +69,17 @@ kotlin {
     }
 }
 
+// Isolate project grants, histories and generated client configs from the developer's IDE profile.
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "jetaprog.home",
+        layout.buildDirectory
+            .dir("tmp/$name/ide-home")
+            .get()
+            .asFile.absolutePath,
+    )
+}
+
 // UI tests also remain in jvmTest/allTests so the normal verification gate covers them.
 tasks.register<Test>("uiTest") {
     group = "verification"

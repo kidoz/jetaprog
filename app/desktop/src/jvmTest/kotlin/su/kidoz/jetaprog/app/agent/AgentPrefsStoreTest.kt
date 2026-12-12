@@ -17,6 +17,7 @@ class AgentPrefsStoreTest {
 
     @AfterTest
     fun tearDown() {
+        projectUserData(projectDir.path).deleteRecursively()
         projectDir.deleteRecursively()
     }
 
@@ -69,5 +70,20 @@ class AgentPrefsStoreTest {
             assertEquals(PermissionPolicy.ASK, prefs.permissions[PermissionKind.EDIT])
             assertNull(prefs.agentId)
             assertEquals(emptyMap(), prefs.modelIds)
+        }
+
+    @Test
+    fun onlyUserSettingsCanGrantEditAndRunPermissions() =
+        runTest {
+            val local = projectDir.resolve(".jetaprog/agent-prefs.json")
+            local.parentFile.mkdirs()
+            local.writeText("""{"edit":"AUTO","run":"AUTO"}""")
+            val initial = store.load()
+            assertEquals(PermissionPolicy.ASK, initial.permissions[PermissionKind.EDIT])
+            assertEquals(PermissionPolicy.ASK, initial.permissions[PermissionKind.RUN])
+            val chosen = initial.permissions + (PermissionKind.RUN to PermissionPolicy.NEVER)
+            store.save(initial.copy(permissions = chosen))
+            assertEquals(chosen, AgentPrefsStore(JvmFileSystem(), projectDir.path).load().permissions)
+            assertEquals("""{"edit":"AUTO","run":"AUTO"}""", local.readText())
         }
 }

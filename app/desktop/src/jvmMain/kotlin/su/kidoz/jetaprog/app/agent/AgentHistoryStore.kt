@@ -1,9 +1,14 @@
 package su.kidoz.jetaprog.app.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import java.io.File
+import java.nio.file.Files
 import java.util.UUID
 
 /** Role of a persisted conversation message. */
@@ -143,10 +148,10 @@ public enum class AgentSessionStatus {
 
 /**
  * Persists agent conversations as one JSON file per session under the
- * project's `.jetaprog/agent-history` directory, mirroring [AgentPrefsStore].
+ * IDE user directory, separate from the project's versioned files.
  */
 public class AgentHistoryStore(
-    private val fileSystem: FileSystem,
+    fileSystem: FileSystem,
     private val projectPath: String,
 ) {
     private val json =
@@ -154,11 +159,38 @@ public class AgentHistoryStore(
             ignoreUnknownKeys = true
             prettyPrint = true
         }
-    private val dir = "$projectPath/.jetaprog/agent-history"
+    private val fileSystem = fileSystem.forUserData()
+    private val dir = "${projectUserData(projectPath).path}/agent-history"
+
+    private fun validId(id: String): Boolean = id.isNotBlank() && id.none { it in "/\\:" }
+
+    /** Import older records once. A failed or conflicting migration leaves the source intact. */
+    private suspend fun migrateLegacyHistory() {
+        if (fileSystem !is JvmFileSystem) return
+        withContext(Dispatchers.IO) {
+            val parent = File(projectPath, ".jetaprog")
+            val legacy = File(parent, "agent-history")
+            if (Files.isSymbolicLink(parent.toPath()) || Files.isSymbolicLink(legacy.toPath())) return@withContext
+            legacy.listFiles()?.forEach { source ->
+                if (!source.isFile || Files.isSymbolicLink(source.toPath())) return@forEach
+                if (!source.name.endsWith(".json") && !source.name.endsWith(".json.bak")) return@forEach
+                val destination = "$dir/${source.name}"
+                if (fileSystem.exists(destination)) return@forEach
+                ignoringIoFailure {
+                    val text = source.readText()
+                    val record = json.decodeFromString(AgentSessionRecord.serializer(), text)
+                    if (source.name.removeSuffix(".bak") != "${record.id}.json") return@ignoringIoFailure
+                    fileSystem.writeText(destination, text).getOrThrow()
+                    if (source.readText() == text) Files.delete(source.toPath())
+                }
+            }
+        }
+    }
 
     /** Saves [record], retaining the previous valid version if an overwrite is interrupted. */
     public suspend fun save(record: AgentSessionRecord) {
         ignoringIoFailure {
+            require(validId(record.id))
             if (!fileSystem.exists(dir)) fileSystem.createDirectory(dir).getOrThrow()
             val path = "$dir/${record.id}.json"
             val previous = readRecord(path)
@@ -178,13 +210,17 @@ public class AgentHistoryStore(
     /** Lists sessions, recovering a backup only when the current record cannot be read. */
     public suspend fun list(): List<AgentSessionRecord> =
         ignoringIoFailure {
+            migrateLegacyHistory()
             if (!fileSystem.exists(dir)) return@ignoringIoFailure emptyList()
             fileSystem
                 .listDirectory(dir)
                 .getOrThrow()
-                .filter { it.isFile && (it.name.endsWith(".json") || it.name.endsWith(".json.bak")) }
-                .sortedBy { it.name.endsWith(".bak") }
+                .filter {
+                    it.isFile && !it.isSymbolicLink &&
+                        (it.name.endsWith(".json") || it.name.endsWith(".json.bak"))
+                }.sortedBy { it.name.endsWith(".bak") }
                 .mapNotNull { readRecord(it.path) }
+                .filter { validId(it.id) }
                 .distinctBy { it.id }
                 .sortedByDescending { it.savedAtEpochMillis }
         } ?: emptyList()
@@ -192,6 +228,7 @@ public class AgentHistoryStore(
     /** Deletes the session with [id], ignoring any I/O failure. */
     public suspend fun remove(id: String) {
         ignoringIoFailure {
+            require(validId(id))
             val backup = "$dir/$id.json.bak"
             // Remove the fallback first so a failed delete cannot resurrect an older version.
             if (fileSystem.exists(backup)) fileSystem.delete(backup).getOrThrow()

@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.agent
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
@@ -39,15 +40,14 @@ private data class AgentPrefsDto(
 )
 
 /**
- * Best-effort persistence of agent preferences in `.jetaprog/agent-prefs.json`
- * under the project root. All failures are swallowed: preferences are a
- * convenience, never a correctness requirement.
+ * Persists preferences under the IDE user directory. Legacy checkout files may supply
+ * presentation defaults but cannot grant permissions or choose an executable agent.
  *
  * @param fileSystem The file system used to read and write the prefs file.
  * @param projectPath The project root.
  */
 public class AgentPrefsStore(
-    private val fileSystem: FileSystem,
+    fileSystem: FileSystem,
     private val projectPath: String,
 ) {
     private val json =
@@ -55,17 +55,24 @@ public class AgentPrefsStore(
             ignoreUnknownKeys = true
             prettyPrint = true
         }
-    private val dir = "$projectPath/.jetaprog"
+    private val fileSystem = fileSystem.forUserData()
+    private val dir = projectUserData(projectPath).path
     private val file = "$dir/agent-prefs.json"
 
     /** Loads preferences, falling back to defaults when absent or unreadable. */
     public suspend fun load(): AgentPrefs {
         val dto =
-            runCatching {
-                if (!fileSystem.exists(file)) return@runCatching AgentPrefsDto()
-                val text = fileSystem.readText(file).getOrThrow()
-                json.decodeFromString(AgentPrefsDto.serializer(), text)
-            }.getOrDefault(AgentPrefsDto())
+            try {
+                if (fileSystem.exists(file)) {
+                    json.decodeFromString(AgentPrefsDto.serializer(), fileSystem.readText(file).getOrThrow())
+                } else {
+                    legacyDefaults()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AgentPrefsDto(read = PermissionPolicy.ASK.name)
+            }
         return AgentPrefs(
             permissions =
                 mapOf(
@@ -81,10 +88,25 @@ public class AgentPrefsStore(
         )
     }
 
+    private suspend fun legacyDefaults(): AgentPrefsDto {
+        val legacy = "$projectPath/.jetaprog/agent-prefs.json"
+        if (!fileSystem.exists(legacy)) return AgentPrefsDto()
+        val previous = json.decodeFromString(AgentPrefsDto.serializer(), fileSystem.readText(legacy).getOrThrow())
+        return AgentPrefsDto(
+            modelId = previous.modelId,
+            modelIds = previous.modelIds,
+            docked = previous.docked,
+            taskPanelVisible = previous.taskPanelVisible,
+            read = previous.read,
+            edit = if (policyOf(previous.edit) == PermissionPolicy.NEVER) previous.edit else PermissionPolicy.ASK.name,
+            run = if (policyOf(previous.run) == PermissionPolicy.NEVER) previous.run else PermissionPolicy.ASK.name,
+        )
+    }
+
     /** Persists [prefs], ignoring any I/O failure. */
     public suspend fun save(prefs: AgentPrefs) {
-        runCatching {
-            if (!fileSystem.exists(dir)) fileSystem.createDirectory(dir)
+        try {
+            if (!fileSystem.exists(dir)) fileSystem.createDirectory(dir).getOrThrow()
             val dto =
                 AgentPrefsDto(
                     read = prefs.permissions.policyName(PermissionKind.READ),
@@ -96,7 +118,11 @@ public class AgentPrefsStore(
                     modelIds = prefs.modelIds,
                     taskPanelVisible = prefs.taskPanelVisible,
                 )
-            fileSystem.writeText(file, json.encodeToString(AgentPrefsDto.serializer(), dto))
+            fileSystem.writeText(file, json.encodeToString(AgentPrefsDto.serializer(), dto)).getOrThrow()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the current in-memory selection when preference storage is unavailable.
         }
     }
 

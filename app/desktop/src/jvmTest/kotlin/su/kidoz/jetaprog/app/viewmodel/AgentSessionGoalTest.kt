@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.app.agent.AgentGoalStatus
+import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.GOAL_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_EMPTY_NOTICE
@@ -423,7 +424,7 @@ class AgentSessionGoalTest {
         runTest {
             val viewModel = model(GoalTransport())
             connect(viewModel)
-            files["/proj/.jetaprog/agent-history/g1.json"] =
+            files["${projectUserData("/proj").path}/agent-history/g1.json"] =
                 """{"id":"g1","title":"Make tests pass","savedAtEpochMillis":10,""" +
                 """"messages":[{"role":"USER","text":"Make tests pass"}],""" +
                 """"goal":{"objective":"Make tests pass","status":"ACTIVE","elapsedMillis":90000,"iteration":4}}"""

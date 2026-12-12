@@ -55,6 +55,9 @@ class AgentCrashRecoveryTest {
             }
         }
 
+    private fun ideHomeArgument(): Array<String> =
+        System.getProperty("jetaprog.home")?.let { arrayOf("-Djetaprog.home=$it") } ?: emptyArray()
+
     private suspend fun runChild(
         project: File,
         checkout: AgentCheckout,
@@ -67,6 +70,7 @@ class AgentCrashRecoveryTest {
                 .execute(
                     listOf(
                         File(System.getProperty("java.home"), "bin/java").path,
+                        *ideHomeArgument(),
                         "-cp",
                         classpath,
                         javaClass.name,

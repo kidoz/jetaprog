@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -28,6 +29,7 @@ class AgentHistoryStoreTest {
 
     @AfterTest
     fun tearDown() {
+        projectUserData(projectDir.path).deleteRecursively()
         projectDir.deleteRecursively()
     }
 
@@ -64,13 +66,13 @@ class AgentHistoryStoreTest {
             val previous = AgentSessionRecord(id = "recovery", title = "First snapshot")
             store.save(previous)
             store.save(previous.copy(title = "Next snapshot"))
-            File(projectDir, ".jetaprog/agent-history/recovery.json").writeText("{\"id\":")
+            File(projectUserData(projectDir.path), "agent-history/recovery.json").writeText("{\"id\":")
 
             assertEquals(listOf(previous), store.list())
             store.save(previous.copy(title = "Recovered"))
             assertEquals("Recovered", store.list().single().title)
             // Repair must not replace the valid fallback with the corrupt current file.
-            File(projectDir, ".jetaprog/agent-history/recovery.json").delete()
+            File(projectUserData(projectDir.path), "agent-history/recovery.json").delete()
             assertEquals(listOf(previous), store.list())
         }
 
@@ -84,7 +86,7 @@ class AgentHistoryStoreTest {
             assertEquals(listOf(current), store.list())
             store.remove(current.id)
             assertTrue(store.list().isEmpty())
-            assertTrue(File(projectDir, ".jetaprog/agent-history").listFiles()!!.isEmpty())
+            assertTrue(File(projectUserData(projectDir.path), "agent-history").listFiles()!!.isEmpty())
         }
 
     @Test
@@ -92,7 +94,7 @@ class AgentHistoryStoreTest {
         runTest {
             val previous = AgentSessionRecord(id = "recovery", title = "Do not lose this")
             store.save(previous)
-            File(projectDir, ".jetaprog/agent-history/recovery.json.bak").mkdir()
+            File(projectUserData(projectDir.path), "agent-history/recovery.json.bak").mkdir()
             store.save(previous.copy(title = "Cannot safely overwrite"))
             assertEquals(listOf(previous), store.list())
         }
@@ -142,6 +144,8 @@ class AgentHistoryStoreTest {
             )
 
             val listed = store.list().single()
+            assertEquals(false, File(dir, "legacy.json").exists())
+            assertTrue(projectUserData(projectDir.path).resolve("agent-history/legacy.json").isFile)
             assertEquals("legacy", listed.id)
             assertEquals(0, listed.addedLines)
             assertEquals(0, listed.removedLines)
@@ -227,5 +231,22 @@ class AgentHistoryStoreTest {
             )
             assertTrue(loaded.checkpoints.single().commandRan)
             assertEquals(listOf("old", "new"), loaded.checkpointDisk.map { it.content })
+        }
+
+    @Test
+    fun privateHistoryAndBackupRemainOwnerOnly() =
+        runTest {
+            if ("posix" !in projectDir.toPath().fileSystem.supportedFileAttributeViews()) return@runTest
+            val entry = AgentSessionRecord(id = "private")
+            store.save(entry)
+            store.save(entry.copy(title = "Updated"))
+            val dir = projectUserData(projectDir.path).resolve("agent-history").toPath()
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(dir))
+            for (name in listOf("private.json", "private.json.bak")) {
+                assertEquals(
+                    PosixFilePermissions.fromString("rw-------"),
+                    Files.getPosixFilePermissions(dir.resolve(name)),
+                )
+            }
         }
 }
