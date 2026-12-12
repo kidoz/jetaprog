@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -14,12 +15,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import su.kidoz.jetaprog.app.agent.AgentPrefsStore
+import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.mcp.McpActionAuthorizer
 import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
@@ -56,10 +58,6 @@ import su.kidoz.jetaprog.settings.storage.SettingsStorage
 import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 /**
@@ -91,21 +89,11 @@ public class JetaProgApplication(
      */
     public val processExecutor: JvmProcessExecutor = JvmProcessExecutor()
 
-    /**
-     * The embedded MCP server.
-     */
-    public val mcpServer: EmbeddedMcpServer =
-        EmbeddedMcpServer(
-            McpServerConfig(
-                // The endpoint is loopback-bound but still reachable by every local
-                // process, so require a token minted fresh for this IDE run.
-                security =
-                    SecurityConfig(
-                        authenticationEnabled = true,
-                        authToken = UUID.randomUUID().toString(),
-                    ),
-            ),
-        )
+    /** The embedded server is replaced, including its authentication token, on every open. */
+    public var mcpServer: EmbeddedMcpServer = newProjectMcpServer()
+        private set
+
+    private var clientConfig: File? = null
 
     /**
      * The language server manager for LSP servers.
@@ -258,39 +246,70 @@ public class JetaProgApplication(
     }
 
     private suspend fun replaceProject(projectPath: String) {
-        // Shut down the old session
-        _session.value?.shutdown()
+        stopSession()
+        val server = newProjectMcpServer()
+        mcpServer = server
+        var starting: ProjectSession? = null
+        try {
+            settingsService.initialize(projectPath)
+            val newSession =
+                ProjectSession(
+                    projectPath = projectPath,
+                    fileSystem = fileSystem,
+                    processExecutor = processExecutor,
+                    settingsService = settingsService,
+                    lintEngine = lintEngine,
+                    lintProviderRegistry = lintProviderRegistry,
+                    languageServerManager = languageServerManager,
+                    databaseProfileStore = databaseProfileStore,
+                    databaseCredentialStore = databaseCredentialStore,
+                    notificationCenter = notificationCenter,
+                    pluginDialogRequests = pluginDialogRequests,
+                    keymapManager = keymapManager,
+                    ideMcpEndpoint = {
+                        server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
+                    },
+                )
+            starting = newSession
+            newSession.initialize()
+            startMcp(server, newSession)
+            recordRecentProject(projectPath)
+            _session.value = newSession
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            notificationCenter.error(title = "Could not open project", message = failure.message)
+        } finally {
+            if (_session.value == null) {
+                withContext(NonCancellable) {
+                    stopMcp()
+                    starting?.shutdown(saveWorkspace = false)
+                    settingsService.initialize(null)
+                }
+            }
+        }
+    }
 
-        // Layer the new project's settings under the user's before the session reads them
-        settingsService.initialize(projectPath)
+    private suspend fun stopSession() {
+        val previous = _session.value
+        _session.value = null
+        stopMcp()
+        previous?.shutdown()
+    }
 
-        // Create and initialize a new session
-        val newSession =
-            ProjectSession(
-                projectPath = projectPath,
-                fileSystem = fileSystem,
-                processExecutor = processExecutor,
-                settingsService = settingsService,
-                lintEngine = lintEngine,
-                lintProviderRegistry = lintProviderRegistry,
-                languageServerManager = languageServerManager,
-                databaseProfileStore = databaseProfileStore,
-                databaseCredentialStore = databaseCredentialStore,
-                notificationCenter = notificationCenter,
-                pluginDialogRequests = pluginDialogRequests,
-                keymapManager = keymapManager,
-                ideMcpEndpoint = {
-                    mcpServer.endpoint?.let { IdeMcpEndpoint(url = it, authToken = mcpServer.authToken) }
-                },
-            )
-        _session.value = newSession
-        newSession.initialize()
-
-        // Record the project in the recent list and refresh the Welcome Hub.
-        recordRecentProject(projectPath)
-
-        // Drop an MCP config so a terminal agent (claude/codex) can reach the IDE.
-        writeMcpConfig(projectPath)
+    private suspend fun stopMcp() {
+        withContext(Dispatchers.IO) {
+            mcpServer.stop()
+            clientConfig?.let { file ->
+                if (!file.delete() && file.exists()) {
+                    notificationCenter.warning(
+                        title = "Could not remove expired MCP configuration",
+                        message = file.path,
+                    )
+                }
+            }
+            clientConfig = null
+        }
     }
 
     /**
@@ -301,8 +320,7 @@ public class JetaProgApplication(
     }
 
     private suspend fun closeCurrentProject() {
-        _session.value?.shutdown()
-        _session.value = null
+        stopSession()
         // The closed project's settings no longer apply
         settingsService.initialize(null)
         welcomeViewModel.dispatch(WelcomeIntent.Refresh)
@@ -325,8 +343,7 @@ public class JetaProgApplication(
     /**
      * Initializes the application.
      *
-     * Starts the MCP server. No project is opened automatically — the app launches
-     * into the Welcome Hub ([session] is `null`) until the user opens a project.
+     * Launches into the Welcome Hub. Each project starts its own MCP server.
      */
     public suspend fun initialize() {
         // Seed custom shortcuts from the persisted settings and keep them in
@@ -335,52 +352,53 @@ public class JetaProgApplication(
         appScope.launch {
             settingsService.settings.collect { settings -> keymapManager.applyFromSettings(settings.keymap) }
         }
+    }
 
+    private suspend fun startMcp(
+        server: EmbeddedMcpServer,
+        session: ProjectSession,
+    ) {
         registerIdeTools(
-            server = mcpServer,
+            server = server,
             fileSystem = fileSystem,
-            currentSession = { _session.value },
+            currentSession = { _session.value?.takeIf { it === session } },
             onDestructiveTool = { message ->
                 notificationCenter.info(title = "MCP agent action", message = message)
             },
-            approve = ::approveMcpAction,
+            approve = { action, description ->
+                _session.value === session &&
+                    approveMcpAction(session, action, description) &&
+                    _session.value === session
+            },
         )
-        mcpServer.start()
+        try {
+            withContext(Dispatchers.IO) { server.start() }
+            val endpoint = server.endpoint ?: return
+            clientConfig = writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
+        }
     }
 
-    /**
-     * Writes a project-level `.mcp.json` pointing a terminal MCP client (e.g. Claude
-     * Code) at the IDE's embedded server, including the bearer token for this run.
-     */
     private suspend fun approveMcpAction(
+        session: ProjectSession,
         action: McpSensitiveAction,
         description: String,
-    ): Boolean {
-        val session = _session.value ?: return false
-        return McpActionAuthorizer(
-            permissions = { AgentPrefsStore(fileSystem, session.projectPath).load().permissions },
+    ): Boolean =
+        McpActionAuthorizer(
+            permissions = { session.agentSessionViewModel.state.value.permissions },
             ask = { message -> mcpApprovals.confirm(title = "Allow MCP action?", message = message) },
             fullAccess = { session.agentSessionViewModel.state.value.effectiveFullAccess },
         ).allow(action, description)
-    }
-
-    private fun writeMcpConfig(projectPath: String) {
-        val endpoint = mcpServer.endpoint ?: return
-        // The token changes every run, so refresh the file instead of skipping it.
-        try {
-            writeProjectMcpConfig(projectPath, endpoint, mcpServer.authToken)
-        } catch (exception: IOException) {
-            notificationCenter.warning(title = "MCP config not written", message = exception.message)
-        }
-    }
 
     /**
      * Shuts down the application.
      */
     public suspend fun shutdown() {
         appScope.cancel()
-        _session.value?.shutdown()
-        mcpServer.stop()
+        stopSession()
         cloneRepositoryViewModel.dispose()
         welcomeViewModel.dispose()
         newProjectViewModel.dispose()
@@ -505,7 +523,7 @@ internal class ProjectTransitionGuard(
 }
 
 /**
- * Renders the `.mcp.json` an external MCP client uses to reach the embedded server.
+ * Renders the private client configuration for one project session.
  */
 internal fun mcpClientConfigJson(
     endpoint: String,
@@ -530,63 +548,22 @@ internal fun mcpClientConfigJson(
 
 private val MCP_CONFIG_JSON = Json { prettyPrint = true }
 
-private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
+internal fun newProjectMcpServer(): EmbeddedMcpServer =
+    EmbeddedMcpServer(
+        McpServerConfig(
+            security = SecurityConfig(authenticationEnabled = true, authToken = UUID.randomUUID().toString()),
+        ),
+    )
 
-/**
- * Writes the project `.mcp.json` so only the owner can read the bearer token,
- * and adds the file to the repository's local git exclude when the project is a repo.
- */
-internal fun writeProjectMcpConfig(
+/** Keep the generated client configuration entirely outside the user's checkout. */
+internal suspend fun writeProjectMcpConfig(
     projectPath: String,
     endpoint: String,
-    authToken: String?,
-) {
-    val projectDir = File(projectPath)
-    val configFile = File(projectDir, ".mcp.json")
-    writeOwnerOnly(configFile.toPath(), mcpClientConfigJson(endpoint, authToken))
-    excludeFromLocalGit(projectDir, ".mcp.json")
-}
-
-private fun writeOwnerOnly(
-    path: Path,
-    text: String,
-) {
-    path.parent?.let { Files.createDirectories(it) }
-    Files.writeString(
-        path,
-        text,
-        StandardOpenOption.CREATE,
-        StandardOpenOption.TRUNCATE_EXISTING,
-        StandardOpenOption.WRITE,
-    )
-    runCatching { Files.setPosixFilePermissions(path, OWNER_ONLY) }
-}
-
-private fun excludeFromLocalGit(
-    projectDir: File,
-    relativePath: String,
-) {
-    val gitDir = resolveGitDir(projectDir) ?: return
-    val info = File(gitDir, "info")
-    if (!info.isDirectory && !info.mkdirs()) return
-    val exclude = File(info, "exclude")
-    val existing = if (exclude.isFile) exclude.readText() else ""
-    if (existing.lineSequence().any { it.trim() == relativePath }) return
-    val separator = if (existing.isNotEmpty() && !existing.endsWith("\n")) "\n" else ""
-    exclude.appendText("$separator$relativePath\n")
-}
-
-private fun resolveGitDir(projectDir: File): File? {
-    val dotGit = File(projectDir, ".git")
-    if (dotGit.isDirectory) return dotGit
-    if (!dotGit.isFile) return null
-    val gitdir =
-        dotGit
-            .readLines()
-            .firstOrNull { it.startsWith("gitdir:") }
-            ?.removePrefix("gitdir:")
-            ?.trim()
-            ?: return null
-    val resolved = File(gitdir).let { if (it.isAbsolute) it else File(projectDir, gitdir) }
-    return resolved.takeIf { it.isDirectory }
+    authToken: String,
+): File {
+    val file = projectUserData(projectPath).resolve("mcp.json")
+    JvmFileSystem(privateStorage = true)
+        .writeText(file.path, mcpClientConfigJson(endpoint, authToken))
+        .getOrThrow()
+    return file
 }

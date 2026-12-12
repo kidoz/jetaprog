@@ -82,7 +82,7 @@ public data class SecurityConfig(
     /**
      * Bearer token required on every request when [authenticationEnabled] is set.
      *
-     * Generated per IDE run and handed to clients through the project's `.mcp.json`;
+     * Generated per open project and handed to clients through private user storage,
      * never persisted in settings.
      */
     val authToken: String? = null,

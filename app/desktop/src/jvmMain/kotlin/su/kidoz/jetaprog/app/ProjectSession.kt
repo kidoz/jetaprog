@@ -191,7 +191,7 @@ import java.io.File
  * @param languageServerManager Global language server manager instance.
  * @param databaseProfileStore Global password-free database profile persistence.
  * @param databaseCredentialStore Process-only database credential storage.
- * @param ideMcpEndpoint Supplies the application's embedded MCP endpoint for the agent.
+ * @param ideMcpEndpoint Supplies the session's embedded MCP endpoint for the agent.
  */
 public class ProjectSession(
     public val projectPath: String,
@@ -1316,14 +1316,14 @@ public class ProjectSession(
     }
 
     /**
-     * Shuts down all project-scoped services in order.
+     * Shuts down all project-scoped services in order. Disable [saveWorkspace] for failed startup.
      */
-    public suspend fun shutdown() {
+    public suspend fun shutdown(saveWorkspace: Boolean = true) {
         agentAttention.close()
         agentSessionHost.shutdown()
         gradleExecutionService.cancel()
         executionOrchestrator.dispose()
-        saveWorkspaceState()
+        if (saveWorkspace) saveWorkspaceState()
         pluginManager.shutdown()
         embeddedServerRegistry.shutdownAll()
         kotlinSemanticAnalyzer.dispose()
