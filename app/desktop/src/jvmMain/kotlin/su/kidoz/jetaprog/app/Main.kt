@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -32,12 +31,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,13 +52,17 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.ProjectTransitionDialog
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.platform.attention.JvmSystemAttention
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.window.WindowBounds
@@ -92,18 +98,20 @@ public fun main(): Unit =
             app.requestExit { exitApplication() }
         }
 
+        val customFrame = DefaultKeymap.isMac
         Window(
             onCloseRequest = requestExit,
-            title = "JetaProg",
+            title = if (customFrame) "JetaProg" else windowTitle(app),
             state = windowState,
             icon = iconPainter,
-            undecorated = true,
+            undecorated = customFrame,
             // Global navigation shortcuts (Go to Class/File/Symbol, declaration,
             // usages, back/forward, double-Shift) work regardless of focus.
             onPreviewKeyEvent = { event -> app.session.value?.handleKeyEvent(event) ?: false },
         ) {
             // Initialize the application (registers language providers, etc.)
             LaunchedEffect(Unit) {
+                window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
                 app.initialize()
             }
 
@@ -118,50 +126,55 @@ public fun main(): Unit =
 
             val displayDensity = LocalDensity.current
             JetaProgTheme(darkTheme = darkTheme, uiScale = appearance.uiScale) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = LocalIntelliJColors.current.background,
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        // What the system shows of the agent sessions while the user is in another program.
-                        val systemAttention = remember(window) { JvmSystemAttention(window) }
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            IdeTitleBar(
-                                app = app,
-                                onMinimize = { windowState.isMinimized = true },
-                                onToggleMaximize = { toggleMaximize(windowState) },
-                                onClose = requestExit,
-                            )
-                            CompositionLocalProvider(LocalSystemAttention provides systemAttention) {
-                                MainScreen(app)
+                CompositionLocalProvider(LocalAppearance provides appearance) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = LocalIntelliJColors.current.background,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            // What the system shows of the agent sessions while the user is in another program.
+                            val systemAttention = remember(window) { JvmSystemAttention(window) }
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (customFrame) {
+                                    IdeTitleBar(
+                                        app = app,
+                                        onMinimize = { windowState.isMinimized = true },
+                                        onToggleMaximize = { toggleMaximize(windowState) },
+                                        onClose = requestExit,
+                                    )
+                                }
+                                CompositionLocalProvider(LocalSystemAttention provides systemAttention) {
+                                    MainScreen(app)
+                                }
                             }
-                        }
-                        // Edge/corner handles that resize the undecorated window.
-                        if (windowState.placement == WindowPlacement.Floating) {
-                            CompositionLocalProvider(
-                                LocalDensity provides displayDensity,
-                            ) { WindowResizeHandles(window) }
-                        }
-                        pendingTransition?.let { transition ->
-                            ProjectTransitionDialog(
-                                transition = transition,
-                                onDiscard = {
-                                    transitionScope.launch {
-                                        if (app.discardPendingProjectTransition() is PendingProjectTransition.Exit) {
-                                            exitApplication()
+                            // Edge/corner handles that resize the undecorated window.
+                            if (customFrame && windowState.placement == WindowPlacement.Floating) {
+                                CompositionLocalProvider(
+                                    LocalDensity provides displayDensity,
+                                ) { WindowResizeHandles(window) }
+                            }
+                            pendingTransition?.let { transition ->
+                                ProjectTransitionDialog(
+                                    transition = transition,
+                                    onDiscard = {
+                                        transitionScope.launch {
+                                            val discarded = app.discardPendingProjectTransition()
+                                            if (discarded is PendingProjectTransition.Exit) {
+                                                exitApplication()
+                                            }
                                         }
-                                    }
-                                },
-                                onCancel = app::cancelPendingProjectTransition,
-                                onSaveAll = {
-                                    transitionScope.launch {
-                                        val resumed = app.saveAllAndResumePendingProjectTransition()
-                                        if (resumed is PendingProjectTransition.Exit) {
-                                            exitApplication()
+                                    },
+                                    onCancel = app::cancelPendingProjectTransition,
+                                    onSaveAll = {
+                                        transitionScope.launch {
+                                            val resumed = app.saveAllAndResumePendingProjectTransition()
+                                            if (resumed is PendingProjectTransition.Exit) {
+                                                exitApplication()
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -178,8 +191,14 @@ private fun toggleMaximize(windowState: WindowState) {
         }
 }
 
-/** Compose's own default, so a first launch opens where it does today. */
-private val DEFAULT_WINDOW_SIZE = DpSize(800.dp, 600.dp)
+/** Leave room for code and Project without exceeding the first display. */
+private val DEFAULT_WINDOW_SIZE by lazy {
+    val screen = currentScreens().firstOrNull()
+    DpSize(
+        minOf(Dimensions.initialWidth, screen?.width ?: Dimensions.initialWidth).dp,
+        minOf(Dimensions.initialHeight, screen?.height ?: Dimensions.initialHeight).dp,
+    )
+}
 
 /** How long the window must stay unchanged before its bounds are stored. */
 internal const val WINDOW_STATE_SETTLE_MILLIS = 1_000L
@@ -258,8 +277,7 @@ private fun FrameWindowScope.IdeTitleBar(
                         .background(LocalIntelliJColors.current.background),
             )
             Row(
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = Spacing.sm.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TrafficLight(color = LocalIntelliJColors.current.windowCloseButton, label = "Close", onClick = onClose)
@@ -278,7 +296,12 @@ private fun FrameWindowScope.IdeTitleBar(
                 text = title,
                 color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.Center),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = (Dimensions.compactActionSize * 3 + Spacing.md).dp),
             )
         }
     }
@@ -294,11 +317,14 @@ private fun TrafficLight(
     Box(
         modifier =
             Modifier
-                .size(12.dp)
-                .clip(CircleShape)
-                .background(color)
-                .clickable(onClickLabel = label, onClick = onClick),
-    )
+                .size(Dimensions.compactActionSize.dp)
+                .focusOutline()
+                .semantics { contentDescription = label }
+                .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(Dimensions.trafficLightDiameter.dp).background(color, CircleShape))
+    }
 }
 
 /** Builds the window title: `project — file` when editing, otherwise a welcome label. */

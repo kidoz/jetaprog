@@ -119,7 +119,14 @@ public fun ActivityBar(
         val items = ActivityBarItem.entries
         val slotHeight = Dimensions.activityBarWidth.dp
         val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp) / slotHeight).toInt().coerceAtLeast(1)
-        val visible = if (slots >= items.size) items else items.take(slots - 1)
+        val priority = listOfNotNull(selectedItem) + items.filter { (badges[it]?.count ?: 0) > 0 }
+        val visible =
+            if (slots >= items.size) {
+                items
+            } else {
+                val keep = (priority + items).distinct().take(slots - 1)
+                items.filter { it in keep }
+            }
         Column(
             modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.activityBarBackground),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -130,7 +137,8 @@ public fun ActivityBar(
                 ActivityBarButton(item, selectedItem == item, { onItemClick(item) }, badges[item])
             }
             if (visible.size < items.size) {
-                val hidden = items.drop(visible.size)
+                val hidden = items.filterNot { it in visible }
+                val pending = hidden.mapNotNull { badges[it] }.filter { it.count > 0 }
                 var expanded by remember { mutableStateOf(false) }
                 Box {
                     Icon(
@@ -140,9 +148,13 @@ public fun ActivityBar(
                         modifier =
                             Modifier
                                 .size(slotHeight)
+                                .focusOutline()
                                 .clickable(role = Role.Button) { expanded = true }
                                 .padding(Spacing.md.dp),
                     )
+                    if (pending.isNotEmpty()) {
+                        ActivityBadgeMark(pending.sumOf { it.count }, pending.any { it.warning })
+                    }
                     PopupChromeMenu(expanded, { expanded = false }) {
                         hidden.forEach { item ->
                             PopupListRow(selected = item == selectedItem, onClick = {
@@ -201,6 +213,7 @@ private fun ActivityBarButton(
                 .size(40.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                 .background(backgroundColor)
+                .focusOutline()
                 .hoverable(interactionSource)
                 // Published for assistive technology and UI tests.
                 .semantics {

@@ -226,200 +226,226 @@ public fun GitPanel(
     val showTrackedUnstagedHeader =
         trackedUnstaged.isNotEmpty() && (state.staged.isNotEmpty() || untracked.isNotEmpty())
 
-    Column(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(LocalIntelliJColors.current.toolWindowBackground),
-    ) {
-        CommitHeader(
-            isBusy = state.isBusy,
-            canRevertSelected = !state.isBusy && hasSelectedChanges,
-            viewMode = state.changesViewMode,
-            hasDirectories = allDirectoryPaths.isNotEmpty(),
-            onRefresh = viewModel::refresh,
-            onRevertSelected = {
-                pendingRollback = changes.filter { it.selectionKey() in selectedKeys }
-            },
-            onToggleViewMode = {
-                viewModel.setChangesViewMode(
-                    if (state.changesViewMode == GitChangesViewMode.FLAT) {
-                        GitChangesViewMode.DIRECTORY_TREE
-                    } else {
-                        GitChangesViewMode.FLAT
+    BoxWithConstraints(modifier.fillMaxSize().background(LocalIntelliJColors.current.toolWindowBackground)) {
+        val reviewHeight =
+            (
+                Dimensions.panelHeaderHeight + Dimensions.gitChangesHeaderHeight +
+                    Dimensions.gitChangeRowHeight * 5
+            ).dp
+        val compact = maxHeight < reviewHeight + Dimensions.gitCommitAreaMinHeight.dp
+        var composing by remember(compact) { mutableStateOf(false) }
+        val available = (maxHeight - reviewHeight).coerceAtLeast(Dimensions.gitCommitAreaMinHeight.dp)
+        Column(Modifier.fillMaxSize()) {
+            if (!compact || !composing) {
+                CommitHeader(
+                    isBusy = state.isBusy,
+                    canRevertSelected = !state.isBusy && hasSelectedChanges,
+                    viewMode = state.changesViewMode,
+                    hasDirectories = allDirectoryPaths.isNotEmpty(),
+                    onRefresh = viewModel::refresh,
+                    onRevertSelected = {
+                        pendingRollback = changes.filter { it.selectionKey() in selectedKeys }
+                    },
+                    onToggleViewMode = {
+                        viewModel.setChangesViewMode(
+                            if (state.changesViewMode == GitChangesViewMode.FLAT) {
+                                GitChangesViewMode.DIRECTORY_TREE
+                            } else {
+                                GitChangesViewMode.FLAT
+                            },
+                        )
+                    },
+                    onExpandAll = { collapsedDirectories = emptySet() },
+                    onCollapseAll = { collapsedDirectories = allDirectoryPaths },
+                )
+
+                state.error?.let { error ->
+                    Text(
+                        text = error,
+                        color = LocalIntelliJColors.current.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier =
+                            Modifier.fillMaxWidth().padding(
+                                horizontal = Spacing.md.dp,
+                                vertical = Spacing.sm.dp,
+                            ),
+                    )
+                }
+
+                ChangesHeader(
+                    fileCount = changes.distinctBy { it.path }.size,
+                    stagedCount = state.staged.size,
+                    stageSelection = headerStageSelection,
+                    isBusy = state.isBusy,
+                    onToggleAll = {
+                        viewModel.setStaged(headerStageTargets, headerStageSelection != StageSelection.CHECKED)
                     },
                 )
-            },
-            onExpandAll = { collapsedDirectories = emptySet() },
-            onCollapseAll = { collapsedDirectories = allDirectoryPaths },
-        )
 
-        state.error?.let { error ->
-            Text(
-                text = error,
-                color = LocalIntelliJColors.current.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
-            )
-        }
-
-        ChangesHeader(
-            fileCount = changes.distinctBy { it.path }.size,
-            stageSelection = headerStageSelection,
-            isBusy = state.isBusy,
-            onToggleAll = {
-                viewModel.setStaged(headerStageTargets, headerStageSelection != StageSelection.CHECKED)
-            },
-        )
-
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (changes.isEmpty()) {
-                item { EmptyChanges() }
-            } else {
-                if (state.staged.isNotEmpty()) {
-                    item(key = "section:staged") {
-                        ChangeSectionHeader(
-                            title = "Staged Changes",
-                            count = state.staged.size,
-                            staged = true,
-                            isExpanded = stagedExpanded,
-                            isBusy = state.isBusy,
-                            checkboxDescription = "Unstage all staged changes",
-                            onToggleExpanded = { stagedExpanded = !stagedExpanded },
-                            onToggleStageSection = { viewModel.setStaged(state.staged, staged = false) },
-                        )
-                    }
-                    if (stagedExpanded) {
-                        changeEntries(
-                            sectionPrefix = "staged",
-                            changes = state.staged,
-                            treeItems = stagedTree,
-                            viewMode = state.changesViewMode,
-                            selectedKeys = selectedKeys,
-                            collapsedDirectories = collapsedDirectories,
-                            isBusy = state.isBusy,
-                            onToggleStage = viewModel::toggleStage,
-                            onStageDirectory = { dir ->
-                                val selection = dir.changes.stageSelection()
-                                viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
-                            },
-                            onToggleDirectory = toggleDirectory,
-                            onSelectFile = selectFile,
-                            onRollback = { target ->
-                                pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                            },
-                            onIgnore = ignoreChange,
-                            onIgnoreDirectory = ignoreDirectory,
-                            onRollbackDirectory = rollbackDirectory,
-                            onOpenFile = onOpenFile,
-                        )
-                    }
-                }
-                if (trackedUnstaged.isNotEmpty()) {
-                    if (showTrackedUnstagedHeader) {
-                        item(key = "section:unstaged") {
-                            ChangeSectionHeader(
-                                title = "Unstaged Changes",
-                                count = trackedUnstaged.size,
-                                staged = false,
-                                isExpanded = unstagedExpanded,
-                                isBusy = state.isBusy,
-                                checkboxDescription = "Stage all unstaged changes",
-                                onToggleExpanded = { unstagedExpanded = !unstagedExpanded },
-                                onToggleStageSection = { viewModel.setStaged(trackedUnstaged, staged = true) },
-                            )
+                LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (changes.isEmpty()) {
+                        item { EmptyChanges() }
+                    } else {
+                        if (state.staged.isNotEmpty()) {
+                            item(key = "section:staged") {
+                                ChangeSectionHeader(
+                                    title = "Staged Changes",
+                                    count = state.staged.size,
+                                    staged = true,
+                                    isExpanded = stagedExpanded,
+                                    isBusy = state.isBusy,
+                                    checkboxDescription = "Unstage all staged changes",
+                                    onToggleExpanded = { stagedExpanded = !stagedExpanded },
+                                    onToggleStageSection = { viewModel.setStaged(state.staged, staged = false) },
+                                )
+                            }
+                            if (stagedExpanded) {
+                                changeEntries(
+                                    sectionPrefix = "staged",
+                                    changes = state.staged,
+                                    treeItems = stagedTree,
+                                    viewMode = state.changesViewMode,
+                                    selectedKeys = selectedKeys,
+                                    collapsedDirectories = collapsedDirectories,
+                                    isBusy = state.isBusy,
+                                    onToggleStage = viewModel::toggleStage,
+                                    onStageDirectory = { dir ->
+                                        val selection = dir.changes.stageSelection()
+                                        viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                                    },
+                                    onToggleDirectory = toggleDirectory,
+                                    onSelectFile = selectFile,
+                                    onRollback = { target ->
+                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                                    },
+                                    onIgnore = ignoreChange,
+                                    onIgnoreDirectory = ignoreDirectory,
+                                    onRollbackDirectory = rollbackDirectory,
+                                    onOpenFile = onOpenFile,
+                                )
+                            }
                         }
-                    }
-                    if (!showTrackedUnstagedHeader || unstagedExpanded) {
-                        changeEntries(
-                            sectionPrefix = "unstaged",
-                            changes = trackedUnstaged,
-                            treeItems = unstagedTree,
-                            viewMode = state.changesViewMode,
-                            selectedKeys = selectedKeys,
-                            collapsedDirectories = collapsedDirectories,
-                            isBusy = state.isBusy,
-                            onToggleStage = viewModel::toggleStage,
-                            onStageDirectory = { dir ->
-                                val selection = dir.changes.stageSelection()
-                                viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
-                            },
-                            onToggleDirectory = toggleDirectory,
-                            onSelectFile = selectFile,
-                            onRollback = { target ->
-                                pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                            },
-                            onIgnore = ignoreChange,
-                            onIgnoreDirectory = ignoreDirectory,
-                            onRollbackDirectory = rollbackDirectory,
-                            onOpenFile = onOpenFile,
-                        )
-                    }
-                }
-                if (untracked.isNotEmpty()) {
-                    item(key = "section:unversioned") {
-                        ChangeSectionHeader(
-                            title = "Unversioned Files",
-                            count = untracked.size,
-                            staged = false,
-                            isExpanded = unversionedExpanded,
-                            isBusy = state.isBusy,
-                            checkboxDescription = "Stage all unversioned files",
-                            titleColor = LocalIntelliJColors.current.vcsUntracked,
-                            onToggleExpanded = { unversionedExpanded = !unversionedExpanded },
-                            onToggleStageSection = { viewModel.setStaged(untracked, staged = true) },
-                        )
-                    }
-                    if (unversionedExpanded) {
-                        changeEntries(
-                            sectionPrefix = "unversioned",
-                            changes = untracked,
-                            treeItems = unversionedTree,
-                            viewMode = state.changesViewMode,
-                            selectedKeys = selectedKeys,
-                            collapsedDirectories = collapsedDirectories,
-                            isBusy = state.isBusy,
-                            onToggleStage = viewModel::toggleStage,
-                            onStageDirectory = { dir ->
-                                val selection = dir.changes.stageSelection()
-                                viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
-                            },
-                            onToggleDirectory = toggleDirectory,
-                            onSelectFile = selectFile,
-                            onRollback = { target ->
-                                pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                            },
-                            onIgnore = ignoreChange,
-                            onIgnoreDirectory = ignoreDirectory,
-                            onRollbackDirectory = rollbackDirectory,
-                            onOpenFile = onOpenFile,
-                        )
+                        if (trackedUnstaged.isNotEmpty()) {
+                            if (showTrackedUnstagedHeader) {
+                                item(key = "section:unstaged") {
+                                    ChangeSectionHeader(
+                                        title = "Unstaged Changes",
+                                        count = trackedUnstaged.size,
+                                        staged = false,
+                                        isExpanded = unstagedExpanded,
+                                        isBusy = state.isBusy,
+                                        checkboxDescription = "Stage all unstaged changes",
+                                        onToggleExpanded = { unstagedExpanded = !unstagedExpanded },
+                                        onToggleStageSection = { viewModel.setStaged(trackedUnstaged, staged = true) },
+                                    )
+                                }
+                            }
+                            if (!showTrackedUnstagedHeader || unstagedExpanded) {
+                                changeEntries(
+                                    sectionPrefix = "unstaged",
+                                    changes = trackedUnstaged,
+                                    treeItems = unstagedTree,
+                                    viewMode = state.changesViewMode,
+                                    selectedKeys = selectedKeys,
+                                    collapsedDirectories = collapsedDirectories,
+                                    isBusy = state.isBusy,
+                                    onToggleStage = viewModel::toggleStage,
+                                    onStageDirectory = { dir ->
+                                        val selection = dir.changes.stageSelection()
+                                        viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                                    },
+                                    onToggleDirectory = toggleDirectory,
+                                    onSelectFile = selectFile,
+                                    onRollback = { target ->
+                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                                    },
+                                    onIgnore = ignoreChange,
+                                    onIgnoreDirectory = ignoreDirectory,
+                                    onRollbackDirectory = rollbackDirectory,
+                                    onOpenFile = onOpenFile,
+                                )
+                            }
+                        }
+                        if (untracked.isNotEmpty()) {
+                            item(key = "section:unversioned") {
+                                ChangeSectionHeader(
+                                    title = "Unversioned Files",
+                                    count = untracked.size,
+                                    staged = false,
+                                    isExpanded = unversionedExpanded,
+                                    isBusy = state.isBusy,
+                                    checkboxDescription = "Stage all unversioned files",
+                                    titleColor = LocalIntelliJColors.current.vcsUntracked,
+                                    onToggleExpanded = { unversionedExpanded = !unversionedExpanded },
+                                    onToggleStageSection = { viewModel.setStaged(untracked, staged = true) },
+                                )
+                            }
+                            if (unversionedExpanded) {
+                                changeEntries(
+                                    sectionPrefix = "unversioned",
+                                    changes = untracked,
+                                    treeItems = unversionedTree,
+                                    viewMode = state.changesViewMode,
+                                    selectedKeys = selectedKeys,
+                                    collapsedDirectories = collapsedDirectories,
+                                    isBusy = state.isBusy,
+                                    onToggleStage = viewModel::toggleStage,
+                                    onStageDirectory = { dir ->
+                                        val selection = dir.changes.stageSelection()
+                                        viewModel.setStaged(dir.changes, selection != StageSelection.CHECKED)
+                                    },
+                                    onToggleDirectory = toggleDirectory,
+                                    onSelectFile = selectFile,
+                                    onRollback = { target ->
+                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
+                                    },
+                                    onIgnore = ignoreChange,
+                                    onIgnoreDirectory = ignoreDirectory,
+                                    onRollbackDirectory = rollbackDirectory,
+                                    onOpenFile = onOpenFile,
+                                )
+                            }
+                        }
                     }
                 }
             }
+            if (compact) {
+                IntelliJButton(
+                    text = if (composing) "Back to changes" else "Commit… (${state.staged.size} staged)",
+                    onClick = { composing = !composing },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                HorizontalDragHandle(
+                    onDelta = { delta ->
+                        commitAreaHeight =
+                            (minOf(available, commitAreaHeight) - delta).coerceInDp(
+                                Dimensions.gitCommitAreaMinHeight.dp,
+                                Dimensions.gitCommitAreaMaxHeight.dp,
+                            )
+                    },
+                )
+            }
+            if (!compact || composing) {
+                CommitArea(
+                    commitMessage = state.commitMessage,
+                    canAmend = state.commitLog.isNotEmpty(),
+                    amendMode = state.amendMode,
+                    isBusy = state.isBusy,
+                    hasStagedChanges = state.staged.isNotEmpty(),
+                    onCommitMessageChange = viewModel::setCommitMessage,
+                    onAmendModeChange = viewModel::setAmendMode,
+                    onCommit = { viewModel.commit(onSaveOpenDocuments) },
+                    onCommitAndPush = { viewModel.commitAndPush(onSaveOpenDocuments) },
+                    modifier =
+                        if (compact) {
+                            Modifier.weight(1f)
+                        } else {
+                            Modifier.height(minOf(available, commitAreaHeight))
+                        },
+                )
+            }
         }
-
-        HorizontalDragHandle(
-            onDelta = { delta ->
-                commitAreaHeight =
-                    (commitAreaHeight - delta).coerceInDp(
-                        Dimensions.gitCommitAreaMinHeight.dp,
-                        Dimensions.gitCommitAreaMaxHeight.dp,
-                    )
-            },
-        )
-
-        CommitArea(
-            commitMessage = state.commitMessage,
-            amendMode = state.amendMode,
-            isBusy = state.isBusy,
-            hasStagedChanges = state.staged.isNotEmpty(),
-            onCommitMessageChange = viewModel::setCommitMessage,
-            onAmendModeChange = viewModel::setAmendMode,
-            onCommit = { viewModel.commit(onSaveOpenDocuments) },
-            onCommitAndPush = { viewModel.commitAndPush(onSaveOpenDocuments) },
-            modifier = Modifier.height(commitAreaHeight),
-        )
     }
 
     pendingRollback?.let { rollbackTargets ->
@@ -651,6 +677,7 @@ private fun CommitHeader(
 @Composable
 private fun ChangesHeader(
     fileCount: Int,
+    stagedCount: Int,
     stageSelection: StageSelection,
     isBusy: Boolean,
     onToggleAll: () -> Unit,
@@ -682,7 +709,9 @@ private fun ChangesHeader(
             fontWeight = FontWeight.Medium,
         )
         Text(
-            text = "$fileCount ${if (fileCount == 1) "file" else "files"}",
+            text = "$stagedCount staged · $fileCount total",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
             modifier = Modifier.weight(1f),
@@ -888,7 +917,7 @@ private fun ChangeRow(
             FileBadge(fileName = change.fileName())
             Text(
                 text = change.fileName(),
-                color = change.type.statusColor(),
+                color = if (isSelected) LocalIntelliJColors.current.textPrimary else change.type.statusColor(),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1179,6 +1208,7 @@ internal fun CommitArea(
     onCommit: () -> Unit,
     onCommitAndPush: () -> Unit,
     modifier: Modifier = Modifier,
+    canAmend: Boolean = true,
 ) {
     val canCommit = !isBusy && (hasStagedChanges || amendMode) && commitMessage.isNotBlank()
     Column(
@@ -1189,12 +1219,14 @@ internal fun CommitArea(
                 .padding(Spacing.sm.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        IntelliJCheckbox(
-            checked = amendMode,
-            onCheckedChange = onAmendModeChange,
-            label = "Amend previous commit",
-            enabled = !isBusy,
-        )
+        if (canAmend || amendMode) {
+            IntelliJCheckbox(
+                checked = amendMode,
+                onCheckedChange = onAmendModeChange,
+                label = "Amend previous commit",
+                enabled = !isBusy,
+            )
+        }
         OutlinedTextField(
             value = commitMessage,
             onValueChange = onCommitMessageChange,

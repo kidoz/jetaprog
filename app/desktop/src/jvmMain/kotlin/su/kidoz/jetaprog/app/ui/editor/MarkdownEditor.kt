@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,16 +22,15 @@ import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -80,94 +80,107 @@ public fun MarkdownEditor(
     focusRequest: Int = 0,
     onFocusRequestHandled: () -> Unit = {},
 ) {
-    var viewMode by remember { mutableStateOf(MarkdownViewMode.SPLIT) }
-    val content = state.content
+    val choices = remember { mutableStateMapOf<String, MarkdownViewMode>() }
+    val document = state.activeDocumentUri?.value.orEmpty()
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val viewMode =
+            choices[document]
+                ?: if (maxWidth >= Dimensions.fullStatusWidth.dp) MarkdownViewMode.SPLIT else MarkdownViewMode.EDITOR
+        val content = state.content
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // View mode toolbar
-        MarkdownToolbar(
-            currentMode = viewMode,
-            onModeChange = { viewMode = it },
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            // View mode toolbar
+            MarkdownToolbar(
+                currentMode = viewMode,
+                onModeChange = { choices[document] = it },
+            )
 
-        // Content area
-        Row(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-        ) {
-            // Editor panel
-            if (viewMode == MarkdownViewMode.EDITOR || viewMode == MarkdownViewMode.SPLIT) {
-                Box(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                ) {
-                    CodeEditor(
-                        state = state,
-                        onContentChange = onContentChange,
-                        onCompletionRequest = { triggerKind, triggerCharacter, filterText ->
-                            onIntent(
-                                EditorIntent.RequestCompletion(
-                                    triggerKind = triggerKind,
-                                    triggerCharacter = triggerCharacter,
-                                    filterText = filterText,
-                                ),
-                            )
-                        },
-                        onCompletionSelect = { onIntent(EditorIntent.ApplyCompletion(it)) },
-                        onCompletionMoveUp = { onIntent(EditorIntent.CompletionMoveUp) },
-                        onCompletionMoveDown = { onIntent(EditorIntent.CompletionMoveDown) },
-                        onCompletionDismiss = { onIntent(EditorIntent.DismissCompletion) },
-                        onCompletionFilterChange = { onIntent(EditorIntent.UpdateCompletionFilter(it)) },
-                        onCursorMove = { onIntent(EditorIntent.MoveCursor(it)) },
-                        onGoToDefinition = onGoToDefinition,
-                        onHoverRequest = { onIntent(EditorIntent.RequestHover(it)) },
-                        onHoverDismiss = { onIntent(EditorIntent.DismissHover) },
-                        onSignatureHelpNextSignature = { onIntent(EditorIntent.NextSignature) },
-                        onSignatureHelpPreviousSignature = { onIntent(EditorIntent.PreviousSignature) },
-                        onSignatureHelpDismiss = { onIntent(EditorIntent.DismissSignatureHelp) },
-                        onFormatDocument = { onIntent(EditorIntent.FormatDocument) },
-                        onIntent = onIntent,
-                        onFindUsages = onFindUsages,
-                        goToDeclarationShortcut = goToDeclarationShortcut,
-                        findUsagesShortcut = findUsagesShortcut,
-                        indentUnit = indentUnit,
-                        settings = settings,
-                        modifier = Modifier.fillMaxSize(),
-                        syntaxTheme = syntaxTheme,
-                        focusRequest = focusRequest,
-                        onFocusRequestHandled = onFocusRequestHandled,
+            // Content area
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+            ) {
+                // Editor panel
+                if (viewMode == MarkdownViewMode.EDITOR || viewMode == MarkdownViewMode.SPLIT) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                    ) {
+                        CodeEditor(
+                            state = state,
+                            onContentChange = onContentChange,
+                            onCompletionRequest = { triggerKind, triggerCharacter, filterText ->
+                                onIntent(
+                                    EditorIntent.RequestCompletion(
+                                        triggerKind = triggerKind,
+                                        triggerCharacter = triggerCharacter,
+                                        filterText = filterText,
+                                    ),
+                                )
+                            },
+                            onCompletionSelect = { onIntent(EditorIntent.ApplyCompletion(it)) },
+                            onCompletionMoveUp = { onIntent(EditorIntent.CompletionMoveUp) },
+                            onCompletionMoveDown = { onIntent(EditorIntent.CompletionMoveDown) },
+                            onCompletionDismiss = { onIntent(EditorIntent.DismissCompletion) },
+                            onCompletionFilterChange = { onIntent(EditorIntent.UpdateCompletionFilter(it)) },
+                            onCursorMove = { onIntent(EditorIntent.MoveCursor(it)) },
+                            onGoToDefinition = onGoToDefinition,
+                            onHoverRequest = { onIntent(EditorIntent.RequestHover(it)) },
+                            onHoverDismiss = { onIntent(EditorIntent.DismissHover) },
+                            onSignatureHelpNextSignature = { onIntent(EditorIntent.NextSignature) },
+                            onSignatureHelpPreviousSignature = { onIntent(EditorIntent.PreviousSignature) },
+                            onSignatureHelpDismiss = { onIntent(EditorIntent.DismissSignatureHelp) },
+                            onFormatDocument = { onIntent(EditorIntent.FormatDocument) },
+                            onIntent = onIntent,
+                            onFindUsages = onFindUsages,
+                            goToDeclarationShortcut = goToDeclarationShortcut,
+                            findUsagesShortcut = findUsagesShortcut,
+                            indentUnit = indentUnit,
+                            settings =
+                                if (viewMode ==
+                                    MarkdownViewMode.SPLIT
+                                ) {
+                                    settings.copy(showMinimap = false)
+                                } else {
+                                    settings
+                                },
+                            modifier = Modifier.fillMaxSize(),
+                            syntaxTheme = syntaxTheme,
+                            focusRequest = focusRequest,
+                            onFocusRequestHandled = onFocusRequestHandled,
+                        )
+                    }
+                }
+
+                // Divider between panels
+                if (viewMode == MarkdownViewMode.SPLIT) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(LocalIntelliJColors.current.border),
                     )
                 }
-            }
 
-            // Divider between panels
-            if (viewMode == MarkdownViewMode.SPLIT) {
-                Box(
-                    modifier =
-                        Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(LocalIntelliJColors.current.border),
-                )
-            }
-
-            // Preview panel
-            if (viewMode == MarkdownViewMode.PREVIEW || viewMode == MarkdownViewMode.SPLIT) {
-                Box(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(LocalIntelliJColors.current.background),
-                ) {
-                    MarkdownPreview(
-                        content = content,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                // Preview panel
+                if (viewMode == MarkdownViewMode.PREVIEW || viewMode == MarkdownViewMode.SPLIT) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(LocalIntelliJColors.current.background),
+                    ) {
+                        MarkdownPreview(
+                            content = content,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

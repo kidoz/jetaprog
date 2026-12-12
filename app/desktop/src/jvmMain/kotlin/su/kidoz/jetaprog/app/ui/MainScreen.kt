@@ -52,7 +52,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
@@ -67,6 +72,7 @@ import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.AgentActions
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
@@ -105,6 +111,7 @@ import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
 import su.kidoz.jetaprog.app.ui.components.documentLineEnding
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
@@ -156,8 +163,10 @@ import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
 import su.kidoz.jetaprog.app.ui.toolbar.RunConfigurationSelector
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeEffect
@@ -205,8 +214,6 @@ public fun MainScreen(app: JetaProgApplication) {
     val session by app.session.collectAsState()
     val settingsState by app.settingsViewModel.state.collectAsState()
     val coroutineScope = rememberCoroutineScope()
-
-    var selectedActivityItem by remember { mutableStateOf<ActivityBarItem?>(ActivityBarItem.PROJECT) }
 
     // Handle New Project effects
     LaunchedEffect(app) {
@@ -361,15 +368,50 @@ public fun MainScreen(app: JetaProgApplication) {
         return
     }
 
-    MainScreenContent(
-        app = app,
-        session = currentSession,
-        settingsState = settingsState,
-        selectedActivityItem = selectedActivityItem,
-        onSelectedActivityItemChange = { selectedActivityItem = it },
-        browseLocation = browseLocation,
-        coroutineScope = coroutineScope,
-    )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val style = editorTextStyle()
+        val measure = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val codeWidth =
+            remember(style, measure, density) {
+                val sample = "M".repeat(Dimensions.editorMinColumns + 3)
+                with(density) {
+                    measure
+                        .measure(sample, style)
+                        .size.width
+                        .toDp()
+                }
+            }
+        val panelBudget =
+            maxWidth - codeWidth - Dimensions.editorFixedInsets.dp -
+                Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp - Dimensions.splitterThickness.dp
+        val narrow = panelBudget < Dimensions.toolWindowMinWidth.dp
+        // Preserve the saved selection while space is temporarily constrained.
+        var selectedActivityItem by remember(currentSession) {
+            val name = currentSession.panelLayout.value.sidebarItem
+            val restored = ActivityBarItem.entries.firstOrNull { it.name == name && it != ActivityBarItem.SETTINGS }
+            mutableStateOf<ActivityBarItem?>(restored ?: ActivityBarItem.PROJECT)
+        }
+        var compactItem by remember(currentSession, narrow) {
+            val initial =
+                selectedActivityItem.takeIf {
+                    it == ActivityBarItem.VCS || it == ActivityBarItem.AGENT ||
+                        currentSession.editorViewModel.state.value.tabs
+                            .isEmpty()
+                }
+            mutableStateOf(initial)
+        }
+        MainScreenContent(
+            app = app,
+            panelBudget = panelBudget,
+            session = currentSession,
+            settingsState = settingsState,
+            selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
+            onSelectedActivityItemChange = { if (narrow) compactItem = it else selectedActivityItem = it },
+            browseLocation = browseLocation,
+            coroutineScope = coroutineScope,
+        )
+    }
 }
 
 /** Hands a path chosen in the file picker to the feature that asked for it. */
@@ -411,6 +453,7 @@ private suspend fun handlePickedPath(
 @Suppress("LongParameterList")
 private fun MainScreenContent(
     app: JetaProgApplication,
+    panelBudget: Dp,
     session: ProjectSession,
     settingsState: su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState,
     selectedActivityItem: ActivityBarItem?,
@@ -421,16 +464,7 @@ private fun MainScreenContent(
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
-    // The gear opens Settings instead of selecting a tool window, so a layout saved
-    // while it was selected restores with the Project tool window.
-    LaunchedEffect(session) {
-        restoredLayout.sidebarItem?.let { name ->
-            ActivityBarItem.entries
-                .firstOrNull { it.name == name && it != ActivityBarItem.SETTINGS }
-                ?.let(onSelectedActivityItemChange)
-        }
-    }
-
+    val narrowWorkspace = panelBudget < Dimensions.toolWindowMinWidth.dp
     val editorState by session.editorViewModel.state.collectAsState()
     val editorSettings by session.editorViewModel.settings.collectAsState()
     val navigationState by session.navigationViewModel.state.collectAsState()
@@ -546,12 +580,14 @@ private fun MainScreenContent(
         onDispose { notificationId?.let(notificationCenter::dismiss) }
     }
 
-    LaunchedEffect(selectedActivityItem) {
+    LaunchedEffect(selectedActivityItem, narrowWorkspace) {
+        if (narrowWorkspace) return@LaunchedEffect
         session.panelLayout.update { it.copy(sidebarItem = selectedActivityItem?.name) }
     }
+    val selectActivity by rememberUpdatedState(onSelectedActivityItemChange)
     LaunchedEffect(session) {
         session.gitViewModel.diffFocus.collect {
-            onSelectedActivityItemChange(ActivityBarItem.VCS)
+            selectActivity(ActivityBarItem.VCS)
         }
     }
 
@@ -636,10 +672,14 @@ private fun MainScreenContent(
     // A file was opened or navigated to while Git or the Agent had the main area:
     // hand the main area back to the editor.
     val revealEditor: () -> Unit = {
-        when (val reveal = editorRevealFor(selectedActivityItem, mainAgentState.docked)) {
-            is EditorReveal.SelectActivityItem -> onSelectedActivityItemChange(reveal.item)
-            EditorReveal.DockAgent -> dockAgent()
-            null -> Unit
+        if (narrowWorkspace) {
+            onSelectedActivityItemChange(null)
+        } else {
+            when (val reveal = editorRevealFor(selectedActivityItem, mainAgentState.docked)) {
+                is EditorReveal.SelectActivityItem -> onSelectedActivityItemChange(reveal.item)
+                EditorReveal.DockAgent -> dockAgent()
+                null -> Unit
+            }
         }
     }
     val currentRevealEditor by rememberUpdatedState(revealEditor)
@@ -765,6 +805,7 @@ private fun MainScreenContent(
                 is ConfigurationEffect.ConfigurationStarted -> {
                     val settings = effect.configuration.settings
                     if (
+                        settings is ConfigurationSettings.Application ||
                         settings is ConfigurationSettings.Node ||
                         settings is ConfigurationSettings.Java ||
                         settings is ConfigurationSettings.DotNetBuild ||
@@ -834,6 +875,7 @@ private fun MainScreenContent(
     val runActiveConfiguration: () -> Unit = {
         val gradleSettings = configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
         if (gradleSettings != null) {
+            session.configurationViewModel.dispatch(ConfigurationIntent.ClearExecutionOutput)
             // Route Gradle runs through the Build panel so output streams live
             session.gradleViewModel.dispatch(
                 su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
@@ -1195,11 +1237,14 @@ private fun MainScreenContent(
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
                     val minWidth = Dimensions.toolWindowMinWidth.dp
-                    val maxWidth = Dimensions.toolWindowMaxWidth.dp
-                    var leftPanelWidth by remember(session) { mutableStateOf(restoredLayout.projectPanelWidth.dp) }
-                    LaunchedEffect(leftPanelWidth) {
-                        session.panelLayout.update { it.copy(projectPanelWidth = leftPanelWidth.value.toInt()) }
-                    }
+                    val maxWidth =
+                        when {
+                            narrowWorkspace -> Dimensions.toolWindowDefaultWidth.dp
+                            sidebarItem == ActivityBarItem.VCS -> Dimensions.toolWindowMaxWidth.dp
+                            else -> minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
+                        }
+                    val layout by session.panelLayout.collectAsState()
+                    val leftPanelWidth = layout.projectPanelWidth.dp.coerceInDp(minWidth, maxWidth)
                     val panelModifier = Modifier.width(leftPanelWidth).fillMaxHeight()
                     when (sidebarItem) {
                         ActivityBarItem.SEARCH -> {
@@ -1356,7 +1401,8 @@ private fun MainScreenContent(
                     }
                     VerticalDragHandle(
                         onDelta = { delta ->
-                            leftPanelWidth = (leftPanelWidth + delta).coerceInDp(minWidth, maxWidth)
+                            val next = (leftPanelWidth + delta).coerceInDp(minWidth, maxWidth)
+                            session.panelLayout.update { it.copy(projectPanelWidth = next.value.toInt()) }
                         },
                     )
                 }
@@ -1385,6 +1431,7 @@ private fun MainScreenContent(
                             viewModel = session.gitViewModel,
                             modifier = Modifier.fillMaxSize(),
                             onReturnToEditor = revealEditor,
+                            onOpenProject = openProject,
                             onOpenFile = { relativePath ->
                                 val fullPath = "$currentProjectPath/$relativePath"
                                 session.editorViewModel.dispatch(EditorIntent.OpenFile(fullPath, requestFocus = true))
@@ -1758,6 +1805,11 @@ private fun MainScreenContent(
                             if (outputConfiguration != null) {
                                 RunOutputPanel(
                                     configurationName = outputConfiguration.name,
+                                    onEdit = {
+                                        session.configurationViewModel.dispatch(
+                                            ConfigurationIntent.EditConfiguration(outputConfiguration.id),
+                                        )
+                                    },
                                     output = configurationState.executionOutput,
                                     isRunning =
                                         configurationState.isRunning &&
@@ -2144,18 +2196,13 @@ private fun IntelliJMenuBar(
         scope.launch { session.navigationViewModel.processIntent(intent) }
     }
 
-    fun keymapShortcut(action: String): String? = app.keymapManager.getShortcut(action)?.toDisplayString()
+    fun keymapShortcut(action: String): String? =
+        app.keymapManager.getShortcut(action)?.toDisplayString(DefaultKeymap.isMac)
 
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.menuBarHeight.dp)
-                .background(palette.toolWindowHeader)
-                .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val editModifier = if (DefaultKeymap.isMac) "⌘" else "Ctrl+"
+    MenuStrip(palette.toolWindowHeader) {
         FileMenu(
+            shortcut = ::keymapShortcut,
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
             onOpenFile = onOpenFile,
@@ -2168,13 +2215,13 @@ private fun IntelliJMenuBar(
             text = "Edit",
             entries =
                 listOf(
-                    MenuEntry("Undo", "Ctrl+Z") { session.editorViewModel.dispatch(EditorIntent.Undo) },
-                    MenuEntry("Redo", "Ctrl+Shift+Z") { session.editorViewModel.dispatch(EditorIntent.Redo) },
+                    MenuEntry("Undo", "${editModifier}Z") { session.editorViewModel.dispatch(EditorIntent.Undo) },
+                    MenuEntry("Redo", "${editModifier}Shift+Z") { session.editorViewModel.dispatch(EditorIntent.Redo) },
                     null,
-                    MenuEntry("Find", "Ctrl+F") {
+                    MenuEntry("Find", "${editModifier}F") {
                         session.editorViewModel.dispatch(EditorIntent.OpenFindBar(withReplace = false))
                     },
-                    MenuEntry("Replace", "Ctrl+R") {
+                    MenuEntry("Replace", "${editModifier}R") {
                         session.editorViewModel.dispatch(EditorIntent.OpenFindBar(withReplace = true))
                     },
                     MenuEntry("Find Next", "F3") { session.editorViewModel.dispatch(EditorIntent.FindNext) },
@@ -2328,9 +2375,9 @@ private fun IntelliJMenuBar(
             text = "Run",
             entries =
                 listOf(
-                    MenuEntry("Run", "Shift+F10", onClick = onRun),
-                    MenuEntry("Debug", "Shift+F9", onClick = onDebug),
-                    MenuEntry("Stop", "Ctrl+F2", onClick = onStop),
+                    MenuEntry("Run", keymapShortcut(RunActions.RUN), onClick = onRun),
+                    MenuEntry("Debug", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
+                    MenuEntry("Stop", keymapShortcut(RunActions.STOP), onClick = onStop),
                 ),
         )
         MenuBarItem(
@@ -2391,6 +2438,55 @@ private fun IntelliJMenuBar(
     }
 }
 
+/** Expose hidden menus to pointer users, including on mice without a horizontal wheel. */
+@Composable
+internal fun MenuStrip(
+    background: Color,
+    content: @Composable () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Row(
+        modifier = Modifier.fillMaxWidth().height(Dimensions.menuBarHeight.dp).background(background),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (scroll.maxValue > 0) {
+            MenuScrollButton(
+                back = true,
+                enabled = scroll.canScrollBackward,
+            ) { scope.launch { scroll.animateScrollTo(0) } }
+        }
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(scroll).padding(horizontal = Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { content() }
+        if (scroll.maxValue > 0) {
+            MenuScrollButton(back = false, enabled = scroll.canScrollForward) {
+                scope.launch { scroll.animateScrollTo(scroll.maxValue) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuScrollButton(
+    back: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Icon(
+        imageVector = if (back) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight,
+        contentDescription = if (back) "Show earlier menus" else "Show more menus",
+        tint = if (enabled) LocalIntelliJColors.current.textPrimary else LocalIntelliJColors.current.textDisabled,
+        modifier =
+            Modifier
+                .size(Dimensions.compactActionSize.dp)
+                .focusOutline()
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(Spacing.xs.dp),
+    )
+}
+
 /**
  * Main toolbar row beneath the menu bar.
  *
@@ -2433,89 +2529,105 @@ internal fun MainToolbar(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(Dimensions.mainToolbarHeightFilled.dp)
-                        .background(LocalIntelliJColors.current.background)
+                        .height(
+                            if (LocalAppearance.current.compactMode) {
+                                Dimensions.mainToolbarHeight.dp
+                            } else {
+                                Dimensions.mainToolbarHeightFilled.dp
+                            },
+                        ).background(LocalIntelliJColors.current.background)
                         .padding(horizontal = Spacing.sm.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             ) {
-                Row(
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChevronLeft,
-                        contentDescription = "Navigate back",
-                        tint =
-                            if (canGoBack) {
-                                LocalIntelliJColors.current.iconDefault
-                            } else {
-                                LocalIntelliJColors.current.textDisabled
-                            },
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                .clickable(enabled = canGoBack, onClick = onNavigateBack)
-                                .size(Dimensions.iconLg.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = "Navigate forward",
-                        tint =
-                            if (canGoForward) {
-                                LocalIntelliJColors.current.iconDefault
-                            } else {
-                                LocalIntelliJColors.current.textDisabled
-                            },
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                .clickable(enabled = canGoForward, onClick = onNavigateForward)
-                                .size(Dimensions.iconLg.dp),
-                    )
-                    ToolbarDivider()
-                    if (!compact) {
-                        ToolbarChip(
-                            icon = Icons.Filled.Folder,
-                            iconTint = LocalIntelliJColors.current.iconFolder,
-                            label = projectName,
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val showBranch = maxWidth >= Dimensions.toolbarBranchWidth.dp + Dimensions.toolbarHistoryWidth.dp
+                    val showActions = maxWidth >= Dimensions.toolbarGitActionsWidth.dp
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ChevronLeft,
+                            contentDescription = "Navigate back",
+                            tint =
+                                if (canGoBack) {
+                                    LocalIntelliJColors.current.iconDefault
+                                } else {
+                                    LocalIntelliJColors.current.textDisabled
+                                },
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                    .focusOutline()
+                                    .clickable(enabled = canGoBack, onClick = onNavigateBack)
+                                    .size(Dimensions.compactActionSize.dp)
+                                    .padding(Spacing.xs.dp),
                         )
-                    }
-                    if (!branchName.isNullOrBlank()) {
-                        BranchSelector(
-                            modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
-                            branchName = branchName,
-                            branches = branches,
-                            onCheckoutBranch = onCheckoutBranch,
-                            onCreateBranch = onCreateBranch,
-                            onDeleteBranch = onDeleteBranch,
-                            onRenameBranch = onRenameBranch,
-                            enabled = !isGitBusy,
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = "Navigate forward",
+                            tint =
+                                if (canGoForward) {
+                                    LocalIntelliJColors.current.iconDefault
+                                } else {
+                                    LocalIntelliJColors.current.textDisabled
+                                },
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                    .focusOutline()
+                                    .clickable(enabled = canGoForward, onClick = onNavigateForward)
+                                    .size(Dimensions.compactActionSize.dp)
+                                    .padding(Spacing.xs.dp),
                         )
-                        ToolbarDivider()
-                        ToolbarAction(
-                            icon = Icons.Filled.South,
-                            label = "Update",
-                            badge = behind,
-                            onClick = onUpdate,
-                            showLabel = !compact,
-                            enabled = !isGitBusy,
-                        )
-                        ToolbarAction(
-                            icon = Icons.Filled.North,
-                            label = "Push",
-                            badge = ahead,
-                            onClick = onPush,
-                            showLabel = !compact,
-                            enabled = !isGitBusy,
-                        )
+                        if (!compact || (showBranch && !branchName.isNullOrBlank())) ToolbarDivider()
+                        if (!compact) {
+                            ToolbarChip(
+                                icon = Icons.Filled.Folder,
+                                iconTint = LocalIntelliJColors.current.iconFolder,
+                                label = projectName,
+                            )
+                        }
+                        if (showBranch && !branchName.isNullOrBlank()) {
+                            BranchSelector(
+                                modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+                                branchName = branchName,
+                                branches = branches,
+                                onCheckoutBranch = onCheckoutBranch,
+                                onCreateBranch = onCreateBranch,
+                                onDeleteBranch = onDeleteBranch,
+                                onRenameBranch = onRenameBranch,
+                                enabled = !isGitBusy,
+                            )
+                            if (showActions) {
+                                ToolbarDivider()
+                                ToolbarAction(
+                                    icon = Icons.Filled.South,
+                                    label = "Update",
+                                    badge = behind,
+                                    onClick = onUpdate,
+                                    showLabel = !compact && LocalAppearance.current.showToolbarLabels,
+                                    enabled = !isGitBusy,
+                                )
+                                ToolbarAction(
+                                    icon = Icons.Filled.North,
+                                    label = "Push",
+                                    badge = ahead,
+                                    onClick = onPush,
+                                    showLabel = !compact && LocalAppearance.current.showToolbarLabels,
+                                    enabled = !isGitBusy,
+                                )
+                            }
+                        }
                     }
                 }
                 SearchEverywhereField(onClick = onSearchEverywhere, compact = compact)
                 ToolbarDivider()
                 RunConfigurationSelector(
                     state = configurationState,
+                    compact = this@BoxWithConstraints.maxWidth < Dimensions.settingsTreeBreakpoint.dp,
                     onSelect = onSelectConfiguration,
                     onRun = onRunConfiguration,
                     onDebug = onDebugConfiguration,
@@ -2573,7 +2685,14 @@ private fun ToolbarChip(
             tint = iconTint,
             modifier = Modifier.size(Dimensions.iconMd.dp),
         )
-        Text(text = label, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp, maxLines = 1)
+        Text(
+            text = label,
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+        )
         trailingIcon?.let {
             Icon(
                 imageVector = it,
@@ -2602,8 +2721,9 @@ private fun ToolbarAction(
             Modifier
                 .height(Dimensions.chipHeight.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                .focusOutline()
                 .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 9.dp),
+                .padding(horizontal = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -2648,6 +2768,7 @@ private fun SearchEverywhereField(
                 .height(Dimensions.chipHeight.dp)
                 .widthIn(min = if (compact) Dimensions.chipHeight.dp else Dimensions.searchEverywhereWidth.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                .focusOutline()
                 .clickable(onClick = onClick)
                 .background(LocalIntelliJColors.current.inputBackground)
                 .border(
@@ -2718,6 +2839,7 @@ private fun MenuBarItem(
                             Color.Transparent
                         },
                     ).hoverable(interactionSource)
+                    .focusOutline()
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
