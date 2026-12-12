@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -28,11 +31,14 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +63,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +84,7 @@ import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
 import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileNameDialog
@@ -133,6 +142,16 @@ public fun ProjectPanel(
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
     val childrenCache = remember { mutableStateMapOf<String, List<File>>() }
     val selectedPath = activePath
+    val tree = rememberLazyListState()
+    val horizontal = rememberScrollState()
+    val viewport = with(LocalDensity.current) { horizontal.viewportSize.toDp() }
+    var rootExpanded by remember(projectPath) { mutableStateOf(true) }
+    val root = remember(projectPath) { File(projectPath).normalize() }
+    val activeFile =
+        remember(root, activePath) {
+            activePath?.let { File(it).normalize() }?.takeIf { it.startsWith(root) && it != root }
+        }
+    val reveal = remember(activePath) { mutableStateOf<BringIntoViewRequester?>(null) }
     var pendingAction by remember { mutableStateOf<ProjectFileAction?>(null) }
     var renamingPath by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -234,23 +253,30 @@ public fun ProjectPanel(
                 .fillMaxHeight()
                 .background(LocalIntelliJColors.current.treeBackground),
     ) {
-        // Header
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(Dimensions.panelHeaderHeight.dp)
-                    .background(LocalIntelliJColors.current.toolWindowHeader)
-                    .padding(horizontal = Spacing.md.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Project",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+        ToolWindowHeader("Project") {
+            ToolWindowButton(
+                icon = Icons.Default.MyLocation,
+                contentDescription = "Reveal active file",
+                enabled = activeFile != null,
+                onClick = {
+                    if (activeFile != null) {
+                        val ancestors =
+                            generateSequence(activeFile.parentFile) { it.parentFile }
+                                .takeWhile { it != root }
+                        ancestors.forEach { expandedDirs[it.absolutePath] = true }
+                        rootExpanded = true
+                        val first = activeFile.relativeTo(root).path.substringBefore(File.separatorChar)
+                        val index = rootFiles.indexOfFirst { it.name == first }
+                        if (index >= 0) {
+                            reveal.value = BringIntoViewRequester()
+                            scope.launch {
+                                horizontal.scrollTo(0)
+                                tree.scrollToItem(index + 1)
+                            }
+                        }
+                    }
+                },
             )
-            Box(modifier = Modifier.weight(1f))
             ToolWindowButton(
                 icon = Icons.Default.Refresh,
                 onClick = {
@@ -261,29 +287,43 @@ public fun ProjectPanel(
                 },
                 contentDescription = "Refresh",
             )
+            ToolWindowButton(
+                icon = Icons.Default.UnfoldLess,
+                contentDescription = "Collapse all folders",
+                enabled = expandedDirs.values.any { it },
+                onClick = {
+                    expandedDirs.clear()
+                    scope.launch {
+                        horizontal.scrollTo(0)
+                        tree.scrollToItem(0)
+                    }
+                },
+            )
         }
 
         // Project tree
         LazyColumn(
+            state = tree,
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(horizontal)
                     .padding(vertical = Spacing.xs.dp),
         ) {
             // Project root
             item {
                 ProjectTreeNode(
                     file = File(projectPath),
+                    viewport = viewport,
                     displayName = projectName,
                     isRoot = true,
-                    isExpanded = true,
+                    isExpanded = rootExpanded,
                     indent = 0,
                     isSelected = false,
                     isIgnored = false,
                     gitStatus = null,
                     onFileClick = { }, // Root is always a directory, so no file click action
-                    onToggleExpand = { },
+                    onToggleExpand = { rootExpanded = !rootExpanded },
                     menuItems = menuItemsFor,
                     isRenaming = false,
                     onRenameCommit = { },
@@ -292,8 +332,10 @@ public fun ProjectPanel(
             }
 
             // Root files
-            items(rootFiles) { file ->
+            items(if (rootExpanded) rootFiles else emptyList(), key = { it.absolutePath }) { file ->
                 FileTreeNode(
+                    viewport = viewport,
+                    reveal = reveal,
                     file = file,
                     projectRoot = projectPath,
                     indent = 1,
@@ -548,6 +590,8 @@ private const val WATCH_DEBOUNCE_MS = 150L
 @Suppress("LongParameterList")
 private fun FileTreeNode(
     file: File,
+    viewport: Dp,
+    reveal: MutableState<BringIntoViewRequester?>,
     projectRoot: String,
     indent: Int,
     expandedDirs: MutableMap<String, Boolean>,
@@ -593,6 +637,8 @@ private fun FileTreeNode(
 
     Column {
         ProjectTreeNode(
+            viewport = viewport,
+            reveal = reveal.takeIf { path == selectedPath },
             file = file,
             displayName = file.name,
             isRoot = false,
@@ -617,6 +663,8 @@ private fun FileTreeNode(
         if (isExpanded) {
             childrenCache[path]?.forEach { child ->
                 FileTreeNode(
+                    viewport = viewport,
+                    reveal = reveal,
                     file = child,
                     projectRoot = projectRoot,
                     indent = indent + 1,
@@ -642,6 +690,8 @@ private fun FileTreeNode(
 @Suppress("LongParameterList")
 private fun ProjectTreeNode(
     file: File,
+    viewport: Dp,
+    reveal: MutableState<BringIntoViewRequester?>? = null,
     displayName: String,
     isRoot: Boolean,
     isExpanded: Boolean,
@@ -669,13 +719,20 @@ private fun ProjectTreeNode(
             else -> Color.Transparent
         }
 
+    val request = reveal?.value
+    if (request != null) {
+        LaunchedEffect(request) {
+            request.bringIntoView()
+            if (reveal.value === request) reveal.value = null
+        }
+    }
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .widthIn(min = viewport)
+                    .then(if (request != null) Modifier.bringIntoViewRequester(request) else Modifier)
                     .heightIn(min = treeRowHeight())
-                    .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                     .background(backgroundColor)
                     .hoverable(interactionSource)
                     .focusOutline()
@@ -731,7 +788,7 @@ private fun ProjectTreeNode(
                     modifier = Modifier.size(Dimensions.toolbarIcon.dp),
                 )
             } else {
-                Box(modifier = Modifier.width(18.dp))
+                Box(modifier = Modifier.width(Dimensions.toolbarIcon.dp))
             }
 
             // File/Folder icon
@@ -745,7 +802,7 @@ private fun ProjectTreeNode(
                         } else {
                             LocalIntelliJColors.current.iconFolder
                         },
-                    modifier = Modifier.size(18.dp).padding(end = Spacing.xs.dp),
+                    modifier = Modifier.size(Dimensions.iconLg.dp).padding(end = Spacing.xs.dp),
                 )
             } else {
                 FileIcon(
@@ -805,7 +862,7 @@ private fun ProjectTreeNode(
                 modifier =
                     Modifier
                         .align(Alignment.CenterStart)
-                        .width(2.dp)
+                        .width(Dimensions.selectionAccentWidth.dp)
                         .height(treeRowHeight())
                         .background(LocalIntelliJColors.current.treeSelectionAccent),
             )
