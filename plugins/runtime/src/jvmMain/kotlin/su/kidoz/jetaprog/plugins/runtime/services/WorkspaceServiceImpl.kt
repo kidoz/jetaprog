@@ -6,8 +6,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
@@ -162,16 +164,30 @@ public class WorkspaceServiceImpl(
             ),
         )
 
+    /** A single registration pass, with no results retained across project opens. */
+    internal suspend fun matchingFilePatterns(patterns: Set<String>): Set<String> =
+        withContext(Dispatchers.IO) {
+            if (patterns.isEmpty()) return@withContext emptySet()
+            val pending = patterns.associateWith { filePattern(it).toPattern().matcher("") }.toMutableMap()
+            ContainedFileWalker(fileSystem).walk(
+                rootPath = workspacePath,
+                onDirectory = { !ScanExclusions.isExcludedDirectoryName(it.name) },
+            ) { entry ->
+                pending.values.removeAll { it.reset(entry.name).matches() }
+                pending.isNotEmpty()
+            }
+            patterns - pending.keys
+        }
+
     private fun matchesPattern(
         name: String,
         pattern: String,
-    ): Boolean {
-        val regex =
-            pattern
-                .replace(".", "\\.")
-                .replace("*", ".*")
-                .replace("?", ".")
-                .toRegex()
-        return regex.matches(name)
-    }
+    ): Boolean = filePattern(pattern).matches(name)
+
+    private fun filePattern(pattern: String): Regex =
+        pattern
+            .replace(".", "\\.")
+            .replace("*", ".*")
+            .replace("?", ".")
+            .toRegex()
 }

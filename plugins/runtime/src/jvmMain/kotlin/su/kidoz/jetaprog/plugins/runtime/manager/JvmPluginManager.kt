@@ -9,11 +9,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.plugins.api.Plugin
 import su.kidoz.jetaprog.plugins.api.PluginManifest
+import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEvent
 import su.kidoz.jetaprog.plugins.runtime.activation.LazyPluginActivator
 import su.kidoz.jetaprog.plugins.runtime.context.PluginContextImpl
 import su.kidoz.jetaprog.plugins.runtime.context.ServiceContainer
 import su.kidoz.jetaprog.plugins.runtime.lifecycle.PluginInfo
 import su.kidoz.jetaprog.plugins.runtime.lifecycle.PluginState
+import su.kidoz.jetaprog.plugins.runtime.services.WorkspaceServiceImpl
 
 private val logger = KotlinLogging.logger {}
 
@@ -65,6 +67,22 @@ public class JvmPluginManager(
     private val _activePlugins = MutableStateFlow<List<PluginInfo>>(emptyList())
     override val activePlugins: StateFlow<List<PluginInfo>> = _activePlugins.asStateFlow()
 
+    /** Register enabled plugins in order, sharing a single workspace scan for their activation events. */
+    public suspend fun registerBundledPlugins(
+        bundled: List<Plugin>,
+        disabled: Set<String>,
+    ) {
+        val enabled = bundled.filter { it.manifest.id !in disabled }
+        val patterns =
+            enabled
+                .flatMap { ActivationEvent.parseAll(it.manifest.activationEvents) }
+                .filterIsInstance<ActivationEvent.WorkspaceContains>()
+                .map { it.glob }
+                .toSet()
+        val matches = (services.workspace as? WorkspaceServiceImpl)?.matchingFilePatterns(patterns)
+        enabled.forEach { registerBundledPlugin(it, matches) }
+    }
+
     /**
      * Registers a bundled plugin.
      *
@@ -76,7 +94,12 @@ public class JvmPluginManager(
      * @param plugin The plugin to register.
      * @return true if the plugin should be activated immediately, false if pending lazy activation.
      */
-    public suspend fun registerBundledPlugin(plugin: Plugin): Boolean {
+    public suspend fun registerBundledPlugin(plugin: Plugin): Boolean = registerBundledPlugin(plugin, null)
+
+    private suspend fun registerBundledPlugin(
+        plugin: Plugin,
+        matches: Set<String>?,
+    ): Boolean {
         val manifest = plugin.manifest
         val pluginId = manifest.id
 
@@ -89,7 +112,7 @@ public class JvmPluginManager(
 
                 logger.info { "Registering bundled plugin: ${manifest.name} (${manifest.id})" }
 
-                val activateNow = lazyActivator.registerForLazyActivation(manifest)
+                val activateNow = lazyActivator.registerForLazyActivation(manifest, matches)
 
                 plugins[pluginId] =
                     PluginEntry(

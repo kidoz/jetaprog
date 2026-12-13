@@ -845,9 +845,7 @@ public class ProjectSession(
                 ValaPlugin(),
                 JustPlugin(fileSystem),
             )
-        bundledPlugins
-            .filter { it.manifest.id !in disabledPlugins }
-            .forEach { pluginManager.registerBundledPlugin(it) }
+        pluginManager.registerBundledPlugins(bundledPlugins, disabledPlugins)
 
         // Activate plugins that should start immediately (empty or * activation events)
         pluginManager.installedPlugins.value

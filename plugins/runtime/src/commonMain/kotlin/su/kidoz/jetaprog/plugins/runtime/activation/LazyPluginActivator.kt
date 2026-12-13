@@ -90,7 +90,13 @@ public class LazyPluginActivator(
      * @return true if the plugin should be activated immediately,
      *         false if it's pending activation.
      */
-    public suspend fun registerForLazyActivation(manifest: PluginManifest): Boolean {
+    public suspend fun registerForLazyActivation(manifest: PluginManifest): Boolean =
+        registerForLazyActivation(manifest, null)
+
+    internal suspend fun registerForLazyActivation(
+        manifest: PluginManifest,
+        workspaceMatches: Set<String>?,
+    ): Boolean {
         val pluginId = manifest.id
         val events = ActivationEvent.parseAll(manifest.activationEvents)
 
@@ -108,7 +114,8 @@ public class LazyPluginActivator(
         // Check workspaceContains patterns
         for (event in events) {
             if (event is ActivationEvent.WorkspaceContains) {
-                val matches = activationEventService.checkWorkspaceContains(event.glob)
+                val matches =
+                    workspaceMatches?.contains(event.glob) ?: activationEventService.checkWorkspaceContains(event.glob)
                 if (matches) {
                     return true
                 }
