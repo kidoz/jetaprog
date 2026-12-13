@@ -56,7 +56,7 @@ private const val GUTTER_GAP_DEVICE_PX = 1f
  * the slider scrolls with the pointer, and the wheel scrolls the editor. Diagnostics colour their
  * characters and leave a stripe in the gutter at the left edge.
  *
- * @param text The document.
+ * @param index Line starts for the document.
  * @param tokens Tokens of the document, for their colors.
  * @param sourceLines Document line shown on each line of the editor, as folding projects it.
  * @param marks Diagnostics painted over the tokens.
@@ -66,7 +66,7 @@ private const val GUTTER_GAP_DEVICE_PX = 1f
  */
 @Composable
 internal fun EditorMinimap(
-    text: String,
+    index: EditorLineIndex,
     tokens: TokenList,
     sourceLines: List<Int>,
     marks: List<MinimapMark>,
@@ -85,7 +85,7 @@ internal fun EditorMinimap(
         with(density) {
             (Dimensions.editorMinimapWidth.dp.toPx() * this.density - textLeftDevice).toInt().coerceAtLeast(1)
         }
-    val lines = remember(text, tokens, theme, marks, columns) { MinimapLines(text, tokens, theme, marks, columns) }
+    val lines = remember(index, tokens, theme, marks, columns) { MinimapLines(index, tokens, theme, marks, columns) }
     val minSliderHeight = with(density) { Dimensions.editorMinimapSliderMinHeight.dp.toPx() * this.density }
 
     val layoutOf =

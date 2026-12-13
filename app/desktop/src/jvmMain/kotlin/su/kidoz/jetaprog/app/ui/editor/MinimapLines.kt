@@ -40,14 +40,14 @@ private const val FOREGROUND_ALPHA = 0.85f
  * colors of their tokens, up to [maxColumn] columns. A line is derived the first time it is
  * drawn and kept while the document stands still.
  *
- * @param text The document.
+ * @param index Line starts for the document.
  * @param tokens Tokens of the document.
  * @param theme Source of the token colors.
  * @param marks Diagnostics painted over the tokens, most important first when they overlap.
  * @param maxColumn Columns that fit the minimap; a longer line is cut off there.
  */
 internal class MinimapLines(
-    private val text: String,
+    private val index: EditorLineIndex,
     tokens: TokenList,
     theme: SyntaxTheme,
     marks: List<MinimapMark>,
@@ -59,7 +59,7 @@ internal class MinimapLines(
         val lastLine: Int,
     )
 
-    private val lineStarts: IntArray = lineStartOffsets(text)
+    private val text = index.text
     private val tokens: List<Token> = tokens
     private val tokenColors = TokenType.entries.associateWith { paint(theme.styleFor(it).foreground) }
     private val defaultColor = paint(theme.defaultForeground)
@@ -77,8 +77,8 @@ internal class MinimapLines(
                 .map { mark ->
                     LineMark(
                         mark,
-                        lineOfOffset(mark.start),
-                        lineOfOffset((mark.end - 1).coerceAtLeast(mark.start)),
+                        index.lineOfOffset(mark.start),
+                        index.lineOfOffset((mark.end - 1).coerceAtLeast(mark.start)),
                     )
                 }
         var furthest = 0
@@ -91,7 +91,7 @@ internal class MinimapLines(
     }
 
     /** Lines in the document, an empty last line after a final newline included. */
-    val lineCount: Int get() = lineStarts.size
+    val lineCount: Int get() = index.lineCount
 
     /** What to paint for [line]. A line past the document paints as the empty last one. */
     fun runs(line: Int): List<MinimapRun> {
@@ -118,8 +118,8 @@ internal class MinimapLines(
     }
 
     private fun build(line: Int): List<MinimapRun> {
-        val start = lineStarts[line]
-        val end = lineEnd(line)
+        val start = index.start(line)
+        val end = index.start(line + 1)
         val touching = ArrayList<MinimapMark>()
         var index = firstTouching(line)
         while (index < lineMarks.size && lineMarks[index].firstLine <= line) {
@@ -194,25 +194,7 @@ internal class MinimapLines(
         return low
     }
 
-    private fun lineEnd(line: Int): Int = lineStarts.getOrElse(line + 1) { text.length }
-
-    private fun lineOfOffset(offset: Int): Int {
-        val found = lineStarts.binarySearch(offset.coerceIn(0, text.length))
-        return if (found >= 0) found else -found - 2
-    }
-
     private fun paint(color: SyntaxColor): Color = color.toComposeColor().copy(alpha = FOREGROUND_ALPHA)
-
-    private fun lineStartOffsets(text: String): IntArray {
-        var count = 1
-        for (character in text) if (character == '\n') count++
-        val starts = IntArray(count)
-        var index = 1
-        for (offset in text.indices) {
-            if (text[offset] == '\n') starts[index++] = offset + 1
-        }
-        return starts
-    }
 }
 
 /** Columns a character takes in the editor: two for the full-width scripts, none for the low half of a pair. */

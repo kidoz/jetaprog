@@ -5,12 +5,13 @@ import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FoldProjectionTest {
     private val source = "package demo\n\nimport a.B\nimport c.D\n\nfun main() {}\n"
     private val folds = DependencyFolding.detect(source, LanguageId.KOTLIN)
-    private val projection = FoldProjection(source, folds)
+    private val projection = FoldProjection(EditorLineIndex(source), folds)
 
     @Test
     fun projectionCompactsLinesAndRetainsUnfoldedSourceOffsets() {
@@ -32,7 +33,17 @@ class FoldProjectionTest {
         val annotated = AnnotatedString(source)
         assertEquals(source, projection.source)
         assertEquals(projection.text, projection.project(annotated).text)
-        assertEquals(source, FoldProjection(source, emptyList()).text)
+        assertEquals(projection.text.lines(), projection.visualLines)
+    }
+
+    @Test
+    fun unfoldedDisplayReusesTheBufferAndItsAnnotations() {
+        val unfolded = FoldProjection(EditorLineIndex(source), emptyList())
+        val annotated = AnnotatedString(source)
+        assertSame(source, unfolded.text)
+        assertSame(annotated, unfolded.project(annotated))
+        assertEquals(source.lines().indices.toList(), unfolded.visibleSourceLines)
+        assertSame(unfolded.visualLines, unfolded.visualLines)
     }
 
     @Test

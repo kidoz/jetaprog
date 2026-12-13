@@ -221,6 +221,7 @@ public fun CodeEditor(
 
     val documentKey = state.activeDocumentUri?.value.orEmpty()
     val expandedByDocument = remember { mutableStateMapOf<String, Set<String>>() }
+    val documentLines = remember(textFieldValue.text) { EditorLineIndex(textFieldValue.text) }
     val dependencyFolds =
         remember(textFieldValue.text, state.languageId, settings.collapseImportsByDefault) {
             if (settings.collapseImportsByDefault) {
@@ -235,7 +236,7 @@ public fun CodeEditor(
     val expandedFolds = expandedByDocument[documentKey].orEmpty()
     val projection =
         remember(textFieldValue.text, dependencyFolds, expandedFolds) {
-            FoldProjection(textFieldValue.text, dependencyFolds.filterNot { it.key in expandedFolds })
+            FoldProjection(documentLines, dependencyFolds.filterNot { it.key in expandedFolds })
         }
     val liveProjection by rememberUpdatedState(projection)
     val expandFolds: (Set<String>) -> Unit = { keys ->
@@ -251,12 +252,12 @@ public fun CodeEditor(
         )
     }
     val revealedLine: (Int) -> Int = { line ->
-        FoldProjection(
-            textFieldValue.text,
-            projection.folds.filterNot {
-                it.key in expandedByDocument[documentKey].orEmpty()
-            },
-        ).visualLine(line)
+        val expanded = expandedByDocument[documentKey].orEmpty()
+        if (projection.folds.none { it.key in expanded }) {
+            projection.visualLine(line)
+        } else {
+            FoldProjection(documentLines, projection.folds.filterNot { it.key in expanded }).visualLine(line)
+        }
     }
 
     // Usages of the highlighted symbol, as offsets into this document's text. Highlights that
@@ -273,8 +274,8 @@ public fun CodeEditor(
                 ?.ranges
                 .orEmpty()
                 .mapNotNull { range ->
-                    val start = positionToOffset(textFieldValue.text, TextPosition(range.startLine, range.startColumn))
-                    val end = positionToOffset(textFieldValue.text, TextPosition(range.endLine, range.endColumn))
+                    val start = documentLines.offset(TextPosition(range.startLine, range.startColumn))
+                    val end = documentLines.offset(TextPosition(range.endLine, range.endColumn))
                     FindMatch(start, end).takeIf { start < end }
                 }
         }
@@ -283,8 +284,12 @@ public fun CodeEditor(
     var lastKnownContent by remember(state.activeDocumentUri) { mutableStateOf(state.content) }
 
     val reportSelection: (String, TextRange, TextRange) -> Unit = { text, previous, current ->
-        val anchor = offsetToPosition(text, current.start)
-        val active = offsetToPosition(text, current.end)
+        // The field can report a fresh edit before the new buffer has been composed.
+        fun position(offset: Int): TextPosition =
+            if (text === documentLines.text) documentLines.position(offset) else offsetToPosition(text, offset)
+
+        val anchor = position(current.start)
+        val active = if (current.collapsed) anchor else position(current.end)
         val range =
             su.kidoz.jetaprog.common.text.TextRange(
                 minOf(anchor, active),
@@ -387,12 +392,12 @@ public fun CodeEditor(
     LaunchedEffect(usageMatches, usageHighlights?.currentIndex, usageHighlights?.stepVersion) {
         val usage = usageMatches.getOrNull(usageHighlights?.currentIndex ?: -1) ?: return@LaunchedEffect
         revealRange(usage.start, usage.end)
-        val caret = positionToOffset(textFieldValue.text, state.cursor.position)
+        val caret = documentLines.offset(state.cursor.position)
         onIntent(
             EditorIntent.Select(
                 su.kidoz.jetaprog.common.text.TextRange(
-                    offsetToPosition(textFieldValue.text, usage.start),
-                    offsetToPosition(textFieldValue.text, usage.end),
+                    documentLines.position(usage.start),
+                    documentLines.position(usage.end),
                 ),
                 scroll = if (usage.start > caret) CaretScroll.Forward else CaretScroll.Backward,
             ),
@@ -431,8 +436,8 @@ public fun CodeEditor(
     val diagnosticSpans =
         remember(textFieldValue.text, state.diagnostics) {
             state.diagnostics.map { diagnostic ->
-                val start = positionToOffset(textFieldValue.text, diagnostic.range.start)
-                val end = positionToOffset(textFieldValue.text, diagnostic.range.end)
+                val start = documentLines.offset(diagnostic.range.start)
+                val end = documentLines.offset(diagnostic.range.end)
                 DiagnosticSpan(
                     start = start,
                     // Widen empty ranges so they stay visible
@@ -541,7 +546,7 @@ public fun CodeEditor(
             }
 
             val digits =
-                state.lineCount
+                documentLines.displayLineCount
                     .toString()
                     .length
                     .coerceAtLeast(3)
@@ -551,7 +556,7 @@ public fun CodeEditor(
                 // Line numbers gutter
                 if (settings.showLineNumbers) {
                     LineNumbers(
-                        lineCount = state.lineCount,
+                        lineCount = documentLines.displayLineCount,
                         currentLine = state.currentLine,
                         scrollState = verticalScrollState,
                         modifier = Modifier.fillMaxHeight(),
@@ -590,8 +595,6 @@ public fun CodeEditor(
                             .pointerInput(state.activeDocumentUri, charWidthPx, lineHeightPxF) {
                                 // Track the mouse to request hover info for the symbol under it
                                 var lastHoverPosition: TextPosition? = null
-                                var cachedText = ""
-                                var cachedLines = listOf("")
                                 var swallowRelease = false
 
                                 // The scrollbars overlay the content area: a pointer over one is not over text.
@@ -628,15 +631,10 @@ public fun CodeEditor(
                                                 if (event.buttons.isPrimaryPressed) continue
                                                 val pointer =
                                                     event.changes.firstOrNull()?.position ?: continue
-                                                val text = liveProjection.text
-                                                if (text != cachedText) {
-                                                    cachedText = text
-                                                    cachedLines = text.lines()
-                                                }
                                                 val position =
                                                     pointerTextPosition(
                                                         pointer = pointer,
-                                                        lines = cachedLines,
+                                                        lines = liveProjection.visualLines,
                                                         scrollY = verticalScrollState.value - editorPaddingTopPx,
                                                         scrollX = horizontalScrollState.value - editorPaddingStartPx,
                                                         lineHeightPx = lineHeightPxF,
@@ -700,7 +698,7 @@ public fun CodeEditor(
                                                 val position =
                                                     pointerTextPosition(
                                                         pointer = pointer,
-                                                        lines = liveProjection.text.lines(),
+                                                        lines = liveProjection.visualLines,
                                                         scrollY = verticalScrollState.value - editorPaddingTopPx,
                                                         scrollX = horizontalScrollState.value - editorPaddingStartPx,
                                                         lineHeightPx = lineHeightPxF,
@@ -736,7 +734,7 @@ public fun CodeEditor(
                     if (settings.highlightCurrentLine && textFieldValue.selection.collapsed) {
                         val caretLine =
                             projection.visualLine(
-                                offsetToPosition(textFieldValue.text, textFieldValue.selection.start).line,
+                                documentLines.position(textFieldValue.selection.start).line,
                             )
                         Box(
                             modifier =
@@ -773,7 +771,13 @@ public fun CodeEditor(
 
                     // End-of-line inline variable values (debugger)
                     if (debug?.showInlineValues == true && debug.executionLine != null) {
-                        val docLines = textFieldValue.text.lines()
+                        val docLines =
+                            remember(textFieldValue.text) {
+                                textFieldValue.text
+                                    .lineSequence()
+                                    .take(MAX_INLINE_SCAN_LINES)
+                                    .toList()
+                            }
                         val inlineHints =
                             remember(textFieldValue.text, debug.variableValues, debug.executionLine) {
                                 computeInlineHints(docLines, debug.variableValues)
@@ -806,7 +810,7 @@ public fun CodeEditor(
                     // Matching bracket highlights (behind the text layer)
                     bracketPair?.let { (first, second) ->
                         listOf(first, second).forEach { bracketOffset ->
-                            val position = offsetToPosition(textFieldValue.text, bracketOffset)
+                            val position = documentLines.position(bracketOffset)
                             Box(
                                 modifier =
                                     Modifier
@@ -856,7 +860,7 @@ public fun CodeEditor(
                                 settings.wordWrap ||
                                     pointerTextPosition(
                                         pointer = position,
-                                        lines = liveProjection.text.lines(),
+                                        lines = liveProjection.visualLines,
                                         scrollY = 0,
                                         scrollX = 0,
                                         lineHeightPx = lineHeightPxF,
@@ -985,8 +989,14 @@ public fun CodeEditor(
                                     color = Color.Transparent,
                                 ),
                             visualTransformation =
-                                VisualTransformation { text ->
-                                    TransformedText(projection.project(text), projection)
+                                remember(projection) {
+                                    if (projection.folds.isEmpty()) {
+                                        VisualTransformation.None
+                                    } else {
+                                        VisualTransformation { text ->
+                                            TransformedText(projection.project(text), projection)
+                                        }
+                                    }
                                 },
                             cursorBrush = SolidColor(effectiveSyntaxTheme.cursor.toComposeColor()),
                             modifier =
@@ -1295,7 +1305,11 @@ public fun CodeEditor(
                                 Box {
                                     // Render syntax-highlighted text as visual layer
                                     Text(
-                                        text = projection.project(annotatedString),
+                                        text =
+                                            remember(
+                                                projection,
+                                                annotatedString,
+                                            ) { projection.project(annotatedString) },
                                         // Same style object as the input layer: two separately
                                         // declared styles can silently drift out of alignment.
                                         style =
@@ -1364,7 +1378,7 @@ public fun CodeEditor(
                 }
                 if (settings.showMinimap && minimapFits) {
                     EditorMinimap(
-                        text = textFieldValue.text,
+                        index = documentLines,
                         tokens = state.tokens,
                         sourceLines = projection.visibleSourceLines,
                         marks = minimapMarks,
@@ -1491,7 +1505,7 @@ private fun computeInlineHints(
 ): Map<Int, String> {
     if (variableValues.isEmpty()) return emptyMap()
     val hints = mutableMapOf<Int, String>()
-    lines.take(MAX_INLINE_SCAN_LINES).forEachIndexed { index, line ->
+    lines.forEachIndexed { index, line ->
         val names =
             IDENTIFIER_REGEX
                 .findAll(line)

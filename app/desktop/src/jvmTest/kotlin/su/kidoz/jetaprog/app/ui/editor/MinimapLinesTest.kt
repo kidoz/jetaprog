@@ -41,7 +41,13 @@ class MinimapLinesTest {
         marks: List<MinimapMark> = emptyList(),
         maxColumn: Int = 120,
     ): MinimapLines =
-        MinimapLines(text, tokens.takeIf { text == source } ?: TokenList(emptyList()), theme, marks, maxColumn)
+        MinimapLines(
+            EditorLineIndex(text),
+            tokens.takeIf { text == source } ?: TokenList(emptyList()),
+            theme,
+            marks,
+            maxColumn,
+        )
 
     /** Where each run of [line] lies, independent of color. */
     private fun spans(

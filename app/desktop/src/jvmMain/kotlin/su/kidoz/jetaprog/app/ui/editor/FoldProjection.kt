@@ -7,9 +7,11 @@ import su.kidoz.jetaprog.editor.folding.DependencyFold
 
 /** A reversible display projection: the editable buffer always retains the complete source. */
 internal class FoldProjection(
-    val source: String,
+    index: EditorLineIndex,
     val folds: List<DependencyFold>,
 ) : OffsetMapping {
+    val source = index.text
+
     private data class Segment(
         val fold: DependencyFold,
         val visualStart: Int,
@@ -25,14 +27,16 @@ internal class FoldProjection(
                 removed += fold.end - fold.start - label.length
             }
         }
-    val text: String = project(AnnotatedString(source)).text
+    val text: String = if (segments.isEmpty()) source else project(AnnotatedString(source)).text
+    val visualLines by lazy(LazyThreadSafetyMode.NONE) { text.lines() }
     val visibleSourceLines: List<Int> =
-        source.lines().indices.filter { line ->
+        (0 until index.displayLineCount).filter { line ->
             folds.none { line > it.startLine && line <= it.endLine }
         }
 
-    fun project(annotated: AnnotatedString): AnnotatedString =
-        buildAnnotatedString {
+    fun project(annotated: AnnotatedString): AnnotatedString {
+        if (segments.isEmpty()) return annotated
+        return buildAnnotatedString {
             var offset = 0
             for (segment in segments) {
                 append(annotated.subSequence(offset, segment.fold.start))
@@ -41,6 +45,7 @@ internal class FoldProjection(
             }
             append(annotated.subSequence(offset, annotated.length))
         }
+    }
 
     override fun originalToTransformed(offset: Int): Int {
         var removed = 0
