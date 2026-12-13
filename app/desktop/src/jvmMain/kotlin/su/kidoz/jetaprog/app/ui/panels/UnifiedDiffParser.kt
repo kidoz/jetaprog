@@ -13,7 +13,10 @@ internal data class DiffLine(
 )
 
 /** Parses aligned rows, retaining independent line numbers, hunk separators, and gaps on the shorter side. */
-internal fun parseUnifiedDiff(diff: String): Pair<List<DiffLine>, List<DiffLine>> {
+internal fun parseUnifiedDiff(
+    diff: String,
+    checkActive: () -> Unit = {},
+): Pair<List<DiffLine>, List<DiffLine>> {
     val old = mutableListOf<DiffLine>()
     val new = mutableListOf<DiffLine>()
     val deleted = mutableListOf<DiffLine>()
@@ -33,9 +36,21 @@ internal fun parseUnifiedDiff(diff: String): Pair<List<DiffLine>, List<DiffLine>
     var oldNumber = 0
     var newNumber = 0
     var inHunk = false
+    var remaining = 0
     val header = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$""")
-    for (line in diff.lineSequence()) {
-        val match = header.find(line)
+    var cursor = 0
+    while (cursor < diff.length) {
+        val start = cursor
+        while (cursor < diff.length && diff[cursor] != '\n' && diff[cursor] != '\r') cursor++
+        val end = cursor
+        if (cursor < diff.length && diff[cursor++] == '\r' && diff.getOrNull(cursor) == '\n') cursor++
+        if (remaining-- == 0) {
+            checkActive()
+            remaining = CANCELLATION_INTERVAL
+        }
+        if (start == end) continue
+        val line = if (diff[start] == '@' && diff.startsWith("@@ ", start)) diff.substring(start, end) else null
+        val match = line?.let(header::find)
         if (match != null) {
             flushChanges()
             val nextOld = match.groupValues[1].toInt()
@@ -62,20 +77,22 @@ internal fun parseUnifiedDiff(diff: String): Pair<List<DiffLine>, List<DiffLine>
             oldNumber = nextOld
             newNumber = nextNew
             inHunk = true
-        } else if (inHunk && line.isNotEmpty()) {
-            when (line[0]) {
+        } else if (inHunk) {
+            when (diff[start]) {
                 '-' -> {
-                    deleted += DiffLine(oldNumber++, '-', line.drop(1), DiffKind.DELETE)
+                    deleted += DiffLine(oldNumber++, '-', diff.substring(start + 1, end), DiffKind.DELETE)
                 }
 
                 '+' -> {
-                    added += DiffLine(newNumber++, '+', line.drop(1), DiffKind.ADD)
+                    added += DiffLine(newNumber++, '+', diff.substring(start + 1, end), DiffKind.ADD)
                 }
 
                 ' ' -> {
                     flushChanges()
-                    old += DiffLine(oldNumber++, ' ', line.drop(1), DiffKind.CONTEXT)
-                    new += DiffLine(newNumber++, ' ', line.drop(1), DiffKind.CONTEXT)
+                    val context = DiffLine(oldNumber++, ' ', diff.substring(start + 1, end), DiffKind.CONTEXT)
+                    old += context
+                    new += if (context.number == newNumber) context else context.copy(number = newNumber)
+                    newNumber++
                 }
 
                 '\\' -> {
@@ -128,44 +145,61 @@ internal data class UnifiedDiffRow(
 internal fun buildUnifiedDiffRows(
     oldLines: List<DiffLine>,
     newLines: List<DiffLine>,
-): List<UnifiedDiffRow> {
-    val rows = mutableListOf<UnifiedDiffRow>()
-    val deletedBuffer = mutableListOf<DiffLine>()
-    val addedBuffer = mutableListOf<DiffLine>()
+): UnifiedRows = UnifiedRows(oldLines, newLines)
 
-    fun flush() {
-        for (line in deletedBuffer) {
-            rows += UnifiedDiffRow(oldNumber = line.number, newNumber = null, line = line)
+/** Map both layouts without allocating a second copy of every row. */
+internal class UnifiedRows(
+    private val old: List<DiffLine>,
+    private val new: List<DiffLine>,
+) : AbstractList<UnifiedDiffRow>(),
+    RandomAccess {
+    private val count = minOf(old.size, new.size)
+    private val aligned =
+        IntArray(count + (0 until count).count { old[it].kind == DiffKind.DELETE && new[it].kind == DiffKind.ADD })
+    private val unified = IntArray(count)
+
+    init {
+        var index = 0
+        var output = 0
+        while (index < count) {
+            val start = index
+            while (index < count && (old[index].kind == DiffKind.DELETE || new[index].kind == DiffKind.ADD)) {
+                if (old[index].kind == DiffKind.DELETE) {
+                    unified[index] = output
+                    aligned[output++] = index
+                }
+                index++
+            }
+            if (index == start) {
+                unified[index] = output
+                aligned[output++] = index++
+            } else {
+                for (i in start until index) {
+                    if (new[i].kind == DiffKind.ADD) {
+                        if (old[i].kind != DiffKind.DELETE) unified[i] = output
+                        aligned[output++] = i
+                    }
+                }
+            }
         }
-        for (line in addedBuffer) {
-            rows += UnifiedDiffRow(oldNumber = null, newNumber = line.number, line = line)
-        }
-        deletedBuffer.clear()
-        addedBuffer.clear()
     }
 
-    val count = minOf(oldLines.size, newLines.size)
-    for (index in 0 until count) {
-        val old = oldLines[index]
-        val new = newLines[index]
-        when {
-            old.kind == DiffKind.HUNK -> {
-                flush()
-                rows += UnifiedDiffRow(oldNumber = null, newNumber = null, line = old)
-            }
+    override val size: Int get() = aligned.size
 
-            old.kind == DiffKind.CONTEXT && new.kind == DiffKind.CONTEXT &&
-                old.number != null && new.number != null -> {
-                flush()
-                rows += UnifiedDiffRow(oldNumber = old.number, newNumber = new.number, line = new)
-            }
+    fun alignedIndex(index: Int): Int = aligned[index]
 
-            else -> {
-                if (old.kind == DiffKind.DELETE) deletedBuffer += old
-                if (new.kind == DiffKind.ADD) addedBuffer += new
-            }
+    fun unifiedIndex(index: Int): Int = unified[index]
+
+    override fun get(index: Int): UnifiedDiffRow {
+        val row = aligned[index]
+        val before = old[row]
+        val after = new[row]
+        return when {
+            before.kind == DiffKind.DELETE && unified[row] == index -> UnifiedDiffRow(before.number, null, before)
+            after.kind == DiffKind.ADD -> UnifiedDiffRow(null, after.number, after)
+            else -> UnifiedDiffRow(before.number, after.number, after)
         }
     }
-    flush()
-    return rows
 }
+
+private const val CANCELLATION_INTERVAL = 1024

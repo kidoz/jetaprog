@@ -283,6 +283,10 @@ public class GitViewModel(
     public fun selectCommit(commit: GitCommit?) {
         commitDetailsJob?.cancel()
         val request = ++commitDetailsRequest
+        val current = _state.value
+        if (current.selectedCommitFile != null && current.selectedCommit?.hash != commit?.hash) {
+            clearSelection()
+        }
         if (commit == null) {
             _state.update {
                 it.copy(

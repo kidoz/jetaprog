@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,7 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -138,60 +138,32 @@ public fun VcsMainArea(
         }
     var isLogExpanded by rememberSaveable { mutableStateOf(false) }
     var logHeightDp by remember { mutableStateOf(Dimensions.gitLogExpandedHeight.dp) }
-    var viewMode by rememberSaveable { mutableStateOf(DiffViewMode.SIDE_BY_SIDE) }
-    val (oldLines, newLines) =
-        remember(state.diff, target) {
-            if (target == null) emptyList<DiffLine>() to emptyList() else parseUnifiedDiff(state.diff)
-        }
-    val unifiedRows = remember(oldLines, newLines) { buildUnifiedDiffRows(oldLines, newLines) }
-    val changeBlocks = remember(oldLines, newLines) { changeBlockIndices(oldLines, newLines) }
-    val unifiedChangeBlocks =
-        remember(unifiedRows) {
-            val indices = mutableListOf<Int>()
-            var inChange = false
-            unifiedRows.forEachIndexed { index, row ->
-                val changed = row.line.kind == DiffKind.ADD || row.line.kind == DiffKind.DELETE
-                if (changed && !inChange) {
-                    indices += index
-                    inChange = true
-                } else if (!changed) {
-                    inChange = false
-                }
-            }
-            indices
-        }
-    val listState = rememberLazyListState()
+    val viewports = rememberWorkspaceViewports()
+    val revision = if (state.selected == null) state.selectedCommit?.hash else null
+    val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision) }
+    val prepared = rememberDiffReview(if (target != null) state.diff else "")
+    val review = prepared ?: emptyReview
+    val singlePaneNewFile = target?.isNewFile == true && !review.hasOriginal
+    val unified = viewports.unifiedDiff && !singlePaneNewFile
+    val viewMode = if (unified) DiffViewMode.UNIFIED else DiffViewMode.SIDE_BY_SIDE
+    val listState = rememberReviewPosition(viewports, diffKey, review, unified)
+    val blocks = if (unified) review.unifiedBlocks else review.blocks
+    val navigation = remember(diffKey, review, unified) { DiffNavigation(listState, blocks) }
     val scope = rememberCoroutineScope()
-    var activeBlock by remember(target, viewMode) { mutableIntStateOf(0) }
-    val blocks = if (viewMode == DiffViewMode.SIDE_BY_SIDE) changeBlocks else unifiedChangeBlocks
-    val navigateToBlock: (Int) -> Unit = { nextIndex ->
-        if (blocks.isNotEmpty()) {
-            val wrapped = ((nextIndex % blocks.size) + blocks.size) % blocks.size
-            activeBlock = wrapped
-            scope.launch { listState.animateScrollToItem(blocks[wrapped]) }
-        }
-    }
     val extension = target?.path?.substringAfterLast('.', "") ?: ""
-    val singlePaneNewFile = target?.isNewFile == true && oldLines.none { it.number != null }
 
     Column(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
         DiffHeader(
             target = target,
-            additions = newLines.count { it.kind == DiffKind.ADD },
-            deletions = oldLines.count { it.kind == DiffKind.DELETE },
+            additions = review.additions,
+            deletions = review.deletions,
             diffCount = blocks.size,
+            currentDiff = navigation.current + 1,
             viewMode = viewMode,
             showViewModeToggle = !singlePaneNewFile,
-            onPrevDiff = { navigateToBlock(activeBlock - 1) },
-            onNextDiff = { navigateToBlock(activeBlock + 1) },
-            onToggleViewMode = {
-                viewMode =
-                    if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
-                        DiffViewMode.UNIFIED
-                    } else {
-                        DiffViewMode.SIDE_BY_SIDE
-                    }
-            },
+            onPrevDiff = { scope.launch { navigation.move(-1) } },
+            onNextDiff = { scope.launch { navigation.move(1) } },
+            onToggleViewMode = { viewports.unifiedDiff = !unified },
             onOpenFile = target?.let { t -> onOpenFile?.let { open -> { open(t.path) } } },
         )
         Box(
@@ -205,12 +177,12 @@ public fun VcsMainArea(
             DiffBody(
                 target = target,
                 cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
-                isDiffLoading = state.isDiffLoading,
-                isDiffLoaded = state.isDiffLoaded,
+                isDiffLoading = state.isDiffLoading || prepared == null,
+                isDiffLoaded = state.isDiffLoaded && prepared != null,
                 rawDiff = state.diff,
-                oldLines = oldLines,
-                newLines = newLines,
-                unifiedRows = unifiedRows,
+                oldLines = review.old,
+                newLines = review.new,
+                unifiedRows = review.unified,
                 extension = extension,
                 viewMode = viewMode,
                 singlePaneNewFile = singlePaneNewFile,
@@ -351,6 +323,7 @@ private fun DiffHeader(
     additions: Int,
     deletions: Int,
     diffCount: Int,
+    currentDiff: Int,
     viewMode: DiffViewMode,
     showViewModeToggle: Boolean,
     onPrevDiff: () -> Unit,
@@ -375,32 +348,55 @@ private fun DiffHeader(
         }
         val fileName = target.path.substringAfterLast('/')
         val parentPath = target.path.substringBeforeLast('/', missingDelimiterValue = "")
-        FileBadge(fileName = fileName)
-        Text(text = fileName, color = palette.textPrimary, fontSize = 13.sp, maxLines = 1)
-        target.badgeTag?.let { hash ->
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            FileBadge(fileName = fileName)
             Text(
-                text = hash,
-                color = palette.accent,
-                fontSize = 11.sp,
-                fontFamily = JetaProgFonts.codeFont,
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                        .background(palette.surfaceElevated)
-                        .padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
+                text = fileName,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            target.badgeTag?.let { hash ->
+                Text(
+                    text = hash,
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                            .background(palette.surfaceElevated)
+                            .padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
+                )
+            }
+            Text(
+                text = parentPath,
+                color = palette.textMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
-        Text(
-            text = parentPath,
-            color = palette.textMuted,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
         DiffStat(symbol = "+", count = additions, color = palette.success)
         DiffStat(symbol = "−", count = deletions, color = palette.diffRemovedText)
         if (diffCount > 0) {
+            Text(
+                text =
+                    when {
+                        currentDiff > 0 -> "$currentDiff of $diffCount"
+                        diffCount == 1 -> "1 change"
+                        else -> "$diffCount changes"
+                    },
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
             IconButton(
                 onClick = onPrevDiff,
                 modifier = Modifier.size(Dimensions.gitBranchActionSize.dp),

@@ -37,6 +37,22 @@ internal class WorkspaceViewports {
 
     val editors = mutableMapOf<DocumentUri, Editor>()
     var lastCaretSync: Long? = null
+
+    data class DiffKey(
+        val path: String,
+        val staged: Boolean?,
+        val commit: String?,
+    )
+
+    class DiffPosition(
+        val aligned: Int,
+        val unified: Int,
+        val offset: Int,
+    )
+
+    var unifiedDiff by mutableStateOf(false)
+    val diffPositions = LinkedHashMap<DiffKey, DiffPosition>()
+
     val terminals = mutableMapOf<Int, Terminal>()
     var search: Search? = null
     var replaceMode by mutableStateOf(false)
