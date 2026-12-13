@@ -2,18 +2,26 @@ package su.kidoz.jetaprog.app.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorTab
@@ -127,5 +135,35 @@ class IntelliJTabsContextMenuUiTest {
 
             assertEquals(listOf(1), host.clicks)
             onAllNodesWithText("Close Others").assertCountEquals(0)
+        }
+
+    @Test
+    fun keyboardMenuTargetsTheFocusedTabAndSkipsUnavailableCopy() =
+        runComposeUiTest {
+            val host = Host()
+            setContent { TabStrip(host) }
+            val tab = onNodeWithText("B.kt")
+            tab.performSemanticsAction(SemanticsActions.RequestFocus)
+            tab.performKeyInput { pressKey(Key.Menu) }
+            onNode(isPopup()).performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Copy Path").assertIsFocused()
+            onNode(isPopup()).saveUiArtifacts("keys-tab")
+            onNode(isPopup()).performKeyInput { pressKey(Key.Enter) }
+            tab.assertIsFocused()
+            runOnIdle {
+                assertEquals(listOf("/project/B.kt"), host.copiedPaths)
+                assertEquals(emptyList(), host.clicks)
+            }
+            val untitled = onNodeWithText("Untitled")
+            untitled.performSemanticsAction(SemanticsActions.RequestFocus)
+            untitled.performKeyInput {
+                keyDown(Key.ShiftLeft)
+                pressKey(Key.Enter)
+                keyUp(Key.ShiftLeft)
+            }
+            onNode(isPopup()).performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Close All").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+            untitled.assertIsFocused()
+            runOnIdle { assertEquals(0, host.closeAll) }
         }
 }
