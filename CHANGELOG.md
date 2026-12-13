@@ -1,0 +1,47 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Search recent projects in the Welcome Hub. Use the arrow keys to select a project
+  and Enter to open it.
+- The editor supports syntax highlighting, code completion, inline diagnostics,
+  symbol navigation, and Kotlin rename. Bundled language plugins can also connect
+  to external language servers.
+- Run builds and tests from the IDE, inspect results in a test tree, and debug
+  JVM applications with breakpoints, watches, and inline values.
+- Review diffs, stage files, commit changes, switch branches, and browse Git history
+  from the workspace.
+- Browse PostgreSQL and StarRocks schemas and run queries in SQL consoles with
+  schema-aware completion.
+- Connect external AI agents through the embedded Model Context Protocol (MCP)
+  server to inspect project files, search code, and check diagnostics.
+- In the agent panel, queue prompts, steer a running task, and review changes
+  one hunk at a time. Collect line comments into a single revision request.
+
+### Changed
+
+- Find in Files groups matches by file, shows surrounding text, and reports both
+  the match count and the number of files.
+- Build and run output now appear in separate panels. The Problems view combines
+  build and compiler diagnostics.
+- Prompt starters now fill the agent draft so you can edit them before sending.
+
+### Fixed
+
+- The new project wizard validates settings before creating folders.
+- Settings now ask for confirmation before discarding unsaved edits.
+- Saving through a symbolic link preserves the link and updates its target.
+- The terminal keeps your scroll position when new output arrives while you
+  are reading earlier lines.
+
+### Security
+
+- JetaProg asks for approval before Gradle discovery, sync, or task execution
+  each time you open a project. You can decline and continue editing.
+- Agent permissions, history, and checkpoints now live in the IDE user directory.
+  Valid history records migrate on first load.
+- Each open project gets a fresh MCP credential. If your client uses the
+  checkout's `.mcp.json`, switch it to the private `mcp.json` described in
+  [Project permissions and agent data](README.md#project-permissions-and-agent-data).
