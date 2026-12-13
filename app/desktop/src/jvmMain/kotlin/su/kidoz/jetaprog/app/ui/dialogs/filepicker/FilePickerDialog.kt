@@ -334,12 +334,13 @@ private fun PickerRow(
     isDimmed: Boolean = false,
     detail: String? = null,
 ) {
+    val colors = LocalIntelliJColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val background =
         when {
-            isSelected -> LocalIntelliJColors.current.treeSelectionBackground
-            isHovered -> LocalIntelliJColors.current.treeHoverBackground
+            isSelected -> colors.treeSelectionBackground
+            isHovered -> colors.treeHoverBackground
             else -> Color.Transparent
         }
 
@@ -364,10 +365,10 @@ private fun PickerRow(
         Text(
             text = label,
             color =
-                if (isDimmed) {
-                    LocalIntelliJColors.current.treeForegroundIgnored
+                if (isDimmed && !isSelected) {
+                    colors.treeForegroundIgnored
                 } else {
-                    LocalIntelliJColors.current.treeForeground
+                    colors.treeForeground
                 },
             fontSize = FONT_BODY.sp,
             maxLines = 1,
@@ -375,7 +376,12 @@ private fun PickerRow(
             modifier = Modifier.weight(1f),
         )
         detail?.let {
-            Text(text = it, color = LocalIntelliJColors.current.textMuted, fontSize = FONT_SMALL.sp, maxLines = 1)
+            Text(
+                text = it,
+                color = if (isSelected) colors.treeForeground else colors.textMuted,
+                fontSize = FONT_SMALL.sp,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -831,15 +831,10 @@ private fun ProjectTreeNode(
                     text = displayName,
                     color =
                         when {
-                            // Excluded by .gitignore — dimmed, the way IntelliJ and VS Code show it.
-                            isIgnored -> LocalIntelliJColors.current.treeForegroundIgnored
-
                             isSelected -> LocalIntelliJColors.current.textPrimary
-
+                            isIgnored -> LocalIntelliJColors.current.treeForegroundIgnored
                             gitStatus != null -> gitStatus.statusColor()
-
                             isRoot -> LocalIntelliJColors.current.textPrimary
-
                             else -> LocalIntelliJColors.current.treeForeground
                         },
                     fontSize = 13.sp,

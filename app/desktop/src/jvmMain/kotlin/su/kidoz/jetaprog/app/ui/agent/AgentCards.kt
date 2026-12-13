@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -388,7 +390,7 @@ internal fun ProposedDiffCard(
                 Text(
                     "Saved review. Open the file to inspect its current changes.",
                     color = LocalIntelliJColors.current.textSecondary,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = Spacing.md.dp),
                 )
             }
@@ -658,7 +660,7 @@ private fun ApprovalChoiceButton(
             PillButton(
                 text = choice.label,
                 icon = null,
-                background = colors.warning.copy(alpha = 0.16f),
+                background = colors.warningMuted,
                 foreground = colors.warning,
                 onClick = onClick,
                 bordered = true,
@@ -690,6 +692,17 @@ internal fun PillButton(
     bordered: Boolean = false,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    val colors = LocalIntelliJColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val edge =
+        when {
+            pressed -> foreground
+            hovered -> colors.inputBorderHover
+            bordered -> colors.border
+            else -> Color.Transparent
+        }
     Row(
         modifier =
             Modifier
@@ -697,16 +710,16 @@ internal fun PillButton(
                 .agentFocusRing(shape)
                 .clip(shape)
                 .background(background)
-                .then(if (bordered) Modifier.border(1.dp, LocalIntelliJColors.current.border, shape) else Modifier)
-                .clickable(role = Role.Button, onClick = onClick)
+                .border(Dimensions.dividerThickness.dp, edge, shape)
+                .clickable(role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
                 .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
         icon?.let {
-            Icon(it, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+            Icon(it, contentDescription = null, tint = iconTint, modifier = Modifier.size(Dimensions.iconMd.dp))
         }
-        Text(text, color = foreground, fontSize = 12.sp)
+        Text(text, color = foreground, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -861,12 +874,12 @@ internal fun ReviewCard(
         Text(
             text = "Recorded session changes · ${files.size} ${if (files.size == 1) "file" else "files"}",
             color = colors.textPrimary,
-            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium,
         )
         Text(
             text = "Keep acknowledges saved edits. Revert restores pending edits when safe.",
             color = colors.textSecondary,
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall,
         )
         verification?.invoke()
         files.forEach { file ->
@@ -924,7 +937,7 @@ internal fun ReviewCard(
                     Text(
                         text = notice,
                         color = colors.warning,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 FlowRow(
@@ -951,7 +964,7 @@ internal fun ReviewCard(
                         PillButton(
                             text = "Keep",
                             icon = Icons.Filled.Check,
-                            background = colors.success.copy(alpha = 0.16f),
+                            background = colors.successMuted,
                             foreground = colors.success,
                             onClick = { onAccept(file.key) },
                             bordered = true,
@@ -1075,7 +1088,7 @@ private fun ReviewHunkCard(
             PillButton(
                 text = "Keep hunk",
                 icon = Icons.Filled.Check,
-                background = colors.success.copy(alpha = 0.16f),
+                background = colors.successMuted,
                 foreground = colors.success,
                 onClick = onKeep,
                 bordered = true,
