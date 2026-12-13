@@ -71,9 +71,20 @@ public enum class BottomTab {
     DATABASE,
 }
 
-private const val MIN_PANEL_HEIGHT = 120
-private const val MAX_PANEL_HEIGHT = 600
-private const val DEFAULT_PANEL_HEIGHT = 260
+private val editorMinimum = (Dimensions.tabHeight + Dimensions.lineHeightCode).dp
+private val inspectionMinimum =
+    (
+        Dimensions.tabHeight + Dimensions.splitterHandleHitArea +
+            Dimensions.panelHeaderHeight * 2 + Dimensions.treeNodeHeight
+    ).dp
+
+/** Use one breakpoint for all tabs so switching tools never moves the panel between layouts. */
+internal fun needsPanelWorkspace(height: Dp): Boolean {
+    val chrome =
+        Dimensions.menuBarHeight + Dimensions.mainToolbarHeightFilled +
+            Dimensions.splitterThickness + Dimensions.statusBarHeight
+    return height < chrome.dp + editorMinimum + inspectionMinimum
+}
 
 /** Share of the height available to the panel that Query Results takes over when selected. */
 private const val DATABASE_TAB_HEIGHT_FRACTION = 0.5f
@@ -110,34 +121,31 @@ public fun BottomPanel(
     var preferredHeight by remember { mutableStateOf(initialHeight?.dp) }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // Reserve one row below the toolbars in short windows while keeping the editor visible.
-        val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(0.dp)
-        val minEditor = (Dimensions.tabHeight + Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight).dp
-        val inspectionHeight =
-            (
-                Dimensions.tabHeight + Dimensions.splitterHandleHitArea +
-                    Dimensions.panelHeaderHeight * 2 + Dimensions.treeNodeHeight
-            ).dp
+        // The shell grants the panel a fixed slot between the menu and status bar in short windows.
+        val expanded = constraints.hasFixedHeight
+        val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(Spacing.none.dp)
         val preferredMinimum =
             when (selectedTab) {
-                BottomTab.BUILD, BottomTab.DEBUGGER -> inspectionHeight
-                else -> MIN_PANEL_HEIGHT.dp
+                BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
+                else -> Dimensions.bottomPanelMinHeight.dp
             }
-        val floor = minOf(preferredMinimum, available - minEditor)
-        val limit = maxOf(available / 2, floor).coerceAtMost(MAX_PANEL_HEIGHT.dp)
+        val limit = (available - editorMinimum).coerceIn(Spacing.none.dp, Dimensions.bottomPanelMaxHeight.dp)
+        val minimum = minOf(preferredMinimum, limit)
         val automatic =
             if (selectedTab == BottomTab.DATABASE && constraints.hasBoundedHeight) {
-                maxOf(DEFAULT_PANEL_HEIGHT.dp, maxHeight * DATABASE_TAB_HEIGHT_FRACTION)
+                maxOf(Dimensions.bottomPanelInitialHeight.dp, maxHeight * DATABASE_TAB_HEIGHT_FRACTION)
             } else {
-                DEFAULT_PANEL_HEIGHT.dp
+                Dimensions.bottomPanelInitialHeight.dp
             }
-        val minimum = minOf(preferredMinimum, limit)
-        val height = (preferredHeight ?: automatic).coerceIn(minimum, limit)
+        val defaultHeight = minOf(automatic, available / 2)
+        val height = if (expanded) maxHeight else (preferredHeight ?: defaultHeight).coerceIn(minimum, limit)
         val resize: (Dp) -> Unit = { delta ->
-            val shown = (preferredHeight ?: automatic).coerceIn(minimum, limit)
+            val shown = (preferredHeight ?: defaultHeight).coerceIn(minimum, limit)
             val next = (shown - delta).coerceIn(minimum, limit)
-            preferredHeight = next
-            onHeightChange(next.value.roundToInt())
+            if (next != shown) {
+                preferredHeight = next
+                onHeightChange(next.value.roundToInt())
+            }
         }
 
         Column(
@@ -148,18 +156,20 @@ public fun BottomPanel(
                     .background(LocalIntelliJColors.current.background),
         ) {
             // Top resize handle: 1dp visible line centered in the shared wide hit area.
-            HorizontalDragHandle(
-                onDelta = resize,
-                modifier =
-                    Modifier.workspaceResize(
-                        sidebar = false,
-                        onDelta = resize,
-                        onReset = {
-                            preferredHeight = null
-                            onHeightChange(null)
-                        },
-                    ),
-            )
+            if (!expanded && limit > minimum) {
+                HorizontalDragHandle(
+                    onDelta = resize,
+                    modifier =
+                        Modifier.workspaceResize(
+                            sidebar = false,
+                            onDelta = resize,
+                            onReset = {
+                                preferredHeight = null
+                                onHeightChange(null)
+                            },
+                        ),
+                )
+            }
 
             // Tab strip.
             Row(

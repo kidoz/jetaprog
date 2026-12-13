@@ -104,6 +104,41 @@ class WorkspaceInteractionTest {
         }
 
     @Test
+    fun shrinkingTheWindowNeverOverwritesThePreferredPanelHeight() =
+        runComposeUiTest {
+            var saved = 300
+            val height = mutableStateOf(720.dp)
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(640.dp, height.value)) {
+                        BottomPanel(
+                            BottomTab.TERMINAL,
+                            problemsCount = 0,
+                            onSelectTab = {},
+                            onClose = {},
+                            modifier = Modifier.testTag("panel"),
+                            initialHeight = saved,
+                            onHeightChange = { saved = requireNotNull(it) },
+                        ) {}
+                    }
+                }
+            }
+            val panel = onNodeWithTag("panel")
+            val handle = onNodeWithContentDescription("Resize bottom panel")
+            val original = panel.getBoundsInRoot().let { it.bottom - it.top }
+            runOnIdle { height.value = 260.dp }
+            val clamped = panel.getBoundsInRoot().let { it.bottom - it.top }
+            assertTrue(clamped < original)
+            handle.performSemanticsAction(SemanticsActions.RequestFocus)
+            handle.performKeyInput { pressKey(Key.DirectionUp) }
+            runOnIdle {
+                assertEquals(300, saved)
+                height.value = 720.dp
+            }
+            assertEquals(original, panel.getBoundsInRoot().let { it.bottom - it.top })
+        }
+
+    @Test
     fun focusedTabsMoveSelectionAndFocusTogetherBeyondTheViewport() =
         runComposeUiTest {
             val tabs = (1..12).map { EditorTab(uri = DocumentUri.file("/src/$it.kt"), name = "$it.kt") }

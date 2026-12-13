@@ -404,6 +404,8 @@ public object IntelliJColors : IntelliJPalette {
  */
 @Suppress("ktlint:standard:property-naming")
 public object Spacing {
+    /** No gap when space is already reserved by the containing layout. */
+    public const val none: Int = 0
     public const val xxs: Int = 2
     public const val xs: Int = 4
     public const val sm: Int = 8
@@ -541,6 +543,15 @@ public object Dimensions {
     public const val toolWindowMaxWidth: Int = 640
     public const val toolWindowDefaultBottomHeight: Int = 240
     public const val toolWindowMinBottomHeight: Int = 80
+
+    /** Initial height of the workspace panel shared by Terminal, Build and Problems. */
+    public const val bottomPanelInitialHeight: Int = 260
+
+    /** Minimum split height for the tab strip, toolbar and output. */
+    public const val bottomPanelMinHeight: Int = 120
+
+    /** Upper limit for a user-resized bottom panel. */
+    public const val bottomPanelMaxHeight: Int = 600
 
     // Database tools
     public const val databaseConnectionListHeight: Int = 128

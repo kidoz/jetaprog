@@ -2,6 +2,10 @@ package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -35,8 +39,10 @@ import su.kidoz.jetaprog.app.ui.debug.VarKind
 import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.app.ui.debug.WatchView
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.build.gradle.GradleDiagnostic
 import su.kidoz.jetaprog.build.gradle.GradleDiagnosticSeverity
 import su.kidoz.jetaprog.build.gradle.GradleProject
@@ -270,6 +276,49 @@ class ExecutionPanelsUiTest {
             onNodeWithContentDescription("Rerun Atlas service").performClick()
             assertTrue(rerun)
         }
+
+    @Test
+    fun scaledProblemsKeepTheFirstResultReachable() {
+        for ((scale, framed) in listOf(1.25f to false, 1.5f to false, 1.75f to false, 2f to false, 2f to true)) {
+            val variant = if (framed) "frame" else scale.toString()
+            runComposeUiTest {
+                setContent {
+                    // The viewport starts below the native window frame.
+                    val titleHeight = if (framed) Dimensions.titleBarHeight * scale else 0f
+                    Box(Modifier.size(640.dp, (420f - titleHeight).dp)) {
+                        JetaProgTheme(darkTheme = scale != 1.5f, uiScale = scale) {
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val expanded = needsPanelWorkspace(maxHeight)
+                                val top =
+                                    Dimensions.menuBarHeight + if (expanded) 0 else Dimensions.mainToolbarHeightFilled
+                                val bottom = if (expanded) Dimensions.statusBarHeight.dp else Spacing.none.dp
+                                Box(Modifier.fillMaxSize().padding(top = top.dp, bottom = bottom)) {
+                                    BottomPanel(
+                                        BottomTab.PROBLEMS,
+                                        problems.size,
+                                        onSelectTab = {},
+                                        onClose = {},
+                                        modifier =
+                                            Modifier
+                                                .testTag(
+                                                    "panel",
+                                                ).then(if (expanded) Modifier.fillMaxHeight() else Modifier),
+                                    ) {
+                                        ProblemsContent(problems)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                onNodeWithTag("panel").saveUiArtifacts("responsive-problems-$variant")
+                val message = onNodeWithText(issues[6].message, useUnmergedTree = true).assertIsDisplayed()
+                val bounds = message.fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds.height >= message.fetchSemanticsNode().size.height - 1)
+                onNodeWithContentDescription("Close panel").assertIsDisplayed()
+            }
+        }
+    }
 
     @Test
     fun shortDebuggerKeepsWatchInputAndExistingWatchVisible() =

@@ -160,6 +160,7 @@ import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.TerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
+import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
@@ -404,11 +405,12 @@ public fun MainScreen(app: JetaProgApplication) {
         MainScreenContent(
             app = app,
             panelBudget = panelBudget,
+            shortWorkspace = needsPanelWorkspace(maxHeight),
             workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp,
             session = currentSession,
             settingsState = settingsState,
             selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
-            onSelectedActivityItemChange = { item ->
+            changeActivity = { item ->
                 if (narrow) {
                     compactItem = item
                 } else {
@@ -462,11 +464,12 @@ private suspend fun handlePickedPath(
 private fun MainScreenContent(
     app: JetaProgApplication,
     panelBudget: Dp,
+    shortWorkspace: Boolean,
     workspaceWidth: Dp,
     session: ProjectSession,
     settingsState: su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState,
     selectedActivityItem: ActivityBarItem?,
-    onSelectedActivityItemChange: (ActivityBarItem?) -> Unit,
+    changeActivity: (ActivityBarItem?) -> Unit,
     browseLocation: () -> Unit,
     coroutineScope: kotlinx.coroutines.CoroutineScope,
 ) {
@@ -525,6 +528,33 @@ private fun MainScreenContent(
     val viewingWorktree = agentViewModel !== session.agentSessionViewModel
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
+    // Unified bottom tool window (Terminal / Build / Problems). null = hidden.
+    var selectedBottomTab by remember(session) {
+        mutableStateOf<BottomTab?>(
+            restoredLayout.activeBottomPanel?.let { name ->
+                BottomTab.entries.firstOrNull { it.name == name }
+            },
+        )
+    }
+    val panelOnly = shortWorkspace && selectedBottomTab != null
+    LaunchedEffect(selectedBottomTab) {
+        session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
+    }
+    val closeBottomPanel: () -> Unit = {
+        if (terminalState.isVisible) {
+            session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
+        }
+        if (gradleState.isVisible) {
+            session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
+        }
+        selectedBottomTab = null
+    }
+
+    val onSelectedActivityItemChange: (ActivityBarItem?) -> Unit = { item ->
+        if (panelOnly) closeBottomPanel()
+        changeActivity(item)
+    }
+
     // The attention link counts a session as seen once the Agent window shows it, asks for
     // that window when the user opens a session from a toast, and keeps the system informed
     // of what waits while the user is in another program.
@@ -542,7 +572,7 @@ private fun MainScreenContent(
         }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val activeAgentState by agentViewModel.state.collectAsState()
-    val agentWindowShown = selectedActivityItem == ActivityBarItem.AGENT
+    val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
     val activeAgentPath = activeAgentState.workspacePath
     LaunchedEffect(agentAttention, agentWindowShown, activeAgentPath) {
         agentAttention.window(agentWindowShown, activeAgentPath)
@@ -589,24 +619,12 @@ private fun MainScreenContent(
         onDispose { notificationId?.let(notificationCenter::dismiss) }
     }
 
-    val selectActivity by rememberUpdatedState(onSelectedActivityItemChange)
     LaunchedEffect(session) {
         session.gitViewModel.diffFocus.collect {
-            selectActivity(ActivityBarItem.VCS)
+            selectActivityItem(ActivityBarItem.VCS)
         }
     }
 
-    // Unified bottom tool window (Terminal / Build / Problems). null = hidden.
-    var selectedBottomTab by remember(session) {
-        mutableStateOf<BottomTab?>(
-            restoredLayout.activeBottomPanel?.let { name ->
-                BottomTab.entries.firstOrNull { it.name == name }
-            },
-        )
-    }
-    LaunchedEffect(selectedBottomTab) {
-        session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
-    }
     val openTerminalTab: () -> Unit = {
         if (!terminalState.isVisible) {
             session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
@@ -631,16 +649,6 @@ private fun MainScreenContent(
     val openDatabaseTab: () -> Unit = {
         selectedBottomTab = BottomTab.DATABASE
     }
-    val closeBottomPanel: () -> Unit = {
-        if (terminalState.isVisible) {
-            session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
-        }
-        if (gradleState.isVisible) {
-            session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
-        }
-        selectedBottomTab = null
-    }
-
     LaunchedEffect(gradleState.testRun) {
         if (gradleState.testRun != null) openTestsTab()
     }
@@ -677,11 +685,12 @@ private fun MainScreenContent(
     // A file was opened or navigated to while Git or the Agent had the main area:
     // hand the main area back to the editor.
     val revealEditor: () -> Unit = {
+        if (panelOnly) closeBottomPanel()
         if (narrowWorkspace) {
-            onSelectedActivityItemChange(null)
+            changeActivity(null)
         } else {
             when (val reveal = editorRevealFor(selectedActivityItem, mainAgentState.docked)) {
-                is EditorReveal.SelectActivityItem -> onSelectedActivityItemChange(reveal.item)
+                is EditorReveal.SelectActivityItem -> changeActivity(reveal.item)
                 EditorReveal.DockAgent -> dockAgent()
                 null -> Unit
             }
@@ -1041,55 +1050,58 @@ private fun MainScreenContent(
             )
 
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
-            MainToolbar(
-                projectName = currentProjectPath.substringAfterLast('/'),
-                canGoBack = navigationState.canGoBack,
-                canGoForward = navigationState.canGoForward,
-                onNavigateBack = {
-                    coroutineScope.launch {
-                        session.navigationViewModel.processIntent(NavigationIntent.GoBack)
-                    }
-                },
-                onNavigateForward = {
-                    coroutineScope.launch {
-                        session.navigationViewModel.processIntent(NavigationIntent.GoForward)
-                    }
-                },
-                onSearchEverywhere = {
-                    coroutineScope.launch {
-                        session.navigationViewModel.processIntent(
-                            NavigationIntent.ShowSearchPopup(SearchMode.ALL),
-                        )
-                    }
-                },
-                branchName = gitState.branch,
-                branches = gitState.branches,
-                ahead = gitState.ahead,
-                behind = gitState.behind,
-                isGitBusy = gitState.isBusy,
-                onUpdate = { session.gitViewModel.pull() },
-                onPush = { session.gitViewModel.push() },
-                onCheckoutBranch = { name -> session.gitViewModel.checkoutBranch(name) },
-                onCreateBranch = { name -> session.gitViewModel.createBranch(name) },
-                onDeleteBranch = { name -> session.gitViewModel.deleteBranch(name) },
-                onRenameBranch = { oldName, newName -> session.gitViewModel.renameBranch(oldName, newName) },
-                configurationState = configurationState,
-                onSelectConfiguration = { id ->
-                    session.configurationViewModel.dispatch(ConfigurationIntent.SelectConfiguration(id))
-                },
-                onRunConfiguration = runActiveConfiguration,
-                onDebugConfiguration = debugActiveConfiguration,
-                onStopConfiguration = stopActiveConfiguration,
-                onEditConfigurations = {
-                    session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
-                },
-                onCreateRecommended = {
-                    session.configurationViewModel.dispatch(ConfigurationIntent.CreateRecommended)
-                },
-            )
+            if (!panelOnly) {
+                MainToolbar(
+                    projectName = currentProjectPath.substringAfterLast('/'),
+                    canGoBack = navigationState.canGoBack,
+                    canGoForward = navigationState.canGoForward,
+                    onNavigateBack = {
+                        coroutineScope.launch {
+                            session.navigationViewModel.processIntent(NavigationIntent.GoBack)
+                        }
+                    },
+                    onNavigateForward = {
+                        coroutineScope.launch {
+                            session.navigationViewModel.processIntent(NavigationIntent.GoForward)
+                        }
+                    },
+                    onSearchEverywhere = {
+                        coroutineScope.launch {
+                            session.navigationViewModel.processIntent(
+                                NavigationIntent.ShowSearchPopup(SearchMode.ALL),
+                            )
+                        }
+                    },
+                    branchName = gitState.branch,
+                    branches = gitState.branches,
+                    ahead = gitState.ahead,
+                    behind = gitState.behind,
+                    isGitBusy = gitState.isBusy,
+                    onUpdate = { session.gitViewModel.pull() },
+                    onPush = { session.gitViewModel.push() },
+                    onCheckoutBranch = { name -> session.gitViewModel.checkoutBranch(name) },
+                    onCreateBranch = { name -> session.gitViewModel.createBranch(name) },
+                    onDeleteBranch = { name -> session.gitViewModel.deleteBranch(name) },
+                    onRenameBranch = { oldName, newName -> session.gitViewModel.renameBranch(oldName, newName) },
+                    configurationState = configurationState,
+                    onSelectConfiguration = { id ->
+                        session.configurationViewModel.dispatch(ConfigurationIntent.SelectConfiguration(id))
+                    },
+                    onRunConfiguration = runActiveConfiguration,
+                    onDebugConfiguration = debugActiveConfiguration,
+                    onStopConfiguration = stopActiveConfiguration,
+                    onEditConfigurations = {
+                        session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
+                    },
+                    onCreateRecommended = {
+                        session.configurationViewModel.dispatch(ConfigurationIntent.CreateRecommended)
+                    },
+                )
+            }
 
             // Main content area
-            Row(modifier = Modifier.weight(1f)) {
+            Row(modifier = if (panelOnly) Modifier else Modifier.weight(1f)) {
+                if (panelOnly) return@Row
                 // Activity bar (far left)
                 val bindings by app.keymapManager.customShortcuts.collectAsState()
                 val stripeShortcuts =
@@ -1853,6 +1865,7 @@ private fun MainScreenContent(
             // Unified bottom tool window (Terminal / Build / Problems)
             selectedBottomTab?.let { tab ->
                 BottomPanel(
+                    modifier = if (panelOnly) Modifier.weight(1f) else Modifier,
                     selectedTab = tab,
                     initialHeight = session.panelLayout.value.bottomPanelHeight,
                     onHeightChange = { height -> session.panelLayout.update { it.copy(bottomPanelHeight = height) } },
