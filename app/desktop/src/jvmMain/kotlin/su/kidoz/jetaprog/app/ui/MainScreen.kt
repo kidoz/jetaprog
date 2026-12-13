@@ -105,12 +105,11 @@ import su.kidoz.jetaprog.app.ui.components.MenuBarItem
 import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
-import su.kidoz.jetaprog.app.ui.components.VerticalDragHandle
+import su.kidoz.jetaprog.app.ui.components.ResizableSidebar
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
 import su.kidoz.jetaprog.app.ui.components.documentLineEnding
 import su.kidoz.jetaprog.app.ui.components.focusOutline
-import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
@@ -192,12 +191,10 @@ import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.NotificationType
-import su.kidoz.jetaprog.project.state.PanelLayout
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.io.File
-import kotlin.math.roundToInt
 
 /** Activity-bar items that render a panel in the left tool window. */
 private val SIDEBAR_PANEL_ITEMS =
@@ -402,15 +399,31 @@ public fun MainScreen(app: JetaProgApplication) {
                 }
             mutableStateOf(initial)
         }
+        val selected = if (narrow) compactItem else selectedActivityItem
+        val sidebarLimit =
+            when {
+                selected == ActivityBarItem.VCS -> {
+                    val workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp
+                    (workspaceWidth / 2).coerceIn(Dimensions.toolWindowMinWidth.dp, Dimensions.toolWindowMaxWidth.dp)
+                }
+
+                narrow -> {
+                    Dimensions.toolWindowDefaultWidth.dp
+                }
+
+                else -> {
+                    minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
+                }
+            }
         WorkspaceViewportHost(currentSession) {
             MainScreenContent(
                 app = app,
-                panelBudget = panelBudget,
+                narrowWorkspace = narrow,
+                sidebarLimit = sidebarLimit,
                 shortWorkspace = needsPanelWorkspace(maxHeight),
-                workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp,
                 session = currentSession,
                 settingsState = settingsState,
-                selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
+                selectedActivityItem = selected,
                 changeActivity = { item ->
                     if (narrow) {
                         compactItem = item
@@ -465,9 +478,9 @@ private suspend fun handlePickedPath(
 @Suppress("LongParameterList")
 private fun MainScreenContent(
     app: JetaProgApplication,
-    panelBudget: Dp,
+    narrowWorkspace: Boolean,
+    sidebarLimit: Dp,
     shortWorkspace: Boolean,
-    workspaceWidth: Dp,
     session: ProjectSession,
     settingsState: su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState,
     selectedActivityItem: ActivityBarItem?,
@@ -478,7 +491,6 @@ private fun MainScreenContent(
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
-    val narrowWorkspace = panelBudget < Dimensions.toolWindowMinWidth.dp
     val editorState by session.editorViewModel.state.collectAsState()
     val editorSettings by session.editorViewModel.settings.collectAsState()
     val navigationState by session.navigationViewModel.state.collectAsState()
@@ -1297,201 +1309,172 @@ private fun MainScreenContent(
                     )
                 val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
-                    val minWidth = Dimensions.toolWindowMinWidth.dp
-                    val maxWidth =
-                        when {
-                            sidebarItem == ActivityBarItem.VCS -> {
-                                (workspaceWidth / 2).coerceIn(minWidth, Dimensions.toolWindowMaxWidth.dp)
+                    ResizableSidebar(session.panelLayout, narrowWorkspace, sidebarLimit) { panelModifier ->
+                        when (sidebarItem) {
+                            ActivityBarItem.SEARCH -> {
+                                FindInFilesPanel(
+                                    viewModel = session.textSearchViewModel,
+                                    onOpenMatch = { path, line, column ->
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.NavigateTo(path = path, position = TextPosition(line, column)),
+                                        )
+                                    },
+                                    dirtyOpenPaths =
+                                        editorState.tabs
+                                            .filter { it.isDirty }
+                                            .map { tab -> tab.uri.value.filePath() }
+                                            .toSet(),
+                                    onFilesReplaced = { paths ->
+                                        paths.forEach { path ->
+                                            session.editorViewModel.dispatch(EditorIntent.ReloadFile(path))
+                                        }
+                                    },
+                                    modifier = panelModifier,
+                                )
                             }
 
-                            narrowWorkspace -> {
-                                Dimensions.toolWindowDefaultWidth.dp
+                            ActivityBarItem.VCS -> {
+                                GitPanel(
+                                    viewModel = session.gitViewModel,
+                                    modifier = panelModifier,
+                                    onSaveOpenDocuments = {
+                                        session.editorViewModel
+                                            .perform(EditorIntent.SaveAll)
+                                            .tabs
+                                            .none { it.isDirty }
+                                    },
+                                    onOpenFile = { relativePath ->
+                                        val fullPath = "$currentProjectPath/$relativePath"
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                        )
+                                        revealEditor()
+                                    },
+                                    onGitignoreUpdated = { gitignoreVersion++ },
+                                )
+                            }
+
+                            ActivityBarItem.AGENT -> {
+                                if (restoringCheckouts) {
+                                    AgentCheckoutLoading(panelModifier)
+                                } else {
+                                    key(agentViewModel) {
+                                        AgentToolWindow(
+                                            viewModel = agentViewModel,
+                                            modifier = panelModifier,
+                                            checkoutLabel = checkoutLabel,
+                                            onSwitchCheckout = onSwitchCheckout,
+                                            layoutDocked = mainAgentState.docked,
+                                            mirrorLayout = mirrorLayout,
+                                            workspaceSwitcher = workspaceSwitcher,
+                                            workspaceSwitcherActions = workspaceSwitcherActions,
+                                        )
+                                    }
+                                }
+                            }
+
+                            ActivityBarItem.DEBUG -> {
+                                DebugSidePanel(
+                                    state = debugState,
+                                    dispatch = { intent -> session.debugViewModel.dispatch(intent) },
+                                    onShowBreakpoints = { showBreakpointsDialog = true },
+                                    modifier = panelModifier,
+                                )
+                            }
+
+                            ActivityBarItem.DATABASE -> {
+                                DatabaseToolWindow(
+                                    state = databaseState,
+                                    dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+                                    onClose = { onSelectedActivityItemChange(null) },
+                                    modifier = panelModifier,
+                                )
                             }
 
                             else -> {
-                                minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
-                            }
-                        }
-                    // Accumulate every drag event, including multiple sub-dp movements between frames.
-                    var preferredWidth by remember(session, narrowWorkspace) {
-                        mutableStateOf(session.panelLayout.value.projectPanelWidth.dp)
-                    }
-                    val leftPanelWidth = preferredWidth.coerceIn(minWidth, maxWidth)
-                    val setWidth: (Dp) -> Unit = { width ->
-                        preferredWidth = width
-                        if (!narrowWorkspace) {
-                            session.panelLayout.update { it.copy(projectPanelWidth = width.value.roundToInt()) }
-                        }
-                    }
-                    val resize: (Dp) -> Unit = { delta ->
-                        val shown = preferredWidth.coerceIn(minWidth, maxWidth)
-                        setWidth((shown + delta).coerceIn(minWidth, maxWidth))
-                    }
-                    val panelModifier = Modifier.width(leftPanelWidth).fillMaxHeight()
-                    when (sidebarItem) {
-                        ActivityBarItem.SEARCH -> {
-                            FindInFilesPanel(
-                                viewModel = session.textSearchViewModel,
-                                onOpenMatch = { path, line, column ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.NavigateTo(path = path, position = TextPosition(line, column)),
-                                    )
-                                },
-                                dirtyOpenPaths =
-                                    editorState.tabs
-                                        .filter { it.isDirty }
-                                        .map { tab -> tab.uri.value.filePath() }
-                                        .toSet(),
-                                onFilesReplaced = { paths ->
-                                    paths.forEach { path ->
-                                        session.editorViewModel.dispatch(EditorIntent.ReloadFile(path))
-                                    }
-                                },
-                                modifier = panelModifier,
-                            )
-                        }
-
-                        ActivityBarItem.VCS -> {
-                            GitPanel(
-                                viewModel = session.gitViewModel,
-                                modifier = panelModifier,
-                                onSaveOpenDocuments = {
-                                    session.editorViewModel
-                                        .perform(EditorIntent.SaveAll)
-                                        .tabs
-                                        .none { it.isDirty }
-                                },
-                                onOpenFile = { relativePath ->
-                                    val fullPath = "$currentProjectPath/$relativePath"
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.OpenFile(fullPath, requestFocus = true),
-                                    )
-                                    revealEditor()
-                                },
-                                onGitignoreUpdated = { gitignoreVersion++ },
-                            )
-                        }
-
-                        ActivityBarItem.AGENT -> {
-                            if (restoringCheckouts) {
-                                AgentCheckoutLoading(panelModifier)
-                            } else {
-                                key(agentViewModel) {
-                                    AgentToolWindow(
-                                        viewModel = agentViewModel,
-                                        modifier = panelModifier,
-                                        checkoutLabel = checkoutLabel,
-                                        onSwitchCheckout = onSwitchCheckout,
-                                        layoutDocked = mainAgentState.docked,
-                                        mirrorLayout = mirrorLayout,
-                                        workspaceSwitcher = workspaceSwitcher,
-                                        workspaceSwitcherActions = workspaceSwitcherActions,
-                                    )
-                                }
-                            }
-                        }
-
-                        ActivityBarItem.DEBUG -> {
-                            DebugSidePanel(
-                                state = debugState,
-                                dispatch = { intent -> session.debugViewModel.dispatch(intent) },
-                                onShowBreakpoints = { showBreakpointsDialog = true },
-                                modifier = panelModifier,
-                            )
-                        }
-
-                        ActivityBarItem.DATABASE -> {
-                            DatabaseToolWindow(
-                                state = databaseState,
-                                dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
-                                onClose = { onSelectedActivityItemChange(null) },
-                                modifier = panelModifier,
-                            )
-                        }
-
-                        else -> {
-                            val expandedDirs =
-                                remember(session) {
-                                    mutableStateMapOf<String, Boolean>().apply {
-                                        session.treeExpansion.value.forEach { path -> put(path, true) }
-                                    }
-                                }
-                            LaunchedEffect(session) {
-                                snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
-                                    .collect { expanded -> session.treeExpansion.value = expanded }
-                            }
-                            ProjectPanel(
-                                projectPath = currentProjectPath,
-                                activePath = editorState.activeDocumentUri?.value?.filePath(),
-                                // Keep focus in the tree only when it stays on screen.
-                                onFileOpen = { path ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
-                                    )
-                                },
-                                modifier = panelModifier,
-                                fileSystem = app.fileSystem,
-                                fileActions = session.projectFileActions,
-                                onMessage = { message ->
-                                    notificationCenter.warning(title = "Project", message = message)
-                                },
-                                onPathRemoved = { path -> session.closeTabFor(path) },
-                                expandedDirs = expandedDirs,
-                                gitStatuses = gitStatuses,
-                                gitignoreVersion = gitignoreVersion,
-                                onAddToGit = { relativePath -> session.gitViewModel.stagePaths(listOf(relativePath)) },
-                                onAddToGitignore = { relativePath ->
-                                    session.gitViewModel.addToGitignore(listOf(relativePath)) {
-                                        gitignoreVersion++
-                                    }
-                                },
-                                onShowGitDiff = { relativePath ->
-                                    session.gitViewModel.openWorkingTreeDiff(relativePath)
-                                },
-                                onFileCreated = { absolutePath ->
-                                    if (gitState.isRepository) {
-                                        val normalizedRoot = currentProjectPath.trimEnd('/', '\\').replace('\\', '/')
-                                        val normalizedPath = absolutePath.replace('\\', '/')
-                                        val relativePath =
-                                            normalizedPath
-                                                .takeIf { it.startsWith("$normalizedRoot/") }
-                                                ?.removePrefix("$normalizedRoot/")
-                                        if (!relativePath.isNullOrEmpty()) {
-                                            notificationCenter.push(
-                                                Notification(
-                                                    severity = NotificationSeverity.INFO,
-                                                    title = "Add file to Git?",
-                                                    message = relativePath,
-                                                    actions =
-                                                        listOf(
-                                                            NotificationAction("Add to Git") {
-                                                                session.gitViewModel.stagePaths(listOf(relativePath))
-                                                            },
-                                                            NotificationAction("Add to .gitignore") {
-                                                                session.gitViewModel.addToGitignore(
-                                                                    listOf(relativePath),
-                                                                ) {
-                                                                    gitignoreVersion++
-                                                                }
-                                                            },
-                                                        ),
-                                                ),
-                                            )
+                                val expandedDirs =
+                                    remember(session) {
+                                        mutableStateMapOf<String, Boolean>().apply {
+                                            session.treeExpansion.value.forEach { path -> put(path, true) }
                                         }
                                     }
-                                },
-                            )
+                                LaunchedEffect(session) {
+                                    snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
+                                        .collect { expanded -> session.treeExpansion.value = expanded }
+                                }
+                                ProjectPanel(
+                                    projectPath = currentProjectPath,
+                                    activePath = editorState.activeDocumentUri?.value?.filePath(),
+                                    // Keep focus in the tree only when it stays on screen.
+                                    onFileOpen = { path ->
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
+                                        )
+                                    },
+                                    modifier = panelModifier,
+                                    fileSystem = app.fileSystem,
+                                    fileActions = session.projectFileActions,
+                                    onMessage = { message ->
+                                        notificationCenter.warning(title = "Project", message = message)
+                                    },
+                                    onPathRemoved = { path -> session.closeTabFor(path) },
+                                    expandedDirs = expandedDirs,
+                                    gitStatuses = gitStatuses,
+                                    gitignoreVersion = gitignoreVersion,
+                                    onAddToGit = { relativePath ->
+                                        session.gitViewModel.stagePaths(listOf(relativePath))
+                                    },
+                                    onAddToGitignore = { relativePath ->
+                                        session.gitViewModel.addToGitignore(listOf(relativePath)) {
+                                            gitignoreVersion++
+                                        }
+                                    },
+                                    onShowGitDiff = { relativePath ->
+                                        session.gitViewModel.openWorkingTreeDiff(relativePath)
+                                    },
+                                    onFileCreated = { absolutePath ->
+                                        if (gitState.isRepository) {
+                                            val normalizedRoot =
+                                                currentProjectPath
+                                                    .trimEnd(
+                                                        '/',
+                                                        '\\',
+                                                    ).replace('\\', '/')
+                                            val normalizedPath = absolutePath.replace('\\', '/')
+                                            val relativePath =
+                                                normalizedPath
+                                                    .takeIf { it.startsWith("$normalizedRoot/") }
+                                                    ?.removePrefix("$normalizedRoot/")
+                                            if (!relativePath.isNullOrEmpty()) {
+                                                notificationCenter.push(
+                                                    Notification(
+                                                        severity = NotificationSeverity.INFO,
+                                                        title = "Add file to Git?",
+                                                        message = relativePath,
+                                                        actions =
+                                                            listOf(
+                                                                NotificationAction("Add to Git") {
+                                                                    session.gitViewModel.stagePaths(
+                                                                        listOf(relativePath),
+                                                                    )
+                                                                },
+                                                                NotificationAction("Add to .gitignore") {
+                                                                    session.gitViewModel.addToGitignore(
+                                                                        listOf(relativePath),
+                                                                    ) {
+                                                                        gitignoreVersion++
+                                                                    }
+                                                                },
+                                                            ),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
-                    VerticalDragHandle(
-                        onDelta = resize,
-                        modifier =
-                            Modifier.workspaceResize(
-                                sidebar = true,
-                                onDelta = resize,
-                                onReset = { setWidth(PanelLayout().projectPanelWidth.dp) },
-                            ),
-                    )
                 }
 
                 // Editor area — replaced by a full perspective when VCS or the Agent is active

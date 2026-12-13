@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -29,16 +31,23 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.project.state.PanelLayout
 import java.awt.Cursor
+import kotlin.math.roundToInt
 
 /**
  * Draggable handle that splits two horizontally-stacked siblings (left/right).
@@ -171,4 +180,57 @@ internal fun Modifier.workspaceResize(
             }
             true
         }.focusable(interactionSource = interactions)
+}
+
+/** Measure the panel at the current drag position without recomposing its contents on every delta. */
+internal fun Modifier.workspacePanelSize(
+    sidebar: Boolean,
+    size: () -> Dp,
+): Modifier =
+    layout { measurable, constraints ->
+        val pixels = size().roundToPx()
+        val fixed =
+            if (sidebar) {
+                val width = constraints.constrainWidth(pixels)
+                constraints.copy(minWidth = width, maxWidth = width)
+            } else {
+                val height = constraints.constrainHeight(pixels)
+                constraints.copy(minHeight = height, maxHeight = height)
+            }
+        val panel = measurable.measure(fixed)
+        layout(panel.width, panel.height) { panel.placeRelative(0, 0) }
+    }
+
+/** Sidebar size belongs to the project. Temporary window constraints never replace the user's preference. */
+@Composable
+internal fun ResizableSidebar(
+    panelLayout: MutableStateFlow<PanelLayout>,
+    narrowWorkspace: Boolean,
+    maxWidth: Dp,
+    content: @Composable (Modifier) -> Unit,
+) {
+    val minWidth = Dimensions.toolWindowMinWidth.dp
+    // Keep fractional movements even when several events arrive in one frame.
+    var preferred by remember(panelLayout, narrowWorkspace) { mutableStateOf(panelLayout.value.projectPanelWidth.dp) }
+    val setWidth: (Dp) -> Unit = { width ->
+        preferred = width
+        if (!narrowWorkspace) {
+            panelLayout.update { it.copy(projectPanelWidth = width.value.roundToInt()) }
+        }
+    }
+    val resize: (Dp) -> Unit = { delta ->
+        val shown = preferred.coerceIn(minWidth, maxWidth)
+        val next = (shown + delta).coerceIn(minWidth, maxWidth)
+        if (next != shown) setWidth(next)
+    }
+    content(Modifier.workspacePanelSize(sidebar = true) { preferred.coerceIn(minWidth, maxWidth) }.fillMaxHeight())
+    VerticalDragHandle(
+        onDelta = resize,
+        modifier =
+            Modifier.workspaceResize(
+                sidebar = true,
+                onDelta = resize,
+                onReset = { setWidth(PanelLayout().projectPanelWidth.dp) },
+            ),
+    )
 }

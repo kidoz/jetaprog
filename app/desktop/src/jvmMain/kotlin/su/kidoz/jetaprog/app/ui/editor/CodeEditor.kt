@@ -77,6 +77,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
@@ -562,7 +563,13 @@ public fun CodeEditor(
                 onIntent = onIntent,
             )
         }
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val digits =
+            documentLines.displayLineCount
+                .toString()
+                .length
+                .coerceAtLeast(3)
+        val minimum = charWidthDp * (Dimensions.editorMinColumns + digits) + Dimensions.editorFixedInsets.dp
+        EditorViewport(Modifier.weight(1f).fillMaxWidth(), minimum + Dimensions.editorMinimapWidth.dp) { minimapFits ->
             // The input must be composed before it can accept the initial focus request.
             LaunchedEffect(focusRequest) {
                 if (focusRequest != 0) {
@@ -571,13 +578,6 @@ public fun CodeEditor(
                 }
             }
 
-            val digits =
-                documentLines.displayLineCount
-                    .toString()
-                    .length
-                    .coerceAtLeast(3)
-            val minimum = charWidthDp * (Dimensions.editorMinColumns + digits) + Dimensions.editorFixedInsets.dp
-            val minimapFits = maxWidth >= minimum + Dimensions.editorMinimapWidth.dp
             Row(modifier = Modifier.fillMaxSize()) {
                 // Line numbers gutter
                 if (settings.showLineNumbers) {
@@ -1366,6 +1366,18 @@ public fun CodeEditor(
                 }
             }
         }
+    }
+}
+
+/** Only a threshold crossing changes the editor's composition during a resize. */
+@Composable
+private fun EditorViewport(
+    modifier: Modifier,
+    minimapThreshold: Dp,
+    content: @Composable (Boolean) -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        content(maxWidth >= minimapThreshold)
     }
 }
 

@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.workspacePanelSize
 import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -138,7 +139,6 @@ public fun BottomPanel(
                 Dimensions.bottomPanelInitialHeight.dp
             }
         val defaultHeight = minOf(automatic, available / 2)
-        val height = if (expanded) maxHeight else (preferredHeight ?: defaultHeight).coerceIn(minimum, limit)
         val resize: (Dp) -> Unit = { delta ->
             val shown = (preferredHeight ?: defaultHeight).coerceIn(minimum, limit)
             val next = (shown - delta).coerceIn(minimum, limit)
@@ -152,8 +152,9 @@ public fun BottomPanel(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(height)
-                    .background(LocalIntelliJColors.current.background),
+                    .workspacePanelSize(sidebar = false) {
+                        if (expanded) maxHeight else (preferredHeight ?: defaultHeight).coerceIn(minimum, limit)
+                    }.background(LocalIntelliJColors.current.background),
         ) {
             // Top resize handle: 1dp visible line centered in the shared wide hit area.
             if (!expanded && limit > minimum) {
