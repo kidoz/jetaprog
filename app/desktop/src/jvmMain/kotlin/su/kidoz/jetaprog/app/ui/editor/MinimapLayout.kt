@@ -18,6 +18,7 @@ import kotlin.math.max
  * @property sliderHeight Height of the viewport slider.
  * @property viewportHeight Editor viewport height in logical px.
  * @property lineHeight Editor line height in logical px.
+ * @property sliderScale Device pixels of slider movement per logical pixel scrolled.
  */
 internal data class MinimapLayout(
     val height: Float,
@@ -27,18 +28,17 @@ internal data class MinimapLayout(
     val sliderHeight: Float,
     private val viewportHeight: Float,
     private val lineHeight: Float,
+    private val sliderScale: Float,
 ) {
     /** The document line drawn on [row]. */
     fun lineAt(row: Int): Int = lineAt(row, lines, height)
 
-    /** Where the slider belongs once the viewport is scrolled to [scrollOffset]. */
-    fun sliderTopFor(scrollOffset: Float): Float = scrollOffset / lineHeight * linePitch
-
     /** The scroll offset that puts the slider's top at [top]. */
-    fun scrollOffsetForSliderTop(top: Float): Float = top / linePitch * lineHeight
+    fun scrollOffsetForSliderTop(top: Float): Float = if (sliderScale > 0f) top / sliderScale else 0f
 
     /** The scroll offset that puts the minimap's spot [y] in the middle of the viewport. */
-    fun scrollOffsetCenteredOn(y: Float): Float = scrollOffsetForSliderTop(y) - viewportHeight / 2
+    fun scrollOffsetCenteredOn(y: Float): Float =
+        if (linePitch > 0f) y / linePitch * lineHeight - viewportHeight / 2 else 0f
 
     internal companion object {
         /** Device px from the top of one minimap line to the next. */
@@ -73,17 +73,23 @@ internal data class MinimapLayout(
             viewportHeight: Float,
             lineHeight: Float,
             minSliderHeight: Float,
+            maxScrollOffset: Float = (lines * lineHeight - viewportHeight).coerceAtLeast(0f),
         ): MinimapLayout {
             val shown = lines.coerceAtLeast(1)
             val rowHeight = lineHeight.coerceAtLeast(1f)
-            val pitch = if (shown > rowCount(height)) height / shown else LINE_PITCH
+            val squeezed = shown > rowCount(height)
+            val pitch = if (squeezed) height / shown else LINE_PITCH
             val sliderHeight = max(viewportHeight / rowHeight * pitch, minSliderHeight).coerceAtMost(height)
+            // The minimum thumb height shortens the track in a squeezed document. Map
+            // that track to the full scroll range, keeping clicks on the original line grid.
+            val travel = height - sliderHeight
+            val scale = if (squeezed && maxScrollOffset > 0f) travel / maxScrollOffset else pitch / rowHeight
             return MinimapLayout(
                 height = height,
                 lines = shown,
                 linePitch = pitch,
-                sliderTop =
-                    (scrollOffset / rowHeight * pitch).coerceIn(0f, (height - sliderHeight).coerceAtLeast(0f)),
+                sliderTop = (scrollOffset * scale).coerceIn(0f, travel),
+                sliderScale = scale,
                 sliderHeight = sliderHeight,
                 viewportHeight = viewportHeight,
                 lineHeight = rowHeight,

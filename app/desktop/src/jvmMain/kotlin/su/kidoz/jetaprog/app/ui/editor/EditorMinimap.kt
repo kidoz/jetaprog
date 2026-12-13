@@ -89,7 +89,7 @@ internal fun EditorMinimap(
     val minSliderHeight = with(density) { Dimensions.editorMinimapSliderMinHeight.dp.toPx() * this.density }
 
     val layoutOf =
-        remember(sourceLines.size, lineHeightPx, minSliderHeight) {
+        remember(scrollState, sourceLines.size, lineHeightPx, minSliderHeight) {
             { heightDevice: Float ->
                 MinimapLayout.of(
                     lines = sourceLines.size,
@@ -98,6 +98,7 @@ internal fun EditorMinimap(
                     viewportHeight = scrollState.viewportSize.toFloat(),
                     lineHeight = lineHeightPx,
                     minSliderHeight = minSliderHeight,
+                    maxScrollOffset = scrollState.maxValue.toFloat(),
                 )
             }
         }
@@ -175,8 +176,17 @@ private fun MinimapRows(
         val rowCount = min(MinimapLayout.rowCount(heightDevice), sourceLines.size)
         for (row in 0 until rowCount) {
             val y = row * MinimapLayout.LINE_PITCH * devicePx
-            val line = sourceLines[MinimapLayout.lineAt(row, sourceLines.size, heightDevice)]
-            for (run in lines.runs(line)) {
+            val first = MinimapLayout.lineAt(row, sourceLines.size, heightDevice)
+            val limit = MinimapLayout.lineAt(row + 1, sourceLines.size, heightDevice)
+            // Vary the sample within each group so a repeated block cannot always land on
+            // its blank separator. Try one neighbouring line without scanning the whole file.
+            val span = limit - first
+            val sample = first + row % span
+            val runs =
+                lines.runs(sourceLines[sample]).ifEmpty {
+                    if (span == 1) emptyList() else lines.runs(sourceLines[first + (row + 1) % span])
+                }
+            for (run in runs) {
                 drawRect(
                     color = run.color,
                     topLeft = Offset(textLeftPx + run.column * devicePx, y),
@@ -184,13 +194,8 @@ private fun MinimapRows(
                 )
             }
             // A squeezed row stands for a run of lines, and any of their diagnostics marks it.
-            val until =
-                if (row + 1 < rowCount) {
-                    sourceLines[MinimapLayout.lineAt(row + 1, sourceLines.size, heightDevice)]
-                } else {
-                    lines.lineCount
-                }
-            lines.stripe(line, until)?.let { color ->
+            val until = sourceLines.getOrElse(limit) { lines.lineCount }
+            lines.stripe(sourceLines[first], until)?.let { color ->
                 drawRect(color, topLeft = Offset(0f, y), size = Size(gutterPx, MinimapLayout.LINE_PITCH * devicePx))
             }
         }

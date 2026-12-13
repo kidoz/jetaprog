@@ -35,7 +35,11 @@ class MinimapLayoutTest {
         assertEquals(2_990, layout.lineAt(299))
         // 400px of viewport is under two minimap pixels: the slider keeps its minimum height.
         assertEquals(minSlider, layout.sliderHeight)
-        assertEquals(2_000f / lineHeight * 0.2f, layout.sliderTop, absoluteTolerance = 0.001f)
+        assertEquals(
+            2_000f / (3_000 * lineHeight - 400f) * (600f - minSlider),
+            layout.sliderTop,
+            absoluteTolerance = 0.001f,
+        )
     }
 
     @Test
@@ -60,10 +64,12 @@ class MinimapLayoutTest {
 
     @Test
     fun `slider and scroll offset map onto each other`() {
-        val layout = MinimapLayout.of(300, 300f, 0f, 300f, lineHeight, minSlider)
-
-        assertEquals(90 * lineHeight, layout.scrollOffsetForSliderTop(90f), absoluteTolerance = 0.001f)
-        assertEquals(90f, layout.sliderTopFor(90 * lineHeight), absoluteTolerance = 0.001f)
+        val maxScroll = 300 * lineHeight - 300f
+        val layout = MinimapLayout.of(300, 300f, maxScroll / 2, 300f, lineHeight, minSlider)
+        val travel = 300f - minSlider
+        assertEquals(travel / 2, layout.sliderTop, absoluteTolerance = 0.001f)
+        assertEquals(maxScroll / 2, layout.scrollOffsetForSliderTop(layout.sliderTop), absoluteTolerance = 0.001f)
+        assertEquals(maxScroll, layout.scrollOffsetForSliderTop(travel), absoluteTolerance = 0.001f)
     }
 
     @Test
@@ -78,6 +84,8 @@ class MinimapLayoutTest {
         assertEquals(0f, clipped.sliderHeight)
         assertEquals(0f, clipped.sliderTop)
         assertFalse(clipped.sliderHeight.isNaN())
+        assertEquals(0f, clipped.scrollOffsetForSliderTop(1f))
+        assertEquals(0f, clipped.scrollOffsetCenteredOn(1f))
         assertTrue(clipped.height >= 0f)
     }
 }

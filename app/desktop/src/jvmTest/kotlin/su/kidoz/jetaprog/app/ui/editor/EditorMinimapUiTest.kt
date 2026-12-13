@@ -13,10 +13,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -27,6 +29,7 @@ import su.kidoz.jetaprog.app.ui.theme.IntelliJLightColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.syntax.Diagnostic
@@ -106,6 +109,8 @@ class EditorMinimapUiTest {
             showEditor { EditorState(content = content) }
             val field = onNode(hasSetTextAction())
 
+            // A 16px slider travels 284px to cover the editor's complete scroll range.
+            val maxScroll = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
             // The slider starts at the top, 16px tall. Grab it ten pixels down: the hold is kept.
             onRoot().performMouseInput {
                 updatePointerTo(Offset(minimapX, 10f))
@@ -114,7 +119,7 @@ class EditorMinimapUiTest {
                 release()
             }
             waitForIdle()
-            assertEquals(90 * 21f, field.scrollOffset(), absoluteTolerance = 1f)
+            assertEquals(maxScroll * 90 / 284, field.scrollOffset(), absoluteTolerance = 1f)
 
             // It now spans 90..106, so the pointer is still on it: drag on from there.
             onRoot().performMouseInput {
@@ -124,7 +129,7 @@ class EditorMinimapUiTest {
                 release()
             }
             waitForIdle()
-            assertEquals(190 * 21f, field.scrollOffset(), absoluteTolerance = 1f)
+            assertEquals(maxScroll * 190 / 284, field.scrollOffset(), absoluteTolerance = 1f)
 
             // Past the end of the document the viewport stops at its last line.
             onRoot().performMouseInput {
@@ -152,7 +157,68 @@ class EditorMinimapUiTest {
                 release()
             }
             waitForIdle()
-            assertEquals(200 * 21 - 150 + 10 * 21f, field.scrollOffset(), absoluteTolerance = 2f)
+            val maxScroll = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+            assertEquals(200 * 21 - 150 + 10 * maxScroll / 284, field.scrollOffset(), absoluteTolerance = 2f)
+        }
+
+    @Test
+    fun switchingBetweenEqualLengthFilesUsesTheNewTabsScrollState() =
+        runComposeUiTest {
+            val state = mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/A.kt"), content = content))
+            showEditor { state.value }
+            val field = onNode(hasSetTextAction())
+            onRoot().performMouseInput { click(Offset(minimapX, 200f)) }
+            waitForIdle()
+            assertTrue(field.scrollOffset() > 0f)
+            runOnIdle { state.value = state.value.copy(activeDocumentUri = DocumentUri.file("/w/B.kt")) }
+            waitForIdle()
+            assertEquals(0f, field.scrollOffset())
+
+            // Grab the new tab's slider at the top and move it halfway down its track.
+            onRoot().performMouseInput {
+                updatePointerTo(Offset(minimapX, 8f))
+                press()
+                moveTo(Offset(minimapX, 150f))
+                release()
+            }
+            waitForIdle()
+            val range = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals(range.maxValue() / 2, field.scrollOffset(), absoluteTolerance = 1f)
+        }
+
+    @Test
+    fun aLongFileCanBeDraggedToItsLastLineAndBackWithoutLosingTheGrab() =
+        runComposeUiTest {
+            val source = kotlinFile(300)
+            val lastLine = source.count { it == '\n' } + 1
+            val state = EditorState(content = source, tokens = KotlinLexer().tokenize(source))
+            showEditor { state }
+            val field = onNode(hasSetTextAction())
+            val root = onRoot()
+            val range = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            root.performMouseInput {
+                updatePointerTo(Offset(minimapX, 8f))
+                press()
+                moveTo(Offset(minimapX, 292f))
+            }
+            waitForIdle()
+            assertEquals(range.maxValue(), field.scrollOffset(), absoluteTolerance = 1f)
+            onNodeWithText(lastLine.toString()).assertIsDisplayed()
+            root.saveUiArtifacts("editor-scroll-end")
+
+            root.performMouseInput { moveTo(Offset(minimapX, 150f)) }
+            waitForIdle()
+            assertEquals(range.maxValue() / 2, field.scrollOffset(), absoluteTolerance = 1f)
+            onNodeWithText((lastLine / 2).toString()).assertIsDisplayed()
+            root.saveUiArtifacts("editor-scroll-middle")
+
+            root.performMouseInput {
+                moveTo(Offset(minimapX, 8f))
+                release()
+            }
+            waitForIdle()
+            assertEquals(0f, field.scrollOffset(), absoluteTolerance = 1f)
+            onNodeWithText("1").assertIsDisplayed()
         }
 
     @Test
@@ -180,6 +246,21 @@ class EditorMinimapUiTest {
             waitForIdle()
 
             assertEquals(0f, field.scrollOffset(), "a document that fits has nothing to scroll to")
+        }
+
+    @Test
+    fun repeatedBlankSeparatorsDoNotEraseTheCompressedMinimap() =
+        runComposeUiTest {
+            // At two source lines per minimap row, sampling the first would always draw a blank.
+            val source = List(150) { "\nval x = 1" }.joinToString("\n")
+            val state = EditorState(content = source, tokens = KotlinLexer().tokenize(source))
+            showEditor { state }
+            val minimap = onNodeWithContentDescription("Minimap").captureToImage().toPixelMap()
+            // Check every row below the slider, inside the leading keyword.
+            for (y in 20 until minimap.height step 2) {
+                val ink = minimap[6, y]
+                assertTrue(ink.blue - ink.red > 0.15f, "missing keyword at y=$y")
+            }
         }
 
     @Test
