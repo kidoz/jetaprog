@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -304,8 +305,7 @@ public class JetaProgApplication(
                     },
                 )
             starting = newSession
-            newSession.initialize()
-            startMcp(server, newSession)
+            initializeSession(server, newSession)
             recordRecentProject(projectPath)
             _session.value = newSession
         } finally {
@@ -383,7 +383,7 @@ public class JetaProgApplication(
         }
     }
 
-    private suspend fun startMcp(
+    private suspend fun initializeSession(
         server: EmbeddedMcpServer,
         session: ProjectSession,
     ) {
@@ -400,14 +400,20 @@ public class JetaProgApplication(
                     _session.value === session
             },
         )
-        try {
-            withContext(Dispatchers.IO) { server.start() }
-            val endpoint = server.endpoint ?: return
-            clientConfig = writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
+        // The server can bind while plugins load. Tools only see the published session,
+        // and the client configuration is written after both initializations succeed.
+        supervisorScope {
+            val startup = async(Dispatchers.IO) { server.start() }
+            session.initialize()
+            try {
+                startup.await()
+                val endpoint = server.endpoint ?: return@supervisorScope
+                clientConfig = writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
+            }
         }
     }
 
