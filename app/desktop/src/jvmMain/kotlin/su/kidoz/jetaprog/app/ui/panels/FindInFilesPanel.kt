@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,10 +28,10 @@ import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -68,6 +70,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -100,13 +103,17 @@ public fun FindInFilesPanel(
     onFilesReplaced: (List<String>) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
-    var replaceMode by remember { mutableStateOf(false) }
+    val viewports = rememberWorkspaceViewports()
+    var replaceMode by viewports::replaceMode
     val queryFocus = remember { FocusRequester() }
     val resultsFocus = remember { FocusRequester() }
     LaunchedEffect(viewModel) { queryFocus.requestFocus() }
+    val query = TextSearchQuery(state.query, state.caseSensitive, state.regex, state.wholeWord)
+    LaunchedEffect(query) {
+        if (viewports.search?.query != query) viewports.search = null
+    }
     val invalidRegex =
-        remember(state.query, state.regex, state.caseSensitive, state.wholeWord) {
-            val query = TextSearchQuery(state.query, state.caseSensitive, state.regex, state.wholeWord)
+        remember(query) {
             state.regex && state.query.isNotEmpty() && TextSearchMatcher.compile(query) == null
         }
 
@@ -389,7 +396,7 @@ private fun SearchPanelContent(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when {
             state.isSearching -> Unit
-            state.results.isNotEmpty() -> SearchResults(state.results, resultsFocus, onOpenMatch)
+            state.results.isNotEmpty() -> SearchResults(state, resultsFocus, onOpenMatch)
             state.searched -> SearchPanelMessage("No matches found")
             else -> SearchPanelMessage("Search across project files")
         }
@@ -408,13 +415,29 @@ private fun SearchPanelMessage(text: String) {
 
 @Composable
 private fun SearchResults(
-    results: List<FileTextMatches>,
+    state: TextSearchState,
     resultsFocus: FocusRequester,
     onOpenMatch: (String, Int, Int) -> Unit,
 ) {
-    val collapsed = remember(results) { mutableStateMapOf<String, Boolean>() }
+    val results = state.results
+    val viewports = rememberWorkspaceViewports()
+    val query = TextSearchQuery(state.query, state.caseSensitive, state.regex, state.wholeWord)
+    val saved =
+        remember(viewports, query) {
+            viewports.search?.takeIf { it.query == query } ?: WorkspaceViewports.Search(query)
+        }
+    val collapsed = saved.collapsed
+    val list = remember(saved) { LazyListState(saved.line, saved.offset) }
+    DisposableEffect(saved) {
+        viewports.search = saved
+        onDispose {
+            saved.line = list.firstVisibleItemIndex
+            saved.offset = list.firstVisibleItemScrollOffset
+        }
+    }
     val focus = LocalFocusManager.current
     LazyColumn(
+        state = list,
         modifier =
             Modifier.fillMaxSize().focusRequester(resultsFocus).onPreviewKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -40,7 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -89,10 +91,12 @@ import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
+import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -105,6 +109,8 @@ import java.awt.datatransfer.DataFlavor
 
 /**
  * Terminal panel with tabs and search.
+ *
+ * @param focusRequest Increment to focus the active shell or its filter when the panel is already visible.
  */
 @Composable
 public fun TerminalPanel(
@@ -112,6 +118,7 @@ public fun TerminalPanel(
     onIntent: (TerminalIntent) -> Unit,
     modifier: Modifier = Modifier,
     embedded: Boolean = false,
+    focusRequest: Int = 0,
 ) {
     if (!embedded && !state.isVisible) return
 
@@ -153,6 +160,7 @@ public fun TerminalPanel(
                 query = state.searchQuery,
                 count = lines.size + errors.size,
                 tabId = activeTab.id,
+                focusRequest = focusRequest,
                 onQueryChange = { onIntent(TerminalIntent.SetSearchQuery(it)) },
                 onClose = { onIntent(TerminalIntent.ToggleSearch) },
             )
@@ -165,11 +173,13 @@ public fun TerminalPanel(
                 lines = lines,
                 errors = errors,
                 searching = state.isSearchVisible,
+                filter = state.searchQuery,
                 showCursor = state.searchQuery.isEmpty() && activeTab.isCursorVisible,
                 onInput = { input -> onIntent(TerminalIntent.SendInput(input)) },
                 onViewportResize = { columns, rows -> onIntent(TerminalIntent.ResizeTerminal(columns, rows)) },
                 onClear = { onIntent(TerminalIntent.ClearOutput) },
                 focusRequester = focusRequester,
+                focusRequest = focusRequest,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -380,12 +390,13 @@ private fun SearchBar(
     query: String,
     count: Int,
     tabId: Int,
+    focusRequest: Int,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(tabId) {
+    LaunchedEffect(tabId, focusRequest) {
         focusRequester.requestFocus()
     }
 
@@ -476,15 +487,35 @@ private fun TerminalContent(
     lines: List<TerminalStyledLine>,
     errors: List<String>,
     searching: Boolean,
+    filter: String,
     showCursor: Boolean,
     onInput: (String) -> Unit,
     onViewportResize: (Int, Int) -> Unit,
     onClear: () -> Unit,
     focusRequester: FocusRequester,
+    focusRequest: Int,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
-    val horizontalScrollState = rememberScrollState()
+    val viewports = rememberWorkspaceViewports()
+    val saved =
+        remember(viewports, tab.id, filter) {
+            if (filter.isEmpty()) viewports.terminals[tab.id] else null
+        }
+    val listState = remember(viewports, tab.id, filter) { LazyListState(saved?.line ?: 0, saved?.offset ?: 0) }
+    val horizontalScrollState = remember(viewports, tab.id, filter) { ScrollState(saved?.x ?: 0) }
+    DisposableEffect(viewports, tab.id, filter) {
+        onDispose {
+            if (filter.isEmpty()) {
+                viewports.terminals[tab.id] =
+                    WorkspaceViewports.Terminal(
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                        horizontalScrollState.value,
+                        !listState.canScrollForward,
+                    )
+            }
+        }
+    }
     val terminalTextStyle =
         remember {
             TextStyle(
@@ -511,7 +542,7 @@ private fun TerminalContent(
             applicationKeypad = tab.applicationKeypad,
         )
 
-    LaunchedEffect(tab.id, searching) {
+    LaunchedEffect(tab.id, searching, focusRequest) {
         if (!searching) focusRequester.requestFocus()
     }
 
@@ -519,9 +550,15 @@ private fun TerminalContent(
     // also fires when the last line updates in place (progress bars, spinners), and uses a
     // non-animated jump to keep up with fast output.
     val totalItems = lines.size + errors.size
-    val following = !listState.canScrollForward
-    LaunchedEffect(tab.revision) {
-        if (following && totalItems > 0) {
+    val followOutput =
+        remember(listState) {
+            derivedStateOf {
+                val beforeLayout = listState.layoutInfo.totalItemsCount == 0
+                if (beforeLayout) saved?.following != false else !listState.canScrollForward
+            }
+        }.value
+    LaunchedEffect(listState, tab.revision) {
+        if (followOutput && totalItems > 0) {
             listState.scrollToItem(totalItems - 1)
         }
     }

@@ -144,6 +144,8 @@ public sealed interface EditorIntent : Intent {
      */
     public data class SwitchTab(
         val index: Int,
+        /** Move keyboard input to the editor after an explicit tab activation. */
+        val requestFocus: Boolean = false,
     ) : EditorIntent
 
     // Text editing

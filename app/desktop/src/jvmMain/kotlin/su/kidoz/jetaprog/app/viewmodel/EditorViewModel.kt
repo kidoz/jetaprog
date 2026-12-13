@@ -301,6 +301,9 @@ public class EditorViewModel(
                 val previous = currentState.activeTabIndex
                 switchTab(intent.index)
                 if (currentState.activeTabIndex != previous) recordActiveDocument()
+                if (intent.requestFocus && currentState.tabs.getOrNull(intent.index) != null) {
+                    emitEffect(EditorEffect.RevealEditor(requestFocus = true))
+                }
             }
 
             is EditorIntent.UpdateContent -> {

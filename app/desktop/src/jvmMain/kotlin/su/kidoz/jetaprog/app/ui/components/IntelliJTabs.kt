@@ -80,6 +80,7 @@ import su.kidoz.jetaprog.vcs.GitChangeType
  * - A right-click on a tab opens its context menu: Close, Close Others, Close All and
  *   Copy Path. An action the host does not wire has no row.
  *
+ * @param onTabNavigate Selects a tab while keeping arrow-key focus in the tab strip.
  * @param onTabClose Closes the tab at the given index.
  * @param onTabCloseOthers Closes every tab but the one at the given index. Unsaved tabs
  * go through the editor's unsaved-changes prompt.
@@ -101,6 +102,7 @@ public fun IntelliJEditorTabs(
     onTabCopyPath: ((String) -> Unit)? = null,
     gitStatuses: Map<String, GitChangeType> = emptyMap(),
     projectRoot: String? = null,
+    onTabNavigate: (Int) -> Unit = onTabClick,
 ) {
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
     val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
@@ -167,7 +169,7 @@ public fun IntelliJEditorTabs(
                                     }
                                 if (target in tabs.indices && target != index) {
                                     focusTargets[target].requestFocus()
-                                    onTabClick(target)
+                                    onTabNavigate(target)
                                 }
                                 true
                             },

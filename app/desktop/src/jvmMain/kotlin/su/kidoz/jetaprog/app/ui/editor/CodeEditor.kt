@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -82,8 +83,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
+import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -174,8 +177,22 @@ public fun CodeEditor(
 ) {
     val palette = LocalIntelliJColors.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
-    val verticalScrollState = remember(state.activeDocumentUri) { androidx.compose.foundation.ScrollState(0) }
-    val horizontalScrollState = remember(state.activeDocumentUri) { androidx.compose.foundation.ScrollState(0) }
+    val viewports = rememberWorkspaceViewports()
+    val uri = state.activeDocumentUri
+    val saved =
+        remember(viewports, uri) {
+            viewports.editors[uri]?.takeIf { viewports.lastCaretSync == state.caretSyncVersion }
+        }
+    val verticalScrollState = remember(viewports, uri) { ScrollState(saved?.y ?: 0) }
+    val horizontalScrollState = remember(viewports, uri) { ScrollState(saved?.x ?: 0) }
+    DisposableEffect(viewports, uri) {
+        onDispose {
+            if (uri != null) {
+                viewports.editors[uri] =
+                    WorkspaceViewports.Editor(horizontalScrollState.value, verticalScrollState.value)
+            }
+        }
+    }
 
     val focusRequester = remember { FocusRequester() }
     // The text field reveals its caret whenever it gains focus, using the caret it held
@@ -184,9 +201,9 @@ public fun CodeEditor(
     // is when that stale request is processed; typing afterwards reveals the caret as usual.
     val bringIntoViewSpec = rememberEditorBringIntoViewSpec()
     var textFieldFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(textFieldFocused) {
+    LaunchedEffect(textFieldFocused, uri) {
+        bringIntoViewSpec.suppressed = true
         if (!textFieldFocused) {
-            bringIntoViewSpec.suppressed = true
             return@LaunchedEffect
         }
         repeat(FOCUS_REVEAL_GRACE_FRAMES) { withFrameNanos {} }
@@ -372,14 +389,15 @@ public fun CodeEditor(
 
     // Programmatic navigation and edits (go-to-definition, search result, restored session, an
     // applied completion) explicitly signal the field so normal cursor updates do not collapse
-    // selections. The viewport then places the caret as the sync says, see [CaretScroll]. A
-    // document switch signals nothing of its own: its caret goes a third of the way down, where
-    // a jump to it would land.
+    // selections. An ordinary return keeps the exact viewport, even if the user scrolled
+    // away from the caret. A new navigation request takes precedence over that position.
     var syncedDocument by remember { mutableStateOf(state.activeDocumentUri) }
     LaunchedEffect(state.activeDocumentUri, state.caretSyncVersion) {
         val switched = syncedDocument != state.activeDocumentUri
         syncedDocument = state.activeDocumentUri
-        if (state.caretSyncVersion == 0L) return@LaunchedEffect
+        val newRequest = viewports.lastCaretSync != state.caretSyncVersion
+        viewports.lastCaretSync = state.caretSyncVersion
+        if (state.caretSyncVersion == 0L || (saved != null && !newRequest)) return@LaunchedEffect
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)

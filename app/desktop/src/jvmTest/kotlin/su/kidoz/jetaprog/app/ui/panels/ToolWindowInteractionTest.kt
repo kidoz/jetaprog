@@ -9,10 +9,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -90,6 +92,27 @@ class ToolWindowInteractionTest {
             onNodeWithContentDescription("Filter output").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
             onNodeWithContentDescription("Terminal input").assertIsFocused()
             onNodeWithText("Failed to start", substring = true).assertIsDisplayed()
+        }
+
+    @Test
+    fun terminalTabsKeepIndependentScrollbackAndFollowNewOutputAtTheEnd() =
+        runComposeUiTest {
+            val first = TerminalTab(1, "First", ".", errorMessages = List(150) { "first $it." })
+            val second = TerminalTab(2, "Second", ".", errorMessages = List(150) { "second $it." })
+            val state = mutableStateOf(TerminalState(listOf(first, second), 0))
+            setContent { JetaProgTheme { TerminalPanel(state.value, {}, embedded = true) } }
+            onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+            onNodeWithText("first 21.", substring = true).assertIsDisplayed()
+            runOnIdle { state.value = state.value.copy(activeTabIndex = 1) }
+            onNodeWithText("second 149.", substring = true).assertIsDisplayed()
+            runOnIdle {
+                val more = second.copy(errorMessages = second.errorMessages + "new diagnostic", revision = 1)
+                state.value = state.value.copy(tabs = listOf(first, more))
+            }
+            onNodeWithText("new diagnostic", substring = true).assertIsDisplayed()
+            runOnIdle { state.value = state.value.copy(activeTabIndex = 0) }
+            onNodeWithText("first 21.", substring = true).assertIsDisplayed()
+            onNodeWithContentDescription("Terminal input").assertIsFocused()
         }
 
     @Test

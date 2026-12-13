@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -453,6 +454,74 @@ class CodeEditorScrollUiTest {
             runOnIdle { state.syncCaretTo(105, CaretScroll.Backward) }
             waitForIdle()
             assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun hidingTheEditorPreservesItsPositionOnlyInTheSameProject() =
+        runComposeUiTest {
+            val session = mutableStateOf("project A")
+            val visible = mutableStateOf(true)
+            val state = EditorState(activeDocumentUri = DocumentUri.file("/shared/A.kt"), content = content)
+            setContent {
+                JetaProgTheme {
+                    WorkspaceViewportHost(session.value) {
+                        if (visible.value) {
+                            Box(Modifier.size(400.dp, 300.dp)) {
+                                CodeEditor(state, onContentChange = {}, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 727f) }
+            waitForIdle()
+            val scrolled = field.scrollOffset()
+            assertTrue(scrolled > 700f)
+            runOnIdle { visible.value = false }
+            field.assertDoesNotExist()
+            runOnIdle { visible.value = true }
+            waitForIdle()
+            assertEquals(scrolled, field.scrollOffset(), absoluteTolerance = 0.5f)
+            runOnIdle { session.value = "project B" }
+            waitForIdle()
+            assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun revisitingATabRestoresItsViewportUntilAnExplicitJumpOverridesIt() =
+        runComposeUiTest {
+            val first =
+                EditorState(
+                    activeDocumentUri = DocumentUri.file("/w/A.kt"),
+                    content = content,
+                    cursor = Cursor(TextPosition(200, 0)),
+                    caretSyncVersion = 1,
+                    caretSyncScroll = CaretScroll.Center,
+                )
+            val second =
+                first.copy(
+                    activeDocumentUri = DocumentUri.file("/w/B.kt"),
+                    cursor = Cursor(TextPosition(100, 0)),
+                )
+            val state = mutableStateOf(first)
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.performSemanticsAction(SemanticsActions.RequestFocus)
+            waitForIdle()
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -875f) }
+            waitForIdle()
+            val original = field.scrollOffset()
+            assertTrue(original < offsetForJumpTo(200) - 500f)
+            runOnIdle { state.value = second }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+            runOnIdle { state.value = first }
+            waitForIdle()
+            assertEquals(original, field.scrollOffset(), absoluteTolerance = 0.5f)
+            runOnIdle { state.value = second.copy(caretSyncVersion = 2, cursor = Cursor(TextPosition(40, 0))) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(40), field.scrollOffset(), absoluteTolerance = 0.5f)
         }
 
     @Test

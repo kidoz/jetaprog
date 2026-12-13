@@ -125,6 +125,33 @@ class IntelliJTabsContextMenuUiTest {
         }
 
     @Test
+    fun arrowsStayInTheTabStripUntilEnterActivatesTheFile() =
+        runComposeUiTest {
+            val navigated = mutableListOf<Int>()
+            val activated = mutableListOf<Int>()
+            setContent {
+                JetaProgTheme {
+                    IntelliJEditorTabs(
+                        tabs = tabs,
+                        activeTabIndex = 0,
+                        onTabClick = activated::add,
+                        onTabClose = {},
+                        onTabNavigate = navigated::add,
+                    )
+                }
+            }
+            val first = onNodeWithText("A.kt")
+            first.performSemanticsAction(SemanticsActions.RequestFocus)
+            first.performKeyInput { pressKey(Key.DirectionRight) }
+            val second = onNodeWithText("B.kt")
+            second.assertIsFocused()
+            assertEquals(listOf(1), navigated)
+            assertEquals(emptyList(), activated)
+            second.performKeyInput { pressKey(Key.Enter) }
+            runOnIdle { assertEquals(listOf(1), activated) }
+        }
+
+    @Test
     fun aPlainClickStillSwitchesTabs() =
         runComposeUiTest {
             val host = Host()

@@ -1,13 +1,17 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -19,7 +23,10 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.TerminalState
+import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -121,6 +128,65 @@ class FindInFilesPanelUiTest {
                     vm.state.value.results
                         .isEmpty(),
                 )
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun searchAndTerminalRestoreFocusAndPositionAcrossPanelChanges() =
+        runComposeUiTest {
+            val files = stubFileSystem()
+            coEvery { files.readText("/proj/src/a.kt", any()) } returns
+                Result.success((1..160).joinToString("\n") { "old result $it." })
+            val vm = TextSearchViewModel("/proj", files)
+            val term = TerminalTab(1, "Shell", ".", errorMessages = List(160) { "error $it." })
+            val search = mutableStateOf(true)
+            try {
+                setContent {
+                    JetaProgTheme {
+                        WorkspaceViewportHost(vm) {
+                            if (search.value) {
+                                FindInFilesPanel(vm, { _, _, _ -> })
+                            } else {
+                                TerminalPanel(TerminalState(listOf(term), 0), {}, embedded = true)
+                            }
+                        }
+                    }
+                }
+                val field = onNodeWithContentDescription("Search project text")
+                field.assertIsFocused().performTextInput("old")
+                waitUntil("search results") { vm.state.value.searched }
+                onNodeWithContentDescription("Toggle replace in files", useUnmergedTree = true).performClick()
+                val list = onNode(hasScrollToIndexAction())
+                list.performScrollToIndex(60)
+                val result = onNodeWithText("old result 61.", substring = true)
+                val top = result.assertIsDisplayed().getBoundsInRoot().top
+                runOnIdle { search.value = false }
+                val input = onNodeWithContentDescription("Terminal input")
+                input.assertIsFocused()
+                onNodeWithText("error 159.", substring = true).assertIsDisplayed()
+                list.performScrollToIndex(40)
+                val error = onNodeWithText("error 41.", substring = true)
+                val errorTop = error.assertIsDisplayed().getBoundsInRoot().top
+                runOnIdle { search.value = true }
+                field.assertIsFocused()
+                onNodeWithText("Replace with").assertIsDisplayed()
+                assertEquals(top, result.assertIsDisplayed().getBoundsInRoot().top)
+                runOnIdle { search.value = false }
+                input.assertIsFocused()
+                assertEquals(errorTop, error.assertIsDisplayed().getBoundsInRoot().top)
+                runOnIdle { search.value = true }
+                list.performScrollToIndex(0)
+                onNodeWithText("a.kt").performClick()
+                result.assertDoesNotExist()
+                runOnIdle { search.value = false }
+                input.assertIsFocused()
+                runOnIdle { search.value = true }
+                onNodeWithText("a.kt").assertIsDisplayed()
+                onNodeWithText("old result 1.", substring = true).assertDoesNotExist()
+                onNodeWithText("a.kt").performClick()
+                onNodeWithText("old result 1.", substring = true).assertIsDisplayed()
+            } finally {
                 vm.dispose()
             }
         }

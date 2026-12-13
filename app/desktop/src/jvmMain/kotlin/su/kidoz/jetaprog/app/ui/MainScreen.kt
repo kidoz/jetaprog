@@ -402,25 +402,27 @@ public fun MainScreen(app: JetaProgApplication) {
                 }
             mutableStateOf(initial)
         }
-        MainScreenContent(
-            app = app,
-            panelBudget = panelBudget,
-            shortWorkspace = needsPanelWorkspace(maxHeight),
-            workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp,
-            session = currentSession,
-            settingsState = settingsState,
-            selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
-            changeActivity = { item ->
-                if (narrow) {
-                    compactItem = item
-                } else {
-                    selectedActivityItem = item
-                    currentSession.panelLayout.update { it.withSidebar(item) }
-                }
-            },
-            browseLocation = browseLocation,
-            coroutineScope = coroutineScope,
-        )
+        WorkspaceViewportHost(currentSession) {
+            MainScreenContent(
+                app = app,
+                panelBudget = panelBudget,
+                shortWorkspace = needsPanelWorkspace(maxHeight),
+                workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp,
+                session = currentSession,
+                settingsState = settingsState,
+                selectedActivityItem = if (narrow) compactItem else selectedActivityItem,
+                changeActivity = { item ->
+                    if (narrow) {
+                        compactItem = item
+                    } else {
+                        selectedActivityItem = item
+                        currentSession.panelLayout.update { it.withSidebar(item) }
+                    }
+                },
+                browseLocation = browseLocation,
+                coroutineScope = coroutineScope,
+            )
+        }
     }
 }
 
@@ -505,6 +507,14 @@ private fun MainScreenContent(
     val goToDeclarationShortcut = app.keymapManager.getShortcut(NavigationActions.GOTO_DECLARATION)?.toDisplayString()
     val findUsagesShortcut = app.keymapManager.getShortcut(NavigationActions.FIND_USAGES)?.toDisplayString()
     val terminalState by session.terminalViewModel.state.collectAsState()
+    val viewports = rememberWorkspaceViewports()
+    LaunchedEffect(editorState.tabs) {
+        viewports.editors.keys.retainAll(editorState.tabs.map { it.uri }.toSet())
+    }
+    val terminalIds = terminalState.tabs.map { it.id }
+    LaunchedEffect(terminalIds) {
+        viewports.terminals.keys.retainAll(terminalIds.toSet())
+    }
     val gradleState by session.gradleViewModel.state.collectAsState()
     val gradleSyncState by session.gradleImportCoordinator.state.collectAsState()
     val configurationState by session.configurationViewModel.state.collectAsState()
@@ -540,6 +550,12 @@ private fun MainScreenContent(
     LaunchedEffect(selectedBottomTab) {
         session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
     }
+    // Bumped whenever the editor is revealed. The editor takes the keyboard and
+    // reports the request served, so it is not repeated when the editor is next
+    // composed for an unrelated reason.
+    var editorFocusRequest by remember(session) { mutableStateOf(0) }
+
+    var terminalFocusRequest by remember(session) { mutableStateOf(0) }
     val closeBottomPanel: () -> Unit = {
         if (terminalState.isVisible) {
             session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
@@ -550,7 +566,21 @@ private fun MainScreenContent(
         selectedBottomTab = null
     }
 
+    val showingEditor =
+        selectedActivityItem != ActivityBarItem.VCS &&
+            !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
+
+    val dismissBottomPanel: () -> Unit = {
+        closeBottomPanel()
+        if (showingEditor && editorState.activeTab != null) {
+            editorFocusRequest++
+        }
+    }
+
     val onSelectedActivityItemChange: (ActivityBarItem?) -> Unit = { item ->
+        if (item == null && selectedActivityItem == ActivityBarItem.SEARCH && editorState.activeTab != null) {
+            editorFocusRequest++
+        }
         if (panelOnly) closeBottomPanel()
         changeActivity(item)
     }
@@ -626,6 +656,7 @@ private fun MainScreenContent(
     }
 
     val openTerminalTab: () -> Unit = {
+        terminalFocusRequest++
         if (!terminalState.isVisible) {
             session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
         }
@@ -698,16 +729,7 @@ private fun MainScreenContent(
     }
     val currentRevealEditor by rememberUpdatedState(revealEditor)
 
-    // Bumped whenever the editor is revealed. The editor takes the keyboard and
-    // reports the request served, so it is not repeated when the editor is next
-    // composed for an unrelated reason.
-    var editorFocusRequest by remember(session) { mutableStateOf(0) }
-
     val wizardScope = rememberCoroutineScope()
-    val showingEditor =
-        selectedActivityItem != ActivityBarItem.VCS &&
-            !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
-
     // Session-scoped effect collectors: toasts plus navigation effects
     // (go-to-definition jumps, usages popup, symbol search, index refresh).
     LaunchedEffect(session) {
@@ -1019,7 +1041,7 @@ private fun MainScreenContent(
                 onOpenTerminalTab = openTerminalTab,
                 onOpenBuildTab = openBuildTab,
                 onToggleBuildTab = {
-                    if (selectedBottomTab == BottomTab.BUILD) closeBottomPanel() else openBuildTab()
+                    if (selectedBottomTab == BottomTab.BUILD) dismissBottomPanel() else openBuildTab()
                 },
                 onOpenTestsTab = openTestsTab,
                 onOpenDebuggerTab = openDebuggerTab,
@@ -1147,11 +1169,11 @@ private fun MainScreenContent(
                             }
 
                             ActivityBarItem.TERMINAL -> {
-                                if (selectedBottomTab == BottomTab.TERMINAL) closeBottomPanel() else openTerminalTab()
+                                if (selectedBottomTab == BottomTab.TERMINAL) dismissBottomPanel() else openTerminalTab()
                             }
 
                             ActivityBarItem.BUILD -> {
-                                if (selectedBottomTab == BottomTab.BUILD) closeBottomPanel() else openBuildTab()
+                                if (selectedBottomTab == BottomTab.BUILD) dismissBottomPanel() else openBuildTab()
                             }
 
                             // Same dialog as File ▸ Settings…
@@ -1514,6 +1536,9 @@ private fun MainScreenContent(
                                 tabs = editorState.tabs,
                                 activeTabIndex = editorState.activeTabIndex,
                                 onTabClick = { index ->
+                                    session.editorViewModel.dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
+                                },
+                                onTabNavigate = { index ->
                                     session.editorViewModel.dispatch(EditorIntent.SwitchTab(index))
                                 },
                                 onTabClose = { index ->
@@ -1882,12 +1907,13 @@ private fun MainScreenContent(
                             BottomTab.DATABASE -> openDatabaseTab()
                         }
                     },
-                    onClose = closeBottomPanel,
+                    onClose = dismissBottomPanel,
                 ) { currentTab ->
                     when (currentTab) {
                         BottomTab.TERMINAL -> {
                             TerminalPanel(
                                 state = terminalState,
+                                focusRequest = terminalFocusRequest,
                                 onIntent = { intent -> session.terminalViewModel.dispatch(intent) },
                                 embedded = true,
                             )

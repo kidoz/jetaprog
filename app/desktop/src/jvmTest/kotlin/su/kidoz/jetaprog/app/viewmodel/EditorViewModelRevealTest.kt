@@ -116,6 +116,28 @@ class EditorViewModelRevealTest {
         }
 
     @Test
+    fun explicitTabActivationRequestsFocusEvenWhenTheTabIsAlreadySelected() =
+        runTest {
+            val model = EditorViewModel(fileSystem, settingsService)
+            val effects = collectEffects(model)
+            try {
+                coEvery { fileSystem.exists(any()) } returns true
+                model.perform(EditorIntent.RestoreSession(listOf("/project/A.kt", "/project/B.kt"), 0))
+                model.perform(EditorIntent.SwitchTab(1))
+                model.perform(EditorIntent.SwitchTab(9, requestFocus = true))
+                assertEquals(0, effects.count { it is EditorEffect.RevealEditor })
+                model.perform(EditorIntent.SwitchTab(1, requestFocus = true))
+                model.perform(EditorIntent.SwitchTab(0, requestFocus = true))
+                assertEquals(
+                    listOf(true, true),
+                    effects.filterIsInstance<EditorEffect.RevealEditor>().map { it.requestFocus },
+                )
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun restoringTheWorkspaceDoesNotAsk() =
         runTest {
             val viewModel = EditorViewModel(fileSystem, settingsService)
