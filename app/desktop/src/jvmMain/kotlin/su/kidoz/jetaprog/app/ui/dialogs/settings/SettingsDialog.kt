@@ -16,18 +16,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -49,6 +55,9 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingTarget
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.AppearancePanel
@@ -74,15 +83,36 @@ public fun SettingsDialog(
     modifier: Modifier = Modifier,
     effectiveShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcuts,
 ) {
+    if (!state.isVisible) return
+    var pendingAction by remember { mutableStateOf<SettingsIntent?>(null) }
+
+    fun request(action: SettingsIntent) {
+        if (state.isLoading) return
+        if (state.hasUnsavedChanges || action == SettingsIntent.ResetToDefaults) {
+            pendingAction = action
+        } else {
+            onIntent(action)
+        }
+    }
     DialogOverlay(
         isVisible = state.isVisible,
-        onDismiss = { onIntent(SettingsIntent.Cancel) },
+        onDismiss = { request(SettingsIntent.Cancel) },
         modifier = modifier,
     ) {
+        val search = remember { FocusRequester() }
         BoxWithConstraints(
             modifier =
                 Modifier
-                    .width(Dimensions.dialogSettingsWidth.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.F &&
+                            (event.isCtrlPressed || event.isMetaPressed)
+                        ) {
+                            search.requestFocus()
+                            true
+                        } else {
+                            false
+                        }
+                    }.width(Dimensions.dialogSettingsWidth.dp)
                     .height(Dimensions.dialogSettingsHeight.dp)
                     .shadow(
                         Elevation.dialog.dp,
@@ -95,6 +125,7 @@ public fun SettingsDialog(
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
                 SettingsHeader(
+                    search = search,
                     onCategories = if (narrow) ({ showCategories = !showCategories }) else null,
                     searchQuery = state.searchQuery,
                     activeScope = state.activeScope,
@@ -108,8 +139,12 @@ public fun SettingsDialog(
                             showCategories = false
                         }
                     },
-                    onClearSearch = { onIntent(SettingsIntent.ClearSearch) },
-                    onScopeChange = { onIntent(SettingsIntent.SetScope(it)) },
+                    onClearSearch = {
+                        showCategories = false
+                        onIntent(SettingsIntent.ClearSearch)
+                        search.requestFocus()
+                    },
+                    onScopeChange = { if (it != state.activeScope) request(SettingsIntent.SetScope(it)) },
                 )
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
@@ -170,18 +205,55 @@ public fun SettingsDialog(
                             null
                         },
                     hasUnsavedChanges = state.hasUnsavedChanges,
-                    onResetToDefaults = { onIntent(SettingsIntent.ResetToDefaults) },
-                    onCancel = { onIntent(SettingsIntent.Cancel) },
+                    onResetToDefaults = { request(SettingsIntent.ResetToDefaults) },
+                    onCancel = { request(SettingsIntent.Cancel) },
                     onApply = { onIntent(SettingsIntent.Apply) },
                     onOk = { onIntent(SettingsIntent.ApplyAndClose) },
                 )
             }
         }
     }
+
+    pendingAction?.let { action ->
+        val scope = state.activeScope.label
+        val reset = action == SettingsIntent.ResetToDefaults
+        ConfirmationDialog(
+            title = if (reset) "Reset $scope settings?" else "Discard changes to $scope settings?",
+            message =
+                when (action) {
+                    SettingsIntent.ResetToDefaults -> {
+                        "This immediately removes saved $scope settings and any pending edits. Other scopes stay unchanged."
+                    }
+
+                    is SettingsIntent.SetScope -> {
+                        "Switching to ${action.scope.label} will discard your edits. Cancel to review or apply them first."
+                    }
+
+                    else -> {
+                        "Your edits will be lost if you close Settings without saving."
+                    }
+                },
+            confirmLabel = if (reset) "Reset" else "Discard",
+            onConfirm = {
+                pendingAction = null
+                onIntent(action)
+            },
+            onDismiss = { pendingAction = null },
+            alternateLabel = if (action == SettingsIntent.Cancel) "Save" else null,
+            onAlternate = {
+                pendingAction = null
+                onIntent(SettingsIntent.ApplyAndClose)
+            },
+        )
+    }
 }
+
+private val SettingsScope.label: String
+    get() = if (this == SettingsScope.IDE) "IDE" else name.lowercase().replaceFirstChar { it.uppercase() }
 
 @Composable
 private fun SettingsHeader(
+    search: FocusRequester,
     onCategories: (() -> Unit)?,
     searchQuery: String,
     activeScope: SettingsScope,
@@ -191,6 +263,7 @@ private fun SettingsHeader(
     onScopeChange: (SettingsScope) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(search) { search.requestFocus() }
     val compact = onCategories != null
     val searchWidth = if (compact) Dimensions.toolbarBranchWidth else Dimensions.searchEverywhereWidth
     Row(
@@ -218,15 +291,16 @@ private fun SettingsHeader(
         ) {
             if (onCategories == null) ScopeSelector(activeScope, onScopeChange)
 
-            // Search field with a clear affordance once a query is typed
-            Box {
-                IntelliJTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = if (onCategories == null) "Search settings..." else "Search",
-                    inputModifier =
-                        Modifier.onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown || searchQuery.isBlank()) {
+            IntelliJTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = if (compact) "Search" else "Search settings…",
+                inputModifier =
+                    Modifier
+                        .focusRequester(search)
+                        .semantics { contentDescription = "Search settings" }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || searchQuery.isEmpty()) {
                                 false
                             } else {
                                 when (event.key) {
@@ -246,23 +320,11 @@ private fun SettingsHeader(
                                 }
                             }
                         },
-                    modifier = Modifier.width(searchWidth.dp),
-                )
-                if (searchQuery.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = LocalIntelliJColors.current.textMuted,
-                        modifier =
-                            Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = Spacing.sm.dp)
-                                .size(Dimensions.iconSm.dp)
-                                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                                .clickable(onClick = onClearSearch),
-                    )
-                }
-            }
+                modifier = Modifier.width(searchWidth.dp),
+                trailingContent = {
+                    if (searchQuery.isNotEmpty()) ToolWindowButton(Icons.Default.Close, onClearSearch, "Clear search")
+                },
+            )
             if (onCategories != null) ScopeSelector(activeScope, onScopeChange)
         }
     }
@@ -297,18 +359,13 @@ private fun ScopeSelector(
                         .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                         .background(background)
                         .hoverable(interactionSource)
+                        .focusOutline(filled = isSelected)
+                        .semantics { selected = isSelected }
                         .clickable { onScopeChange(scope) }
                         .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             ) {
                 Text(
-                    text =
-                        if (scope.name ==
-                            "IDE"
-                        ) {
-                            "IDE"
-                        } else {
-                            scope.name.lowercase().replaceFirstChar { it.uppercase() }
-                        },
+                    text = scope.label,
                     color =
                         if (isSelected) {
                             LocalIntelliJColors.current.textInverse

@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,8 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.SettingsCategory
@@ -75,14 +79,16 @@ public fun SettingsTree(
             )
         }
         visibleCategories.forEach { category ->
-            CategoryTreeItem(
-                category = category,
-                isSelected = selectedCategory == category,
-                selectedSubItem = if (selectedCategory == category) selectedSubItem else null,
-                onSelect = { onSelectCategory(category) },
-                onSelectSubItem = { onSelectSubItem(category, it) },
-                searchQuery = query,
-            )
+            key(category) {
+                CategoryTreeItem(
+                    category = category,
+                    isSelected = selectedCategory == category,
+                    selectedSubItem = if (selectedCategory == category) selectedSubItem else null,
+                    onSelect = { onSelectCategory(category) },
+                    onSelectSubItem = { onSelectSubItem(category, it) },
+                    searchQuery = query,
+                )
+            }
         }
     }
 }
@@ -127,6 +133,8 @@ private fun CategoryTreeItem(
                             else -> LocalIntelliJColors.current.backgroundDarker
                         },
                     ).hoverable(interactionSource)
+                    .focusOutline()
+                    .semantics { selected = isSelected && selectedSubItem == null }
                     .clickable {
                         onSelect()
                         if (hasSubItems) userExpanded = !userExpanded
@@ -211,6 +219,8 @@ private fun SubItemTreeItem(
                         else -> LocalIntelliJColors.current.backgroundDarker
                     },
                 ).hoverable(interactionSource)
+                .focusOutline()
+                .semantics { selected = isSelected }
                 .clickable(onClick = onSelect)
                 .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
