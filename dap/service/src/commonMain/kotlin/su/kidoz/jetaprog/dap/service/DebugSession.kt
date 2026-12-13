@@ -79,7 +79,15 @@ public class DebugSession(
     private val _output = MutableStateFlow<List<DebugOutput>>(emptyList())
     private val _exitCode = MutableStateFlow<Int?>(null)
 
+    private val inspectionLock = Any()
+
+    /** Changes whenever adapter references for the inspected frame become invalid. */
+    @Volatile
+    public var inspectionId: Long = 0
+        private set
+
     private var eventJob: Job? = null
+    private var stopJob: Job? = null
     private var disposed = false
 
     /**
@@ -197,7 +205,7 @@ public class DebugSession(
      * Stop the debug session.
      */
     public suspend fun stop(): Result<Unit> {
-        _state.value = DebugState.STOPPED
+        clearInspection(DebugState.STOPPED)
         return client.disconnect(terminateDebuggee = true)
     }
 
@@ -205,8 +213,42 @@ public class DebugSession(
      * Select a stack frame.
      */
     public suspend fun selectFrame(frame: DapStackFrame) {
+        val request =
+            synchronized(inspectionLock) {
+                if (_state.value != DebugState.PAUSED || frame !in _stackFrames.value) return
+                beginFrame(frame)
+            }
+        refreshVariables(frame.id, request)
+    }
+
+    /** Fetch the selected thread's stack and locals while paused. */
+    public suspend fun selectThread(threadId: Int) {
+        synchronized(inspectionLock) {
+            if (_state.value != DebugState.PAUSED || _threads.value.none { it.id == threadId }) return
+            if (threadId == _currentThread.value && _stackFrames.value.isNotEmpty()) return
+            clearInspection(DebugState.PAUSED)
+            _currentThread.value = threadId
+        }
+        refreshStackTrace()
+    }
+
+    private fun clearInspection(state: DebugState) {
+        synchronized(inspectionLock) {
+            inspectionId++
+            stopJob?.cancel()
+            stopJob = null
+            _state.value = state
+            _variables.value = emptyList()
+            _selectedFrame.value = null
+            _stackFrames.value = emptyList()
+        }
+    }
+
+    private fun beginFrame(frame: DapStackFrame): Long {
+        inspectionId++
+        _variables.value = emptyList()
         _selectedFrame.value = frame
-        refreshVariables(frame.id)
+        return inspectionId
     }
 
     /**
@@ -230,30 +272,39 @@ public class DebugSession(
      * Refresh stack trace for the current thread.
      */
     public suspend fun refreshStackTrace() {
+        val request = inspectionId
         val thread = _currentThread.value ?: return
-        client.stackTrace(thread).onSuccess { frames ->
-            _stackFrames.value = frames
-            if (_selectedFrame.value == null && frames.isNotEmpty()) {
-                selectFrame(frames.first())
+        val frames = client.stackTrace(thread).getOrNull() ?: return
+        val (frame, generation) =
+            synchronized(inspectionLock) {
+                if (request != inspectionId || thread != _currentThread.value ||
+                    _state.value != DebugState.PAUSED
+                ) {
+                    return
+                }
+                val selected = frames.firstOrNull { it.id == _selectedFrame.value?.id } ?: frames.firstOrNull()
+                if (selected == null) {
+                    clearInspection(DebugState.PAUSED)
+                    return
+                }
+                _stackFrames.value = frames
+                selected to beginFrame(selected)
             }
-        }
+        refreshVariables(frame.id, generation)
     }
 
-    /**
-     * Refresh variables for a frame.
-     */
-    private suspend fun refreshVariables(frameId: Int) {
+    private suspend fun refreshVariables(
+        frameId: Int,
+        request: Long,
+    ) {
         val allVariables = mutableListOf<DapVariable>()
-
-        client.scopes(frameId).onSuccess { scopes ->
-            scopes.forEach { scope ->
-                client.variables(scope.variablesReference).onSuccess { vars ->
-                    allVariables.addAll(vars)
-                }
-            }
+        for (scope in client.scopes(frameId).getOrNull().orEmpty()) {
+            if (request != inspectionId) return
+            client.variables(scope.variablesReference).onSuccess { allVariables.addAll(it) }
         }
-
-        _variables.value = allVariables
+        synchronized(inspectionLock) {
+            if (request == inspectionId) _variables.value = allVariables
+        }
     }
 
     private suspend fun handleEvent(
@@ -270,23 +321,30 @@ public class DebugSession(
             "stopped" -> {
                 body?.let {
                     val stopped = json.decodeFromJsonElement<StoppedEventBody>(it)
-                    _state.value = DebugState.PAUSED
-                    stopped.threadId?.let { threadId ->
-                        _currentThread.value = threadId
-                    }
-                    refreshThreads()
-                    refreshStackTrace()
+                    // Adapters can reuse frame and variable IDs on consecutive stops.
+                    clearInspection(DebugState.PAUSED)
+                    _currentThread.value = stopped.threadId
+                    val request = inspectionId
+                    // A slow scopes request must not block a subsequent continued event.
+                    stopJob =
+                        scope.launch {
+                            refreshThreads()
+                            synchronized(inspectionLock) {
+                                if (inspectionId != request) return@launch
+                                if (_currentThread.value == null) {
+                                    _currentThread.value = _threads.value.firstOrNull()?.id
+                                }
+                            }
+                            refreshStackTrace()
+                        }
                 }
             }
 
             "continued" -> {
                 body?.let {
                     val continued = json.decodeFromJsonElement<ContinuedEventBody>(it)
-                    _state.value = DebugState.RUNNING
-                    if (continued.allThreadsContinued) {
-                        _stackFrames.value = emptyList()
-                        _selectedFrame.value = null
-                        _variables.value = emptyList()
+                    if (continued.allThreadsContinued || continued.threadId == _currentThread.value) {
+                        clearInspection(DebugState.RUNNING)
                     }
                 }
             }
@@ -332,7 +390,7 @@ public class DebugSession(
             }
 
             "terminated" -> {
-                _state.value = DebugState.STOPPED
+                clearInspection(DebugState.STOPPED)
             }
         }
     }
@@ -341,7 +399,7 @@ public class DebugSession(
      * Mark session as running (after launch/attach).
      */
     internal fun setRunning() {
-        _state.value = DebugState.RUNNING
+        _state.compareAndSet(DebugState.INITIALIZING, DebugState.RUNNING)
     }
 
     override fun dispose() {
@@ -349,6 +407,7 @@ public class DebugSession(
         disposed = true
 
         eventJob?.cancel()
+        stopJob?.cancel()
         client.dispose()
         adapterProcess?.kill()
     }

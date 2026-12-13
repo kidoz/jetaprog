@@ -5,6 +5,11 @@ plugins {
 
 kotlin {
     sourceSets {
+        jvmTest.dependencies {
+            implementation(libs.mockk)
+            implementation(libs.coroutines.test)
+        }
+
         commonMain {
             dependencies {
                 api(project(":core:common"))
