@@ -2758,6 +2758,8 @@ private fun FullAccessConfirmDialog(
     val colors = LocalIntelliJColors.current
     DialogOverlay(isVisible = true, onDismiss = onCancel) {
         DialogContainer(modifier = Modifier.width(CONFIRM_DIALOG_WIDTH.dp)) {
+            val cancel = remember { FocusRequester() }
+            LaunchedEffect(Unit) { cancel.requestFocus() }
             Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text(
                     text = "Enable Full access?",
@@ -2792,6 +2794,7 @@ private fun FullAccessConfirmDialog(
                 IntelliJButton(
                     text = "Cancel",
                     onClick = onCancel,
+                    modifier = Modifier.focusRequester(cancel),
                     style = ButtonStyle.SECONDARY,
                 )
                 IntelliJButton(

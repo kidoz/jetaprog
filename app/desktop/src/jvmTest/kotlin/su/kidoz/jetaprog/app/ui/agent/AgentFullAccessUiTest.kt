@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,7 +48,7 @@ class AgentFullAccessUiTest {
                 onRoot().saveUiArtifacts("agent-full-access-confirm-$dark")
                 assertTrue(intents.filterIsInstance<AgentIntent.SetFullAccess>().isEmpty())
 
-                onNodeWithText("Cancel").performClick()
+                onNodeWithText("Cancel").assertIsFocused().performClick()
                 assertTrue(intents.filterIsInstance<AgentIntent.SetFullAccess>().isEmpty())
 
                 onNodeWithContentDescription("Full access").performClick()
