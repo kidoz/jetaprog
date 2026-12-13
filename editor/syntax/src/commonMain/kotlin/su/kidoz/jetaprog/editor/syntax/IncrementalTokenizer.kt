@@ -112,15 +112,22 @@ public class IncrementalTokenizer(
     }
 
     private fun splitLines(content: String): List<String> {
-        val lines = ArrayList<String>()
+        val lines = ArrayList<String>(cache.size)
         var start = 0
         while (true) {
             val newline = content.indexOf('\n', start)
-            if (newline == -1) {
-                lines.add(content.substring(start))
-                return lines
+            val end = if (newline == -1) content.length else newline
+            // Typing usually leaves every other line intact. Compare against the buffer
+            // directly so those lines need no new strings or backing arrays per keystroke.
+            val cached = cache.getOrNull(lines.size)?.text
+            if (cached != null && cached.length == end - start &&
+                content.regionMatches(start, cached, 0, cached.length)
+            ) {
+                lines.add(cached)
+            } else {
+                lines.add(content.substring(start, end))
             }
-            lines.add(content.substring(start, newline))
+            if (newline == -1) return lines
             start = newline + 1
         }
     }
