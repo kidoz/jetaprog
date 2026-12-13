@@ -20,7 +20,7 @@ import su.kidoz.jetaprog.platform.process.ProcessExecutor
  * ViewModel for the New Project wizard dialog.
  */
 public class NewProjectViewModel(
-    fileSystem: FileSystem,
+    private val fileSystem: FileSystem,
     processExecutor: ProcessExecutor,
 ) : MviViewModel<NewProjectIntent, NewProjectState, NewProjectEffect>(NewProjectState()) {
     private val projectCreator = ProjectCreator(fileSystem, processExecutor)
@@ -41,7 +41,7 @@ public class NewProjectViewModel(
             is NewProjectIntent.SetLicense -> setLicense(intent.license)
             is NewProjectIntent.SetSdkVersion -> setSdkVersion(intent.version)
             is NewProjectIntent.BrowseLocation -> browseLocation()
-            is NewProjectIntent.LocationSelected -> locationSelected(intent.path)
+            is NewProjectIntent.LocationSelected -> setProjectLocation(intent.path)
             is NewProjectIntent.Create -> createProject()
         }
     }
@@ -59,13 +59,20 @@ public class NewProjectViewModel(
         updateState { copy(isVisible = false) }
     }
 
-    private fun nextStep() {
+    private suspend fun nextStep() {
+        if (currentState.currentStep == 0 && currentState.isCurrentStepValid) {
+            val issue = destinationError(currentState)
+            if (issue != null) {
+                updateState { copy(validationErrors = mapOf("projectLocation" to issue)) }
+                return
+            }
+        }
         if (currentState.isCurrentStepValid && currentState.currentStep < currentState.totalSteps - 1) {
             updateState {
                 val newStep = currentStep + 1
                 // Auto-generate package name if moving to step 1 and it's empty
                 val newPackageName =
-                    if (newStep == 1 && packageName.isBlank()) {
+                    if (newStep == 1 && needsPackage && packageName.isBlank()) {
                         generatePackageName(projectName)
                     } else {
                         packageName
@@ -88,7 +95,7 @@ public class NewProjectViewModel(
 
     private fun previousStep() {
         if (currentState.currentStep > 0) {
-            updateState { copy(currentStep = currentStep - 1) }
+            updateState { copy(currentStep = currentStep - 1, creationError = null) }
         }
     }
 
@@ -96,7 +103,8 @@ public class NewProjectViewModel(
         updateState {
             copy(
                 projectName = name,
-                validationErrors = validationErrors - "projectName",
+                validationErrors = validationErrors - "projectLocation",
+                packageName = if (packageName == generatePackageName(projectName)) "" else packageName,
             )
         }
     }
@@ -114,6 +122,14 @@ public class NewProjectViewModel(
         updateState {
             copy(
                 language = language,
+                packageName =
+                    if (language == this.language ||
+                        (language in JVM_LANGUAGES && this.language in JVM_LANGUAGES)
+                    ) {
+                        packageName
+                    } else {
+                        ""
+                    },
                 buildTool = language.availableBuildTools().first(), // Reset to first available build tool
                 sdkVersion = "", // Reset SDK version when language changes
             )
@@ -126,10 +142,7 @@ public class NewProjectViewModel(
 
     private fun setPackageName(packageName: String) {
         updateState {
-            copy(
-                packageName = packageName,
-                validationErrors = validationErrors - "packageName",
-            )
+            copy(packageName = packageName)
         }
     }
 
@@ -153,19 +166,39 @@ public class NewProjectViewModel(
         emitEffect(NewProjectEffect.OpenDirectoryPicker(currentState.projectLocation))
     }
 
-    private fun locationSelected(path: String) {
-        updateState { copy(projectLocation = path) }
-    }
+    private suspend fun destinationError(state: NewProjectState): String? =
+        try {
+            when {
+                fileSystem.exists(state.projectPath) -> {
+                    "This folder already exists. Change the name or location."
+                }
+
+                fileSystem.exists(state.projectLocation) && !fileSystem.isDirectory(state.projectLocation) -> {
+                    "Choose a folder for the project location."
+                }
+
+                else -> {
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            "Could not check this folder. Check the path and access permissions."
+        }
 
     private suspend fun createProject() {
-        // Validate
-        val errors = validate()
-        if (errors.isNotEmpty()) {
-            updateState { copy(validationErrors = errors) }
+        if (!currentState.isVisible || currentState.isCreating) return
+        if (currentState.nameError != null || currentState.locationError != null) {
+            updateState { copy(currentStep = 0) }
+            return
+        }
+        if (currentState.packageError != null) {
+            updateState { copy(currentStep = 1) }
             return
         }
 
-        updateState { copy(isCreating = true) }
+        updateState { copy(isCreating = true, creationError = null) }
 
         try {
             val config =
@@ -191,66 +224,33 @@ public class NewProjectViewModel(
                     emitEffect(NewProjectEffect.ProjectCreated(path))
                 },
                 onFailure = { error ->
-                    updateState { copy(isCreating = false) }
-                    emitEffect(NewProjectEffect.ShowError(error.message ?: "Failed to create project"))
+                    showCreationError(error)
                 },
             )
         } catch (e: CancellationException) {
             updateState { copy(isCreating = false) }
             throw e
         } catch (e: Exception) {
-            updateState { copy(isCreating = false) }
-            emitEffect(NewProjectEffect.ShowError(e.message ?: "Failed to create project"))
+            showCreationError(e)
         }
     }
 
-    private fun validate(): Map<String, String> {
-        val errors = mutableMapOf<String, String>()
-
-        if (currentState.projectName.isBlank()) {
-            errors["projectName"] = "Project name is required"
-        } else if (!isValidProjectName(currentState.projectName)) {
-            errors["projectName"] = "Invalid project name"
-        }
-
-        if (currentState.projectLocation.isBlank()) {
-            errors["projectLocation"] = "Project location is required"
-        }
-
-        if (currentState.packageName.isBlank()) {
-            errors["packageName"] =
-                if (currentState.language == ProjectLanguage.GO) {
-                    "Module path is required"
-                } else {
-                    "Package name is required"
-                }
-        } else if (!isValidPackageName(currentState.packageName)) {
-            errors["packageName"] =
-                if (currentState.language == ProjectLanguage.GO) {
-                    "Invalid module path"
-                } else {
-                    "Invalid package name"
-                }
-        }
-
-        return errors
+    private suspend fun showCreationError(failure: Throwable) {
+        val message = failure.message?.takeIf { it.isNotBlank() } ?: "Could not create the project."
+        updateState { copy(isCreating = false, creationError = message) }
+        emitEffect(NewProjectEffect.ShowError(message))
     }
-
-    private fun isValidProjectName(name: String): Boolean = name.matches(Regex("^[a-zA-Z][a-zA-Z0-9_-]*$"))
-
-    private fun isValidPackageName(name: String): Boolean =
-        if (currentState.language == ProjectLanguage.GO) {
-            name.matches(Regex("^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$"))
-        } else {
-            name.matches(Regex("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)*$"))
-        }
 
     private fun generatePackageName(projectName: String): String {
         val sanitized = projectName.lowercase().replace(Regex("[^a-z0-9]"), "")
-        return if (currentState.language == ProjectLanguage.GO) {
-            "example.com/$sanitized"
-        } else {
-            "com.example.$sanitized"
+        return when (currentState.language) {
+            ProjectLanguage.GO -> "example.com/$sanitized"
+            ProjectLanguage.VALA -> sanitized.replaceFirstChar { it.uppercase() }
+            else -> "com.example.$sanitized"
         }
+    }
+
+    private companion object {
+        val JVM_LANGUAGES = setOf(ProjectLanguage.JAVA, ProjectLanguage.KOTLIN)
     }
 }

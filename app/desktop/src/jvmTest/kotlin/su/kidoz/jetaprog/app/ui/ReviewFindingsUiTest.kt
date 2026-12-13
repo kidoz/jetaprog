@@ -62,7 +62,7 @@ class ReviewFindingsUiTest {
     @Test
     fun wizardOwnsTypingAndKeepsNavigationVisibleOverAFocusedEditor() =
         runComposeUiTest {
-            val wizard = NewProjectViewModel(mockk(), mockk())
+            val wizard = NewProjectViewModel(mockk(relaxed = true), mockk())
             val editor = mutableStateOf("saved buffer")
             val picker = mutableStateOf(false)
             setContent {

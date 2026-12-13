@@ -78,6 +78,7 @@ class NewProjectViewModelTest {
             val error = assertIs<NewProjectEffect.ShowError>(viewModel.effects.first())
             assertContains(error.message, "Failed to initialize Git repository")
             assertContains(error.message, "fatal: cannot create repository")
+            assertEquals(error.message, viewModel.state.value.creationError)
             assertTrue(viewModel.state.value.isVisible)
             assertFalse(viewModel.state.value.isCreating)
             assertFalse(File(projectsDir, "sample").exists())
@@ -90,5 +91,48 @@ class NewProjectViewModelTest {
             assertFalse(File(created.path, ".git").exists())
             assertFalse(viewModel.state.value.isVisible)
             coVerify(exactly = 1) { executor.execute(any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun occupiedDestinationStopsBeforeOptionsAndCanBeCorrected() =
+        runTest {
+            val existing = File(projectsDir, "sample").apply { mkdir() }
+            val original = File(existing, "original.txt").apply { writeText("keep") }
+            val blocked = viewModel.perform(NewProjectIntent.NextStep)
+            assertEquals(0, blocked.currentStep)
+            assertContains(blocked.locationError.orEmpty(), "already exists")
+            assertFalse(blocked.isCurrentStepValid)
+            viewModel.perform(NewProjectIntent.SetProjectName("other"))
+            val options = viewModel.perform(NewProjectIntent.NextStep)
+            assertEquals(1, options.currentStep)
+            assertTrue(options.canCreate)
+            assertEquals("keep", original.readText())
+        }
+
+    @Test
+    fun packageStepFollowsTheTemplateAndKeepsCustomNamesOnRename() =
+        runTest {
+            viewModel.perform(NewProjectIntent.SetLanguage(ProjectLanguage.GO))
+            val go = viewModel.perform(NewProjectIntent.NextStep)
+            assertEquals("example.com/sample", go.packageName)
+            assertFalse(viewModel.perform(NewProjectIntent.SetPackageName("bad module")).isCurrentStepValid)
+            assertEquals(1, viewModel.perform(NewProjectIntent.NextStep).currentStep)
+            viewModel.perform(NewProjectIntent.PreviousStep)
+            viewModel.perform(NewProjectIntent.SetLanguage(ProjectLanguage.KOTLIN))
+            assertEquals("com.example.sample", viewModel.perform(NewProjectIntent.NextStep).packageName)
+            viewModel.perform(NewProjectIntent.PreviousStep)
+            viewModel.perform(NewProjectIntent.SetProjectName("renamed"))
+            assertEquals("com.example.renamed", viewModel.perform(NewProjectIntent.NextStep).packageName)
+            viewModel.perform(NewProjectIntent.SetPackageName("dev.custom"))
+            viewModel.perform(NewProjectIntent.PreviousStep)
+            viewModel.perform(NewProjectIntent.SetProjectName("another"))
+            assertEquals("dev.custom", viewModel.perform(NewProjectIntent.NextStep).packageName)
+            viewModel.perform(NewProjectIntent.PreviousStep)
+            viewModel.perform(NewProjectIntent.SetLanguage(ProjectLanguage.VALA))
+            assertEquals("Another", viewModel.perform(NewProjectIntent.NextStep).packageName)
+            assertTrue(viewModel.perform(NewProjectIntent.SetPackageName("MyApp")).isCurrentStepValid)
+            viewModel.perform(NewProjectIntent.PreviousStep)
+            viewModel.perform(NewProjectIntent.SetLanguage(ProjectLanguage.CPP))
+            assertTrue(viewModel.perform(NewProjectIntent.NextStep).canCreate)
         }
 }

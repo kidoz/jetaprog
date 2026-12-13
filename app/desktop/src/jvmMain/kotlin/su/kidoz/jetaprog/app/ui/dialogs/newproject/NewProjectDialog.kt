@@ -5,7 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +60,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.NewProjectViewModel
 
 /**
@@ -64,12 +75,12 @@ public fun NewProjectDialog(
 
     DialogOverlay(
         isVisible = state.isVisible,
-        onDismiss = { viewModel.dispatch(NewProjectIntent.Hide) },
+        onDismiss = { if (!state.isCreating) viewModel.dispatch(NewProjectIntent.Hide) },
     ) {
         DialogContainer(
             modifier = Modifier.width(Dimensions.dialogNewProjectWidth.dp),
         ) {
-            key(state.currentStep) {
+            key(state.currentStep, state.creationError) {
                 Column(
                     Modifier
                         .weight(
@@ -87,22 +98,21 @@ public fun NewProjectDialog(
                         fontWeight = FontWeight.Bold,
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg.dp))
 
                     // Step indicator
-                    StepIndicator(
-                        currentStep = state.currentStep,
-                    )
+                    StepIndicator(state)
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg.dp))
                     HorizontalSplitter()
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg.dp))
 
                     // Step content
-                    when (state.currentStep) {
-                        0 -> {
+                    when {
+                        state.currentStep == 0 -> {
                             Step1Content(
                                 state = state,
+                                onNext = { viewModel.dispatch(NewProjectIntent.NextStep) },
                                 onProjectNameChange = { viewModel.dispatch(NewProjectIntent.SetProjectName(it)) },
                                 onProjectLocationChange = {
                                     viewModel.dispatch(
@@ -115,14 +125,24 @@ public fun NewProjectDialog(
                             )
                         }
 
-                        1 -> {
+                        state.currentStep == 1 && state.needsPackage -> {
                             Step2Content(
                                 state = state,
+                                onNext = { viewModel.dispatch(NewProjectIntent.NextStep) },
                                 onPackageNameChange = { viewModel.dispatch(NewProjectIntent.SetPackageName(it)) },
                             )
                         }
 
-                        2 -> {
+                        else -> {
+                            state.creationError?.let {
+                                Text(
+                                    it,
+                                    color = LocalIntelliJColors.current.error,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                )
+                                Spacer(Modifier.height(Spacing.md.dp))
+                            }
                             Step3Content(
                                 state = state,
                                 onGitInitChange = { viewModel.dispatch(NewProjectIntent.SetGitInit(it)) },
@@ -133,30 +153,30 @@ public fun NewProjectDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg.dp))
                 }
             }
             HorizontalSplitter()
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(Spacing.md.dp))
 
             // Action buttons
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             ) {
                 IntelliJButton(
                     text = "Cancel",
+                    enabled = !state.isCreating,
                     onClick = { viewModel.dispatch(NewProjectIntent.Hide) },
                 )
-
-                Spacer(modifier = Modifier.width(8.dp))
 
                 if (state.currentStep > 0) {
                     IntelliJButton(
                         text = "Back",
+                        enabled = !state.isCreating,
                         onClick = { viewModel.dispatch(NewProjectIntent.PreviousStep) },
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                 }
 
                 if (state.currentStep < state.totalSteps - 1) {
@@ -168,7 +188,12 @@ public fun NewProjectDialog(
                     )
                 } else {
                     IntelliJButton(
-                        text = if (state.isCreating) "Creating..." else "Create",
+                        text =
+                            when {
+                                state.isCreating -> "Creating…"
+                                state.creationError != null -> "Retry"
+                                else -> "Create"
+                            },
                         onClick = { viewModel.dispatch(NewProjectIntent.Create) },
                         style = ButtonStyle.PRIMARY,
                         enabled = state.canCreate,
@@ -180,54 +205,85 @@ public fun NewProjectDialog(
 }
 
 @Composable
-private fun StepIndicator(currentStep: Int) {
-    val stepLabels = listOf("Project", "Package", "Options")
+private fun StepIndicator(state: NewProjectState) {
+    val currentStep = state.currentStep
+    val stepLabels =
+        buildList {
+            add("Project")
+            if (state.needsPackage) {
+                add(
+                    when (state.language) {
+                        ProjectLanguage.GO -> "Module"
+                        ProjectLanguage.VALA -> "Namespace"
+                        else -> "Package"
+                    },
+                )
+            }
+            add("Options")
+        }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < Dimensions.wizardStepLabelsMinWidth.dp) {
+            Text(
+                "Step ${currentStep + 1} of ${state.totalSteps} · ${stepLabels[currentStep]}",
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 13.sp,
+            )
+            return@BoxWithConstraints
+        }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        stepLabels.forEachIndexed { index, label ->
-            val isActive = index == currentStep
-            val isCompleted = index < currentStep
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            stepLabels.forEachIndexed { index, label ->
+                val isActive = index == currentStep
+                val isCompleted = index < currentStep
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                when {
-                                    isActive -> LocalIntelliJColors.current.accent
-                                    isCompleted -> LocalIntelliJColors.current.success
-                                    else -> LocalIntelliJColors.current.buttonBackground
-                                },
-                            ),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(Dimensions.compactActionSize.dp)
+                                .clip(RoundedCornerShape(Dimensions.compactActionSize.dp / 2))
+                                .background(
+                                    when {
+                                        isActive -> LocalIntelliJColors.current.accent
+                                        isCompleted -> LocalIntelliJColors.current.success
+                                        else -> LocalIntelliJColors.current.buttonBackground
+                                    },
+                                ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            color =
+                                if (isActive ||
+                                    isCompleted
+                                ) {
+                                    LocalIntelliJColors.current.buttonPrimaryForeground
+                                } else {
+                                    LocalIntelliJColors.current.textPrimary
+                                },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(Spacing.sm.dp))
+
                     Text(
-                        text = "${index + 1}",
-                        color = LocalIntelliJColors.current.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = label,
+                        color =
+                            if (isActive) {
+                                LocalIntelliJColors.current.textPrimary
+                            } else {
+                                LocalIntelliJColors.current.textSecondary
+                            },
+                        fontSize = 13.sp,
                     )
                 }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Text(
-                    text = label,
-                    color =
-                        if (isActive) {
-                            LocalIntelliJColors.current.textPrimary
-                        } else {
-                            LocalIntelliJColors.current.textSecondary
-                        },
-                    fontSize = 13.sp,
-                )
             }
         }
     }
@@ -236,6 +292,7 @@ private fun StepIndicator(currentStep: Int) {
 @Composable
 private fun Step1Content(
     state: NewProjectState,
+    onNext: () -> Unit,
     onProjectNameChange: (String) -> Unit,
     onProjectLocationChange: (String) -> Unit,
     onLanguageChange: (ProjectLanguage) -> Unit,
@@ -248,7 +305,7 @@ private fun Step1Content(
     LaunchedEffect(Unit) { nameFocus.requestFocus() }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
         IntelliJTextField(
             value = name,
@@ -257,9 +314,9 @@ private fun Step1Content(
                 onProjectNameChange(it)
             },
             label = "Project Name",
-            inputModifier = Modifier.focusRequester(nameFocus),
+            inputModifier = Modifier.focusRequester(nameFocus).advanceOnEnter(onNext),
             placeholder = "my-project",
-            error = state.validationErrors["projectName"],
+            error = state.nameError.takeIf { name.isNotEmpty() },
         )
 
         Row(
@@ -271,34 +328,35 @@ private fun Step1Content(
                 onValueChange = onProjectLocationChange,
                 label = "Location",
                 placeholder = "/path/to/projects",
-                error = state.validationErrors["projectLocation"],
+                error = state.locationError,
+                inputModifier = Modifier.advanceOnEnter(onNext),
                 modifier = Modifier.weight(1f),
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(Spacing.sm.dp))
 
             Box(
                 modifier =
                     Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(Dimensions.inputHeight.dp)
+                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                         .background(LocalIntelliJColors.current.buttonBackground)
                         .clickable(onClick = onBrowseLocation)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = Spacing.sm.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.Folder,
                     contentDescription = "Browse",
                     tint = LocalIntelliJColors.current.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(Dimensions.iconLg.dp),
                 )
             }
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
             IntelliJDropdown(
                 selectedItem = state.language,
@@ -319,23 +377,22 @@ private fun Step1Content(
             )
         }
 
-        // Show template info
-        Text(
-            text = "Template: ${state.selectedTemplate.name}",
-            color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 12.sp,
-        )
-        Text(
-            text = state.selectedTemplate.description,
-            color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 11.sp,
-        )
+        if (state.nameError == null && state.projectLocation.isNotBlank()) {
+            ProjectSummary(state)
+        } else {
+            Text(
+                state.selectedTemplate.description,
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 12.sp,
+            )
+        }
     }
 }
 
 @Composable
 private fun Step2Content(
     state: NewProjectState,
+    onNext: () -> Unit,
     onPackageNameChange: (String) -> Unit,
 ) {
     var packageName by remember { mutableStateOf(state.packageName) }
@@ -343,7 +400,7 @@ private fun Step2Content(
     LaunchedEffect(Unit) { packageFocus.requestFocus() }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
         val packageLabel =
             when (state.language) {
@@ -369,23 +426,13 @@ private fun Step2Content(
                 packageName = it
                 onPackageNameChange(it)
             },
-            inputModifier = Modifier.focusRequester(packageFocus),
+            inputModifier = Modifier.focusRequester(packageFocus).advanceOnEnter(onNext),
             label = packageLabel,
             placeholder = packagePlaceholder,
-            error = state.validationErrors["packageName"],
+            error = state.packageError,
         )
 
-        // Show full project path preview
-        Text(
-            text = "Project will be created at:",
-            color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 12.sp,
-        )
-        Text(
-            text = "${state.projectLocation}/${state.projectName}",
-            color = LocalIntelliJColors.current.textLink,
-            fontSize = 12.sp,
-        )
+        ProjectSummary(state)
     }
 }
 
@@ -399,8 +446,9 @@ private fun Step3Content(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
+        ProjectSummary(state)
         val sdkLabel =
             when (state.language) {
                 ProjectLanguage.KOTLIN -> "Kotlin Version"
@@ -416,6 +464,7 @@ private fun Step3Content(
             items = state.availableSdkVersions,
             onItemSelected = onSdkVersionChange,
             label = sdkLabel,
+            enabled = !state.isCreating,
         )
 
         IntelliJDropdown(
@@ -423,21 +472,47 @@ private fun Step3Content(
             items = License.entries.toList(),
             onItemSelected = onLicenseChange,
             label = "License",
+            enabled = !state.isCreating,
             itemToString = { it.displayName },
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(Spacing.xs.dp))
 
         IntelliJCheckbox(
             checked = state.initGit,
             onCheckedChange = onGitInitChange,
             label = "Initialize Git repository",
+            enabled = !state.isCreating,
         )
 
         IntelliJCheckbox(
             checked = state.createReadme,
             onCheckedChange = onCreateReadmeChange,
             label = "Create README.md",
+            enabled = !state.isCreating,
         )
+    }
+}
+
+private fun Modifier.advanceOnEnter(onNext: () -> Unit): Modifier =
+    onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+            onNext()
+            true
+        } else {
+            false
+        }
+    }
+
+@Composable
+private fun ProjectSummary(state: NewProjectState) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        Text(
+            state.selectedTemplate.name,
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(state.projectPath, color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
     }
 }

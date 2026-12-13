@@ -233,11 +233,11 @@ public fun MainScreen(app: JetaProgApplication) {
                     }
                 }
 
+                // The wizard keeps the error alongside the editable options until retry.
                 is NewProjectEffect.ShowError -> {
-                    app.notificationCenter.error(
-                        title = "Could not create project",
-                        message = effect.message,
-                    )
+                    if (!app.newProjectViewModel.state.value.isVisible) {
+                        app.notificationCenter.error(title = "Could not create project", message = effect.message)
+                    }
                 }
 
                 is NewProjectEffect.OpenDirectoryPicker -> {

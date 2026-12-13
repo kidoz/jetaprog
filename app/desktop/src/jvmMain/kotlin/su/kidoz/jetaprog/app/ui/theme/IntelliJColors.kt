@@ -684,6 +684,9 @@ public object Dimensions {
     public const val selectionAccentWidth: Int = 2
 
     // Dialogs
+
+    /** Minimum width for the wizard to display all step labels together. */
+    public const val wizardStepLabelsMinWidth: Int = 400
     public const val dialogNewProjectWidth: Int = 600
 
     /** Run configuration form bounds and the optional list beside it. */
