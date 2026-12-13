@@ -162,8 +162,20 @@ public class CompletionSorter private constructor(
     public fun sort(
         items: List<CompletionItem>,
         context: WeighingContext,
+    ): List<CompletionItem> = top(items, context, items.size)
+
+    /**
+     * Returns the first [limit] results of [sort] in the same stable order.
+     * Every provider item competes for a slot, including late preselected items.
+     */
+    public fun top(
+        items: List<CompletionItem>,
+        context: WeighingContext,
+        limit: Int,
     ): List<CompletionItem> {
-        if (items.size <= 1 || weighers.isEmpty()) return items
+        require(limit >= 0)
+        if (limit == 0) return emptyList()
+        if (items.size <= 1 || weighers.isEmpty()) return items.take(limit)
 
         // Every weight is computed once, up front. Comparing slots keeps the sort cheap
         // for a long list, where a lookup per comparison would hash whole items.
@@ -172,9 +184,44 @@ public class CompletionSorter private constructor(
                 items.map { item -> weigher.weigh(item, context) }
             }
 
-        return items.indices
-            .sortedWith { a, b -> compareAt(weights, a, b) }
-            .map(items::get)
+        if (limit >= items.size) {
+            return items.indices.sortedWith { a, b -> compareAt(weights, a, b) }.map(items::get)
+        }
+
+        // Keep the worst retained item at the root of a max heap. The input
+        // index breaks ties because the heap itself does not preserve order.
+        fun compare(
+            a: Int,
+            b: Int,
+        ): Int {
+            val order = compareAt(weights, a, b)
+            return if (order != 0) order else a.compareTo(b)
+        }
+
+        val best = IntArray(limit) { it }
+
+        fun siftDown(start: Int) {
+            var parent = start
+            while (parent < limit / 2) {
+                val left = parent * 2 + 1
+                val right = left + 1
+                val child = if (right < limit && compare(best[right], best[left]) > 0) right else left
+                if (compare(best[parent], best[child]) >= 0) break
+                val saved = best[parent]
+                best[parent] = best[child]
+                best[child] = saved
+                parent = child
+            }
+        }
+
+        for (i in limit / 2 - 1 downTo 0) siftDown(i)
+        for (i in limit until items.size) {
+            if (compare(i, best[0]) < 0) {
+                best[0] = i
+                siftDown(0)
+            }
+        }
+        return best.sortedWith(::compare).map(items::get)
     }
 
     /**

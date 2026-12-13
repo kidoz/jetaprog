@@ -26,8 +26,9 @@ internal object CompletionRanker {
         prefix: String,
         statistics: CompletionStatistics?,
         expectedTypeName: String? = null,
+        limit: Int = items.size,
     ): List<CompletionItem> =
         CompletionSorter
             .defaultSorter(statistics)
-            .sort(items, WeighingContext(prefix = prefix, expectedTypeName = expectedTypeName))
+            .top(items, WeighingContext(prefix = prefix, expectedTypeName = expectedTypeName), limit)
 }

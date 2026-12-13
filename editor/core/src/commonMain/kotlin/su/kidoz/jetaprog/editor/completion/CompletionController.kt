@@ -45,11 +45,12 @@ public class CompletionController(
             if (filterText.isEmpty()) {
                 items
             } else {
-                val lowerFilter = filterText.lowercase()
-                items.filter { calculateMatchScore(it, lowerFilter) > 0 }
+                val prefix = filterText.lowercase()
+                items.filter {
+                    matches(it.filterText, prefix) || (it.label != it.filterText && matches(it.label, prefix))
+                }
             }
-
-        return rankItems(matched, filterText).take(config.maxDisplayItems)
+        return CompletionRanker.rank(matched, filterText, statistics, limit = config.maxDisplayItems)
     }
 
     /**
@@ -64,69 +65,18 @@ public class CompletionController(
         filterText: String,
     ): List<CompletionItem> = CompletionRanker.rank(items, filterText, statistics)
 
-    /**
-     * Calculate a match score for an item against the filter text.
-     *
-     * @return Score > 0 if matches, 0 if no match. Higher is better.
-     */
-    private fun calculateMatchScore(
-        item: CompletionItem,
-        lowerFilter: String,
-    ): Int {
-        val lowerLabel = item.filterText.lowercase()
-
-        // Exact prefix match - highest score
-        if (lowerLabel.startsWith(lowerFilter)) {
-            return 1000 + (100 - lowerLabel.length)
-        }
-
-        // Contains match
-        if (lowerLabel.contains(lowerFilter)) {
-            return 500 + (100 - lowerLabel.indexOf(lowerFilter))
-        }
-
-        // Fuzzy match (camelCase/snake_case aware)
-        if (matchesFuzzy(lowerLabel, lowerFilter)) {
-            return 100
-        }
-
-        // Fuzzy match on label (not filter text)
-        if (matchesFuzzy(item.label.lowercase(), lowerFilter)) {
-            return 50
-        }
-
-        return 0
-    }
-
-    /**
-     * Simple fuzzy matching that supports camelCase and snake_case patterns.
-     *
-     * For example: "fmw" matches "fillMaxWidth", "gp" matches "get_property"
-     */
-    private fun matchesFuzzy(
+    // Every prefix and substring is also a subsequence. Ranking distinguishes
+    // those cases later. Preserve Unicode lowercase expansions without copying ASCII names.
+    private fun matches(
         text: String,
-        pattern: String,
+        prefix: String,
     ): Boolean {
-        var patternIdx = 0
-        var prevWasSeparator = true
-
-        for (char in text) {
-            if (patternIdx >= pattern.length) break
-
-            val isMatchingChar = char.equals(pattern[patternIdx], ignoreCase = true)
-            val isCamelCaseBoundary = char.isUpperCase() && prevWasSeparator.not()
-            val isWordBoundary = char == '_' || char == '-'
-
-            if (isMatchingChar && (prevWasSeparator || isCamelCaseBoundary || patternIdx == 0)) {
-                patternIdx++
-            } else if (isMatchingChar) {
-                patternIdx++
-            }
-
-            prevWasSeparator = isWordBoundary || char.isWhitespace()
+        val candidate = if (text.any { it.code > ASCII_MAX }) text.lowercase() else text
+        var next = 0
+        for (char in candidate) {
+            if (char.equals(prefix[next], ignoreCase = true) && ++next == prefix.length) return true
         }
-
-        return patternIdx == pattern.length
+        return false
     }
 
     /**
@@ -178,3 +128,5 @@ public class CompletionController(
         return content.substring(start, cursorOffset)
     }
 }
+
+private const val ASCII_MAX = 127

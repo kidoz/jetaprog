@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.common.completion
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class CompletionSorterTest {
     private val sorter = CompletionSorter.defaultSorter()
@@ -133,5 +135,33 @@ class CompletionSorterTest {
 
         assertEquals(items, CompletionSorter.empty().sort(items, WeighingContext(prefix = "a")))
         assertEquals(listOf("a"), sorter.sort(listOf(item("a")), WeighingContext(prefix = "a")).map { it.label })
+    }
+
+    @Test
+    fun boundedRankingMatchesTheFullStableSortIncludingLateWinnersAndTies() {
+        val history = CompletionStatistics { 1000L }
+        val random = Random(42)
+        val items =
+            List(1500) { i ->
+                item(
+                    label = "render" + random.nextInt(20),
+                    priority = random.nextInt(3),
+                    sortText = if (i % 5 == 0) random.nextInt(5).toString() else null,
+                    preselect = i == 1499,
+                    tags = if (i % 17 == 0) listOf("deprecated") else emptyList(),
+                )
+            }
+        history.recordSelection(items[1444].usageKey())
+        val pipeline = CompletionSorter.defaultSorter(history)
+        for (prefix in listOf("", "r", "ndr", "render1")) {
+            val context = WeighingContext(prefix)
+            val all = pipeline.sort(items, context)
+            for (limit in listOf(0, 1, 2, 3, 32, 49, 50, 51, 799, 1499, 1500, 1501)) {
+                val winners = pipeline.top(items, context, limit)
+                assertEquals(all.take(limit), winners)
+                assertTrue(winners.indices.all { winners[it] === all[it] })
+            }
+        }
+        assertEquals(items.take(5), CompletionSorter.empty().top(items, WeighingContext(""), 5))
     }
 }

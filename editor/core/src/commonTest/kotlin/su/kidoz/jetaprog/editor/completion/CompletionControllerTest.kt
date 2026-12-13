@@ -165,4 +165,16 @@ class CompletionControllerTest {
         assertEquals(content.indexOf("value"), start)
         assertEquals(content.indexOf("value") + "value".length, end)
     }
+
+    @Test
+    fun aliasesAndUnicodeRemainSearchableAcrossTheProviderList() {
+        val alias = CompletionItem(label = "readUser", filterText = "findAccount")
+        val letters = item("ИзменитьЗапись")
+        val expanded = item("İstanbul")
+        val all = listOf(alias, letters, expanded)
+        assertEquals(listOf(alias), controller.filterItems(all, "rU"))
+        assertEquals(listOf(alias), controller.filterItems(all, "FA"))
+        assertEquals(listOf(letters), controller.filterItems(all, "изз"))
+        assertEquals(listOf(expanded), controller.filterItems(all, "i\u0307s"))
+    }
 }
