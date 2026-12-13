@@ -7,7 +7,9 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -17,6 +19,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionItem
@@ -599,4 +602,112 @@ class EditorViewModelCompletionTest {
             languageRegistry = languageRegistry,
             completionStatistics = completionStatistics,
         )
+
+    @Test
+    fun navigatingWhileARequestIsPendingKeepsTheChosenSuggestionAfterReranking() =
+        runTest {
+            val vm = editorViewModel()
+            try {
+                vm.perform(EditorIntent.SetCompletionItems(listOf(item("alpha"), item("alphabet"))))
+                coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns
+                    CompletionList(listOf(item("alpha"), item("alphabet"), item("also").copy(preselect = true)), false)
+                vm.perform(EditorIntent.RequestCompletion(filterText = "al", automatic = true))
+                vm.perform(EditorIntent.CompletionMoveDown)
+                assertEquals(
+                    "alphabet",
+                    vm.state.value.completionState.selectedItem
+                        ?.label,
+                )
+                val refreshed = vm.state.first { it.completionState.items.size == 3 }.completionState
+                assertEquals("alphabet", refreshed.selectedItem?.label)
+                assertEquals(2, refreshed.selectedIndex)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun fastNavigationResolvesOnlyTheSettledItemAndRetainsItAcrossFiltering() =
+        runTest {
+            val vm = editorViewModel()
+            coEvery { languageRegistry.resolveCompletion(any()) } answers {
+                val item = firstArg<CompletionItem>()
+                item.copy(documentation = item.label + " docs", resolveData = null)
+            }
+            try {
+                vm.perform(EditorIntent.SetCompletionItems(listOf(item("a"), lazyItem("beta"), lazyItem("gamma"))))
+                vm.perform(EditorIntent.CompletionMoveDown)
+                vm.perform(EditorIntent.CompletionMoveDown)
+                vm.perform(EditorIntent.CompletionMoveDown)
+                advanceUntilIdle()
+                coVerify(exactly = 1) { languageRegistry.resolveCompletion(any()) }
+                assertEquals(
+                    "gamma docs",
+                    vm.state.value.completionState.selectedItem
+                        ?.documentation,
+                )
+                vm.perform(EditorIntent.UpdateCompletionFilter("ga"))
+                assertEquals(
+                    "gamma docs",
+                    vm.state.value.completionState.selectedItem
+                        ?.documentation,
+                )
+                vm.perform(EditorIntent.UpdateCompletionFilter("b"))
+                advanceUntilIdle()
+                assertEquals(
+                    "beta docs",
+                    vm.state.value.completionState.selectedItem
+                        ?.documentation,
+                )
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun lateDocumentationCannotOverwriteAReopenedSession() =
+        runTest {
+            val vm = editorViewModel()
+            var calls = 0
+            coEvery { languageRegistry.resolveCompletion(any()) } coAnswers {
+                val first = ++calls == 1
+                if (first) withContext(NonCancellable) { delay(300) }
+                firstArg<CompletionItem>().copy(documentation = if (first) "old" else "new", resolveData = null)
+            }
+            try {
+                vm.perform(EditorIntent.SetCompletionItems(listOf(lazyItem("alpha"))))
+                vm.perform(EditorIntent.DismissCompletion)
+                vm.perform(EditorIntent.SetCompletionItems(listOf(lazyItem("alpha"))))
+                advanceUntilIdle()
+                assertEquals(2, calls)
+                assertEquals(
+                    "new",
+                    vm.state.value.completionState.selectedItem
+                        ?.documentation,
+                )
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun acceptingWhileThePreviewIsQueuedResolvesOnlyOnce() =
+        runTest {
+            val vm = editorViewModel()
+            val candidate = lazyItem("beta")
+            coEvery { languageRegistry.resolveCompletion(any()) } coAnswers {
+                delay(200)
+                candidate.copy(resolveData = null)
+            }
+            try {
+                vm.perform(EditorIntent.SetCompletionItems(listOf(item("alpha"), candidate)))
+                vm.perform(EditorIntent.CompletionMoveDown)
+                vm.perform(EditorIntent.ApplyCompletion(candidate))
+                advanceUntilIdle()
+                assertEquals("beta", vm.state.value.content)
+                coVerify(exactly = 1) { languageRegistry.resolveCompletion(any()) }
+            } finally {
+                vm.dispose()
+            }
+        }
 }

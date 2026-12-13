@@ -9,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -157,6 +158,7 @@ public class EditorViewModel(
     private var activeSmartExpectedType: ExpectedTypeContext? = null
     private var completionJob: Job? = null
     private var resolveJob: Job? = null
+    private var completionSelectionMoved = false
     private var hoverJob: Job? = null
     private var signatureHelpJob: Job? = null
     private val lintJobs = mutableMapOf<DocumentUri, Job>()
@@ -2689,6 +2691,19 @@ public class EditorViewModel(
                         null
                     }
                 val itemsToShow = smartResult?.items ?: filteredItems
+                // A user may already be navigating the provisional matches while
+                // a debounced provider request is in flight.
+                val selected = if (completionSelectionMoved) currentState.completionState.selectedItem else null
+                val selectedIndex =
+                    if (selected == null) {
+                        0
+                    } else {
+                        itemsToShow
+                            .indexOfFirst {
+                                it.label == selected.label && it.kind == selected.kind &&
+                                    it.insertText == selected.insertText && it.providerId == selected.providerId
+                            }.coerceAtLeast(0)
+                    }
 
                 updateState {
                     copy(
@@ -2699,7 +2714,7 @@ public class EditorViewModel(
                                 // filtering a truncated list locally.
                                 isIncomplete = completionList.isIncomplete,
                                 isLoading = false,
-                                selectedIndex = 0,
+                                selectedIndex = selectedIndex,
                                 isVisible = itemsToShow.isNotEmpty(),
                                 smartTypeName = smartResult?.takeIf { it.narrowed }?.expectedTypeName,
                             ),
@@ -2917,6 +2932,9 @@ public class EditorViewModel(
         selected: CompletionItem,
         replaceSuffix: Boolean,
     ) {
+        // The acceptance request now owns resolution, including any import edits.
+        // Do not let a queued keyboard preview start a second request.
+        cancelCompletionRequests()
         // Servers such as jdtls and rust-analyzer deliver import edits only on resolve.
         val item = resolveCompletionItem(selected) ?: selected
         val content = currentState.content
@@ -3059,6 +3077,7 @@ public class EditorViewModel(
     ): Int = positionToOffset(content, TextPosition(line, column))
 
     private fun cancelCompletionRequests() {
+        completionSelectionMoved = false
         completionJob?.cancel()
         completionJob = null
         resolveJob?.cancel()
@@ -3075,61 +3094,46 @@ public class EditorViewModel(
     }
 
     private fun completionMoveUp() {
-        updateState {
-            val newIndex = (completionState.selectedIndex - 1).coerceAtLeast(0)
-            copy(completionState = completionState.copy(selectedIndex = newIndex))
-        }
-        resolveSelectedCompletion()
+        selectCompletionItem(currentState.completionState.selectedIndex - 1)
     }
 
     private fun completionMoveDown() {
-        updateState {
-            val newIndex =
-                (completionState.selectedIndex + 1)
-                    .coerceAtMost((completionState.items.size - 1).coerceAtLeast(0))
-            copy(completionState = completionState.copy(selectedIndex = newIndex))
-        }
-        resolveSelectedCompletion()
+        selectCompletionItem(currentState.completionState.selectedIndex + 1)
     }
 
     private fun selectCompletionItem(index: Int) {
-        updateState {
-            val validIndex = index.coerceIn(0, (completionState.items.size - 1).coerceAtLeast(0))
-            copy(completionState = completionState.copy(selectedIndex = validIndex))
-        }
-        resolveSelectedCompletion()
+        val popup = currentState.completionState
+        if (popup.items.isEmpty()) return
+        val validIndex = index.coerceIn(popup.items.indices)
+        if (validIndex == popup.selectedIndex) return
+        completionSelectionMoved = true
+        updateState { copy(completionState = completionState.copy(selectedIndex = validIndex)) }
+        resolveSelectedCompletion(afterNavigation = true)
     }
 
-    /**
-     * Fetches the selected item's lazily supplied documentation so the popup can show
-     * it. The resolved item replaces the original in both the visible and the raw list,
-     * so later filtering keeps what was fetched.
-     */
-    private fun resolveSelectedCompletion() {
+    /** Keep resolved edits and documentation in the source list for later filtering. */
+    private fun resolveSelectedCompletion(afterNavigation: Boolean = false) {
         resolveJob?.cancel()
         val item = currentState.completionState.selectedItem ?: return
         if (item.resolveData == null) return
         resolveJob =
             viewModelScope.launch {
+                if (afterNavigation) delay(COMPLETION_PREVIEW_DELAY_MS)
                 val resolved = resolveCompletionItem(item) ?: return@launch
-                unfilteredCompletionItems = unfilteredCompletionItems.map { if (it == item) resolved else it }
-                updateState {
-                    copy(
-                        completionState =
-                            completionState.copy(
-                                items =
-                                    completionState.items.map {
-                                        if (it ==
-                                            item
-                                        ) {
-                                            resolved
-                                        } else {
-                                            it
-                                        }
-                                    },
-                            ),
-                    )
+                ensureActive()
+                val popup = currentState.completionState
+                if (popup.selectedItem !== item || resolved === item) return@launch
+                val visible = popup.items.toMutableList().apply { this[popup.selectedIndex] = resolved }
+                if (unfilteredCompletionItems === popup.items) {
+                    unfilteredCompletionItems = visible
+                } else {
+                    val index = unfilteredCompletionItems.indexOfFirst { it === item }
+                    if (index >= 0) {
+                        unfilteredCompletionItems =
+                            unfilteredCompletionItems.toMutableList().apply { this[index] = resolved }
+                    }
                 }
+                updateState { copy(completionState = completionState.copy(items = visible)) }
             }
     }
 
@@ -3141,6 +3145,7 @@ public class EditorViewModel(
     }
 
     private fun updateCompletionFilter(filterText: String) {
+        completionSelectionMoved = false
         val smartExpected = activeSmartExpectedType
         // The server truncated its answer, so the items it withheld can only be obtained by
         // asking again with the longer prefix - filtering locally would hide them forever.
@@ -3171,6 +3176,7 @@ public class EditorViewModel(
                     ),
             )
         }
+        resolveSelectedCompletion(afterNavigation = true)
     }
 
     /**
@@ -3213,6 +3219,9 @@ public class EditorViewModel(
         items: List<CompletionItem>,
         isIncomplete: Boolean,
     ) {
+        cancelCompletionRequests()
+        unfilteredCompletionItems = items
+        activeSmartExpectedType = null
         updateState {
             copy(
                 completionState =
@@ -3225,6 +3234,7 @@ public class EditorViewModel(
                     ),
             )
         }
+        resolveSelectedCompletion()
     }
 
     // ========================================================================
@@ -3872,6 +3882,9 @@ public class EditorViewModel(
 
         /** Upper bound on waiting for `completionItem/resolve` before accepting an item as is. */
         const val COMPLETION_RESOLVE_TIMEOUT_MS = 1_000L
+
+        /** Only request documentation for the row where keyboard navigation settles. */
+        const val COMPLETION_PREVIEW_DELAY_MS = 75L
 
         /** Upper bound on semantic hover/signature-help queries used by smart completion. */
         const val SMART_TYPE_INFERENCE_TIMEOUT_MS = 300L

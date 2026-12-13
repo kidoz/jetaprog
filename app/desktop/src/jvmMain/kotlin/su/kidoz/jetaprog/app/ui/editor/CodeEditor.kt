@@ -1181,6 +1181,19 @@ public fun CodeEditor(
                                                         true
                                                     }
 
+                                                    Key.PageUp, Key.PageDown -> {
+                                                        if (ctrlOrMeta || keyEvent.isAltPressed ||
+                                                            keyEvent.isShiftPressed
+                                                        ) {
+                                                            return@onPreviewKeyEvent false
+                                                        }
+                                                        val popup = state.completionState
+                                                        val up = keyEvent.key == Key.PageUp
+                                                        val index = popup.pageIndex(up)
+                                                        onIntent(EditorIntent.SelectCompletionItem(index))
+                                                        true
+                                                    }
+
                                                     // Enter keeps the rest of the word after the
                                                     // caret; Tab overwrites it, as in IntelliJ.
                                                     Key.Enter -> {

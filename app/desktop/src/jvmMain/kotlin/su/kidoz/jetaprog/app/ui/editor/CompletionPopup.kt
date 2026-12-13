@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,7 +33,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,6 +59,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionItemKind
+import su.kidoz.jetaprog.common.completion.MatchHighlighter
 import su.kidoz.jetaprog.editor.state.CompletionState
 
 /**
@@ -75,11 +80,27 @@ public fun CompletionPopup(
 
     val listState = rememberLazyListState()
 
-    // Scroll to selected item when selection changes
-    LaunchedEffect(state.selectedIndex) {
-        if (state.selectedIndex in state.items.indices) {
-            listState.animateScrollToItem(state.selectedIndex)
+    // Keep the surrounding candidates still until the selection crosses a viewport edge.
+    val viewportHeight by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.height } }
+    SideEffect(state.selectedIndex, state.filterText, state.items.size, viewportHeight) {
+        val index = state.selectedIndex
+        if (index !in state.items.indices) return@SideEffect
+        val layout = listState.layoutInfo
+        val visible = layout.visibleItemsInfo.firstOrNull { it.index == index }
+        if (visible != null && visible.offset >= layout.viewportStartOffset &&
+            visible.offset + visible.size <= layout.viewportEndOffset
+        ) {
+            return@SideEffect
         }
+        val rowHeight = layout.visibleItemsInfo.firstOrNull()?.size
+        val page =
+            if (rowHeight == null || rowHeight == 0) {
+                COMPLETION_PAGE_SIZE
+            } else {
+                ((layout.viewportEndOffset - layout.viewportStartOffset) / rowHeight).coerceAtLeast(1)
+            }
+        val top = if (index <= listState.firstVisibleItemIndex) index else (index - page + 1).coerceAtLeast(0)
+        listState.requestScrollToItem(top)
     }
 
     Popup(
@@ -98,6 +119,8 @@ public fun CompletionPopup(
             state.smartTypeName?.let { typeName ->
                 Text(
                     text = "Expected type: $typeName",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = LocalIntelliJColors.current.textMuted,
                     fontSize = 11.sp,
                     modifier =
@@ -122,12 +145,12 @@ public fun CompletionPopup(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(Dimensions.iconSm.dp),
+                            strokeWidth = Spacing.xxs.dp,
                             color = LocalIntelliJColors.current.accent,
                         )
                         Text(
-                            text = "Loading...",
+                            text = "Loading…",
                             color = LocalIntelliJColors.current.textMuted,
                             fontSize = 12.sp,
                         )
@@ -142,11 +165,13 @@ public fun CompletionPopup(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(max = Dimensions.popupCompletionMaxHeight.dp),
+                            .weight(1f, fill = false)
+                            .heightIn(max = (COMPLETION_PAGE_SIZE * Dimensions.popupRowHeightCompact).dp),
                 ) {
                     itemsIndexed(state.items) { index, item ->
                         CompletionItemRow(
                             item = item,
+                            filterText = state.filterText,
                             isSelected = index == state.selectedIndex,
                             onClick = { onItemSelect(item) },
                         )
@@ -158,7 +183,7 @@ public fun CompletionPopup(
                     CompletionDocumentation(documentation)
                 }
                 // Footer with keyboard hints
-                CompletionFooter()
+                CompletionFooter(state.selectedIndex, state.items.size)
             } else if (!state.isLoading) {
                 // No results
                 Box(
@@ -185,6 +210,7 @@ public fun CompletionPopup(
 @Composable
 private fun CompletionItemRow(
     item: CompletionItem,
+    filterText: String,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -206,7 +232,10 @@ private fun CompletionItemRow(
 
         // Label with its parameter list, which gives way first when the row is narrow
         Text(
-            text = item.labelWithTail(colors.textSecondary),
+            text =
+                remember(item.label, item.tailText, filterText, colors.textSecondary) {
+                    item.labelWithTail(colors.textSecondary, filterText)
+                },
             color = colors.textPrimary,
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
@@ -223,7 +252,11 @@ private fun CompletionItemRow(
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = Spacing.sm.dp),
+                modifier =
+                    Modifier
+                        .widthIn(
+                            max = Dimensions.popupCompletionWidth.dp / 2,
+                        ).padding(start = Spacing.sm.dp),
             )
         }
 
@@ -239,7 +272,7 @@ private fun CompletionItemRow(
                         .background(
                             LocalIntelliJColors.current.surfaceContainer,
                             RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                        ).padding(horizontal = 3.dp, vertical = 1.dp),
+                        ).padding(horizontal = Spacing.xs.dp, vertical = Dimensions.dividerThickness.dp),
             )
         }
     }
@@ -250,13 +283,19 @@ private fun CompletionItemRow(
  *
  * Both are one text so that the tail, not the name, is cut when the row is too narrow.
  */
-private fun CompletionItem.labelWithTail(tailColor: Color): AnnotatedString {
+private fun CompletionItem.labelWithTail(
+    tailColor: Color,
+    filterText: String,
+): AnnotatedString {
     val tail = tailText?.trim().orEmpty()
-    if (tail.isEmpty()) return AnnotatedString(label)
+    if (tail.isEmpty() && filterText.isEmpty()) return AnnotatedString(label)
     val separator = if (tail.startsWith("(")) "" else " "
     return buildAnnotatedString {
         append(label)
-        withStyle(SpanStyle(color = tailColor)) { append(separator + tail) }
+        for (range in MatchHighlighter.match(label, filterText).ranges) {
+            addStyle(SpanStyle(fontWeight = FontWeight.Bold), range.start, range.end)
+        }
+        if (tail.isNotEmpty()) withStyle(SpanStyle(color = tailColor)) { append(separator + tail) }
     }
 }
 
@@ -283,7 +322,7 @@ private fun CompletionDocumentation(text: String) {
                     .background(LocalIntelliJColors.current.divider),
         )
         Text(
-            text = text,
+            text = remember(text) { documentationPreview(text) },
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 11.sp,
             maxLines = DOCUMENTATION_MAX_LINES,
@@ -297,13 +336,32 @@ private fun CompletionDocumentation(text: String) {
     }
 }
 
+/** Bound paragraph layout as well as visible height. The full provider text stays on the item. */
+internal fun documentationPreview(text: String): String {
+    if (text.length <= DOCUMENTATION_PREVIEW_LIMIT) return text
+    val limit = DOCUMENTATION_PREVIEW_LIMIT
+    val end = if (text[limit - 1].isHighSurrogate()) limit - 1 else limit
+    return text.substring(0, end) + "…"
+}
+
+private const val DOCUMENTATION_PREVIEW_LIMIT = 1024
 private const val DOCUMENTATION_MAX_LINES = 8
+private const val COMPLETION_PAGE_SIZE = Dimensions.popupCompletionMaxHeight / Dimensions.popupRowHeightCompact
+
+/** Move within the displayed list while the editor retains keyboard focus. */
+internal fun CompletionState.pageIndex(up: Boolean): Int {
+    val step = if (up) -COMPLETION_PAGE_SIZE else COMPLETION_PAGE_SIZE
+    return (selectedIndex + step).coerceIn(0, items.lastIndex.coerceAtLeast(0))
+}
 
 /**
  * Footer with keyboard hints.
  */
 @Composable
-private fun CompletionFooter() {
+private fun CompletionFooter(
+    index: Int,
+    count: Int,
+) {
     Row(
         modifier =
             Modifier
@@ -315,6 +373,13 @@ private fun CompletionFooter() {
         FooterHint("Enter", "Insert")
         FooterHint("Tab", "Replace")
         FooterHint("Esc", "Cancel")
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "${index + 1} / $count",
+            color = LocalIntelliJColors.current.textSecondary,
+            fontSize = 10.sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -340,7 +405,7 @@ private fun FooterHint(
                     .background(
                         LocalIntelliJColors.current.surfaceContainer,
                         RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                    ).padding(horizontal = 3.dp, vertical = 1.dp),
+                    ).padding(horizontal = Spacing.xs.dp, vertical = Dimensions.dividerThickness.dp),
         )
         Text(
             text = description,
