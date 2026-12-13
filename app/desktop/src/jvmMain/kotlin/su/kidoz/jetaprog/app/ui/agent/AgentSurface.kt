@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -65,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,6 +126,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
@@ -288,6 +292,7 @@ internal fun AgentSurfaceContent(
     val listsSessions = switcher != null && switcherActions != null
     BoxWithConstraints(modifier.fillMaxSize()) {
         val detailMaxHeight = maxHeight / 4
+        val shortPanel = maxHeight < Dimensions.agentApprovalMinHeight.dp
         val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
         var compactPanel by remember(compact) { mutableStateOf(false) }
         val panelVisible = if (compact) compactPanel else state.taskPanelVisible
@@ -422,12 +427,34 @@ internal fun AgentSurfaceContent(
                 stopState = state.stopState,
                 waitingForInput = state.questions.isNotEmpty(),
                 connectionFailed = state.connection == AgentConnection.ERROR,
-                detailMaxHeight = detailMaxHeight,
-                requestExpanded = expandedPanel == TaskPanel.APPROVAL,
+                detailMaxHeight =
+                    if (attention.approval !=
+                        null
+                    ) {
+                        this@BoxWithConstraints.maxHeight / 3
+                    } else {
+                        detailMaxHeight
+                    },
+                requestExpanded = !shortPanel && expandedPanel == TaskPanel.APPROVAL,
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
             state.configError?.let { AgentStatusMessage(it, isError = true) }
             AgentComposer(state, promptFocus, dispatch)
+        }
+        if (shortPanel && expandedPanel == TaskPanel.APPROVAL && attention.approval != null) {
+            val approval = attention.approval
+            val hide = { expandedPanel = null }
+            DialogOverlay(isVisible = true, onDismiss = hide) {
+                DialogContainer(Modifier.width(Dimensions.dialogMinWidth.dp)) {
+                    val close = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { close.requestFocus() }
+                    IntelliJButton("Hide request", hide, modifier = Modifier.focusRequester(close))
+                    Spacer(Modifier.height(Spacing.sm.dp))
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
+                    }
+                }
+            }
         }
         if (state.contextVisible) AgentContextInspector(state, dispatch)
         if (confirmFullAccess) {
@@ -1445,7 +1472,8 @@ private fun BlockView(
                     modifier = Modifier.size(Dimensions.iconSm.dp),
                 )
                 Text(
-                    "${block.title} · ${if (block.resolved) "Request resolved" else "Request recorded"}",
+                    "${block.title} · " +
+                        (block.decisionLabel ?: if (block.resolved) "Request resolved" else "Pending approval"),
                     color = LocalIntelliJColors.current.textSecondary,
                     style = style,
                 )

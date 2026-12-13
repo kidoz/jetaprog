@@ -432,6 +432,12 @@ public object Dimensions {
     /** Omit the decorative avatar before it displaces the first prompt. */
     public const val agentIntroMinHeight: Int = 180
 
+    /** Minimum panel height for an inline approval alongside the composer and transcript. */
+    public const val agentApprovalMinHeight: Int = 480
+
+    /** Below this width, align replies and tool results with the edge of the conversation. */
+    public const val agentTranscriptCompactWidth: Int = 420
+
     /** Gutter icons and editor insets, excluding digits. */
     public const val editorFixedInsets: Int = 56
 

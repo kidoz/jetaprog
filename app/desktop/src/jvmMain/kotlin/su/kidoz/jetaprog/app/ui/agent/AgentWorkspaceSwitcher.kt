@@ -240,7 +240,7 @@ public fun checkoutSummary(
         }
     val activitySummary =
         when {
-            attention.approval != null -> attention.approval.command ?: attention.approval.title
+            attention.approval != null -> attention.approval.preview
             waitingForInput -> state.questions.firstOrNull()?.message
             attention.failure != null -> attention.failure
             state.isStreaming -> presenceDetail

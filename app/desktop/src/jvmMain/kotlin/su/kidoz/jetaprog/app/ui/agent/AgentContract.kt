@@ -527,7 +527,10 @@ public sealed interface Block {
      * A permission gate awaiting the user's approval.
      *
      * @property title What the agent wants to do.
-     * @property command The command or detail to show, if any.
+     * @property command The actual shell command, if supplied.
+     * @property filePath The file targeted by the request, independent of its title.
+     * @property kind The permission category used for this request, if known.
+     * @property decisionLabel The offered option chosen or the cancellation status for this turn.
      * @property resolved Whether the user has already decided.
      * @property choices The outcomes the user can pick. Each one keeps the option id to send back.
      */
@@ -538,7 +541,14 @@ public sealed interface Block {
         val command: String?,
         val resolved: Boolean = false,
         val choices: List<ApprovalChoice> = emptyList(),
-    ) : Block
+        val kind: PermissionKind? = null,
+        val filePath: String? = null,
+        val decisionLabel: String? = null,
+    ) : Block {
+        /** Most specific detail to preview when the request is collapsed. */
+        internal val preview: String
+            get() = command?.takeIf { it.isNotBlank() } ?: filePath?.takeIf { it.isNotBlank() } ?: title
+    }
 }
 
 /**

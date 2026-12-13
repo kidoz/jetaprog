@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,26 +116,31 @@ internal fun AgentAttentionSection(
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            if (approval != null) {
-                AttentionButton(
-                    if (showingRequest) "Hide request" else "Review request",
-                    expanded = showingRequest,
-                    onClick = {
-                        expanded = !showingRequest
-                        onRequestExpandedChange?.invoke(expanded)
-                    },
-                )
-            }
-            if (attention.execution == AgentExecution.RUNNING && stopState != AgentStopState.STOPPING) {
-                AttentionButton("Stop", onClick = { dispatch(AgentIntent.Stop) })
-            }
-            if (connectionFailed) {
-                AttentionButton("Retry", onClick = { dispatch(AgentIntent.EnsureConnected) })
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                if (approval != null) {
+                    AttentionButton(
+                        if (showingRequest) "Hide request" else "Review request",
+                        expanded = showingRequest,
+                        onClick = {
+                            expanded = !showingRequest
+                            onRequestExpandedChange?.invoke(expanded)
+                        },
+                    )
+                }
+                if (attention.execution == AgentExecution.RUNNING && stopState != AgentStopState.STOPPING) {
+                    AttentionButton("Stop", onClick = { dispatch(AgentIntent.Stop) })
+                }
+                if (connectionFailed) {
+                    AttentionButton("Retry", onClick = { dispatch(AgentIntent.EnsureConnected) })
+                }
             }
         }
         if (approval != null && !showingRequest) {
             Text(
-                text = approval.command ?: approval.title,
+                text = approval.preview,
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 maxLines = 1,
@@ -193,14 +199,16 @@ internal fun AgentAttentionSection(
             }
         }
         if (showingRequest && approval != null) {
-            Column(
-                Modifier
-                    .heightIn(
-                        max = detailMaxHeight,
-                    ).verticalScroll(rememberScrollState())
-                    .padding(horizontal = Spacing.sm.dp),
-            ) {
-                ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
+            key(approval.id) {
+                Column(
+                    Modifier
+                        .heightIn(
+                            max = detailMaxHeight,
+                        ).verticalScroll(rememberScrollState())
+                        .padding(horizontal = Spacing.sm.dp),
+                ) {
+                    ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
+                }
             }
         }
     }

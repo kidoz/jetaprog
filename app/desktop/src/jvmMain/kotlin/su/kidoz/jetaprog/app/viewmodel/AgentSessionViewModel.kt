@@ -336,7 +336,6 @@ public class AgentSessionViewModel(
     private var conversationSessionId: String? = null
     private var recordId: String? = null
     private var sessionChangeJob: Job? = null
-    private var seq = 0
     private val pendingApprovals = mutableMapOf<String, PendingApproval>()
 
     /** Serializes the claim of a new turn without blocking cancellation intents. */
@@ -2868,7 +2867,13 @@ public class AgentSessionViewModel(
         pending.forEach { approval ->
             approval.deferred.complete(RequestPermissionResponse(PermissionOutcome.Cancelled))
         }
-        mutateBlocks { block -> if (block is Block.Approval) block.copy(resolved = true) else block }
+        mutateBlocks { block ->
+            if (block is Block.Approval && !block.resolved) {
+                block.copy(resolved = true, decisionLabel = "Cancelled")
+            } else {
+                block
+            }
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -3975,12 +3980,16 @@ public class AgentSessionViewModel(
         optionId: String,
     ) {
         val pending = pendingApprovals.remove(callId) ?: return
-        val known = pending.choices.any { it.optionId == optionId }
-        val outcome = if (known) PermissionOutcome.Selected(optionId) else PermissionOutcome.Cancelled
-        pending.deferred.complete(RequestPermissionResponse(outcome))
+        val choice = pending.choices.firstOrNull { it.optionId == optionId }
+        val outcome = if (choice != null) PermissionOutcome.Selected(optionId) else PermissionOutcome.Cancelled
         mutateBlock(callId) { block ->
-            if (block is Block.Approval) block.copy(resolved = true) else block
+            if (block is Block.Approval && !block.resolved) {
+                block.copy(resolved = true, decisionLabel = choice?.label ?: "Cancelled")
+            } else {
+                block
+            }
         }
+        pending.deferred.complete(RequestPermissionResponse(outcome))
     }
 
     // ------------------------------------------------------------------------
@@ -4318,14 +4327,14 @@ public class AgentSessionViewModel(
             }
 
             PermissionPolicy.ASK -> {
-                approveDirectAccess("write", "Write $fileName", path)
+                approveDirectAccess(PermissionKind.EDIT, "Write $fileName", path)
             }
         }
     }
 
     /** Applies the Read permission policy to a direct `fs/read_text_file` call. */
     private suspend fun approveDirectRead(path: String): Boolean =
-        approveDirectAccess("read", "Read ${File(path).name}", path)
+        approveDirectAccess(PermissionKind.READ, "Read ${File(path).name}", path)
 
     /** Applies the Execute permission policy to a direct `terminal/create` call. */
     private suspend fun approveDirectExecute(commandLine: String): Boolean {
@@ -4333,7 +4342,7 @@ public class AgentSessionViewModel(
         return when (_state.value.permissions[PermissionKind.RUN] ?: PermissionPolicy.ASK) {
             PermissionPolicy.AUTO -> true
             PermissionPolicy.NEVER -> false
-            PermissionPolicy.ASK -> approveDirectAccess("exec", "Run command", commandLine)
+            PermissionPolicy.ASK -> approveDirectAccess(PermissionKind.RUN, "Run command", commandLine)
         }
     }
 
@@ -4417,9 +4426,9 @@ public class AgentSessionViewModel(
      * Raises an approval card for an IDE-initiated file access and waits for it.
      */
     private suspend fun approveDirectAccess(
-        prefix: String,
+        kind: PermissionKind,
         title: String,
-        detail: String?,
+        detail: String,
     ): Boolean {
         // Without an active turn there is no card to accept; deny instead of
         // suspending a request that the user can never answer.
@@ -4430,11 +4439,19 @@ public class AgentSessionViewModel(
         }
         textBatcher.flush()
         val deferred = CompletableDeferred<RequestPermissionResponse>()
-        val callId = "$prefix:$detail:${seq++}"
-        val choices = directApprovalChoices()
+        val callId = nextId("permission")
+        val choices = directApprovalChoices(kind)
         pendingApprovals[callId] = PendingApproval(deferred, choices)
         mutateAgentTurn { blocks ->
-            blocks + Block.Approval(callId, title, detail, choices = choices)
+            blocks +
+                Block.Approval(
+                    id = callId,
+                    title = title,
+                    command = detail.takeIf { kind == PermissionKind.RUN },
+                    filePath = detail.takeUnless { kind == PermissionKind.RUN },
+                    kind = kind,
+                    choices = choices,
+                )
         }
         val outcome = deferred.await().outcome
         return outcome is PermissionOutcome.Selected && outcome.optionId == ALLOW_OPTION_ID
@@ -4492,7 +4509,9 @@ public class AgentSessionViewModel(
                         Block.Approval(
                             id = callId,
                             title = request.toolCall.title ?: "Tool call",
-                            command = commandFor(request.toolCall),
+                            command = stringField(request.toolCall.rawInput, "command", "cmd"),
+                            filePath = AgentPermissionPolicy.pathOf(request.toolCall),
+                            kind = kind,
                             choices = choices,
                         )
                 }
@@ -5171,10 +5190,14 @@ public class AgentSessionViewModel(
         fun outcomeFor(optionId: String?): PermissionOutcome =
             if (optionId != null) PermissionOutcome.Selected(optionId) else PermissionOutcome.Cancelled
 
-        /** Buttons for an IDE-raised file read or write. These ids are not ACP kinds. */
-        fun directApprovalChoices(): List<ApprovalChoice> =
+        /** Direct requests use IDE-owned labels. ACP requests keep the provider's options. */
+        fun directApprovalChoices(kind: PermissionKind): List<ApprovalChoice> =
             listOf(
-                ApprovalChoice(ALLOW_OPTION_ID, "Approve & run", ApprovalChoiceRole.ALLOW_ONCE),
+                ApprovalChoice(
+                    ALLOW_OPTION_ID,
+                    if (kind == PermissionKind.RUN) "Approve & run" else "Allow once",
+                    ApprovalChoiceRole.ALLOW_ONCE,
+                ),
                 ApprovalChoice(REJECT_OPTION_ID, "Deny", ApprovalChoiceRole.REJECT),
             )
 
@@ -5212,9 +5235,6 @@ public class AgentSessionViewModel(
             val kind = options.firstOrNull { it.optionId == optionId }?.kind
             return kind == PermissionOptionKind.ALLOW_ONCE || kind == PermissionOptionKind.ALLOW_ALWAYS
         }
-
-        fun commandFor(toolCall: PermissionToolCall): String? =
-            stringField(toolCall.rawInput, "command", "cmd") ?: toolCall.title
 
         fun summarizeArgs(raw: JsonElement?): String {
             val obj = raw as? JsonObject ?: return ""

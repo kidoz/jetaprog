@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentGoalStatus
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -560,37 +564,68 @@ internal fun ApprovalCard(
                 .background(colors.warning.copy(alpha = 0.06f))
                 .border(1.dp, colors.approvalBorder, shape),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        ) {
-            Icon(
-                Icons.Default.Security,
-                contentDescription = null,
-                tint = colors.warning,
-                modifier = Modifier.size(Dimensions.iconLg.dp),
-            )
-            Text(block.title, color = colors.approvalText, fontSize = 12.5.sp)
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = if (block.resolved) "resolved" else "requires approval",
-                color = colors.textMuted,
-                fontSize = 10.sp,
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val showStatus = maxWidth >= Dimensions.toolWindowDefaultWidth.dp
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                Icon(
+                    Icons.Default.Security,
+                    contentDescription = null,
+                    tint = colors.warning,
+                    modifier = Modifier.size(Dimensions.iconLg.dp),
+                )
+                Text(
+                    text = block.title,
+                    color = colors.approvalText,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (showStatus) {
+                    Text(
+                        text = if (block.resolved) "resolved" else "requires approval",
+                        color = colors.textSecondary,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
         }
-        block.command?.let {
-            Box(modifier = Modifier.padding(horizontal = Spacing.md.dp)) { CodeBlock("$ $it") }
+        SelectionContainer {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                block.command?.takeIf { it.isNotBlank() }?.let { CodeBlock("$ $it") }
+                block.filePath?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
+            }
         }
         if (!block.resolved) {
-            val riskHint =
-                if (!block.command.isNullOrBlank()) {
-                    "Runs a shell command in this workspace."
-                } else {
-                    "Applies a gated action in this workspace."
+            val action =
+                when (block.kind) {
+                    PermissionKind.READ -> "Read or search the workspace."
+                    PermissionKind.EDIT -> "Change files in this workspace."
+                    PermissionKind.RUN -> "Run a command in this workspace."
+                    null -> if (block.command.isNullOrBlank()) "Review this tool request." else "Run a command."
+                }
+            val recurring = block.choices.firstOrNull { it.role == ApprovalChoiceRole.ALLOW_ALWAYS }
+            val scope =
+                when {
+                    block.choices.isEmpty() -> {
+                        " No supported choices. Stop the turn to cancel."
+                    }
+
+                    recurring != null -> {
+                        " “${recurring.label}” also allows future requests of this kind."
+                    }
+
+                    else -> {
+                        ""
+                    }
                 }
             Text(
-                text = riskHint,
+                text = action + scope,
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
@@ -598,7 +633,7 @@ internal fun ApprovalCard(
         }
         if (!block.resolved && block.choices.isNotEmpty()) {
             FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.md.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {

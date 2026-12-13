@@ -154,6 +154,9 @@ class AgentApprovalTest {
             runCurrent()
             assertEquals(PermissionOutcome.Selected("always"), both.await().outcome)
             assertTrue(approval(viewModel, "call-both").resolved)
+            assertEquals("Allow always", approval(viewModel, "call-both").decisionLabel)
+            assertEquals("gradle test", approval(viewModel, "call-both").command)
+            assertEquals(PermissionKind.RUN, approval(viewModel, "call-both").kind)
 
             val once =
                 async { viewModel.requestPermission(runRequest("call-once", allowOnce = true, rejectOnce = true)) }
@@ -214,6 +217,7 @@ class AgentApprovalTest {
             runCurrent()
             assertEquals(PermissionOutcome.Cancelled, pending.await().outcome)
             assertTrue(approval(viewModel, "call-end").resolved)
+            assertEquals("Cancelled", approval(viewModel, "call-end").decisionLabel)
         }
 
     @Test
@@ -325,6 +329,10 @@ class AgentApprovalTest {
                     )
                 }
             runCurrent()
+            val card = approval(viewModel, "edit-1")
+            assertEquals(PermissionKind.EDIT, card.kind)
+            assertEquals("/proj/src/Reader.kt", card.filePath)
+            assertEquals(null, card.command)
             viewModel.dispatch(AgentIntent.SelectApproval("edit-1", "always"))
             runCurrent()
             assertEquals(PermissionOutcome.Selected("always"), response.await().outcome)
@@ -349,11 +357,14 @@ class AgentApprovalTest {
             val card = approvalIds(viewModel).single().let { approval(viewModel, it) }
             assertEquals(
                 listOf(
-                    ApprovalChoice("allow", "Approve & run", ApprovalChoiceRole.ALLOW_ONCE),
+                    ApprovalChoice("allow", "Allow once", ApprovalChoiceRole.ALLOW_ONCE),
                     ApprovalChoice("reject", "Deny", ApprovalChoiceRole.REJECT),
                 ),
                 card.choices,
             )
+            assertEquals(PermissionKind.EDIT, card.kind)
+            assertEquals("/proj/src/Reader.kt", card.filePath)
+            assertEquals(null, card.command)
             viewModel.dispatch(AgentIntent.SelectApproval(card.id, "allow"))
             runCurrent()
             val wrote = files["/proj/src/Reader.kt"]

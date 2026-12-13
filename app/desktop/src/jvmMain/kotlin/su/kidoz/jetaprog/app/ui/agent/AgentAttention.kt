@@ -87,7 +87,7 @@ private fun agentNeed(
         approval != null -> {
             AgentNeed(
                 AgentNeedKind.APPROVAL,
-                approval.command?.takeIf { it.isNotBlank() } ?: approval.title,
+                approval.preview,
             )
         }
 
