@@ -141,18 +141,23 @@ public class IndexedNavigationService(
     override suspend fun getDefinition(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? {
-        // Try LSP first for accurate semantic navigation
-        lspDelegate?.getDefinition(filePath, position)?.let { return it }
+    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
 
-        // Fallback: the caret sits on a declaration the index knows
-        findSymbolAtPosition(filePath, position)?.let { return it.toNavigationTarget() }
+    override suspend fun getDefinitions(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
+        val targets = lspDelegate?.getDefinitions(filePath, position).orEmpty()
+        if (targets.isNotEmpty()) return targets
 
-        // Fallback: the caret sits on a use. The index records no references, so resolve
-        // by name and prefer the declaration closest to the current file.
-        val word = wordAt(filePath, position) ?: return null
-        return closestDeclaration(symbolIndex.findByName(word).filter { it.name == word }, filePath)
-            ?.toNavigationTarget()
+        val content = fileContentProvider?.getContent(filePath)
+        val offset = offsetAt(filePath, position, content) ?: return emptyList()
+        val declaration = declarationAt(filePath, offset)
+        if (declaration != null) return listOf(declaration.toNavigationTarget())
+
+        val word = content?.wordAt(offset) ?: return emptyList()
+        val candidates = symbolIndex.findByName(word).filter { it.name == word }
+        return listOfNotNull(closestDeclaration(candidates, filePath)?.toNavigationTarget())
     }
 
     override suspend fun getTypeDefinition(
@@ -178,7 +183,8 @@ public class IndexedNavigationService(
         lspDelegate?.getQuickInfo(filePath, position)?.let { return it }
 
         // Fallback: Build basic info from index
-        val symbol = findSymbolAtPosition(filePath, position) ?: return null
+        val offset = fileContentProvider?.getOffset(filePath, position) ?: return null
+        val symbol = declarationAt(filePath, offset) ?: return null
         return QuickInfo(
             symbol = symbol.toNavigationTarget(),
             documentation = null,
@@ -201,7 +207,10 @@ public class IndexedNavigationService(
         // Fallback: whole-word occurrences across the indexed files. This used to list
         // every same-named declaration and call them usages.
         val provider = fileContentProvider ?: return null
-        val word = findSymbolAtPosition(filePath, position)?.name ?: wordAt(filePath, position) ?: return null
+        val source = provider.getContent(filePath)
+        val offset = offsetAt(filePath, position, source) ?: return null
+        val word = declarationAt(filePath, offset)?.name ?: source?.wordAt(offset) ?: return null
+        if (word.isEmpty()) return null
         val declarations = symbolIndex.findByName(word).filter { it.name == word }
         val declarationOffsets = declarations.map { it.filePath to it.offset }.toSet()
         val symbol =
@@ -213,44 +222,20 @@ public class IndexedNavigationService(
                     filePath = filePath,
                     position = position,
                 )
-        val pattern = Regex("(?<![A-Za-z0-9_])" + Regex.escape(word) + "(?![A-Za-z0-9_])")
-        val files = listOf(filePath) + symbolIndex.getIndexedFiles().filter { it != filePath }.sorted()
+        val files =
+            if (scope == SearchScope.FILE) {
+                listOf(filePath)
+            } else {
+                listOf(filePath) + symbolIndex.getIndexedFiles().filter { it != filePath }.sorted()
+            }
 
         var remaining = MAX_FALLBACK_USAGES
         val groups = mutableListOf<UsageGroup>()
         for (path in files) {
             if (remaining <= 0) break
-            val content = provider.getContent(path) ?: continue
-            val usages = mutableListOf<UsageInfo>()
-            var lineStart = 0
-            for ((lineIndex, line) in content.split('\n').withIndex()) {
-                for (match in pattern.findAll(line)) {
-                    if (remaining <= 0) break
-                    val column = match.range.first
-                    usages +=
-                        UsageInfo(
-                            target =
-                                NavigationTarget(
-                                    name = word,
-                                    qualifiedName = word,
-                                    kind = NavigationSymbolKind.UNKNOWN,
-                                    filePath = path,
-                                    position = TextPosition(lineIndex, column),
-                                ),
-                            usageKind =
-                                if ((path to lineStart + column) in declarationOffsets) {
-                                    UsageKind.DEFINITION
-                                } else {
-                                    UsageKind.UNKNOWN
-                                },
-                            contextLine = line.trim(),
-                            lineNumber = lineIndex + 1,
-                            columnRange = MatchRange(column, match.range.last),
-                        )
-                    remaining--
-                }
-                lineStart += line.length + 1
-            }
+            val content = (if (path == filePath) source else provider.getContent(path)) ?: continue
+            val usages = content.occurrences(path, word, declarationOffsets, remaining)
+            remaining -= usages.size
             if (usages.isNotEmpty()) {
                 groups += UsageGroup(filePath = path, fileName = path.substringAfterLast('/'), usages = usages)
             }
@@ -382,10 +367,8 @@ public class IndexedNavigationService(
         limit: Int,
         kinds: Set<NavigationSymbolKind>,
     ): List<NavigationSearchResult> {
-        val matches = symbolIndex.findByPattern(query, scope, limit * 2)
+        val matches = symbolIndex.findByPattern(query, scope, limit, kinds)
         return matches
-            .filter { it.symbol.kind in kinds }
-            .take(limit)
             .map { match ->
                 NavigationSearchResult(
                     target = match.symbol.toNavigationTarget(),
@@ -395,31 +378,82 @@ public class IndexedNavigationService(
             }
     }
 
-    private suspend fun findSymbolAtPosition(
+    private suspend fun declarationAt(
         filePath: String,
-        position: TextPosition,
-    ): IndexedSymbol? {
-        val symbols = symbolIndex.getFileSymbols(filePath)
-        val offset = fileContentProvider?.getOffset(filePath, position) ?: return null
-
-        // Find symbol containing this offset
-        return symbols.findLast { symbol ->
+        offset: Int,
+    ): IndexedSymbol? =
+        symbolIndex.getFileSymbols(filePath).findLast { symbol ->
             offset >= symbol.offset && offset < symbol.offset + symbol.nameLength
         }
-    }
 
-    /** The identifier under the caret, read from the live buffer or disk. */
-    private fun wordAt(
+    private fun offsetAt(
         filePath: String,
         position: TextPosition,
-    ): String? {
-        val content = fileContentProvider?.getContent(filePath) ?: return null
-        val line = content.split('\n').getOrNull(position.line) ?: return null
-        var start = position.column.coerceIn(0, line.length)
-        var end = start
-        while (start > 0 && line[start - 1].isWordChar()) start--
-        while (end < line.length && line[end].isWordChar()) end++
-        return line.substring(start, end).takeIf { it.isNotEmpty() }
+        content: String?,
+    ): Int? {
+        if (content == null) return fileContentProvider?.getOffset(filePath, position)
+        var start = 0
+        repeat(position.line) {
+            start = content.indexOf('\n', start) + 1
+            if (start == 0) return null
+        }
+        val end = content.lineEnd(start)
+        return start + position.column.coerceIn(0, end - start)
+    }
+
+    private fun String.lineEnd(start: Int): Int = indexOf('\n', start).let { if (it < 0) length else it }
+
+    private fun String.wordAt(offset: Int): String? {
+        var start = offset
+        var end = offset
+        while (start > 0 && this[start - 1].isWordChar()) start--
+        while (end < length && this[end].isWordChar()) end++
+        return substring(start, end).takeIf { it.isNotEmpty() }
+    }
+
+    /** Advance line boundaries only up to accepted hits and stop at the result cap. */
+    private fun String.occurrences(
+        path: String,
+        word: String,
+        declarations: Set<Pair<String, Int>>,
+        limit: Int,
+    ): List<UsageInfo> {
+        val usages = mutableListOf<UsageInfo>()
+        var line = 0
+        var start = 0
+        var end = lineEnd(start)
+        var from = 0
+        var preview: String? = null
+        while (usages.size < limit) {
+            val hit = indexOf(word, from)
+            if (hit < 0) break
+            from = hit + word.length
+            if (getOrNull(hit - 1)?.isWordChar() == true || getOrNull(from)?.isWordChar() == true) continue
+            while (end < hit) {
+                line++
+                start = end + 1
+                end = lineEnd(start)
+                preview = null
+            }
+            val column = hit - start
+            if (preview == null) preview = substring(start, end).trimEnd()
+            usages +=
+                UsageInfo(
+                    target =
+                        NavigationTarget(
+                            word,
+                            word,
+                            NavigationSymbolKind.UNKNOWN,
+                            path,
+                            TextPosition(line, column),
+                        ),
+                    usageKind = if ((path to hit) in declarations) UsageKind.DEFINITION else UsageKind.UNKNOWN,
+                    contextLine = preview,
+                    lineNumber = line + 1,
+                    columnRange = MatchRange(column, column + word.lastIndex),
+                )
+        }
+        return usages
     }
 
     private fun Char.isWordChar(): Boolean = isLetterOrDigit() || this == '_'

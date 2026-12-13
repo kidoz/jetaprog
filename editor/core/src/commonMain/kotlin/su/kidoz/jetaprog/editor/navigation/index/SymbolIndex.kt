@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.navigation.index
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.SearchScope
 
@@ -56,7 +57,10 @@ public data class IndexedSymbol(
      * Language identifier for this symbol.
      */
     val languageId: String = "unknown",
-)
+) {
+    @Transient
+    internal val lowerName: String = name.lowercase()
+}
 
 /**
  * Interface for a symbol index that supports fast symbol lookup.
@@ -104,12 +108,14 @@ public interface SymbolIndex {
      * @param pattern The pattern to match
      * @param scope The scope to search in
      * @param limit Maximum number of results
+     * @param kinds Restrict candidates before ranking, or null for all kinds.
      * @return List of matching symbols with scores
      */
     public suspend fun findByPattern(
         pattern: String,
         scope: SearchScope = SearchScope.PROJECT,
         limit: Int = 100,
+        kinds: Set<NavigationSymbolKind>? = null,
     ): List<IndexedSymbolMatch>
 
     /**

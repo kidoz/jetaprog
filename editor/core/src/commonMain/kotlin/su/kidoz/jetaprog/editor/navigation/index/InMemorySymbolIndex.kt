@@ -80,38 +80,39 @@ public class InMemorySymbolIndex(
         pattern: String,
         scope: SearchScope,
         limit: Int,
+        kinds: Set<NavigationSymbolKind>?,
     ): List<IndexedSymbolMatch> {
-        if (pattern.isEmpty()) return emptyList()
+        if (pattern.isEmpty() || limit <= 0) return emptyList()
 
         val matcher = PatternMatcher(pattern)
         val results = mutableListOf<IndexedSymbolMatch>()
-
+        val active = if (scope == SearchScope.FILE) activeFileProvider() else null
+        val open = if (scope == SearchScope.OPEN_FILES) openFilesProvider() else null
         synchronized(lock) {
-            for ((_, symbols) in fileToSymbols) {
-                for (symbol in symbols.toList()) {
-                    if (!matchesScope(symbol, scope)) continue
-
-                    val match = matcher.match(symbol.name)
-                    if (match != null) {
-                        results.add(
-                            IndexedSymbolMatch(
-                                symbol = symbol,
-                                score = match.score,
-                                matchRanges = match.ranges,
-                            ),
-                        )
-
-                        // Early exit if we have enough high-quality matches
-                        if (results.size >= limit * 2) {
-                            break
-                        }
+            // Even the last declaration can outrank the current page.
+            for ((path, symbols) in fileToSymbols) {
+                if (scope == SearchScope.FILE && path != active) continue
+                if (open != null && path !in open) continue
+                for (i in symbols.indices) {
+                    val symbol = symbols[i]
+                    if (kinds != null && symbol.kind !in kinds) continue
+                    if (results.size == limit && !matcher.canReach(symbol, results.last().score)) continue
+                    val score = matcher.score(symbol.name, symbol.lowerName)
+                    if (score < 0) continue
+                    if (results.size == limit) {
+                        val last = results.last()
+                        if (score < last.score || (score == last.score && symbol.name >= last.symbol.name)) continue
                     }
+                    val match = IndexedSymbolMatch(symbol, score, emptyList())
+                    // Insert after equal names to keep declaration order stable.
+                    var index = results.size
+                    while (index > 0 && match < results[index - 1]) index--
+                    results.add(index, match)
+                    if (results.size > limit) results.removeAt(limit)
                 }
             }
         }
-
-        // Sort by score and limit
-        return results.sorted().take(limit)
+        return results.map { it.copy(matchRanges = checkNotNull(matcher.match(it.symbol.name)).ranges) }
     }
 
     override suspend fun findByKind(
@@ -164,7 +165,7 @@ public class InMemorySymbolIndex(
 
             // Add to name index
             for (symbol in symbols) {
-                val lowerName = symbol.name.lowercase()
+                val lowerName = symbol.lowerName
                 nameIndex.getOrPut(lowerName) { mutableListOf() }.add(symbol)
             }
 
@@ -187,7 +188,7 @@ public class InMemorySymbolIndex(
 
         // Remove from name index
         for (symbol in symbols) {
-            val lowerName = symbol.name.lowercase()
+            val lowerName = symbol.lowerName
             nameIndex[lowerName]?.remove(symbol)
             if (nameIndex[lowerName]?.isEmpty() == true) {
                 nameIndex.remove(lowerName)
@@ -267,130 +268,69 @@ internal class PatternMatcher(
     pattern: String,
 ) {
     private val lowerPattern = pattern.lowercase()
-    private val patternChars = pattern.toCharArray()
-    private val isUpperCase = pattern.all { it.isUpperCase() }
+    private val camelPattern = pattern.takeIf { it.all(Char::isUpperCase) }
 
-    /**
-     * Match the pattern against a symbol name.
-     *
-     * @return MatchResult if matches, null otherwise
-     */
     fun match(name: String): MatchResult? {
-        if (name.isEmpty() || lowerPattern.isEmpty()) return null
+        val ranges = mutableListOf<IndexRange>()
+        val score = score(name, name.lowercase(), ranges)
+        return if (score < 0) null else MatchResult(score, ranges)
+    }
 
-        val lowerName = name.lowercase()
+    /** A longer name cannot be exact. Skip it only if even its best score loses. */
+    fun canReach(
+        symbol: IndexedSymbol,
+        minimum: Int,
+    ): Boolean =
+        symbol.lowerName.length <= lowerPattern.length ||
+            maxOf(SCORE_PREFIX, SCORE_SUBSEQUENCE + lowerPattern.length * CONSECUTIVE_BONUS) +
+            (MAX_LENGTH_BONUS - symbol.name.length).coerceAtLeast(0) >= minimum
 
-        // 1. Exact match (highest score)
-        if (lowerName == lowerPattern) {
-            return MatchResult(
-                score = SCORE_EXACT,
-                ranges = listOf(IndexRange(0, name.length)),
-            )
-        }
-
-        // 2. Prefix match
+    /** Ranking skips range allocation until the visible page is known. */
+    fun score(
+        name: String,
+        lowerName: String,
+        ranges: MutableList<IndexRange>? = null,
+    ): Int {
+        if (lowerPattern.isEmpty() || lowerName.length < lowerPattern.length) return -1
+        val bonus = (MAX_LENGTH_BONUS - name.length).coerceAtLeast(0)
         if (lowerName.startsWith(lowerPattern)) {
-            return MatchResult(
-                score = SCORE_PREFIX + (MAX_LENGTH_BONUS - name.length).coerceAtLeast(0),
-                ranges = listOf(IndexRange(0, lowerPattern.length)),
-            )
+            ranges?.add(IndexRange(0, minOf(lowerPattern.length, name.length)))
+            return if (lowerName == lowerPattern) SCORE_EXACT else SCORE_PREFIX + bonus
         }
-
-        // 3. CamelCase matching (e.g., "MC" matches "MyClass")
-        if (isUpperCase && patternChars.size <= countUpperCaseLetters(name)) {
-            val camelMatch = matchCamelCase(name)
-            if (camelMatch != null) {
-                return camelMatch
-            }
+        if (camelPattern != null && subsequence(name, camelPattern, ranges, merge = false)) {
+            return SCORE_CAMEL_CASE + bonus
         }
-
-        // 4. Subsequence matching
-        val subseqMatch = matchSubsequence(lowerName)
-        if (subseqMatch != null) {
-            return subseqMatch
-        }
-
-        // 5. Contains match (lowest score)
-        val containsIdx = lowerName.indexOf(lowerPattern)
-        if (containsIdx >= 0) {
-            return MatchResult(
-                score = SCORE_CONTAINS - containsIdx,
-                ranges = listOf(IndexRange(containsIdx, containsIdx + lowerPattern.length)),
-            )
-        }
-
-        return null
+        ranges?.clear()
+        if (!subsequence(lowerName, lowerPattern, ranges, merge = true)) return -1
+        return SCORE_SUBSEQUENCE + lowerPattern.length * CONSECUTIVE_BONUS + bonus
     }
 
-    private fun matchCamelCase(name: String): MatchResult? {
-        val ranges = mutableListOf<IndexRange>()
-        var patternIdx = 0
-
-        for (i in name.indices) {
-            if (patternIdx >= patternChars.size) break
-
-            val c = name[i]
-            if (c.isUpperCase() && c == patternChars[patternIdx]) {
-                ranges.add(IndexRange(i, i + 1))
-                patternIdx++
+    private fun subsequence(
+        text: String,
+        pattern: String,
+        ranges: MutableList<IndexRange>?,
+        merge: Boolean,
+    ): Boolean {
+        var next = 0
+        var start = -1
+        for (c in pattern) {
+            val hit = text.indexOf(c, next)
+            if (hit < 0) return false
+            if (start < 0 || !merge || hit != next) {
+                if (start >= 0) ranges?.add(IndexRange(start, next))
+                start = hit
             }
+            next = hit + 1
         }
-
-        return if (patternIdx == patternChars.size) {
-            MatchResult(
-                score = SCORE_CAMEL_CASE + (MAX_LENGTH_BONUS - name.length).coerceAtLeast(0),
-                ranges = ranges,
-            )
-        } else {
-            null
-        }
+        ranges?.add(IndexRange(start, next))
+        return true
     }
-
-    private fun matchSubsequence(lowerName: String): MatchResult? {
-        val ranges = mutableListOf<IndexRange>()
-        var patternIdx = 0
-        var rangeStart = -1
-        var consecutiveBonus = 0
-
-        for (i in lowerName.indices) {
-            if (patternIdx >= lowerPattern.length) break
-
-            if (lowerName[i] == lowerPattern[patternIdx]) {
-                if (rangeStart == -1) {
-                    rangeStart = i
-                }
-                patternIdx++
-                consecutiveBonus += CONSECUTIVE_BONUS
-            } else if (rangeStart != -1) {
-                ranges.add(IndexRange(rangeStart, i))
-                rangeStart = -1
-            }
-        }
-
-        // Close final range
-        if (rangeStart != -1) {
-            val matched = ranges.sumOf { it.end - it.start }
-            ranges.add(IndexRange(rangeStart, rangeStart + (patternIdx - matched)))
-        }
-
-        return if (patternIdx == lowerPattern.length) {
-            MatchResult(
-                score = SCORE_SUBSEQUENCE + consecutiveBonus + (MAX_LENGTH_BONUS - lowerName.length).coerceAtLeast(0),
-                ranges = ranges,
-            )
-        } else {
-            null
-        }
-    }
-
-    private fun countUpperCaseLetters(s: String): Int = s.count { it.isUpperCase() }
 
     private companion object {
         const val SCORE_EXACT = 1000
         const val SCORE_PREFIX = 800
         const val SCORE_CAMEL_CASE = 600
         const val SCORE_SUBSEQUENCE = 400
-        const val SCORE_CONTAINS = 200
         const val MAX_LENGTH_BONUS = 50
         const val CONSECUTIVE_BONUS = 5
     }

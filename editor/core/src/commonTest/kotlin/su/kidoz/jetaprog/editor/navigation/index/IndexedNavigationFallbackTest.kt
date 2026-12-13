@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.editor.navigation.index
 
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
+import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,5 +98,77 @@ class IndexedNavigationFallbackTest {
             val byFile = result.groups.associate { it.filePath to it.usages.single().usageKind }
             assertEquals(UsageKind.DEFINITION, byFile["/w/Greeter.java"])
             assertEquals(UsageKind.UNKNOWN, byFile["/w/Main.java"])
+        }
+
+    @Test
+    fun anExactMatchLateInAFileAndClassesBeyondTheFirstPageAreReachable() =
+        runTest {
+            val path = "/w/Main.java"
+            val index = InMemorySymbolIndex()
+            val functions = List(80) { IndexedSymbol("Read$it", "Read$it", NavigationSymbolKind.FUNCTION, path, it) }
+            val exact = IndexedSymbol("Read", "Read", NavigationSymbolKind.FUNCTION, path, 90)
+            val type = IndexedSymbol("ReaderFactory", "ReaderFactory", NavigationSymbolKind.CLASS, path, 100)
+            index.indexFile(path, functions + exact + type)
+            assertEquals(exact, index.findByPattern("Read", limit = 1).single().symbol)
+            assertEquals(
+                type.name,
+                IndexedNavigationService(index)
+                    .searchClasses("Read", limit = 1)
+                    .single()
+                    .target.name,
+            )
+            val initials = index.findByPattern("RF").single()
+            assertEquals(listOf(IndexRange(0, 1), IndexRange(6, 7)), initials.matchRanges)
+        }
+
+    @Test
+    fun fileUsagesRespectIdentifierBoundariesIndentationAndTheResultCap() =
+        runTest {
+            val line = "    greetø greet_more greet greet()"
+            val provider =
+                object : FileContentProvider by contentProvider {
+                    override fun getContent(filePath: String): String = (line + "\r\n").repeat(300)
+                }
+            val nav = IndexedNavigationService(InMemorySymbolIndex(), fileContentProvider = provider)
+            val column = line.lastIndexOf("greet")
+            val result = assertNotNull(nav.findUsages("/w/Main.java", TextPosition(1, column), SearchScope.FILE))
+            val usages = result.groups.single().usages
+            assertEquals(500, usages.size)
+            assertEquals(TextPosition(249, column), usages.last().target.position)
+            for (hit in usages) {
+                assertEquals("greet", hit.contextLine.substring(hit.columnRange.toIntRange()))
+            }
+            val singleFile =
+                service().findUsages(
+                    "/w/Main.java",
+                    TextPosition(1, main.lines()[1].indexOf("greet")),
+                    SearchScope.FILE,
+                )
+            assertEquals(1, singleFile?.totalCount)
+        }
+
+    @Test
+    fun boundedPagesMatchACompleteStableSortAcrossFiles() =
+        runTest {
+            val index = InMemorySymbolIndex()
+            val symbols =
+                List(420) { i ->
+                    val path = "/w/Source" + i / 42 + ".kt"
+                    val name = listOf("ReadBuffer", "Reader", "FileReader", "RecordBatch", "read", "readBytes")[i % 6]
+                    IndexedSymbol(name, name, NavigationSymbolKind.FUNCTION, path, i)
+                }
+            symbols.groupBy { it.filePath }.forEach { (path, file) -> index.indexFile(path, file) }
+            for (query in listOf("Re", "read", "RB", "rdb", "fr", "missing")) {
+                val matcher = PatternMatcher(query)
+                val ranked =
+                    symbols
+                        .mapNotNull { symbol ->
+                            val match = matcher.match(symbol.name) ?: return@mapNotNull null
+                            IndexedSymbolMatch(symbol, match.score, match.ranges)
+                        }.sorted()
+                for (limit in listOf(0, 1, 30, 71, 420)) {
+                    assertEquals(ranked.take(limit), index.findByPattern(query, limit = limit))
+                }
+            }
         }
 }
