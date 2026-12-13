@@ -44,11 +44,14 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,8 +71,10 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
@@ -95,6 +100,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.GitChangesViewMode
+import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
@@ -120,7 +126,11 @@ public fun GitPanel(
     onOpenFile: ((String) -> Unit)? = null,
     onGitignoreUpdated: (() -> Unit)? = null,
 ) {
-    val state by viewModel.state.collectAsState()
+    val snapshot = viewModel.state.collectAsState()
+    // Typing in the commit editor and loading patch text need no changes tree update.
+    val state by remember(snapshot) {
+        derivedStateOf(structuralEqualityPolicy()) { snapshot.value.copy(commitMessage = "", diff = "") }
+    }
 
     if (!state.isRepository) {
         Column(
@@ -144,7 +154,8 @@ public fun GitPanel(
     val trackedChanges = remember(state.staged, trackedUnstaged) { state.staged + trackedUnstaged }
     val changes = remember(trackedChanges, untracked) { trackedChanges + untracked }
     val headerStageTargets = if (trackedChanges.isNotEmpty()) trackedChanges else untracked
-    val headerStageSelection = headerStageTargets.stageSelection()
+    val headerStageSelection = remember(headerStageTargets) { headerStageTargets.stageSelection() }
+    val fileCount = remember(changes) { changes.mapTo(mutableSetOf()) { it.path }.size }
 
     var stagedExpanded by remember { mutableStateOf(true) }
     var unstagedExpanded by remember { mutableStateOf(true) }
@@ -154,36 +165,45 @@ public fun GitPanel(
     var selectedKeys by remember { mutableStateOf(setOfNotNull(state.selected?.selectionKey())) }
     var selectionAnchor by remember { mutableStateOf(state.selected?.selectionKey()) }
     var commitAreaHeight by remember { mutableStateOf(Dimensions.gitCommitAreaDefaultHeight.dp) }
-    val currentKeys = changes.map { it.selectionKey() }.toSet()
-    LaunchedEffect(currentKeys) { selectedKeys = selectedKeys.intersect(currentKeys) }
+    val currentKeys = remember(changes) { changes.mapTo(mutableSetOf()) { it.selectionKey() } }
+    LaunchedEffect(currentKeys) {
+        fun retained(key: GitChangeKey): GitChangeKey? =
+            if (key in currentKeys) key else key.copy(staged = !key.staged).takeIf { it in currentKeys }
+        selectedKeys = selectedKeys.mapNotNullTo(mutableSetOf(), ::retained)
+        selectionAnchor = selectionAnchor?.let(::retained)
+    }
 
-    val stagedTree = buildGitChangeTreeItems(state.staged, collapsedDirectories)
-    val unstagedTree = buildGitChangeTreeItems(trackedUnstaged, collapsedDirectories)
-    val unversionedTree = buildGitChangeTreeItems(untracked, collapsedDirectories)
+    val grouped = state.changesViewMode == GitChangesViewMode.DIRECTORY_TREE
+    val stagedTree = rememberChangeTree(state.staged, grouped, collapsedDirectories)
+    val unstagedTree = rememberChangeTree(trackedUnstaged, grouped, collapsedDirectories)
+    val unversionedTree = rememberChangeTree(untracked, grouped, collapsedDirectories)
     val allDirectoryPaths =
-        remember(state.staged, trackedUnstaged, untracked) {
-            (
-                buildGitChangeTreeItems(state.staged) +
-                    buildGitChangeTreeItems(trackedUnstaged) +
-                    buildGitChangeTreeItems(untracked)
-            ).filterIsInstance<GitChangeTreeItem.Directory>()
-                .map { it.path }
-                .toSet()
-        }
-    val visibleKeys =
-        buildList {
-            if (stagedExpanded) {
-                addAll(sectionVisibleKeys(state.staged, stagedTree, state.changesViewMode))
+        remember(grouped, changes) {
+            if (!grouped) {
+                emptySet()
+            } else {
+                buildSet {
+                    changes.forEach { change ->
+                        var parent = change.path.replace('\\', '/').substringBeforeLast('/', "")
+                        while (parent.isNotEmpty() && add(parent)) parent = parent.substringBeforeLast('/', "")
+                    }
+                }
             }
-            if (unstagedExpanded) {
+        }
+    val showTrackedUnstagedHeader =
+        trackedUnstaged.isNotEmpty() && (state.staged.isNotEmpty() || untracked.isNotEmpty())
+
+    fun visibleSelectionKeys() =
+        buildList {
+            if (stagedExpanded) addAll(sectionVisibleKeys(state.staged, stagedTree, state.changesViewMode))
+            if (!showTrackedUnstagedHeader || unstagedExpanded) {
                 addAll(sectionVisibleKeys(trackedUnstaged, unstagedTree, state.changesViewMode))
             }
-            if (unversionedExpanded) {
-                addAll(sectionVisibleKeys(untracked, unversionedTree, state.changesViewMode))
-            }
+            if (unversionedExpanded) addAll(sectionVisibleKeys(untracked, unversionedTree, state.changesViewMode))
         }
     val selectFile: (GitChange, Boolean, Boolean) -> Unit = { change, toggle, extend ->
         val key = change.selectionKey()
+        val visibleKeys = if (extend) visibleSelectionKeys() else emptyList()
         val anchorIndex = visibleKeys.indexOf(selectionAnchor)
         val clickedIndex = visibleKeys.indexOf(key)
         selectedKeys =
@@ -209,7 +229,7 @@ public fun GitPanel(
         if (!extend) selectionAnchor = key
         viewModel.select(change)
     }
-    val hasSelectedChanges = changes.any { it.selectionKey() in selectedKeys }
+    val hasSelectedChanges = selectedKeys.any { it in currentKeys }
     val toggleDirectory: (String) -> Unit = { path ->
         collapsedDirectories =
             if (path in collapsedDirectories) {
@@ -227,9 +247,6 @@ public fun GitPanel(
     val rollbackDirectory: (GitChangeTreeItem.Directory) -> Unit = { directory ->
         pendingRollback = directory.changes
     }
-    val showTrackedUnstagedHeader =
-        trackedUnstaged.isNotEmpty() && (state.staged.isNotEmpty() || untracked.isNotEmpty())
-
     BoxWithConstraints(modifier.fillMaxSize().background(LocalIntelliJColors.current.toolWindowBackground)) {
         val reviewHeight =
             (
@@ -277,7 +294,8 @@ public fun GitPanel(
                 }
 
                 ChangesHeader(
-                    fileCount = changes.distinctBy { it.path }.size,
+                    fileCount = fileCount,
+                    stagingMessage = state.stagingMessage,
                     stagedCount = state.staged.size,
                     stageSelection = headerStageSelection,
                     isBusy = state.isBusy,
@@ -431,16 +449,10 @@ public fun GitPanel(
                 )
             }
             if (!compact || composing) {
-                CommitArea(
-                    commitMessage = state.commitMessage,
-                    canAmend = state.commitLog.isNotEmpty(),
-                    amendMode = state.amendMode,
-                    isBusy = state.isBusy,
-                    hasStagedChanges = state.staged.isNotEmpty(),
-                    onCommitMessageChange = viewModel::setCommitMessage,
-                    onAmendModeChange = viewModel::setAmendMode,
-                    onCommit = { viewModel.commit(onSaveOpenDocuments) },
-                    onCommitAndPush = { viewModel.commitAndPush(onSaveOpenDocuments) },
+                CommitEditor(
+                    snapshot,
+                    viewModel,
+                    onSaveOpenDocuments,
                     modifier =
                         if (compact) {
                             Modifier.weight(1f)
@@ -471,6 +483,38 @@ public fun GitPanel(
         )
     }
 }
+
+@Composable
+private fun CommitEditor(
+    snapshot: State<GitState>,
+    viewModel: GitViewModel,
+    onSaveOpenDocuments: suspend () -> Boolean,
+    modifier: Modifier,
+) {
+    val state = snapshot.value
+    CommitArea(
+        commitMessage = state.commitMessage,
+        canAmend = state.commitLog.isNotEmpty(),
+        amendMode = state.amendMode,
+        isBusy = state.isBusy,
+        hasStagedChanges = state.staged.isNotEmpty(),
+        onCommitMessageChange = viewModel::setCommitMessage,
+        onAmendModeChange = viewModel::setAmendMode,
+        onCommit = { viewModel.commit(onSaveOpenDocuments) },
+        onCommitAndPush = { viewModel.commitAndPush(onSaveOpenDocuments) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun rememberChangeTree(
+    changes: List<GitChange>,
+    grouped: Boolean,
+    collapsed: Set<String>,
+): List<GitChangeTreeItem> =
+    remember(changes, grouped, collapsed) {
+        if (grouped) buildGitChangeTreeItems(changes, collapsed) else emptyList()
+    }
 
 private fun sectionVisibleKeys(
     changes: List<GitChange>,
@@ -607,6 +651,7 @@ private fun CommitHeader(
 
 @Composable
 private fun ChangesHeader(
+    stagingMessage: String?,
     fileCount: Int,
     stagedCount: Int,
     stageSelection: StageSelection,
@@ -640,12 +685,12 @@ private fun ChangesHeader(
             fontWeight = FontWeight.Medium,
         )
         Text(
-            text = "$stagedCount staged · $fileCount total",
+            text = stagingMessage ?: "$stagedCount staged · $fileCount total",
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }

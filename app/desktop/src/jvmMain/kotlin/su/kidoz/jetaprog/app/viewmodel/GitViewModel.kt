@@ -85,6 +85,8 @@ public data class GitState(
     val isBusy: Boolean = false,
     /** The most recent error, if any. */
     val error: String? = null,
+    /** Pending index operation until Git reports the refreshed status. */
+    val stagingMessage: String? = null,
 )
 
 /**
@@ -378,7 +380,7 @@ public class GitViewModel(
 
     /** Stages [change]. */
     public fun stage(change: GitChange) {
-        runThenRefresh { service.stage(listOf(change.path)) }
+        updateIndex(listOf(change.path), staged = true)
     }
 
     /** Stages repository-relative [paths] (`git add`), supporting both files and directories. */
@@ -389,7 +391,7 @@ public class GitViewModel(
                 .filter { it.isNotEmpty() }
                 .distinct()
         if (normalized.isEmpty()) return
-        runThenRefresh { service.stage(normalized) }
+        updateIndex(normalized, staged = true)
     }
 
     /**
@@ -446,7 +448,7 @@ public class GitViewModel(
 
     /** Unstages [change]. */
     public fun unstage(change: GitChange) {
-        runThenRefresh { service.unstage(listOf(change.path)) }
+        updateIndex(listOf(change.path), staged = false)
     }
 
     /** Stages [change] if unstaged, otherwise unstages it. */
@@ -467,7 +469,7 @@ public class GitViewModel(
                 .distinct()
                 .toList()
         if (paths.isEmpty()) return
-        runThenRefresh { if (staged) service.stage(paths) else service.unstage(paths) }
+        updateIndex(paths, staged)
     }
 
     /** Stages all changes when [staged], otherwise unstages all staged changes. */
@@ -662,17 +664,26 @@ public class GitViewModel(
     public suspend fun lineChanges(path: String): List<GitLineChange> =
         service.lineStatus(path).getOrDefault(emptyList())
 
-    private fun runThenRefresh(action: suspend () -> Result<Unit>) {
-        runOperation {
-            action()
+    private fun updateIndex(
+        paths: List<String>,
+        staged: Boolean,
+    ) {
+        val verb = if (staged) "Staging" else "Unstaging"
+        val target = if (paths.size == 1) paths.single().substringAfterLast('/') else "${paths.size} paths"
+        runOperation(stagingMessage = "$verb $target…") {
+            val result = if (staged) service.stage(paths) else service.unstage(paths)
+            result
                 .onSuccess { refreshStatus(keepBusy = true) }
                 .onFailure { error -> fail(error) }
         }
     }
 
-    private fun runOperation(action: suspend () -> Unit) {
+    private fun runOperation(
+        stagingMessage: String? = null,
+        action: suspend () -> Unit,
+    ) {
         if (!operationMutex.tryLock()) return
-        _state.update { it.copy(isBusy = true, error = null) }
+        _state.update { it.copy(isBusy = true, error = null, stagingMessage = stagingMessage) }
         scope.launch {
             try {
                 action()
@@ -681,7 +692,7 @@ public class GitViewModel(
             } catch (error: Exception) {
                 fail(error)
             } finally {
-                _state.update { it.copy(isBusy = false) }
+                _state.update { it.copy(isBusy = false, stagingMessage = null) }
                 operationMutex.unlock()
             }
         }
@@ -689,7 +700,7 @@ public class GitViewModel(
 
     private fun fail(error: Throwable) {
         val message = error.message ?: "Git operation failed"
-        _state.update { it.copy(isBusy = false, error = message) }
+        _state.update { it.copy(isBusy = false, stagingMessage = null, error = message) }
         onError(message)
     }
 

@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -215,5 +216,31 @@ class GitRevertUiTest {
             onNodeWithContentDescription("Unstage src/Main.kt").assertIsOn()
             onNodeWithContentDescription("Stage src/Main.kt").assertIsOff().performClick()
             verify(exactly = 1) { vm.toggleStage(unstaged) }
+        }
+
+    @Test
+    fun stagingShowsPendingActionAndRetainsSelectionOnConfirmation() =
+        runComposeUiTest {
+            val state = MutableStateFlow(GitState(unstaged = listOf(unstaged, untracked), selected = unstaged))
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns state
+            setContent { JetaProgTheme(darkTheme = false) { GitPanel(vm, Modifier.size(340.dp, 420.dp)) } }
+            onNodeWithContentDescription("Stage src/Main.kt").performClick()
+            verify(exactly = 1) { vm.toggleStage(unstaged) }
+            runOnIdle { state.value = state.value.copy(isBusy = true, stagingMessage = "Staging Main.kt…") }
+            onNodeWithText("Staging Main.kt…").assertIsDisplayed()
+            onNodeWithContentDescription("Stage src/Main.kt").assertIsOff().assertIsNotEnabled()
+            onRoot().saveUiArtifacts("git-staging")
+            runOnIdle {
+                state.value =
+                    GitState(
+                        staged = listOf(staged),
+                        unstaged = listOf(untracked),
+                        selected = staged,
+                    )
+            }
+            onNodeWithText("1 staged · 2 total").assertIsDisplayed()
+            onNodeWithContentDescription("Unstage src/Main.kt").assertIsOn()
+            onNodeWithText("Main.kt").assertIsSelected()
         }
 }
