@@ -735,33 +735,53 @@ internal fun GradientButton(
     }
 }
 
-/** A round gradient send button. */
+/** The queue action stays distinct from sending immediately, including in icon-only docks. */
 @Composable
 internal fun SendButton(
     enabled: Boolean,
     onClick: () -> Unit,
-    label: String = "Send",
-    modifier: Modifier = Modifier,
+    queueing: Boolean,
+    showLabel: Boolean,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
-    Box(
-        modifier =
-            modifier
-                .size(Dimensions.buttonHeight.dp)
-                .agentFocusRing(shape)
-                .clip(shape)
-                .background(agentGradient())
-                .alpha(if (enabled) 1f else 0.5f)
-                .semantics { contentDescription = label }
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Default.ArrowUpward,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(Dimensions.iconLg.dp),
-        )
+    val label = if (queueing) "Queue message" else "Send"
+    val colors = LocalIntelliJColors.current
+    val foreground = if (enabled) colors.buttonPrimaryForeground else colors.textMuted
+    ToolWindowTooltip(if (queueing) "Queue after this turn (Enter)" else "Send (Enter) · New line (Shift+Enter)") {
+        Row(
+            modifier =
+                Modifier
+                    .heightIn(min = Dimensions.buttonHeight.dp)
+                    .agentFocusRing(shape)
+                    .clip(shape)
+                    .then(
+                        if (enabled) {
+                            Modifier.background(
+                                agentGradient(),
+                            )
+                        } else {
+                            Modifier.background(colors.buttonBackground)
+                        },
+                    ).semantics { contentDescription = label }
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                    .padding(horizontal = Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Icon(
+                if (queueing) Icons.Default.Schedule else Icons.Default.ArrowUpward,
+                contentDescription = null,
+                tint = foreground,
+                modifier = Modifier.size(Dimensions.iconMd.dp),
+            )
+            if (showLabel) {
+                Text(
+                    if (queueing) "Queue" else "Send",
+                    color = foreground,
+                    fontSize = 12.sp,
+                )
+            }
+        }
     }
 }
 

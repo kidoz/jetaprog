@@ -1728,7 +1728,10 @@ private fun AgentComposer(
         }
     editor.synchronize(state.composerInput, selection, state.composerEditId)
     val input = editor.value.text
-    val ready = state.restoration != SessionRestoration.Loading && state.restoration != SessionRestoration.Pending
+    val ready =
+        state.connection != AgentConnection.CONNECTING &&
+            state.restoration != SessionRestoration.Loading && state.restoration != SessionRestoration.Pending
+    val queueing = state.isStreaming || state.queuedPrompts.isNotEmpty()
     var focused by remember { mutableStateOf(false) }
     var historyCursor by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(-1) }
     val userHistory =
@@ -1812,10 +1815,11 @@ private fun AgentComposer(
                 if (input.isEmpty()) {
                     Text(
                         text =
-                            if (state.isStreaming || state.queuedPrompts.isNotEmpty()) {
-                                "Enter queues next · Ctrl/Cmd+Enter steers"
-                            } else {
-                                "Ask anything, @ to mention files, / for commands"
+                            when {
+                                state.connection == AgentConnection.CONNECTING -> "Connecting… You can keep typing."
+                                queueing -> "Queue a follow-up…"
+                                state.turns.isEmpty() -> "Describe your task…"
+                                else -> "Ask a follow-up, @ for files, / for commands"
                             },
                         color = colors.textMuted,
                         fontSize = 13.sp,
@@ -2017,18 +2021,21 @@ private fun AgentComposer(
                 if (state.fullAccess && !separateAccessRow) {
                     FullAccessStatusChip(state.effectiveFullAccess, disableAccess)
                 }
+                if (wideComposer && queueing && hasSendableContent) {
+                    ToolWindowTooltip("Steer the current turn after the active tool finishes") {
+                        IntelliJButton("Steer", onClick = steer, enabled = ready)
+                    }
+                }
                 SendButton(
-                    enabled =
-                        hasSendableContent && state.connection != AgentConnection.CONNECTING &&
-                            state.restoration != SessionRestoration.Loading &&
-                            state.restoration != SessionRestoration.Pending,
+                    enabled = ready && hasSendableContent,
                     onClick = send,
-                    label = if (state.isStreaming || state.queuedPrompts.isNotEmpty()) "Queue message" else "Send",
+                    queueing = queueing,
+                    showLabel = wideComposer,
                 )
             }
-            if (wideComposer && (state.isStreaming || state.queuedPrompts.isNotEmpty())) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            if (wideComposer && queueing) {
+                FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
                     ShortcutHintChip("Enter", "queue")
