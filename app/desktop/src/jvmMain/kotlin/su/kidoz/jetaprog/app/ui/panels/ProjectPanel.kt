@@ -19,26 +19,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,14 +48,18 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -64,7 +67,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -75,14 +78,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.project.FileActionResult
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
 import su.kidoz.jetaprog.app.ui.components.FileIcon
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.focusOutline
@@ -93,10 +94,8 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
-import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.vcs.GitChangeType
-import su.kidoz.jetaprog.vcs.ignore.GitignoreMatcher
 import java.io.File
 
 /**
@@ -137,22 +136,24 @@ public fun ProjectPanel(
     onFileCreated: ((String) -> Unit)? = null,
     activePath: String? = null,
 ) {
-    val projectName = remember(projectPath) { File(projectPath).name }
-    var rootFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-    val ownedExpandedDirs = remember { mutableStateMapOf<String, Boolean>() }
+    val ownedExpandedDirs = remember(projectPath) { mutableStateMapOf<String, Boolean>() }
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
-    val childrenCache = remember { mutableStateMapOf<String, List<File>>() }
-    val selectedPath = activePath
     val tree = rememberLazyListState()
     val horizontal = rememberScrollState()
     val viewport = with(LocalDensity.current) { horizontal.viewportSize.toDp() }
-    var rootExpanded by remember(projectPath) { mutableStateOf(true) }
-    val root = remember(projectPath) { File(projectPath).normalize() }
+    val root = remember(projectPath) { File(projectPath).absoluteFile.normalize() }
     val activeFile =
         remember(root, activePath) {
-            activePath?.let { File(it).normalize() }?.takeIf { it.startsWith(root) && it != root }
+            activePath?.let { File(it).absoluteFile.normalize() }?.takeIf { it.startsWith(root) && it != root }
         }
-    val reveal = remember(activePath) { mutableStateOf<BringIntoViewRequester?>(null) }
+    val project = remember(root, expandedDirs) { ProjectTree(root, expandedDirs) }
+    var filter by remember(root) { mutableStateOf<String?>(null) }
+    val filterFocus = remember { FocusRequester() }
+    val entries = project.rows
+    val rows = remember(entries, filter) { entries.filterProjectEntries(filter.orEmpty()) }
+    var focusPath by remember(root) { mutableStateOf<String?>(null) }
+    var lastFocus by remember(root) { mutableStateOf<String?>(null) }
+    var revealPath by remember(root, activeFile) { mutableStateOf<String?>(null) }
     var pendingAction by remember { mutableStateOf<ProjectFileAction?>(null) }
     var renamingPath by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -166,20 +167,46 @@ public fun ProjectPanel(
         }
     val invalidateGitignore: () -> Unit = { gitignoreEpoch++ }
 
-    // Reloads a directory listing after the tree or disk changes.
-    val reloadDirectory: (String) -> Unit = { path ->
-        val children = listDirectory(path)
-        if (path == projectPath) rootFiles = children else childrenCache[path] = children
+    project.Observe(fileSystem, invalidateGitignore)
+
+    // Expansion may take several asynchronous listings before the target exists.
+    LaunchedEffect(revealPath, rows, project.loading) {
+        val path = revealPath ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.path == path }
+        if (index >= 0) {
+            horizontal.scrollTo(0)
+            tree.scrollToItem(index)
+            revealPath = null
+        } else if (!project.loading) {
+            revealPath = null
+        }
     }
 
-    LaunchedEffect(projectPath) {
-        rootFiles = listDirectory(projectPath)
+    LaunchedEffect(focusPath, rows) {
+        val path = focusPath ?: return@LaunchedEffect
+        val layout = tree.layoutInfo
+        if (layout.visibleItemsInfo.any { it.key == path }) return@LaunchedEffect
+        val index = rows.indexOfFirst { it.path == path }
+        if (index < 0) {
+            focusPath = null
+        } else {
+            // Moving down one row should keep the preceding lines in view.
+            val last = layout.visibleItemsInfo.lastOrNull()
+            val offset =
+                if (last != null && index == last.index + 1) {
+                    (last.size - layout.viewportEndOffset).coerceAtMost(0)
+                } else {
+                    0
+                }
+            tree.scrollToItem(index, offset)
+        }
     }
 
-    // Keep the root in sync with disk; expanded directories watch themselves.
-    WatchDirectory(fileSystem, projectPath) {
-        reloadDirectory(projectPath)
-        invalidateGitignore()
+    val closeFilter: () -> Unit = {
+        filter = null
+        focusPath = lastFocus?.takeIf { path -> entries.any { it.path == path } }
+            ?: activeFile?.absolutePath?.takeIf { path -> entries.any { it.path == path } }
+            ?: root.absolutePath
     }
 
     val runAction: (suspend () -> FileActionResult) -> Unit = { operation ->
@@ -187,7 +214,7 @@ public fun ProjectPanel(
             when (val result = operation()) {
                 is FileActionResult.Success -> {
                     // The watcher refreshes too, but this keeps the tree instant.
-                    File(result.path).parentFile?.path?.let(reloadDirectory)
+                    File(result.path).parentFile?.absolutePath?.let(project::reload)
                 }
 
                 is FileActionResult.Failure -> {
@@ -256,6 +283,19 @@ public fun ProjectPanel(
     ) {
         ToolWindowHeader("Project") {
             ToolWindowButton(
+                icon = Icons.Default.Search,
+                contentDescription = "Filter project tree",
+                tint =
+                    if (filter !=
+                        null
+                    ) {
+                        LocalIntelliJColors.current.accent
+                    } else {
+                        LocalIntelliJColors.current.iconDefault
+                    },
+                onClick = { if (filter == null) filter = "" else closeFilter() },
+            )
+            ToolWindowButton(
                 icon = Icons.Default.MyLocation,
                 contentDescription = "Reveal active file",
                 enabled = activeFile != null,
@@ -265,25 +305,16 @@ public fun ProjectPanel(
                             generateSequence(activeFile.parentFile) { it.parentFile }
                                 .takeWhile { it != root }
                         ancestors.forEach { expandedDirs[it.absolutePath] = true }
-                        rootExpanded = true
-                        val first = activeFile.relativeTo(root).path.substringBefore(File.separatorChar)
-                        val index = rootFiles.indexOfFirst { it.name == first }
-                        if (index >= 0) {
-                            reveal.value = BringIntoViewRequester()
-                            scope.launch {
-                                horizontal.scrollTo(0)
-                                tree.scrollToItem(index + 1)
-                            }
-                        }
+                        project.rootExpanded = true
+                        filter = null
+                        revealPath = activeFile.absolutePath
                     }
                 },
             )
             ToolWindowButton(
                 icon = Icons.Default.Refresh,
                 onClick = {
-                    // Drop cached listings so expanded directories reload from disk.
-                    childrenCache.keys.toList().forEach { path -> childrenCache[path] = listDirectory(path) }
-                    rootFiles = listDirectory(projectPath)
+                    project.refreshAll()
                     invalidateGitignore()
                 },
                 contentDescription = "Refresh",
@@ -302,7 +333,29 @@ public fun ProjectPanel(
             )
         }
 
-        // Project tree
+        filter?.let { query ->
+            ProjectTreeFilter(
+                focus = filterFocus,
+                query = query,
+                onChange = {
+                    filter = it
+                    tree.requestScrollToItem(0)
+                },
+                onClose = closeFilter,
+                onNavigate = {
+                    val text = query.trim()
+                    focusPath = rows.firstOrNull { it.file.name.contains(text, ignoreCase = true) }?.path
+                },
+            )
+            if (rows.isEmpty() && !project.loading) {
+                Text(
+                    "No matches in expanded folders",
+                    color = LocalIntelliJColors.current.textSecondary,
+                    modifier = Modifier.padding(Spacing.md.dp),
+                )
+            }
+        }
+
         LazyColumn(
             state = tree,
             modifier =
@@ -311,46 +364,52 @@ public fun ProjectPanel(
                     .horizontalScroll(horizontal)
                     .padding(vertical = Spacing.xs.dp),
         ) {
-            // Project root
-            item {
+            itemsIndexed(rows, key = { _, entry -> entry.path }) { index, entry ->
+                val path = entry.path
+                val isRoot = entry.depth == 0
+                val ignored = remember(entry, gitignore) { !isRoot && gitignore.isIgnored(path, entry.directory) }
+                val relativePath = remember(entry, root) { entry.file.relativeTo(root).invariantSeparatorsPath }
+                val expanded = project.isExpanded(entry)
                 ProjectTreeNode(
-                    file = File(projectPath),
+                    file = entry.file,
+                    isDirectory = entry.directory,
                     viewport = viewport,
-                    displayName = projectName,
-                    isRoot = true,
-                    isExpanded = rootExpanded,
-                    indent = 0,
-                    isSelected = false,
-                    isIgnored = false,
-                    gitStatus = null,
-                    onFileClick = { }, // Root is always a directory, so no file click action
-                    onToggleExpand = { rootExpanded = !rootExpanded },
-                    menuItems = menuItemsFor,
-                    isRenaming = false,
-                    onRenameCommit = { },
-                    onRenameCancel = { },
-                )
-            }
+                    displayName = entry.file.name,
+                    isRoot = isRoot,
+                    isExpanded = expanded,
+                    indent = entry.depth,
+                    isSelected = !entry.directory && path == activeFile?.absolutePath,
+                    isIgnored = ignored,
+                    gitStatus = if (entry.directory) null else gitStatuses[relativePath],
+                    onFileClick = { onFileOpen(path) },
+                    onToggleExpand = { project.toggle(entry) },
+                    requestFocus = focusPath == path,
+                    onFocused = {
+                        lastFocus = path
+                        if (focusPath == path) focusPath = null
+                    },
+                    onNavigate = { event ->
+                        when {
+                            event.opensTreeFilter() -> {
+                                if (filter == null) filter = "" else filterFocus.requestFocus()
+                                true
+                            }
 
-            // Root files
-            items(if (rootExpanded) rootFiles else emptyList(), key = { it.absolutePath }) { file ->
-                FileTreeNode(
-                    viewport = viewport,
-                    reveal = reveal,
-                    file = file,
-                    projectRoot = projectPath,
-                    indent = 1,
-                    expandedDirs = expandedDirs,
-                    childrenCache = childrenCache,
-                    selectedPath = selectedPath,
-                    onFileClick = onFileOpen,
-                    fileSystem = fileSystem,
-                    gitignore = gitignore,
-                    gitStatuses = gitStatuses,
-                    onGitignoreInvalidate = invalidateGitignore,
+                            event.key == Key.Escape && filter != null -> {
+                                closeFilter()
+                                true
+                            }
+
+                            else -> {
+                                val target = rows.navigationTarget(index, event.key)
+                                if (target != null) focusPath = target.path
+                                target != null
+                            }
+                        }
+                    },
                     menuItems = menuItemsFor,
-                    renamingPath = renamingPath,
-                    onRenameCommit = commitRename,
+                    isRenaming = path == renamingPath,
+                    onRenameCommit = { name -> commitRename(path, name) },
                     onRenameCancel = { renamingPath = null },
                 )
             }
@@ -540,151 +599,57 @@ private fun ProjectFileActionDialogs(
     }
 }
 
-/**
- * Reloads a directory whenever its contents change on disk.
- *
- * Watching is non-recursive and scoped to the composable's lifetime, so only
- * directories actually visible in the tree are watched — a recursive watch of
- * the project root would register every build output directory.
- */
-@Composable
-private fun WatchDirectory(
-    fileSystem: FileSystem?,
-    path: String,
-    onChanged: () -> Unit,
-) {
-    if (fileSystem == null) return
-    LaunchedEffect(path) {
-        runCatching {
-            fileSystem
-                .watch(path, recursive = false)
-                .conflate()
-                .collectLatest {
-                    // Coalesce bursts (a save can emit several events).
-                    delay(WATCH_DEBOUNCE_MS)
-                    onChanged()
-                }
-        }
-    }
+private fun KeyEvent.opensTreeFilter(): Boolean {
+    if (isAltPressed || isShiftPressed) return false
+    val shortcut = isMetaPressed || isCtrlPressed
+    return if (shortcut) key == Key.F else key == Key.Slash
 }
 
-/**
- * Lists visible children of [path], directories first.
- *
- * Build output and tooling directories are hidden — they are churn-heavy noise
- * and expanding them would start file watchers on them. The exclusion set is
- * shared with project-wide search so both views hide the same things. Other
- * dot-files (`.gitignore`, `.editorconfig`, `.github`) stay visible, as they do
- * in IntelliJ and VS Code.
- */
-private fun listDirectory(path: String): List<File> =
-    File(path)
-        .listFiles()
-        ?.filterNot { it.isDirectory && it.name in ProjectTextSearcher.DEFAULT_EXCLUDED_DIRECTORIES }
-        ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-        ?: emptyList()
-
-/** Delay used to coalesce bursts of file-system events. */
-private const val WATCH_DEBOUNCE_MS = 150L
+private fun List<ProjectEntry>.navigationTarget(
+    index: Int,
+    key: Key,
+): ProjectEntry? =
+    when (key) {
+        Key.DirectionUp -> getOrNull(index - 1)
+        Key.DirectionDown -> getOrNull(index + 1)
+        Key.MoveHome -> firstOrNull()
+        Key.MoveEnd -> lastOrNull()
+        Key.DirectionLeft -> subList(0, index).lastOrNull { it.depth < this[index].depth }
+        Key.DirectionRight -> getOrNull(index + 1)?.takeIf { it.depth > this[index].depth }
+        else -> null
+    }
 
 @Composable
-@Suppress("LongParameterList")
-private fun FileTreeNode(
-    file: File,
-    viewport: Dp,
-    reveal: MutableState<BringIntoViewRequester?>,
-    projectRoot: String,
-    indent: Int,
-    expandedDirs: MutableMap<String, Boolean>,
-    childrenCache: MutableMap<String, List<File>>,
-    selectedPath: String?,
-    onFileClick: (String) -> Unit,
-    fileSystem: FileSystem?,
-    gitignore: GitignoreMatcher,
-    gitStatuses: Map<String, GitChangeType>,
-    onGitignoreInvalidate: () -> Unit,
-    menuItems: (File) -> List<ProjectTreeMenuItem>,
-    renamingPath: String?,
-    onRenameCommit: (String, String) -> Unit,
-    onRenameCancel: () -> Unit,
+private fun ProjectTreeFilter(
+    focus: FocusRequester,
+    query: String,
+    onChange: (String) -> Unit,
+    onClose: () -> Unit,
+    onNavigate: () -> Unit,
 ) {
-    val isDirectory = file.isDirectory
-    val path = file.absolutePath
-    val isExpanded = expandedDirs[path] == true
-    // Matching walks the whole ancestor chain, so cache it per row and matcher.
-    val isIgnored = remember(path, isDirectory, gitignore) { gitignore.isIgnored(path, isDirectory) }
-    val relativePath =
-        remember(path, projectRoot) {
-            val root = projectRoot.trimEnd('/', '\\').replace('\\', '/')
-            val normalized = path.replace('\\', '/')
-            if (normalized.startsWith("$root/")) normalized.removePrefix("$root/") else normalized
-        }
-    val gitStatus = if (isDirectory) null else gitStatuses[relativePath]
-
-    // Load children when expanded
-    LaunchedEffect(isExpanded) {
-        if (isDirectory && isExpanded && !childrenCache.containsKey(path)) {
-            childrenCache[path] = listDirectory(path)
-        }
-    }
-
-    // Only expanded directories are watched, so the watcher set matches what is visible.
-    if (isDirectory && isExpanded) {
-        WatchDirectory(fileSystem, path) {
-            childrenCache[path] = listDirectory(path)
-            onGitignoreInvalidate()
-        }
-    }
-
-    Column {
-        ProjectTreeNode(
-            viewport = viewport,
-            reveal = reveal.takeIf { path == selectedPath },
-            file = file,
-            displayName = file.name,
-            isRoot = false,
-            isExpanded = isExpanded,
-            indent = indent,
-            isSelected = !isDirectory && path == selectedPath,
-            isIgnored = isIgnored,
-            gitStatus = gitStatus,
-            onFileClick = { onFileClick(path) },
-            onToggleExpand = {
-                if (isDirectory) {
-                    expandedDirs[path] = !isExpanded
-                }
-            },
-            menuItems = menuItems,
-            isRenaming = path == renamingPath,
-            onRenameCommit = { newName -> onRenameCommit(path, newName) },
-            onRenameCancel = onRenameCancel,
-        )
-
-        // Children
-        if (isExpanded) {
-            childrenCache[path]?.forEach { child ->
-                FileTreeNode(
-                    viewport = viewport,
-                    reveal = reveal,
-                    file = child,
-                    projectRoot = projectRoot,
-                    indent = indent + 1,
-                    expandedDirs = expandedDirs,
-                    childrenCache = childrenCache,
-                    selectedPath = selectedPath,
-                    onFileClick = onFileClick,
-                    fileSystem = fileSystem,
-                    gitignore = gitignore,
-                    gitStatuses = gitStatuses,
-                    onGitignoreInvalidate = onGitignoreInvalidate,
-                    menuItems = menuItems,
-                    renamingPath = renamingPath,
-                    onRenameCommit = onRenameCommit,
-                    onRenameCancel = onRenameCancel,
-                )
-            }
-        }
-    }
+    LaunchedEffect(focus) { focus.requestFocus() }
+    IntelliJTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = "Filter expanded folders",
+        modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        inputModifier =
+            Modifier
+                .focusRequester(focus)
+                .semantics { contentDescription = "Filter by name" }
+                .onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.Escape -> onClose()
+                        Key.DirectionDown, Key.Enter -> onNavigate()
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+        trailingContent = {
+            ToolWindowButton(icon = Icons.Default.Close, contentDescription = "Close tree filter", onClick = onClose)
+        },
+    )
 }
 
 @Composable
@@ -692,7 +657,10 @@ private fun FileTreeNode(
 private fun ProjectTreeNode(
     file: File,
     viewport: Dp,
-    reveal: MutableState<BringIntoViewRequester?>? = null,
+    isDirectory: Boolean,
+    requestFocus: Boolean,
+    onFocused: () -> Unit,
+    onNavigate: (KeyEvent) -> Boolean,
     displayName: String,
     isRoot: Boolean,
     isExpanded: Boolean,
@@ -709,8 +677,7 @@ private fun ProjectTreeNode(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
-    val isDirectory = file.isDirectory
-    val focusManager = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
     var menuOffset by remember(file) { mutableStateOf<IntOffset?>(null) }
     val rowHeight = treeRowHeight()
     val anchor = with(LocalDensity.current) { IntOffset(Spacing.lg.dp.roundToPx(), rowHeight.roundToPx()) }
@@ -722,11 +689,9 @@ private fun ProjectTreeNode(
             else -> Color.Transparent
         }
 
-    val request = reveal?.value
-    if (request != null) {
-        LaunchedEffect(request) {
-            request.bringIntoView()
-            if (reveal.value === request) reveal.value = null
+    if (requestFocus) {
+        LaunchedEffect(Unit) {
+            if (focus.requestFocus()) onFocused()
         }
     }
     Box(modifier = Modifier.fillMaxWidth()) {
@@ -734,7 +699,8 @@ private fun ProjectTreeNode(
             modifier =
                 Modifier
                     .widthIn(min = viewport)
-                    .then(if (request != null) Modifier.bringIntoViewRequester(request) else Modifier)
+                    .focusRequester(focus)
+                    .onFocusChanged { if (it.isFocused) onFocused() }
                     .heightIn(min = treeRowHeight())
                     .background(backgroundColor)
                     .hoverable(interactionSource)
@@ -748,22 +714,15 @@ private fun ProjectTreeNode(
                             menuOffset = anchor
                             return@onPreviewKeyEvent true
                         }
-                        when (it.key) {
-                            Key.DirectionUp -> {
-                                focusManager.moveFocus(FocusDirection.Up)
-                            }
-
-                            Key.DirectionDown -> {
-                                focusManager.moveFocus(FocusDirection.Down)
-                            }
-
-                            Key.DirectionLeft, Key.DirectionRight -> {
-                                if (isDirectory && isExpanded == (it.key == Key.DirectionLeft)) onToggleExpand()
-                                isDirectory
+                        val toggleKey = if (isExpanded) Key.DirectionLeft else Key.DirectionRight
+                        when {
+                            isDirectory && it.key == toggleKey -> {
+                                onToggleExpand()
+                                true
                             }
 
                             else -> {
-                                false
+                                onNavigate(it)
                             }
                         }
                     }.clickable { if (isDirectory) onToggleExpand() else onFileClick() }

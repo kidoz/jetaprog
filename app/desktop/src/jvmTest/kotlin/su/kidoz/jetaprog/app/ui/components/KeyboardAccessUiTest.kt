@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -185,6 +186,7 @@ class KeyboardAccessUiTest {
                         }
                     }
                 }
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("atlas").fetchSemanticsNodes().isNotEmpty() }
                 val row = onNodeWithText("atlas")
                 row.performSemanticsAction(SemanticsActions.RequestFocus)
                 row.performKeyInput {

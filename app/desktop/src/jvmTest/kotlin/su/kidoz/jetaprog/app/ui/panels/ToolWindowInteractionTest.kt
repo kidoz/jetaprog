@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,6 +53,7 @@ class ToolWindowInteractionTest {
                 onNodeWithText(root.name).performClick()
                 onNodeWithText("src").assertDoesNotExist()
                 onNodeWithContentDescription("Reveal active file").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(active.name).fetchSemanticsNodes().isNotEmpty() }
                 val row = onNodeWithText(active.name)
                 row.assertIsDisplayed().assertIsSelected()
                 assertEquals(Dimensions.projectPanelWidth.dp, row.getBoundsInRoot().let { it.right - it.left })
