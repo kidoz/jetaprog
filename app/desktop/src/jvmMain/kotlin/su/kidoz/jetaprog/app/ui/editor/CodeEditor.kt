@@ -551,11 +551,6 @@ public fun CodeEditor(
         )
     }
 
-    val popupOffset = anchorPopup(state.cursor.position, true)
-    val quickFixOffset = anchorPopup(state.quickFixState.position, true)
-    val hoverOffset = anchorPopup(state.hoverState.position, true)
-    val signatureHelpOffset = anchorPopup(state.signatureHelpState.position, false)
-
     // Read by the content area's pointer handling, which outlives recompositions.
     val wordWrapEnabled by rememberUpdatedState(settings.wordWrap)
     val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
@@ -1321,37 +1316,42 @@ public fun CodeEditor(
                         adapter = rememberScrollbarAdapter(horizontalScrollState),
                     )
 
-                    // Completion popup
-                    CompletionPopup(
-                        state = state.completionState,
-                        onItemSelect = onCompletionSelect,
-                        onDismiss = onCompletionDismiss,
-                        offset = popupOffset,
-                    )
+                    // Read scroll offsets only for popups currently anchored to the viewport.
+                    if (state.completionState.isVisible) {
+                        CompletionPopup(
+                            state = state.completionState,
+                            onItemSelect = onCompletionSelect,
+                            onDismiss = onCompletionDismiss,
+                            offset = anchorPopup(state.cursor.position, true),
+                        )
+                    }
 
-                    // Quick fix popup
-                    QuickFixPopup(
-                        state = state.quickFixState,
-                        onSelect = { index -> onIntent(EditorIntent.ApplyQuickFix(index)) },
-                        onDismiss = { onIntent(EditorIntent.DismissQuickFixes) },
-                        offset = quickFixOffset,
-                    )
+                    if (state.quickFixState.isVisible) {
+                        QuickFixPopup(
+                            state = state.quickFixState,
+                            onSelect = { index -> onIntent(EditorIntent.ApplyQuickFix(index)) },
+                            onDismiss = { onIntent(EditorIntent.DismissQuickFixes) },
+                            offset = anchorPopup(state.quickFixState.position, true),
+                        )
+                    }
 
-                    // Hover popup
-                    HoverPopup(
-                        state = state.hoverState,
-                        onDismiss = onHoverDismiss,
-                        offset = hoverOffset,
-                    )
+                    if (state.hoverState.isVisible || state.hoverState.isLoading) {
+                        HoverPopup(
+                            state = state.hoverState,
+                            onDismiss = onHoverDismiss,
+                            offset = anchorPopup(state.hoverState.position, true),
+                        )
+                    }
 
-                    // Signature help popup
-                    SignatureHelpPopup(
-                        state = state.signatureHelpState,
-                        onNextSignature = onSignatureHelpNextSignature,
-                        onPreviousSignature = onSignatureHelpPreviousSignature,
-                        onDismiss = onSignatureHelpDismiss,
-                        offset = signatureHelpOffset,
-                    )
+                    if (state.signatureHelpState.isVisible || state.signatureHelpState.isLoading) {
+                        SignatureHelpPopup(
+                            state = state.signatureHelpState,
+                            onNextSignature = onSignatureHelpNextSignature,
+                            onPreviousSignature = onSignatureHelpPreviousSignature,
+                            onDismiss = onSignatureHelpDismiss,
+                            offset = anchorPopup(state.signatureHelpState.position, false),
+                        )
+                    }
                 }
                 if (settings.showMinimap && minimapFits) {
                     EditorMinimap(
