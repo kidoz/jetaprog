@@ -88,6 +88,21 @@ class EditorViewModelHistoryTest {
             viewModel.dispose()
         }
 
+    @Test
+    fun restoringTabsEntersOnlyTheVisibleLocationInHistory() =
+        runTest {
+            coEvery { fileSystem.exists(any()) } returns true
+            val model = editorViewModel()
+            try {
+                val position = TextPosition(1, 3)
+                model.perform(EditorIntent.RestoreSession(listOf("/w/A.kt", "/w/B.kt"), 0, position))
+                coVerify(exactly = 1) { navigationService.recordNavigation("/w/A.kt", position, any()) }
+                coVerify(exactly = 0) { navigationService.recordNavigation("/w/B.kt", any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
     private fun editorViewModel(): EditorViewModel =
         EditorViewModel(
             fileSystem = fileSystem,

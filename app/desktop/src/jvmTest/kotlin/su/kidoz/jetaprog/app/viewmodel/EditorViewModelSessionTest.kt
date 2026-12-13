@@ -7,7 +7,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -20,6 +25,7 @@ import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
+import java.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -111,6 +117,62 @@ class EditorViewModelSessionTest {
             } finally {
                 original.dispose()
                 restored.dispose()
+            }
+        }
+
+    @Test
+    fun restoreShowsOnlyTheSavedFileDespiteAnUnreadableEarlierTab() =
+        runTest {
+            coEvery { fileSystem.exists(any()) } returns true
+            coEvery { fileSystem.readText("/p/broken.kt", any()) } returns Result.failure(IOException("gone"))
+            val model = EditorViewModel(fileSystem, settingsService)
+            val shown = mutableListOf<String?>()
+            val observer =
+                backgroundScope.launch(Dispatchers.Unconfined) {
+                    model.state
+                        .map { it.activeTab?.name }
+                        .distinctUntilChanged()
+                        .toList(shown)
+                }
+            try {
+                val state =
+                    model.perform(
+                        EditorIntent.RestoreSession(
+                            filePaths = listOf("/p/broken.kt", "/p/a.kt", "/p/b.kt", "/p/c.kt", "/p/c.kt"),
+                            activeTabIndex = 2,
+                            cursor = TextPosition(0, 3),
+                        ),
+                    )
+                assertEquals(listOf(null, "b.kt"), shown)
+                assertEquals(listOf("a.kt", "b.kt", "c.kt"), state.tabs.map { it.name })
+                assertEquals(1, state.activeTabIndex)
+                assertEquals(TextPosition(0, 3), state.cursor.position)
+                assertTrue(state.tokens.isNotEmpty())
+                assertTrue(
+                    model.effects
+                        .take(4)
+                        .toList()
+                        .any { it is EditorEffect.ShowError },
+                )
+            } finally {
+                observer.cancel()
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun restoreCompletesBeforeTheShellCollectsALargeWorkspaceOfOpenEvents() =
+        runTest {
+            coEvery { fileSystem.exists(any()) } returns true
+            val model = EditorViewModel(fileSystem, settingsService)
+            val paths = List(80) { "/p/$it.kt" }
+            try {
+                val state = model.perform(EditorIntent.RestoreSession(paths, activeTabIndex = 17))
+                assertEquals("17.kt", state.activeTab?.name)
+                val events = model.effects.take(paths.size).toList()
+                assertEquals(paths, events.filterIsInstance<EditorEffect.FileOpened>().map { it.path })
+            } finally {
+                model.dispose()
             }
         }
 

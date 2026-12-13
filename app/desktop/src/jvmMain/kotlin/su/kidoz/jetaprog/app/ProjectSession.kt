@@ -1158,7 +1158,7 @@ public class ProjectSession(
         if (state.openTabs.isEmpty()) return
 
         val activeTab = state.openTabs.getOrNull(state.activeTabIndex)
-        editorViewModel.dispatch(
+        editorViewModel.perform(
             EditorIntent.RestoreSession(
                 filePaths = state.openTabs.map { tab -> resolveWorkspacePath(tab.filePath) },
                 activeTabIndex = state.activeTabIndex,

@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
@@ -54,6 +55,26 @@ class CodeEditorCaretUiTest {
                 assertTrue(moved.isNotEmpty(), "click did not move the cursor")
                 assertEquals(7, moved.last())
             }
+        }
+
+    @Test
+    fun firstEditUsesTheSavedCaretOnInitialComposition() =
+        runComposeUiTest {
+            val restored =
+                EditorState(
+                    content = content,
+                    cursor = Cursor(TextPosition(10, 4)),
+                    caretSyncVersion = 1,
+                )
+            var edited = ""
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(state = restored, onContentChange = { edited = it })
+                }
+            }
+            onNode(hasSetTextAction()).performTextInput("!")
+            waitForIdle()
+            assertEquals(content.replace("line 11", "line! 11"), edited)
         }
 
     @Test

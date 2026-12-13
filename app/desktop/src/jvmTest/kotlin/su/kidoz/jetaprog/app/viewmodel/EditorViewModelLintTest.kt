@@ -138,6 +138,27 @@ class EditorViewModelLintTest {
             viewModel.dispose()
         }
 
+    @Test
+    fun restoredFilesAreLintedWhenFirstShown() =
+        runTest {
+            coEvery { fileSystem.exists(any()) } returns true
+            every { lintService.getConfiguration() } returns LintConfiguration()
+            coEvery { lintService.lintFile(any(), any(), any()) } returns listOf(lintResult("problem"))
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.RestoreSession(listOf("/p/A.kt", "/p/B.kt"), 0))
+                model.state.first { it.diagnostics.isNotEmpty() }
+                coVerify(exactly = 0) { lintService.lintFile("file:///p/B.kt", any(), any()) }
+                model.perform(EditorIntent.SwitchTab(1))
+                model.state.first { it.diagnostics.isNotEmpty() }
+                model.perform(EditorIntent.SwitchTab(0))
+                coVerify(exactly = 1) { lintService.lintFile("file:///p/A.kt", any(), any()) }
+                coVerify(exactly = 1) { lintService.lintFile("file:///p/B.kt", any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
     private fun editorViewModel(): EditorViewModel =
         EditorViewModel(
             fileSystem = fileSystem,

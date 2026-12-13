@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.viewmodel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -144,6 +145,7 @@ public class EditorViewModel(
         val version: Int = 1,
         val diskContent: String = content,
         val linkTarget: Path? = null,
+        val lintOnFirstActivation: Boolean = false,
     )
 
     /**
@@ -161,12 +163,6 @@ public class EditorViewModel(
     private var lintJob: Job? = null
     private val autoSaveJobs = mutableMapOf<DocumentUri, Job>()
 
-    /**
-     * Set when the user moves the cursor themselves. A workspace restore that
-     * finishes afterwards must not yank the caret (and scroll) away from where
-     * they are already working.
-     */
-    private var userMovedCursorSinceRestore = false
     private val lspOpenDocuments = mutableSetOf<String>()
     private val undoManagers = mutableMapOf<String, UndoManager>()
     private val incrementalTokenizers = mutableMapOf<String, IncrementalTokenizer>()
@@ -442,7 +438,6 @@ public class EditorViewModel(
             }
 
             is EditorIntent.MoveCursor -> {
-                userMovedCursorSinceRestore = true
                 moveCursor(intent.position)
             }
 
@@ -934,41 +929,75 @@ public class EditorViewModel(
         }
     }
 
+    /**
+     * Restore is serialized with editor input. Read the buffers together, then highlight
+     * only the selected tab. Activating every file in turn also distorts Recent Files.
+     */
     private suspend fun restoreSession(intent: EditorIntent.RestoreSession) {
-        // Opening files does real IO; the user may already be clicking around
-        // in whatever tab is visible. Remember that: a late restore must not
-        // yank the caret and scroll away from where they are working.
-        userMovedCursorSinceRestore = false
-        val existingFiles =
-            intent.filePaths.withIndex().filter { (_, path) ->
-                withContext(Dispatchers.IO) { fileSystem.exists(path) }
-            }
-        existingFiles.forEach { (_, path) ->
-            openFile(path)
-            if (!userMovedCursorSinceRestore && currentState.activeDocumentUri == DocumentUri.file(path)) {
-                intent.cursors[path]?.let { position ->
-                    moveCursor(clampCursorToContent(currentState.content, Cursor(position)).position)
+        val activePath = intent.filePaths.getOrNull(intent.activeTabIndex)
+        val activeUri = activePath?.let { runCatching { DocumentUri.file(it) }.getOrNull() }
+        val failures = mutableListOf<String>()
+        val restored =
+            withContext(Dispatchers.IO) {
+                val seen = documentSessions.keys.toMutableSet()
+                intent.filePaths.mapNotNull { path ->
+                    try {
+                        if (!fileSystem.exists(path)) return@mapNotNull null
+                        val uri = DocumentUri.file(path)
+                        if (uri.value in seen) return@mapNotNull null
+                        val saved = intent.cursors[path]
+                        val position = if (uri == activeUri) intent.cursor ?: saved else saved
+                        val tab = readRestoredTab(path, uri, position)
+                        seen.add(uri.value)
+                        tab
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failures += "Failed to open file: " + failure.message
+                        null
+                    }
                 }
             }
-        }
 
-        val activeIndex = existingFiles.indexOfFirst { it.index == intent.activeTabIndex }
-        if (activeIndex >= 0) {
-            switchTab(activeIndex)
-        }
-        if (!userMovedCursorSinceRestore) {
-            val position =
-                intent.cursor.takeIf { activeIndex >= 0 } ?: intent.cursors[currentState.activeDocumentUri?.toPath()]
-            position?.let {
-                // A restored caret is placed like a jump to it.
-                moveCursor(
-                    clampCursorToContent(currentState.content, Cursor(it)).position,
-                    synchronizeUi = true,
-                    scroll = CaretScroll.Center,
-                )
+        if (restored.isNotEmpty()) {
+            snapshotActiveDocument()
+            for ((_, tab, session) in restored) documentSessions[tab.uri.value] = session
+            val tabs = currentState.tabs + restored.map { it.tab }
+            val index = tabs.indexOfFirst { it.uri == activeUri }.takeIf { it >= 0 } ?: tabs.lastIndex
+            activateTab(tabs, index)
+            syncCursor(currentState.cursor, CaretScroll.Center)
+            recordActiveDocument()
+
+            for ((_, tab, session) in restored) {
+                syncDocumentOpened(tab.uri, session.languageId, session.content)
             }
         }
+        // The shell collects effects only after project initialization returns. A large
+        // workspace can fill the channel before then, so let delivery finish independently.
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            restored.forEach { emitEffect(EditorEffect.FileOpened(it.path)) }
+            failures.forEach { emitEffect(EditorEffect.ShowError(it)) }
+        }
     }
+
+    private suspend fun readRestoredTab(
+        path: String,
+        uri: DocumentUri,
+        position: TextPosition?,
+    ): RestoredTab {
+        val (content, target) = readDocument(path)
+        val cursor = position?.let { clampCursorToContent(content, Cursor(it)) } ?: Cursor.Zero
+        val name = File(path).name
+        val session =
+            DocumentSession(content, detectLanguage(name), cursor, linkTarget = target, lintOnFirstActivation = true)
+        return RestoredTab(path, EditorTab(uri, name), session)
+    }
+
+    private data class RestoredTab(
+        val path: String,
+        val tab: EditorTab,
+        val session: DocumentSession,
+    )
 
     private class ExternalFileChangeException : IllegalStateException("File changed on disk")
 
@@ -1393,6 +1422,11 @@ public class EditorViewModel(
             )
         }
         refreshFindMatches()
+        // Open lint jobs replace each other. Defer each restored file until it becomes visible.
+        if (session.lintOnFirstActivation) {
+            documentSessions[tab.uri.value] = session.copy(lintOnFirstActivation = false)
+            scheduleLint(tab.uri, session.languageId, session.content, LintTrigger.OPEN)
+        }
     }
 
     private fun snapshotActiveDocument() {
@@ -2355,9 +2389,7 @@ public class EditorViewModel(
 
     /**
      * Asks the shell to show the editor after [path] was opened or navigated to on
-     * request. A workspace restore reopens its tabs through [openFile] as well, so
-     * the request is made for the two navigation intents only. Nothing is asked
-     * when the file did not become the active document.
+     * request. Workspace restoration leaves focus and panel visibility alone.
      *
      * [requestFocus] is passed through from the open: navigation asks for the
      * keyboard, a click in the Project tree does not.
