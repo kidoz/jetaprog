@@ -4,8 +4,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -26,6 +28,8 @@ import su.kidoz.jetaprog.common.completion.usageKey
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.language.Hover
@@ -70,6 +74,92 @@ class EditorViewModelCompletionTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun aLongerPrefixRetriesAnIncompleteListOnceAndKeepsLocalMatchesVisible() =
+        runTest {
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returnsMany
+                listOf(
+                    CompletionList(listOf(item("alpha"), item("beta")), isIncomplete = true),
+                    CompletionList(listOf(item("alphabet")), isIncomplete = false),
+                )
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.RequestCompletion(filterText = "a"))
+                model.awaitCompletionItems()
+                model.perform(EditorIntent.UpdateContent("al"))
+                model.perform(EditorIntent.CharacterTyped('l', "al"))
+                assertEquals(
+                    listOf("alpha"),
+                    model.state.value.completionState.items
+                        .map { it.label },
+                )
+                advanceUntilIdle()
+                model.state.first { it.completionState.selectedItem?.label == "alphabet" }
+                coVerify(exactly = 1) {
+                    languageRegistry.provideCompletions(
+                        any(),
+                        any(),
+                        match { it.triggerKind == CompletionTriggerKind.TriggerForIncompleteCompletions },
+                    )
+                }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun aTabSwitchCancelsTheProviderAndClearsThePopup() =
+        runTest {
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            coEvery { languageRegistry.provideCompletions(any(), any(), any()) } coAnswers {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+            val model = editorViewModel()
+            try {
+                for (name in listOf("A", "B")) {
+                    model.perform(
+                        EditorIntent.OpenVirtualDocument(DocumentUri("probe://$name"), name, "al", LanguageId.KOTLIN),
+                    )
+                }
+                model.perform(EditorIntent.RequestCompletion(filterText = "al"))
+                started.await()
+                model.perform(EditorIntent.SwitchTab(0))
+                cancelled.await()
+                assertFalse(model.state.value.completionState.isVisible)
+                assertFalse(model.state.value.completionState.isLoading)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun aDelimiterCancelsDebouncedCompletionAndDropsPreviousCandidates() =
+        runTest {
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.RequestCompletion(filterText = "al"))
+                model.awaitCompletionItems()
+                model.perform(EditorIntent.CharacterTyped('p', "alp"))
+                model.perform(EditorIntent.CharacterTyped(' ', ""))
+                advanceUntilIdle()
+                assertFalse(model.state.value.completionState.isVisible)
+                model.perform(EditorIntent.UpdateCompletionFilter("a"))
+                assertTrue(
+                    model.state.value.completionState.items
+                        .isEmpty(),
+                )
+                coVerify(exactly = 1) { languageRegistry.provideCompletions(any(), any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
 
     @Test
     fun typedRequestsCoalesceIntoOneProviderRoundTrip() =

@@ -691,7 +691,7 @@ public class EditorViewModel(
             val languageId = detectLanguage(fileName)
 
             // Tokenize the content
-            layeredHighlighter.clearSemanticTokens()
+            resetDocumentContext()
             val tokens = tokenize(content, languageId, documentKey = uri.value)
 
             val newTab =
@@ -756,7 +756,7 @@ public class EditorViewModel(
             return
         }
 
-        layeredHighlighter.clearSemanticTokens()
+        resetDocumentContext()
         val tokens = tokenize(intent.content, intent.languageId, documentKey = intent.uri.value)
         val newTab =
             EditorTab(
@@ -795,7 +795,7 @@ public class EditorViewModel(
     private fun setActiveLanguage(languageId: LanguageId) {
         val uri = currentState.activeDocumentUri ?: return
         if (currentState.languageId == languageId) return
-        layeredHighlighter.clearSemanticTokens()
+        resetDocumentContext()
         val tokens = tokenize(currentState.content, languageId, documentKey = uri.value)
         updateState {
             copy(
@@ -876,7 +876,7 @@ public class EditorViewModel(
         val content = session.content
         val languageId = session.languageId
         val cursor = session.cursor
-        layeredHighlighter.clearSemanticTokens()
+        resetDocumentContext()
         val tokens = tokenize(content, languageId, documentKey = uri.value)
         updateState {
             copy(
@@ -1198,7 +1198,7 @@ public class EditorViewModel(
             documentTokens.remove(sourceUri.value)
             clearDiagnostics(sourceUri)
             syncDocumentClosed(sourceUri, sourceLanguageId)
-            layeredHighlighter.clearSemanticTokens()
+            resetDocumentContext()
             val tokens = tokenize(contentToSave, languageId, documentKey = uri.value)
 
             updateState {
@@ -1272,6 +1272,7 @@ public class EditorViewModel(
             }
 
         if (newTabs.isEmpty()) {
+            dismissCompletion()
             updateState {
                 copy(
                     tabs = emptyList(),
@@ -1329,6 +1330,7 @@ public class EditorViewModel(
         lspDiagnostics.clear()
         lintDiagnostics.clear()
         diagnosticRows.clear()
+        dismissCompletion()
         updateState {
             copy(
                 tabs = emptyList(),
@@ -1399,16 +1401,21 @@ public class EditorViewModel(
         activateTab(currentState.tabs, index)
     }
 
+    /** A new buffer or language invalidates both semantic tokens and pending completion results. */
+    private fun resetDocumentContext() {
+        dismissCompletion()
+        layeredHighlighter.clearSemanticTokens()
+    }
+
     private fun activateTab(
         updatedTabs: List<EditorTab>,
         index: Int,
     ) {
         val tab = updatedTabs.getOrNull(index) ?: return
         val session = documentSessions[tab.uri.value] ?: return
-        layeredHighlighter.clearSemanticTokens()
+        resetDocumentContext()
         val tokens = tokenize(session.content, session.languageId, documentKey = tab.uri.value)
 
-        activeSmartExpectedType = null
         updateState {
             copy(
                 tabs = updatedTabs,
@@ -1422,7 +1429,6 @@ public class EditorViewModel(
                 lineChangeMarkers = session.lineChangeMarkers,
                 tokens = tokens,
                 diagnostics = diagnosticsFor(tab.uri),
-                completionState = CompletionState(),
                 hoverState = HoverState(),
                 quickFixState = QuickFixState(),
                 signatureHelpState = SignatureHelpState(),
@@ -1431,7 +1437,7 @@ public class EditorViewModel(
             )
         }
         refreshFindMatches()
-        // Open lint jobs replace each other. Defer each restored file until it becomes visible.
+        // Defer each restored file until it becomes visible.
         if (session.lintOnFirstActivation) {
             documentSessions[tab.uri.value] = session.copy(lintOnFirstActivation = false)
             scheduleLint(tab.uri, session.languageId, session.content, LintTrigger.OPEN)
@@ -1501,6 +1507,9 @@ public class EditorViewModel(
         content: String,
         newCursor: TextPosition? = null,
     ) {
+        // Provider edits and documentation belong to the previous buffer. Keep already
+        // visible candidates for immediate local filtering on the next character.
+        cancelCompletionRequests()
         // Tokenize the new content
         val tokens =
             tokenize(
@@ -1523,6 +1532,12 @@ public class EditorViewModel(
             copy(
                 content = content,
                 documentVersion = documentVersion + 1,
+                completionState =
+                    if (completionState.isLoading) {
+                        completionState.copy(isLoading = false, isVisible = false)
+                    } else {
+                        completionState
+                    },
                 tokens = tokens,
                 tabs = updatedTabs,
                 cursor = newCursor?.let { cursor.moveTo(it) } ?: cursor,
@@ -2502,17 +2517,26 @@ public class EditorViewModel(
             }
 
             character.isLetterOrDigit() || character == '_' -> {
-                val keepSmart = currentState.completionState.isVisible && activeSmartExpectedType != null
-                updateCompletionFilter(prefix)
-                if (prefix.length >= AUTO_COMPLETION_MIN_PREFIX) {
+                val previous = currentState.completionState
+                // requestCompletion already narrows the visible list. Filtering here too ranked
+                // every candidate twice and replaced an incomplete-list retry with a basic request.
+                val pendingTrigger =
+                    previous.triggerKind == CompletionTriggerKind.TriggerCharacter && previous.items.isEmpty()
+                if ((prefix.length >= AUTO_COMPLETION_MIN_PREFIX || pendingTrigger) && !previous.isIncomplete) {
                     requestCompletion(
                         CompletionTriggerKind.Invoked,
                         null,
                         prefix,
-                        smart = keepSmart,
+                        smart = previous.isVisible && activeSmartExpectedType != null,
                         automatic = true,
                     )
+                } else {
+                    updateCompletionFilter(prefix)
                 }
+            }
+
+            else -> {
+                dismissCompletion()
             }
         }
         val signatureHelpVisible = currentState.signatureHelpState.isVisible
@@ -2536,8 +2560,8 @@ public class EditorViewModel(
         smart: Boolean = false,
         automatic: Boolean = false,
     ) {
-        // Cancel any pending completion request
-        completionJob?.cancel()
+        cancelCompletionRequests()
+        if (triggerKind == CompletionTriggerKind.TriggerCharacter) unfilteredCompletionItems = emptyList()
         if (!smart) {
             activeSmartExpectedType = null
         }
@@ -2588,7 +2612,7 @@ public class EditorViewModel(
                         isVisible = provisional.isNotEmpty() || !debounced,
                         isLoading = provisional.isEmpty() && !debounced,
                         items = provisional,
-                        isIncomplete = previous.isIncomplete,
+                        isIncomplete = previous.isIncomplete && triggerKind != CompletionTriggerKind.TriggerCharacter,
                         smartTypeName = provisionalSmart?.takeIf { it.narrowed }?.expectedTypeName,
                         triggerPosition = cursor.position,
                         triggerKind = triggerKind,
@@ -2876,15 +2900,16 @@ public class EditorViewModel(
 
     private suspend fun getCompletionItems(): CompletionList {
         val registry = languageRegistry ?: return CompletionList(emptyList(), isIncomplete = false)
+        val state = currentState
         return withContext(Dispatchers.Default) {
-            val document = TextDocumentAdapter(currentState)
+            val document = TextDocumentAdapter(state)
             val context =
                 CompletionContext(
-                    triggerKind = currentState.completionState.triggerKind,
-                    triggerCharacter = currentState.completionState.triggerCharacter,
+                    triggerKind = state.completionState.triggerKind,
+                    triggerCharacter = state.completionState.triggerCharacter,
                 )
 
-            registry.provideCompletions(document, currentState.cursor.position, context)
+            registry.provideCompletions(document, state.cursor.position, context)
         }
     }
 
@@ -3033,9 +3058,16 @@ public class EditorViewModel(
         column: Int,
     ): Int = positionToOffset(content, TextPosition(line, column))
 
-    private fun dismissCompletion() {
+    private fun cancelCompletionRequests() {
         completionJob?.cancel()
         completionJob = null
+        resolveJob?.cancel()
+        resolveJob = null
+    }
+
+    private fun dismissCompletion() {
+        cancelCompletionRequests()
+        unfilteredCompletionItems = emptyList()
         activeSmartExpectedType = null
         updateState {
             copy(completionState = CompletionState())

@@ -1167,8 +1167,14 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // When completion is visible, handle navigation
-                                            state.completionState.isVisible -> {
+                                            // While a provider is loading, Enter and Tab still edit the buffer.
+                                            state.completionState.isVisible && keyEvent.key == Key.Escape -> {
+                                                onCompletionDismiss()
+                                                true
+                                            }
+
+                                            state.completionState.isVisible &&
+                                                state.completionState.selectedItem != null -> {
                                                 when (keyEvent.key) {
                                                     Key.DirectionUp -> {
                                                         onCompletionMoveUp()
@@ -1195,11 +1201,6 @@ public fun CodeEditor(
                                                                 EditorIntent.ApplyCompletion(it, replaceSuffix = true),
                                                             )
                                                         }
-                                                        true
-                                                    }
-
-                                                    Key.Escape -> {
-                                                        onCompletionDismiss()
                                                         true
                                                     }
 
