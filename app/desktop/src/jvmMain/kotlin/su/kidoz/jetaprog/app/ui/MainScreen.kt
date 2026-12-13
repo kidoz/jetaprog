@@ -228,10 +228,9 @@ public fun MainScreen(app: JetaProgApplication) {
             when (effect) {
                 is NewProjectEffect.ProjectCreated -> {
                     app.openProject(effect.path)
-                    app.notificationCenter.success(
-                        title = "Project created",
-                        message = effect.path,
-                    )
+                    if (app.session.value?.projectPath == effect.path) {
+                        app.notificationCenter.success(title = "Project created", message = effect.path)
+                    }
                 }
 
                 is NewProjectEffect.ShowError -> {

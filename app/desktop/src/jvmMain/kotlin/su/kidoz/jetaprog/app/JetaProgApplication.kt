@@ -30,6 +30,7 @@ import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.ui.dialogs.filepicker.FilePickerViewModel
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeViewModel
 import su.kidoz.jetaprog.app.viewmodel.CloneRepositoryViewModel
@@ -247,6 +248,28 @@ public class JetaProgApplication(
     }
 
     private suspend fun replaceProject(projectPath: String) {
+        welcomeViewModel.perform(WelcomeIntent.OpeningChanged(ProjectOpening(projectPath)))
+        var failed: ProjectOpening? = null
+        try {
+            check(
+                fileSystem.isDirectory(projectPath),
+            ) { "This folder is unavailable. Check its location or reconnect the drive." }
+            startProject(projectPath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val message = failure.message?.takeIf { it.isNotBlank() } ?: "Check the folder and try again."
+            if (_session.value == null) {
+                failed = ProjectOpening(projectPath, message)
+            } else {
+                notificationCenter.error(title = "Could not open project", message = message)
+            }
+        } finally {
+            welcomeViewModel.perform(WelcomeIntent.OpeningChanged(failed))
+        }
+    }
+
+    private suspend fun startProject(projectPath: String) {
         stopSession()
         val server = newProjectMcpServer()
         mcpServer = server
@@ -285,10 +308,6 @@ public class JetaProgApplication(
             startMcp(server, newSession)
             recordRecentProject(projectPath)
             _session.value = newSession
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            notificationCenter.error(title = "Could not open project", message = failure.message)
         } finally {
             if (_session.value == null) {
                 withContext(NonCancellable) {

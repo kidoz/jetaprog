@@ -516,6 +516,19 @@ public object Dimensions {
     public const val welcomeActionsBreakpoint: Int = 900
 
     // Welcome hub
+
+    /** Use the compact welcome rail when a full rail would crowd the project actions. */
+    public const val welcomeRailBreakpoint: Int = 740
+
+    /** Keep Settings reachable when the vertical rail would run out of space. */
+    public const val welcomeRailMinHeight: Int = 320
+
+    /** Show timestamps and keyboard hints only when the project path has enough space. */
+    public const val welcomeDetailsBreakpoint: Int = 440
+
+    /** Reserve room for a recent result below search in short, scaled windows. */
+    public const val welcomeActionMenuHeight: Int = 232
+
     public const val welcomeRailWidth: Int = 230
     public const val welcomeRailItemHeight: Int = 34
     public const val welcomeRecentRowHeight: Int = 60

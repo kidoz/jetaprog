@@ -22,16 +22,27 @@ public data class RecentProject(
     val accentIndex: Int,
 )
 
+/** A project being opened, or a failed attempt that can be retried. */
+@Immutable
+public data class ProjectOpening(
+    val path: String,
+    val failure: String? = null,
+)
+
 /**
  * State for the Welcome Hub.
  *
  * @property query Current search query filtering the recent list.
  * @property recents All known recent projects, most-recent first.
+ * @property loadingRecents True while the initial list is being read.
+ * @property opening Current opening attempt or failure awaiting recovery.
  */
 @Immutable
 public data class WelcomeState(
     val query: String = "",
     val recents: List<RecentProject> = emptyList(),
+    val loadingRecents: Boolean = false,
+    val opening: ProjectOpening? = null,
 ) : State {
     /** [recents] filtered by [query] against project name and path. */
     val filtered: List<RecentProject>
@@ -40,8 +51,8 @@ public data class WelcomeState(
                 recents
             } else {
                 recents.filter {
-                    it.name.contains(query, ignoreCase = true) ||
-                        it.path.contains(query, ignoreCase = true)
+                    it.name.contains(query.trim(), ignoreCase = true) ||
+                        it.path.contains(query.trim(), ignoreCase = true)
                 }
             }
 }
@@ -51,6 +62,11 @@ public sealed interface WelcomeIntent : Intent {
     /** Open the project at [path] (recent-row click). */
     public data class Open(
         val path: String,
+    ) : WelcomeIntent
+
+    /** Reflect a host transition, or clear a failed attempt. */
+    public data class OpeningChanged(
+        val opening: ProjectOpening?,
     ) : WelcomeIntent
 
     /** Start the New Project wizard. */

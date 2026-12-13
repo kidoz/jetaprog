@@ -1,6 +1,5 @@
 package su.kidoz.jetaprog.app.ui.welcome
 
-import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.settings.recent.RecentProjectEntry
 import su.kidoz.jetaprog.settings.recent.RecentProjectsService
@@ -15,15 +14,21 @@ import kotlin.math.abs
  */
 public class WelcomeViewModel(
     private val recentProjectsService: RecentProjectsService,
-) : MviViewModel<WelcomeIntent, WelcomeState, WelcomeEffect>(WelcomeState()) {
+) : MviViewModel<WelcomeIntent, WelcomeState, WelcomeEffect>(WelcomeState(loadingRecents = true)) {
     init {
-        refresh()
+        dispatch(WelcomeIntent.Refresh)
     }
 
     override suspend fun handleIntent(intent: WelcomeIntent) {
         when (intent) {
             is WelcomeIntent.Open -> {
+                if (currentState.opening?.failure == null && currentState.opening != null) return
+                updateState { copy(opening = ProjectOpening(intent.path)) }
                 emitEffect(WelcomeEffect.OpenProject(intent.path))
+            }
+
+            is WelcomeIntent.OpeningChanged -> {
+                updateState { copy(opening = intent.opening) }
             }
 
             is WelcomeIntent.NewProject -> {
@@ -44,7 +49,7 @@ public class WelcomeViewModel(
 
             is WelcomeIntent.Remove -> {
                 val updated = recentProjectsService.remove(intent.path)
-                updateState { copy(recents = updated.toRecentProjects()) }
+                updateState { copy(recents = updated.toRecentProjects(), query = if (updated.isEmpty()) "" else query) }
             }
 
             is WelcomeIntent.OpenInNewWindow -> {
@@ -53,15 +58,8 @@ public class WelcomeViewModel(
 
             is WelcomeIntent.Refresh -> {
                 val loaded = recentProjectsService.load()
-                updateState { copy(recents = loaded.toRecentProjects()) }
+                updateState { copy(recents = loaded.toRecentProjects(), loadingRecents = false, query = "") }
             }
-        }
-    }
-
-    private fun refresh() {
-        viewModelScope.launch {
-            val loaded = recentProjectsService.load()
-            updateState { copy(recents = loaded.toRecentProjects()) }
         }
     }
 
@@ -80,6 +78,6 @@ public class WelcomeViewModel(
         private const val TILE_ACCENT_COUNT = 7
 
         /** Deterministically picks a tile accent index from a project path. */
-        private fun accentIndexFor(path: String): Int = abs(path.hashCode()) % TILE_ACCENT_COUNT
+        private fun accentIndexFor(path: String): Int = abs(path.hashCode() % TILE_ACCENT_COUNT)
     }
 }

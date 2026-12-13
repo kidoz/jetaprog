@@ -1,7 +1,6 @@
 package su.kidoz.jetaprog.app.ui.welcome
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,13 +22,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -42,19 +42,33 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -66,10 +80,13 @@ import su.kidoz.jetaprog.app.plugin.BundledPluginCatalog
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.JetaProgLogo
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.SkeletonList
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -106,10 +123,35 @@ public fun WelcomeScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val settingsState by settingsViewModel.state.collectAsState()
-    var selectedRailIndex by remember { mutableStateOf(0) }
+    WelcomeContent(
+        state,
+        settingsState,
+        nowEpochMillis,
+        viewModel::dispatch,
+        settingsViewModel::dispatch,
+        onOpenSettings,
+        modifier,
+    )
+}
+
+@Composable
+internal fun WelcomeContent(
+    state: WelcomeState,
+    settingsState: SettingsState,
+    nowEpochMillis: Long,
+    onIntent: (WelcomeIntent) -> Unit,
+    onSettings: (SettingsIntent) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedRailIndex by remember(state.opening != null) { mutableIntStateOf(0) }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val compact = maxWidth < Dimensions.compactNavigationBreakpoint.dp
+        if (state.opening != null) {
+            ProjectOpeningPane(state.opening, onIntent)
+            return@BoxWithConstraints
+        }
+        val compact = maxWidth < Dimensions.welcomeRailBreakpoint.dp || maxHeight < Dimensions.welcomeRailMinHeight.dp
         Row(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
             if (compact) {
                 Column(Modifier.width(Dimensions.activityBarWidth.dp).verticalScroll(rememberScrollState())) {
@@ -144,7 +186,7 @@ public fun WelcomeScreen(
                     MainPane(
                         state = state,
                         nowEpochMillis = nowEpochMillis,
-                        onIntent = viewModel::dispatch,
+                        onIntent = onIntent,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -153,7 +195,7 @@ public fun WelcomeScreen(
                     PluginsPane(
                         settingsState = settingsState,
                         onTogglePlugin = { id, enabled ->
-                            settingsViewModel.dispatch(SettingsIntent.TogglePlugin(id, enabled))
+                            onSettings(SettingsIntent.TogglePlugin(id, enabled))
                         },
                         modifier = Modifier.weight(1f),
                     )
@@ -163,8 +205,8 @@ public fun WelcomeScreen(
                     CustomizePane(
                         settingsState = settingsState,
                         onSetTheme = { theme ->
-                            settingsViewModel.dispatch(SettingsIntent.SetTheme(theme))
-                            settingsViewModel.dispatch(SettingsIntent.Apply)
+                            onSettings(SettingsIntent.SetTheme(theme))
+                            onSettings(SettingsIntent.Apply)
                         },
                         onOpenSettings = onOpenSettings,
                         modifier = Modifier.weight(1f),
@@ -173,7 +215,7 @@ public fun WelcomeScreen(
 
                 3 -> {
                     LearnPane(
-                        onIntent = viewModel::dispatch,
+                        onIntent = onIntent,
                         onOpenSettings = onOpenSettings,
                         modifier = Modifier.weight(1f),
                     )
@@ -212,17 +254,17 @@ private fun WelcomeRail(
                 .width(Dimensions.welcomeRailWidth.dp)
                 .fillMaxHeight()
                 .background(LocalIntelliJColors.current.surface)
-                .padding(14.dp),
+                .padding(Spacing.lg.dp),
     ) {
         BrandHeader()
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(Spacing.xl.dp))
         RAIL_ENTRIES.forEachIndexed { index, entry ->
             RailItem(
                 entry = entry,
                 selected = index == selectedIndex,
                 onClick = { onSelect(index) },
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(Spacing.xxs.dp))
         }
         Spacer(Modifier.weight(1f))
         RailItem(
@@ -275,7 +317,9 @@ private fun RailItem(
             Modifier
                 .fillMaxWidth()
                 .height(Dimensions.welcomeRailItemHeight.dp)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                .focusOutline()
+                .semantics { this.selected = selected }
                 .background(if (selected) LocalIntelliJColors.current.accentSubtle else Color.Transparent)
                 .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base }
                 .padding(horizontal = Spacing.md.dp),
@@ -310,32 +354,112 @@ private fun MainPane(
     onIntent: (WelcomeIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxHeight().background(LocalIntelliJColors.current.background),
-        contentPadding = PaddingValues(horizontal = Spacing.xl.dp, vertical = Spacing.lg.dp),
+    val colors = LocalIntelliJColors.current
+    if (state.loadingRecents) {
+        SkeletonList(Dimensions.welcomeRecentRowHeight.dp, count = 3, modifier = modifier)
+        return
+    }
+    if (state.recents.isEmpty()) {
+        FirstProjectPane(modifier, onIntent)
+        return
+    }
+    val results = remember(state) { state.filtered }
+    val search = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    var index by remember(results, state.query) { mutableIntStateOf(0) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(search) { search.requestFocus() }
+    LaunchedEffect(index, results, focused) {
+        if (focused && results.isNotEmpty()) list.revealSelection(index)
+    }
+    BoxWithConstraints(
+        modifier.fillMaxHeight().padding(Spacing.lg.dp).onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown && it.key == Key.F && (it.isCtrlPressed || it.isMetaPressed)) {
+                search.requestFocus()
+                true
+            } else {
+                false
+            }
+        },
     ) {
-        item { ActionBar(query = state.query, onIntent = onIntent, showSearch = state.recents.isNotEmpty()) }
-        item {
-            Spacer(Modifier.height(Spacing.xl.dp))
-            Text(
-                text = "RECENT PROJECTS",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
-                letterSpacing = 2.sp,
-                fontFamily = JetaProgFonts.jetBrainsMono,
+        val details = maxWidth >= Dimensions.welcomeDetailsBreakpoint.dp
+        val short = maxHeight < Dimensions.welcomeActionMenuHeight.dp
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
+            ActionBar(
+                query = state.query,
+                onIntent = onIntent,
+                search = search,
+                short = short,
+                inputModifier =
+                    Modifier.onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            event.key == Key.Escape && state.query.isNotEmpty() -> {
+                                onIntent(WelcomeIntent.Search(""))
+                            }
+
+                            results.isEmpty() -> {
+                                return@onPreviewKeyEvent false
+                            }
+
+                            event.key == Key.DirectionDown -> {
+                                index = (index + 1).coerceAtMost(results.lastIndex)
+                            }
+
+                            event.key == Key.DirectionUp -> {
+                                index = (index - 1).coerceAtLeast(0)
+                            }
+
+                            event.key == Key.Enter || event.key == Key.NumPadEnter -> {
+                                onIntent(
+                                    WelcomeIntent.Open(results[index].path),
+                                )
+                            }
+
+                            else -> {
+                                return@onPreviewKeyEvent false
+                            }
+                        }
+                        true
+                    },
             )
-            Spacer(Modifier.height(Spacing.sm.dp))
-        }
-        if (state.filtered.isEmpty()) {
-            item { EmptyRecents(hasQuery = state.query.isNotBlank()) }
-        } else {
-            items(state.filtered, key = { it.path }) { project ->
-                RecentRow(
-                    project = project,
-                    nowEpochMillis = nowEpochMillis,
-                    onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
-                    onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val count = if (state.query.isBlank()) "${results.size}" else "${results.size} of ${state.recents.size}"
+                Text(
+                    "Recent projects · $count",
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                if (focused && details && results.isNotEmpty()) {
+                    Spacer(Modifier.weight(1f))
+                    Text("Arrow keys select · Enter opens", color = colors.textSecondary, fontSize = 11.sp)
+                }
+            }
+            if (results.isEmpty()) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+                ) {
+                    Text("No projects match your search.", color = colors.textSecondary, fontSize = 13.sp)
+                    IntelliJButton("Show all projects", {
+                        onIntent(WelcomeIntent.Search(""))
+                        search.requestFocus()
+                    })
+                }
+            } else {
+                LazyColumn(state = list) {
+                    itemsIndexed(results, key = { _, project -> project.path }) { row, project ->
+                        RecentRow(
+                            project = project,
+                            nowEpochMillis = nowEpochMillis,
+                            selected = focused && index == row,
+                            showTime = details,
+                            onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
+                            onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -345,32 +469,69 @@ private fun MainPane(
 internal fun ActionBar(
     query: String,
     onIntent: (WelcomeIntent) -> Unit,
-    showSearch: Boolean = true,
+    search: FocusRequester = remember { FocusRequester() },
+    short: Boolean = false,
+    inputModifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        if (maxWidth >= Dimensions.welcomeActionsBreakpoint.dp) {
+        val wide = maxWidth >= Dimensions.welcomeActionsBreakpoint.dp
+        val field: @Composable (Modifier) -> Unit = { modifier ->
+            IntelliJTextField(
+                value = query,
+                onValueChange = { onIntent(WelcomeIntent.Search(it)) },
+                modifier = modifier,
+                placeholder = "Search projects",
+                inputModifier =
+                    inputModifier.focusRequester(search).semantics {
+                        contentDescription =
+                            "Search recent projects"
+                    },
+                trailingContent = {
+                    if (query.isEmpty()) {
+                        Icon(
+                            Icons.Filled.Search,
+                            null,
+                            tint = LocalIntelliJColors.current.textSecondary,
+                            modifier = Modifier.size(Dimensions.iconMd.dp),
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Close,
+                            "Clear search",
+                            tint = LocalIntelliJColors.current.textSecondary,
+                            modifier =
+                                Modifier
+                                    .size(
+                                        Dimensions.compactActionSize.dp,
+                                    ).focusOutline()
+                                    .clickable(role = Role.Button) {
+                                        onIntent(WelcomeIntent.Search(""))
+                                        search.requestFocus()
+                                    }.padding(Spacing.xs.dp),
+                        )
+                    }
+                },
+            )
+        }
+        if (short && !wide) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                field(Modifier.weight(1f))
+                CompactProjectActions(onIntent)
+            }
+        } else if (wide) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
             ) {
-                if (showSearch) {
-                    SearchField(
-                        query = query,
-                        onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                field(Modifier.weight(1f))
                 WelcomeActions(onIntent)
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
-                if (showSearch) {
-                    SearchField(
-                        query = query,
-                        onQueryChange = { onIntent(WelcomeIntent.Search(it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                field(Modifier.fillMaxWidth())
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -408,61 +569,11 @@ private fun WelcomeActions(onIntent: (WelcomeIntent) -> Unit) {
 }
 
 @Composable
-private fun SearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier =
-            modifier
-                .height(Dimensions.inputHeight.dp)
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
-                .background(LocalIntelliJColors.current.inputBackground)
-                .border(
-                    width = 1.dp,
-                    color = LocalIntelliJColors.current.border,
-                    shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp),
-                ).padding(horizontal = Spacing.md.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = null,
-            tint = LocalIntelliJColors.current.textMuted,
-            modifier = Modifier.size(17.dp),
-        )
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search projects",
-                    color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 13.sp,
-                    fontFamily = JetaProgFonts.jetBrainsMono,
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle =
-                    TextStyle(
-                        color = LocalIntelliJColors.current.textPrimary,
-                        fontSize = 13.sp,
-                        fontFamily = JetaProgFonts.jetBrainsMono,
-                    ),
-                cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
 private fun RecentRow(
     project: RecentProject,
     nowEpochMillis: Long,
+    selected: Boolean,
+    showTime: Boolean,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -475,18 +586,24 @@ private fun RecentRow(
                 .fillMaxWidth()
                 .height(Dimensions.welcomeRecentRowHeight.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
-                .background(if (isHovered) LocalIntelliJColors.current.welcomeRecentRowHover else Color.Transparent)
+                .background(
+                    when {
+                        selected -> LocalIntelliJColors.current.treeSelectionBackground
+                        isHovered -> LocalIntelliJColors.current.welcomeRecentRowHover
+                        else -> Color.Transparent
+                    },
+                ).semantics { this.selected = selected }
                 .focusOutline()
                 .hoverable(interactionSource)
                 .clickable(onClick = onOpen)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(36.dp)
+                    .size(Dimensions.inputHeight.dp)
                     .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                     .background(welcomeTileAccent(index = project.accentIndex)),
             contentAlignment = Alignment.Center,
@@ -518,23 +635,27 @@ private fun RecentRow(
                 modifier = Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)),
             )
         }
-        Text(
-            text = relativeTime(project.lastOpenedEpochMillis, nowEpochMillis),
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 12.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
-        )
+        if (showTime) {
+            Text(
+                text = relativeTime(project.lastOpenedEpochMillis, nowEpochMillis),
+                color = LocalIntelliJColors.current.textMuted,
+                fontSize = 12.sp,
+                fontFamily = JetaProgFonts.jetBrainsMono,
+            )
+        }
         var menuAnchorPx by remember { mutableStateOf(0) }
         Box(modifier = Modifier.onSizeChanged { menuAnchorPx = it.height }) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
-                contentDescription = "Project options",
-                tint = LocalIntelliJColors.current.scrollbarThumb,
+                contentDescription = "Options for ${project.name}",
+                tint = LocalIntelliJColors.current.textSecondary,
                 modifier =
                     Modifier
-                        .size(18.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = { menuExpanded = true }),
+                        .size(Dimensions.brandIconSize.dp)
+                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                        .focusOutline()
+                        .clickable(role = Role.Button, onClick = { menuExpanded = true })
+                        .padding(Spacing.sm.dp),
             )
             RecentRowMenu(
                 expanded = menuExpanded,
@@ -569,13 +690,13 @@ private fun RecentRowMenu(
                         .popupChrome(Dimensions.cornerRadius.dp)
                         .padding(vertical = Spacing.xs.dp),
             ) {
-                RecentRowMenuItem(text = "Remove from list") {
-                    onDismiss()
-                    onRemove()
-                }
                 RecentRowMenuItem(text = "Copy path") {
                     onDismiss()
                     onCopyPath()
+                }
+                RecentRowMenuItem(text = "Remove from list") {
+                    onDismiss()
+                    onRemove()
                 }
             }
         }
@@ -600,18 +721,6 @@ private fun RecentRowMenuItem(
 /** Puts [text] on the system clipboard. */
 private fun copyToClipboard(text: String) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-}
-
-@Composable
-private fun EmptyRecents(hasQuery: Boolean) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-        Text(
-            text = if (hasQuery) "No projects match your search." else "No recent projects yet.",
-            color = LocalIntelliJColors.current.textMuted,
-            fontSize = 13.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
-        )
-    }
 }
 
 /** Formats an epoch-millis timestamp as a coarse relative time (e.g. "2 hours ago"). */

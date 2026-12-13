@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
@@ -18,6 +19,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * Stored settings must be in effect before the first frame is drawn: the theme picks the
@@ -53,6 +57,31 @@ class JetaProgApplicationSettingsTest {
                 assertEquals(Theme.LIGHT, app.appearanceSettings.first().theme)
             } finally {
                 app.shutdown()
+            }
+        }
+
+    @Test
+    fun missingProjectReturnsToWelcomeWithoutCreatingTheFolder() =
+        runTest {
+            val root = Files.createTempDirectory("jetaprog-missing").toFile()
+            val path = root.resolve("missing")
+            val app =
+                JetaProgApplication(
+                    settingsStorage = InMemorySettingsStorage(),
+                    windowStateStore = WindowStateStore(root.resolve("window-state.json")),
+                )
+            try {
+                app.openProject(path.absolutePath)
+                val attempt = assertNotNull(app.welcomeViewModel.state.value.opening)
+                assertEquals(path.absolutePath, attempt.path)
+                assertNotNull(attempt.failure)
+                assertNull(app.session.value)
+                assertFalse(path.exists())
+                app.welcomeViewModel.perform(WelcomeIntent.OpeningChanged(null))
+                assertNull(app.welcomeViewModel.state.value.opening)
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
             }
         }
 
