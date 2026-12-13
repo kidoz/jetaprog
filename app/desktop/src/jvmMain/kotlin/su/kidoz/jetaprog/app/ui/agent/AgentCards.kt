@@ -214,7 +214,7 @@ internal fun ToolCallCard(
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            ToolStatusIndicator(block.status)
+            ToolStatusIndicator(block.displayStatus)
             Icon(
                 imageVector = if (block.expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                 contentDescription = null,

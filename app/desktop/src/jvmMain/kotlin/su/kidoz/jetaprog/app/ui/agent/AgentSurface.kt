@@ -1081,21 +1081,42 @@ private fun ContextChip(fileName: String) {
     }
 }
 
+/** A completed call can report a failed process. Preserve explicit interruption and live state. */
+internal val Block.Tool.displayStatus: ToolStatus
+    get() =
+        when {
+            terminalRunning -> ToolStatus.RUNNING
+            status == ToolStatus.OK && exitCode != null && exitCode != 0 -> ToolStatus.FAILED
+            else -> status
+        }
+
 /** One run of consecutive tool calls, rendered as a single collapsible ledger group. */
 internal data class ToolGroup(
     val tools: List<Block.Tool>,
 ) {
     /** A group that is still receiving updates, or that contains a failure, opens by itself. */
     val openByDefault: Boolean
-        get() = tools.any { it.status == ToolStatus.RUNNING || it.status == ToolStatus.FAILED || it.terminalRunning }
+        get() = running || failures > 0 || tools.any { it.expanded }
+
+    val running: Boolean
+        get() = tools.any { it.displayStatus == ToolStatus.RUNNING }
+
+    val failures: Int
+        get() = tools.count { it.displayStatus == ToolStatus.FAILED }
 
     val totalDurationMillis: Long
         get() = tools.sumOf { it.durationMillis ?: 0L }
 
     val label: String
-        get() = "${if (tools.size == 1) "Ran 1 tool" else "Ran ${tools.size} tools"}${formatDuration(
-            totalDurationMillis,
-        )}"
+        get() {
+            val count = if (tools.size == 1) "1 tool" else "${tools.size} tools"
+            val active = tools.count { it.displayStatus == ToolStatus.RUNNING }
+            return when {
+                active == 0 -> "Ran $count${formatDuration(totalDurationMillis)}"
+                active == tools.size -> "Running $count"
+                else -> "$active of ${tools.size} running"
+            }
+        }
 }
 
 /**
@@ -1181,7 +1202,8 @@ private fun ToolGroupView(
     group: ToolGroup,
     dispatch: (AgentIntent) -> Unit,
 ) {
-    var expanded by remember(group.tools.first().id, group.tools.last().id, group.tools.size) {
+    val failures = group.failures
+    var expanded by remember(group.tools.first().id, group.tools.last().id, group.tools.size, failures) {
         mutableStateOf(group.openByDefault)
     }
     Column(
@@ -1194,7 +1216,17 @@ private fun ToolGroupView(
     ) {
         DisclosureRow(
             label = group.label,
-            summary = group.tools.lastOrNull()?.name,
+            summary =
+                group.tools
+                    .lastOrNull()
+                    ?.name
+                    ?.takeIf { !expanded && failures == 0 },
+            trailing =
+                if (failures > 0) {
+                    { StatusChip("$failures failed", tone = StatusTone.ERROR) }
+                } else {
+                    null
+                },
             expanded = expanded,
             onToggle = { expanded = !expanded },
             onClickLabel = "Show or hide tool calls",
@@ -1229,7 +1261,9 @@ private fun ToolLedgerRow(
         primaryLocation?.let { loc ->
             loc.path.substringAfterLast('/').substringAfterLast('\\') + (loc.line?.let { ":$it" } ?: "")
         }
-    val showingTerminal = tool.terminalId != null && (tool.terminalRunning || tool.expanded)
+    var liveCollapsed by remember(tool.id, tool.terminalRunning) { mutableStateOf(false) }
+    val expanded = if (tool.terminalRunning) !liveCollapsed else tool.expanded
+    val showingTerminal = expanded && (tool.terminalId != null || !tool.command.isNullOrBlank())
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier =
@@ -1239,9 +1273,10 @@ private fun ToolLedgerRow(
                     .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                     .semantics {
                         contentDescription = "${tool.name} tool call"
-                        stateDescription = if (tool.expanded) "Expanded" else "Collapsed"
-                    }.clickable(role = Role.Button, onClick = onToggle)
-                    .padding(horizontal = Spacing.sm.dp),
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }.clickable(role = Role.Button) {
+                        if (tool.terminalRunning) liveCollapsed = !liveCollapsed else onToggle()
+                    }.padding(horizontal = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
@@ -1258,9 +1293,9 @@ private fun ToolLedgerRow(
             ) {
                 Text(
                     text = tool.name,
-                    color = if (tool.status == ToolStatus.FAILED) colors.error else colors.editorIdentifier,
+                    color = if (tool.displayStatus == ToolStatus.FAILED) colors.error else colors.editorIdentifier,
                     fontSize = 12.sp,
-                    maxLines = 1,
+                    maxLines = if (expanded) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -1305,19 +1340,35 @@ private fun ToolLedgerRow(
                     onClick = { onKillTerminal(tool.terminalId) },
                 )
             }
-            ToolStatusIndicator(tool.status)
+            ToolStatusIndicator(tool.displayStatus)
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
         }
         if (showingTerminal) {
             TerminalOutputBlock(
                 tool = tool,
                 modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
             )
-        } else if (tool.expanded && !tool.result.isNullOrBlank()) {
-            CodeBlock(
-                tool.result,
-                tint = if (tool.status == ToolStatus.FAILED) colors.error else null,
-                modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            )
+        } else if (expanded) {
+            SelectionContainer {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    if (tool.args.isNotBlank()) CodeBlock(tool.args)
+                    val output =
+                        when {
+                            !tool.result.isNullOrBlank() -> tool.result
+                            tool.displayStatus == ToolStatus.RUNNING -> "Waiting for output…"
+                            else -> "No output."
+                        }
+                    CodeBlock(output, tint = if (tool.displayStatus == ToolStatus.FAILED) colors.error else null)
+                }
+            }
         }
     }
 }
@@ -1345,28 +1396,28 @@ private fun TerminalOutputBlock(
                 .background(colors.codeBlockBackground)
                 .border(Dimensions.dividerThickness.dp, colors.divider, shape),
     ) {
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .background(colors.surface)
                     .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            Text(
-                text = "$ ${tool.command ?: tool.name}",
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                fontFamily = JetaProgFonts.codeFont,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            SelectionContainer {
+                Text(
+                    text = tool.command?.let { "$ $it" } ?: tool.name,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                )
+            }
             if (tool.terminalOutputTruncated) {
                 StatusChip(text = "Truncated", tone = StatusTone.WARNING, fontSize = 10.sp)
             }
-            if (tool.terminalRunning) {
+            if (tool.displayStatus == ToolStatus.RUNNING) {
                 StatusChip(text = "Running", tone = StatusTone.ACCENT, fontSize = 10.sp)
             } else if (tool.exitCode != null) {
                 StatusChip(
@@ -1392,14 +1443,14 @@ private fun TerminalOutputBlock(
                     SelectionContainer {
                         Text(
                             text = output,
-                            color = if (tool.status == ToolStatus.FAILED) colors.error else colors.textPrimary,
+                            color = if (tool.displayStatus == ToolStatus.FAILED) colors.error else colors.textPrimary,
                             fontSize = 11.5.sp,
                             fontFamily = JetaProgFonts.codeFont,
                         )
                     }
                 }
 
-                tool.terminalRunning -> {
+                tool.displayStatus == ToolStatus.RUNNING -> {
                     Text(
                         text = "Waiting for output…",
                         color = colors.textMuted,
