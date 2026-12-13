@@ -27,6 +27,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** F2 / Shift+F2 walk the document's diagnostics in order and wrap around. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,6 +57,54 @@ class EditorViewModelDiagnosticNavigationTest {
 
     private fun diagnostic(line: Int) =
         LanguageDiagnostic(range = TextRange(TextPosition(line, 2), TextPosition(line, 6)), message = "problem")
+
+    @Test
+    fun changingOneSourceKeepsOtherFilesAndDeduplicatesOverlappingSources() =
+        runTest {
+            val model =
+                EditorViewModel(
+                    fileSystem = fileSystem,
+                    settingsService = settingsService,
+                    languageRegistry = languageRegistry,
+                )
+            try {
+                val active = "file:///w/A.kt"
+                val other = "file:///w/B.kt"
+                val publish = diagnosticsListener.captured
+                publish("server", active, listOf(diagnostic(2)))
+                model.perform(EditorIntent.OpenFile("/w/A.kt"))
+                assertEquals(
+                    2,
+                    model.state.value.diagnostics
+                        .single()
+                        .range.start.line,
+                )
+                publish("other", other, listOf(diagnostic(4)))
+                val otherRow =
+                    model.state.value.workspaceDiagnostics
+                        .last()
+                publish("second", active, listOf(diagnostic(2), diagnostic(3)))
+                assertEquals(
+                    listOf(2, 3),
+                    model.state.value.diagnostics
+                        .map { it.range.start.line },
+                )
+                publish("server", active, emptyList())
+                assertEquals(2, model.state.value.diagnostics.size)
+                publish("second", active, emptyList())
+                assertTrue(
+                    model.state.value.diagnostics
+                        .isEmpty(),
+                )
+                assertSame(
+                    otherRow,
+                    model.state.value.workspaceDiagnostics
+                        .single(),
+                )
+            } finally {
+                model.dispose()
+            }
+        }
 
     @Test
     fun nextAndPreviousDiagnosticWalkInOrderAndWrap() =

@@ -159,7 +159,7 @@ public class EditorViewModel(
     private var resolveJob: Job? = null
     private var hoverJob: Job? = null
     private var signatureHelpJob: Job? = null
-    private var lintJob: Job? = null
+    private val lintJobs = mutableMapOf<DocumentUri, Job>()
     private val autoSaveJobs = mutableMapOf<DocumentUri, Job>()
 
     private val lspOpenDocuments = mutableSetOf<String>()
@@ -169,6 +169,7 @@ public class EditorViewModel(
     /** LSP diagnostics keyed by document URI, then by the server that published them. */
     private val lspDiagnostics = mutableMapOf<String, MutableMap<String, List<Diagnostic>>>()
     private val lintDiagnostics = mutableMapOf<String, List<Diagnostic>>()
+    private val diagnosticRows = sortedMapOf<String, List<WorkspaceDiagnostic>>()
 
     // Read by navigation from a background thread (see openDocumentContent).
     private val documentSessions = ConcurrentHashMap<String, DocumentSession>()
@@ -202,9 +203,12 @@ public class EditorViewModel(
         }
 
         languageRegistry?.onDiagnostics { source, uri, diagnostics ->
-            lspDiagnostics.getOrPut(uri) { mutableMapOf() }[source] =
-                diagnostics.map { it.toEditorDiagnostic() }
-            refreshDiagnosticsState()
+            // Language servers can publish from a background thread. Merge on the editor dispatcher.
+            viewModelScope.launch {
+                lspDiagnostics.getOrPut(uri) { mutableMapOf() }[source] =
+                    diagnostics.map { it.toEditorDiagnostic() }
+                refreshDiagnosticsState(uri)
+            }
         }
         languageRegistry?.onWorkspaceEdit { label, edit ->
             withContext(Dispatchers.Main) {
@@ -714,7 +718,7 @@ public class EditorViewModel(
                     documentVersion = 1,
                     languageId = languageId,
                     tokens = tokens,
-                    diagnostics = emptyList(),
+                    diagnostics = diagnosticsFor(uri),
                     cursor = Cursor.Zero,
                     scrollLine = 0,
                     lineChangeMarkers = emptyMap(),
@@ -776,7 +780,7 @@ public class EditorViewModel(
                 documentVersion = 1,
                 languageId = intent.languageId,
                 tokens = tokens,
-                diagnostics = emptyList(),
+                diagnostics = diagnosticsFor(intent.uri),
                 cursor = Cursor.Zero,
                 scrollLine = 0,
                 lineChangeMarkers = emptyMap(),
@@ -1212,7 +1216,7 @@ public class EditorViewModel(
                     documentVersion = 1,
                     languageId = languageId,
                     tokens = tokens,
-                    diagnostics = emptyList(),
+                    diagnostics = diagnosticsFor(uri),
                     isSaving = false,
                 )
             }
@@ -1318,16 +1322,19 @@ public class EditorViewModel(
         undoManagers.clear()
         documentTokens.clear()
         documentSessions.clear()
-        lintJob?.cancel()
+        lintJobs.values.forEach { it.cancel() }
+        lintJobs.clear()
         autoSaveJobs.values.forEach { it.cancel() }
         autoSaveJobs.clear()
         lspDiagnostics.clear()
         lintDiagnostics.clear()
+        diagnosticRows.clear()
         updateState {
             copy(
                 tabs = emptyList(),
                 activeTabIndex = -1,
                 activeDocumentUri = null,
+                workspaceDiagnostics = emptyList(),
                 content = "",
                 tokens = TokenList(emptyList()),
                 diagnostics = emptyList(),
@@ -3703,24 +3710,18 @@ public class EditorViewModel(
         SAVE,
     }
 
-    /**
-     * Publish the merged LSP and lint diagnostics for the active document.
-     */
-    private fun refreshDiagnosticsState() {
-        val activeUri = currentState.activeDocumentUri?.value
-        val workspaceDiagnostics =
-            (lspDiagnostics.keys + lintDiagnostics.keys)
-                .distinct()
-                .sorted()
-                .flatMap { uri ->
-                    mergedDiagnostics(uri).map { diagnostic ->
-                        WorkspaceDiagnostic(DocumentUri(uri), diagnostic)
-                    }
-                }
+    /** Rebuild rows only for the document that changed, preserving URI order in Problems. */
+    private fun refreshDiagnosticsState(uri: String) {
+        val document = DocumentUri(uri)
+        val merged = mergedDiagnostics(uri)
+        val rows = merged.map { WorkspaceDiagnostic(document, it) }
+        if (rows == diagnosticRows[uri].orEmpty()) return
+        if (rows.isEmpty()) diagnosticRows.remove(uri) else diagnosticRows[uri] = rows
+        val workspace = diagnosticRows.values.flatten()
         updateState {
             copy(
-                diagnostics = activeUri?.let(::mergedDiagnostics).orEmpty(),
-                workspaceDiagnostics = workspaceDiagnostics,
+                diagnostics = if (activeDocumentUri == document) merged else diagnostics,
+                workspaceDiagnostics = workspace,
             )
         }
     }
@@ -3762,9 +3763,9 @@ public class EditorViewModel(
             }
         if (!triggerEnabled) return
 
-        lintJob?.cancel()
-        lintJob =
-            viewModelScope.launch {
+        lintJobs.remove(uri)?.cancel()
+        val job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
                 // Debounce while typing so analysis runs on settled content
                 if (trigger == LintTrigger.TYPE) {
                     delay(configuration.lintOnTypeDelayMs)
@@ -3773,9 +3774,15 @@ public class EditorViewModel(
                     withContext(Dispatchers.Default) {
                         service.lintFile(uri.value, languageId.value, content)
                     }
+                if (lintJobs[uri] !== coroutineContext[Job]) return@launch
+                lintJobs.remove(uri)
+                val session = documentSessions[uri.value] ?: return@launch
+                if (session.content != content || session.languageId != languageId) return@launch
                 lintDiagnostics[uri.value] = DiagnosticConverter.toDiagnostics(results)
-                refreshDiagnosticsState()
+                refreshDiagnosticsState(uri.value)
             }
+        lintJobs[uri] = job
+        job.start()
     }
 
     /**
@@ -3789,9 +3796,10 @@ public class EditorViewModel(
     }
 
     private fun clearDiagnostics(uri: DocumentUri) {
+        lintJobs.remove(uri)?.cancel()
         lspDiagnostics.remove(uri.value)
         lintDiagnostics.remove(uri.value)
-        refreshDiagnosticsState()
+        refreshDiagnosticsState(uri.value)
     }
 
     private fun LanguageDiagnostic.toEditorDiagnostic(): Diagnostic =

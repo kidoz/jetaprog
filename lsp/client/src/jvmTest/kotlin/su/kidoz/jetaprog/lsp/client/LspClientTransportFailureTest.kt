@@ -7,17 +7,23 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.CompletionParams
+import su.kidoz.jetaprog.lsp.protocol.DidChangeTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DidOpenTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcMessage
+import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcResponse
 import su.kidoz.jetaprog.lsp.protocol.LspMethod
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
+import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentChangeEvent
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentIdentifier
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentItem
+import su.kidoz.jetaprog.lsp.protocol.VersionedTextDocumentIdentifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,6 +52,8 @@ class LspClientTransportFailureTest {
             if (message is JsonRpcRequest && message.method == LspMethod.INITIALIZE) {
                 val capabilities = JsonObject(mapOf("capabilities" to JsonObject(emptyMap())))
                 incomingChannel.send(JsonRpcResponse(message.id, capabilities, null))
+            } else if (message is JsonRpcRequest && message.method == LspMethod.SHUTDOWN) {
+                incomingChannel.send(JsonRpcResponse(message.id, JsonObject(emptyMap()), null))
             }
         }
 
@@ -55,6 +63,44 @@ class LspClientTransportFailureTest {
     }
 
     private val params = CompletionParams(TextDocumentIdentifier("file:///tmp/a.cpp"), LspPosition(0, 0))
+
+    @Test
+    fun staleDiagnosticsCannotClearANewerVersionButUnversionedAndWorkspaceReportsArrive() =
+        runBlocking {
+            val transport = DroppingTransport()
+            val client = LspClient(transport, LspClientConfig(serverName = "fake", rootUri = "file:///tmp"))
+            val active = "file:///tmp/a.cpp"
+            val other = "file:///tmp/b.cpp"
+            val received = Channel<Pair<String, Int?>>(Channel.UNLIMITED)
+            client.onDiagnostics { received.trySend(it.uri to it.version) }
+            client.start()
+            try {
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(active, "cpp", 1, "a")))
+                client.didChange(
+                    DidChangeTextDocumentParams(
+                        VersionedTextDocumentIdentifier(active, 2),
+                        listOf(TextDocumentContentChangeEvent(text = "ab")),
+                    ),
+                )
+
+                suspend fun publish(
+                    uri: String,
+                    version: Int?,
+                ) {
+                    val params = PublishDiagnosticsParams(uri, version, emptyList())
+                    val data = Json.encodeToJsonElement(PublishDiagnosticsParams.serializer(), params)
+                    transport.incomingChannel.send(JsonRpcNotification(LspMethod.PUBLISH_DIAGNOSTICS, data))
+                }
+                publish(active, 2)
+                publish(active, 1)
+                publish(active, null)
+                publish(other, 7)
+                val reports = withTimeout(5_000) { List(3) { received.receive() } }
+                assertEquals(listOf(active to 2, active to null, other to 7), reports)
+            } finally {
+                client.stop()
+            }
+        }
 
     @Test
     fun aFailedTransportReleasesPendingRequestsAndSendsNothingMore() =

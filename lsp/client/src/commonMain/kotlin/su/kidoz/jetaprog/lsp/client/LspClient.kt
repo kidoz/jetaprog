@@ -137,6 +137,8 @@ public class LspClient(
     private val scope = CoroutineScope(context + SupervisorJob())
     private val mutex = Mutex()
 
+    // Accessed by both the editor and the transport reader under mutex.
+    private val openVersions = mutableMapOf<String, Int>()
     private var requestId = 0
     private val pendingRequests = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
 
@@ -314,7 +316,7 @@ public class LspClient(
                 ),
         )
 
-    private fun handleMessage(message: JsonRpcMessage) {
+    private suspend fun handleMessage(message: JsonRpcMessage) {
         when (message) {
             is JsonRpcResponse -> handleResponse(message)
             is JsonRpcRequest -> handleRequest(message)
@@ -410,7 +412,7 @@ public class LspClient(
         }
     }
 
-    private fun handleNotification(notification: JsonRpcNotification) {
+    private suspend fun handleNotification(notification: JsonRpcNotification) {
         when (notification.method) {
             LspMethod.PUBLISH_DIAGNOSTICS -> {
                 notification.params?.let { params ->
@@ -419,6 +421,13 @@ public class LspClient(
                             PublishDiagnosticsParams.serializer(),
                             params,
                         )
+                    // Unversioned reports and workspace diagnostics for unopened files are valid.
+                    // An older version must never erase the current squiggles or code action context.
+                    val version = diagnostics.version
+                    if (version != null) {
+                        val current = mutex.withLock { openVersions[diagnostics.uri] }
+                        if (current != null && version != current) return
+                    }
                     diagnosticsCallback?.invoke(diagnostics)
                 }
             }
@@ -503,6 +512,7 @@ public class LspClient(
      * Notify the server that a document was opened.
      */
     public suspend fun didOpen(params: DidOpenTextDocumentParams) {
+        mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
         sendNotification(LspMethod.DID_OPEN, params, DidOpenTextDocumentParams.serializer())
     }
 
@@ -510,6 +520,7 @@ public class LspClient(
      * Notify the server that a document was changed.
      */
     public suspend fun didChange(params: DidChangeTextDocumentParams) {
+        mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
         sendNotification(LspMethod.DID_CHANGE, params, DidChangeTextDocumentParams.serializer())
     }
 
@@ -524,6 +535,7 @@ public class LspClient(
      * Notify the server that a document was closed.
      */
     public suspend fun didClose(params: DidCloseTextDocumentParams) {
+        mutex.withLock { openVersions.remove(params.textDocument.uri) }
         sendNotification(LspMethod.DID_CLOSE, params, DidCloseTextDocumentParams.serializer())
     }
 

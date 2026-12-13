@@ -4,8 +4,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -57,6 +59,76 @@ class EditorViewModelLintTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun openingAnotherTabDoesNotCancelTheFirstDocumentsLint() =
+        runTest {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            every { lintService.getConfiguration() } returns LintConfiguration()
+            coEvery { lintService.lintFile(any(), any(), any()) } coAnswers {
+                val name = firstArg<String>().substringAfterLast('/')
+                if (name == "A.kt") {
+                    started.complete(Unit)
+                    release.await()
+                }
+                listOf(lintResult(name))
+            }
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.OpenFile("/p/A.kt"))
+                started.await()
+                model.perform(EditorIntent.OpenFile("/p/B.kt"))
+                model.state.first { it.diagnostics.singleOrNull()?.message == "B.kt" }
+                release.complete(Unit)
+                val state = model.state.first { it.workspaceDiagnostics.size == 2 }
+                assertEquals(listOf("A.kt", "B.kt"), state.workspaceDiagnostics.map { it.diagnostic.message })
+                assertEquals("B.kt", state.diagnostics.single().message)
+                model.perform(EditorIntent.SwitchTab(0))
+                assertEquals(
+                    "A.kt",
+                    model.state.value.diagnostics
+                        .single()
+                        .message,
+                )
+                model.perform(EditorIntent.CloseAllTabs(discardChanges = true))
+                assertTrue(
+                    model.state.value.workspaceDiagnostics
+                        .isEmpty(),
+                )
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun closingATabCancelsItsInFlightLint() =
+        runTest {
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            every { lintService.getConfiguration() } returns LintConfiguration()
+            coEvery { lintService.lintFile(any(), any(), any()) } coAnswers {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.OpenFile("/p/A.kt"))
+                started.await()
+                model.perform(EditorIntent.CloseTab(0))
+                cancelled.await()
+                assertTrue(
+                    model.state.value.workspaceDiagnostics
+                        .isEmpty(),
+                )
+            } finally {
+                model.dispose()
+            }
+        }
 
     @Test
     fun openFilePublishesLintDiagnostics() =
