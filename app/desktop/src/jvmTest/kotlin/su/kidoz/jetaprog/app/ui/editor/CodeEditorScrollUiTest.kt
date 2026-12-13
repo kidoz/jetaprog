@@ -1,12 +1,15 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -15,11 +18,13 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -85,6 +90,46 @@ class CodeEditorScrollUiTest {
             }
         }
     }
+
+    @Test
+    fun fractionalScaleGutterTracksPartialRowsAndTargetsTheUnfoldedSourceLine() =
+        runComposeUiTest {
+            val scroll = ScrollState(0)
+            val toggled = mutableListOf<Int>()
+            val visible = (0 until 3_000).filterNot { it in 2..6 }
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.25f)) {
+                    JetaProgTheme {
+                        Box(Modifier.size(400.dp, 300.dp)) {
+                            LineNumbers(
+                                lineCount = 3_000,
+                                currentLine = 1,
+                                scrollState = scroll,
+                                visibleSourceLines = visible,
+                                onToggleBreakpoint = toggled::add,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // At 125% the editor snaps its 21sp line grid to 26px, with 5px of top padding.
+            for (offset in listOf(0, 7, 29, 26_011, 13_009, 0)) {
+                runOnIdle { scroll.dispatchRawDelta((offset - scroll.value).toFloat()) }
+                waitForIdle()
+                val visual = offset / 26 + 2
+                val source = visible[visual] + 1
+                val target = onNodeWithContentDescription("Set breakpoint on line $source")
+                val expectedTop = 5 + visual * 26 - offset
+                assertEquals(
+                    expectedTop.toFloat(),
+                    target.fetchSemanticsNode().boundsInRoot.top,
+                    absoluteTolerance = 0.5f,
+                )
+                target.performMouseInput { click() }
+                runOnIdle { assertEquals(source, toggled.last()) }
+            }
+        }
 
     @Test
     fun tallDocumentWithAVeryLongLineOpensForEditing() =
