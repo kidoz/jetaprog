@@ -54,6 +54,21 @@ class IncrementalTokenizerTest {
     }
 
     @Test
+    fun reusedSuffixTracksBothCharacterAndLineChangesWithoutMutatingEarlierResults() {
+        val tokenizer = IncrementalTokenizer(lexer)
+        val tail = "val end = 7"
+        val first = tokenizer.tokenize("val x = 1\n$tail")
+        val initial = first.tokensOnLine(1)
+        for (prefix in listOf("val longer = 0\n", "\n\n", "a\nb\nc\n", "")) {
+            val actual = tokenizer.tokenize(prefix + tail)
+            val line = prefix.count { it == '\n' }
+            assertEquals(prefix.length, actual.tokensOnLine(line).first().start)
+            assertSameHighlighting(prefix + tail, actual)
+            assertEquals(initial, first.tokensOnLine(1))
+        }
+    }
+
+    @Test
     fun openingABlockCommentRelexesFollowingLines() {
         val tokenizer = IncrementalTokenizer(lexer)
         tokenizer.tokenize(sample)

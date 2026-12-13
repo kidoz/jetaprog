@@ -62,7 +62,6 @@ import su.kidoz.jetaprog.editor.state.SignatureParameter
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import su.kidoz.jetaprog.editor.syntax.BuiltinLexers
 import su.kidoz.jetaprog.editor.syntax.Diagnostic
-import su.kidoz.jetaprog.editor.syntax.IncrementalTokenizer
 import su.kidoz.jetaprog.editor.syntax.Lexer
 import su.kidoz.jetaprog.editor.syntax.LexerRegistry
 import su.kidoz.jetaprog.editor.syntax.TokenList
@@ -165,7 +164,7 @@ public class EditorViewModel(
 
     private val lspOpenDocuments = mutableSetOf<String>()
     private val undoManagers = mutableMapOf<String, UndoManager>()
-    private val incrementalTokenizers = mutableMapOf<String, IncrementalTokenizer>()
+    private val documentTokens = DocumentTokens()
 
     /** LSP diagnostics keyed by document URI, then by the server that published them. */
     private val lspDiagnostics = mutableMapOf<String, MutableMap<String, List<Diagnostic>>>()
@@ -842,7 +841,7 @@ public class EditorViewModel(
         }
         val languageId = detectLanguage(File(path).name)
         undoManagers.remove(uri.value)
-        incrementalTokenizers.remove(uri.value)
+        documentTokens.remove(uri.value)
 
         val active = tabIndex == currentState.activeTabIndex
         val cursor = if (active) currentState.cursor else previous.cursor
@@ -1192,7 +1191,7 @@ public class EditorViewModel(
                     linkTarget = null,
                 )
             undoManagers.remove(sourceUri.value)?.let { undoManagers[uri.value] = it }
-            incrementalTokenizers.keys.removeAll { it.startsWith("${sourceUri.value}:") }
+            documentTokens.remove(sourceUri.value)
             clearDiagnostics(sourceUri)
             syncDocumentClosed(sourceUri, sourceLanguageId)
             layeredHighlighter.clearSemanticTokens()
@@ -1292,7 +1291,7 @@ public class EditorViewModel(
         autoSaveJobs.remove(tab.uri)?.cancel()
         documentSessions.remove(tab.uri.value)
         undoManagers.remove(tab.uri.value)
-        incrementalTokenizers.keys.removeAll { it.startsWith("${tab.uri.value}:") }
+        documentTokens.remove(tab.uri.value)
         clearDiagnostics(tab.uri)
         viewModelScope.launch {
             emitEffect(EditorEffect.FileClosed(tab.uri.value))
@@ -1317,7 +1316,7 @@ public class EditorViewModel(
             syncDocumentClosed(tab.uri, detectLanguage(tab.name))
         }
         undoManagers.clear()
-        incrementalTokenizers.clear()
+        documentTokens.clear()
         documentSessions.clear()
         lintJob?.cancel()
         autoSaveJobs.values.forEach { it.cancel() }
@@ -1374,7 +1373,7 @@ public class EditorViewModel(
             autoSaveJobs.remove(tab.uri)?.cancel()
             documentSessions.remove(tab.uri.value)
             undoManagers.remove(tab.uri.value)
-            incrementalTokenizers.keys.removeAll { it.startsWith("${tab.uri.value}:") }
+            documentTokens.remove(tab.uri.value)
             clearDiagnostics(tab.uri)
         }
         val kept = currentState.tabs.filter { it.uri == keptUri }
@@ -2438,9 +2437,7 @@ public class EditorViewModel(
         // tokens when they arrive.
         val tokens =
             if (documentKey != null) {
-                incrementalTokenizers
-                    .getOrPut("$documentKey:${lexer.languageId}") { IncrementalTokenizer(lexer) }
-                    .tokenize(content)
+                documentTokens.tokenize(documentKey, lexer, content)
             } else {
                 lexer.tokenize(content)
             }

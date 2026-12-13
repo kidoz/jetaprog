@@ -17,11 +17,11 @@ public class IncrementalTokenizer(
 ) {
     /**
      * A cached line: its exact text (excluding the trailing newline), the
-     * tokens with line-relative start offsets, and the lexer state after the
-     * line.
+     * offset where it was lexed, its tokens and its outgoing lexer state.
      */
     private class CachedLine(
         val text: String,
+        val start: Int,
         val tokens: List<Token>,
         val endState: LexerState,
     )
@@ -48,8 +48,10 @@ public class IncrementalTokenizer(
         val oldCache = cache
 
         // Longest prefix of unchanged lines
+        var lineStart = 0
         var prefix = 0
         while (prefix < newLines.size && prefix < oldCache.size && newLines[prefix] == oldCache[prefix].text) {
+            lineStart += newLines[prefix].length + 1
             prefix++
         }
 
@@ -80,8 +82,9 @@ public class IncrementalTokenizer(
                 }
             }
 
-            val (tokens, endState) = lexer.tokenizeLine(newLines[index], index, 0, state)
-            result.add(CachedLine(text = newLines[index], tokens = tokens, endState = endState))
+            val (tokens, endState) = lexer.tokenizeLine(newLines[index], index, lineStart, state)
+            result.add(CachedLine(text = newLines[index], start = lineStart, tokens = tokens, endState = endState))
+            lineStart += newLines[index].length + 1
             state = endState
             index++
         }
@@ -89,11 +92,19 @@ public class IncrementalTokenizer(
     }
 
     private fun materialize(newLines: List<String>): TokenList {
-        val tokens = ArrayList<Token>()
+        val tokens = ArrayList<Token>(cache.sumOf { it.tokens.size })
         var lineStart = 0
         cache.forEachIndexed { lineIndex, line ->
-            line.tokens.forEach { token ->
-                tokens.add(token.copy(start = lineStart + token.start, line = lineIndex))
+            // Only a reused line shifted by an earlier edit needs fresh token coordinates.
+            val shift = lineStart - line.start
+            for (token in line.tokens) {
+                tokens.add(
+                    if (shift == 0 && token.line == lineIndex) {
+                        token
+                    } else {
+                        token.copy(start = token.start + shift, line = lineIndex)
+                    },
+                )
             }
             lineStart += newLines[lineIndex].length + 1
         }
