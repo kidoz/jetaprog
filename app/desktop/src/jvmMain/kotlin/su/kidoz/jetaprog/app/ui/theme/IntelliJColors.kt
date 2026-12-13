@@ -720,6 +720,9 @@ public object Dimensions {
     public const val dialogFilePickerListHeight: Int = 380
     public const val dialogFilePickerPlacesWidth: Int = 160
 
+    /** Below this height the picker needs a single task at a time to preserve its file list. */
+    public const val filePickerCompactHeight: Int = 360
+
     // Notifications
 
     /** Maximum dimensions of the scrollable notification details dialog. */

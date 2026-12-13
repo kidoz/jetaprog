@@ -1,5 +1,8 @@
 package su.kidoz.jetaprog.app.ui.dialogs.filepicker
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
@@ -7,16 +10,20 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -26,6 +33,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -251,6 +259,50 @@ class FilePickerDialogUiTest {
     private fun ComposeUiTest.pathField() = onAllNodes(hasSetTextAction(), useUnmergedTree = true)[0]
 
     private fun ComposeUiTest.newFolderField() = onAllNodes(hasSetTextAction(), useUnmergedTree = true)[1]
+
+    @Test
+    fun filePickerAtMinimumWindowSize() {
+        for ((scale, framed) in listOf(1.25f to false, 1.5f to false, 1.75f to false, 2f to false, 2f to true)) {
+            val variant = if (framed) "frame" else scale.toString()
+            runComposeUiTest {
+                val name = "desktop-configuration.gradle.kts"
+                val files = listingState(FilePickerRequest.openFile("/work"))
+                val save = files.copy(request = FilePickerRequest.saveFileAs("/work", name), fileName = name)
+                val state = mutableStateOf(files)
+                setContent {
+                    val titleHeight = if (framed) Dimensions.titleBarHeight * scale else 0f
+                    Box(Modifier.size(640.dp, (420f - titleHeight).dp)) {
+                        JetaProgTheme(darkTheme = scale != 1.5f, uiScale = scale) {
+                            FilePickerDialog(state.value, intents::add)
+                        }
+                    }
+                }
+                onRoot().saveUiArtifacts("responsive-open-$variant")
+                onNodeWithText("Open").assertIsDisplayed().assertIsNotEnabled()
+                onNodeWithContentDescription("Places").performClick()
+                onNodeWithText("Computer").assertIsDisplayed().performClick()
+                runOnIdle { assertEquals(FilePickerIntent.NavigateTo("/"), intents.last()) }
+                onNodeWithContentDescription("New Folder").performClick()
+                runOnIdle { state.value = files.copy(newFolderName = "reports") }
+                onRoot().saveUiArtifacts("responsive-folder-$variant")
+                onNodeWithContentDescription("New folder name").assertIsFocused()
+                onNodeWithText("Create").assertIsDisplayed().performClick()
+                runOnIdle { assertEquals(FilePickerIntent.Confirm, intents.last()) }
+                runOnIdle { state.value = save }
+                onRoot().saveUiArtifacts("responsive-save-$variant")
+                onNodeWithText("docs").assertIsDisplayed()
+                val button = onNodeWithText("Save").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+                assertEquals(button.size.height.toFloat(), button.boundsInRoot.height)
+                assertEquals(button.size.width.toFloat(), button.boundsInRoot.width)
+                runOnIdle { state.value = save.copy(overwriteTarget = "/work/$name") }
+                onRoot().saveUiArtifacts("responsive-overwrite-$variant")
+                onNodeWithText("/work/$name", useUnmergedTree = true).assertIsDisplayed()
+                onNodeWithText("Replace").assertIsDisplayed()
+                onNodeWithText("Keep").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+                runOnIdle { assertEquals(FilePickerIntent.CancelOverwrite, intents.last()) }
+            }
+        }
+    }
 
     private fun listingState(request: FilePickerRequest): FilePickerState =
         FilePickerState(

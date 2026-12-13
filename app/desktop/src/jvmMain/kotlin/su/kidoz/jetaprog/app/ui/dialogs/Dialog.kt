@@ -40,7 +40,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.Elevation
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 /** Number of modal overlays that are currently composed. */
 private val openModalOverlays = MutableStateFlow(0)
@@ -177,13 +180,22 @@ public fun DialogContainer(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    DialogContainer(modifier, Spacing.lg.dp, content)
+}
+
+@Composable
+internal fun DialogContainer(
+    modifier: Modifier,
+    contentPadding: Dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier =
             modifier
-                .shadow(16.dp, RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
+                .shadow(Elevation.dialog.dp, RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                 .background(LocalIntelliJColors.current.toolWindowBackground)
-                .padding(16.dp),
+                .padding(contentPadding),
     ) {
         content()
     }

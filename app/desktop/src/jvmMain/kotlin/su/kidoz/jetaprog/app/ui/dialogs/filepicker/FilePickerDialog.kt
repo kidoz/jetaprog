@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -53,14 +57,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -83,7 +95,7 @@ public fun FilePickerHost(
 /**
  * The IDE's own file picker, drawn in the IDE theme on every platform: a
  * places rail, an editable path, the directory listing, and - in save mode -
- * a file name field. Enter runs the primary action; Escape backs out of the
+ * a file name field. Enter in a field runs the primary action. Escape backs out of the
  * innermost pending step, then closes the dialog.
  */
 @Composable
@@ -101,96 +113,165 @@ public fun FilePickerDialog(
         }
     }
 
-    DialogOverlay(isVisible = state.isVisible, onDismiss = { onIntent(FilePickerIntent.Dismiss) }) {
-        DialogContainer(
-            modifier =
-                modifier
-                    .width(Dimensions.dialogFilePickerWidth.dp)
-                    .onPreviewKeyEvent { event ->
-                        when {
-                            event.type != KeyEventType.KeyDown -> {
-                                false
-                            }
-
-                            event.key == Key.Enter -> {
-                                onIntent(FilePickerIntent.Confirm)
-                                true
-                            }
-
-                            event.key == Key.Escape -> {
-                                onEscape()
-                                true
-                            }
-
-                            else -> {
-                                false
-                            }
+    DialogOverlay(isVisible = state.isVisible, onDismiss = onEscape) {
+        BoxWithConstraints(Modifier.width(Dimensions.dialogFilePickerWidth.dp)) {
+            val compact =
+                maxWidth < Dimensions.compactNavigationBreakpoint.dp ||
+                    maxHeight < Dimensions.filePickerCompactHeight.dp
+            DialogContainer(
+                modifier =
+                    modifier.fillMaxWidth().onPreviewKeyEvent {
+                        if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) {
+                            onEscape()
+                            true
+                        } else {
+                            false
                         }
                     },
-        ) {
-            Text(
-                text = request.title,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = FONT_TITLE.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.height(Spacing.md.dp))
-
-            PathBar(state = state, onIntent = onIntent)
-            Spacer(modifier = Modifier.height(Spacing.sm.dp))
-
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .height(Dimensions.dialogFilePickerListHeight.dp)
-                        .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                        .border(
-                            width = 1.dp,
-                            color = LocalIntelliJColors.current.border,
-                            shape = RoundedCornerShape(Dimensions.cornerRadius.dp),
-                        ),
+                contentPadding = if (compact) Spacing.sm.dp else Spacing.lg.dp,
             ) {
-                PlacesRail(state = state, onIntent = onIntent)
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxHeight()
-                            .width(1.dp)
-                            .background(LocalIntelliJColors.current.border),
-                )
-                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    state.newFolderName?.let { name -> NewFolderRow(name = name, onIntent = onIntent) }
-                    EntryList(state = state, onIntent = onIntent, modifier = Modifier.weight(1f))
+                val listState = rememberLazyListState()
+                LaunchedEffect(state.currentDirectory) { listState.scrollToItem(0) }
+                if (compact && (state.overwriteTarget != null || state.newFolderName != null)) {
+                    PickerTask(state, onIntent)
+                    return@DialogContainer
                 }
+                Text(
+                    text = request.title,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = if (compact) FONT_BODY.sp else FONT_TITLE.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold,
+                )
+                val gap = if (compact) Spacing.xxs else Spacing.sm
+                Spacer(Modifier.height(if (compact) gap.dp else Spacing.md.dp))
+                PathBar(state, onIntent, compact)
+                Spacer(Modifier.height(gap.dp))
+                PickerListing(state, onIntent, compact, listState, Modifier.weight(1f, fill = false))
+
+                if (state.mode == FilePickerMode.SAVE_FILE) {
+                    Spacer(Modifier.height(gap.dp))
+                    FileNameField(state, onIntent, compact)
+                }
+
+                if (!compact) {
+                    state.error?.let { error ->
+                        Spacer(Modifier.height(Spacing.sm.dp))
+                        Text(text = error, color = LocalIntelliJColors.current.error, fontSize = FONT_SMALL.sp)
+                    }
+                    state.overwriteTarget?.let { target -> OverwritePrompt(target, onIntent) }
+                    Spacer(Modifier.height(Spacing.md.dp))
+                    HorizontalDivider(color = LocalIntelliJColors.current.divider)
+                }
+                Spacer(Modifier.height(if (compact) gap.dp else Spacing.md.dp))
+                Footer(state, request.confirmLabel, onIntent, compact)
             }
-
-            if (state.mode == FilePickerMode.SAVE_FILE) {
-                Spacer(modifier = Modifier.height(Spacing.sm.dp))
-                FileNameField(state = state, onIntent = onIntent)
-            }
-
-            state.error?.let { error ->
-                Spacer(modifier = Modifier.height(Spacing.sm.dp))
-                Text(text = error, color = LocalIntelliJColors.current.error, fontSize = FONT_SMALL.sp)
-            }
-            state.overwriteTarget?.let { target -> OverwritePrompt(target = target, onIntent = onIntent) }
-
-            Spacer(modifier = Modifier.height(Spacing.md.dp))
-            HorizontalDivider(color = LocalIntelliJColors.current.divider)
-            Spacer(modifier = Modifier.height(Spacing.md.dp))
-
-            Footer(state = state, confirmLabel = request.confirmLabel, onIntent = onIntent)
         }
     }
 }
+
+@Composable
+private fun PickerListing(
+    state: FilePickerState,
+    onIntent: (FilePickerIntent) -> Unit,
+    compact: Boolean,
+    listState: LazyListState,
+    modifier: Modifier,
+) {
+    val colors = LocalIntelliJColors.current
+    val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(Dimensions.dialogFilePickerListHeight.dp)
+            .clip(shape)
+            .border(Dimensions.dividerThickness.dp, colors.border, shape),
+    ) {
+        if (!compact) {
+            PlacesRail(state, onIntent)
+            Box(Modifier.fillMaxHeight().width(Dimensions.dividerThickness.dp).background(colors.border))
+        }
+        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            state.newFolderName?.let { name -> NewFolderRow(name = name, onIntent = onIntent) }
+            EntryList(
+                state,
+                onIntent,
+                listState,
+                modifier = Modifier.weight(1f),
+                error = state.error.takeIf { compact },
+            )
+        }
+    }
+}
+
+/** At high zoom keep the decision and the target visible together. Escape returns to the listing. */
+@Composable
+private fun PickerTask(
+    state: FilePickerState,
+    onIntent: (FilePickerIntent) -> Unit,
+) {
+    val target = state.overwriteTarget
+    val focus = remember { FocusRequester() }
+    val colors = LocalIntelliJColors.current
+    LaunchedEffect(target) { focus.requestFocus() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        Text(
+            text = if (target != null) "Replace existing file?" else "New Folder",
+            color = colors.textPrimary,
+            fontSize = FONT_TITLE.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Text(target ?: state.currentDirectory, color = colors.textSecondary, fontSize = FONT_BODY.sp)
+            if (target == null) {
+                Spacer(Modifier.height(Spacing.xs.dp))
+                IntelliJTextField(
+                    value = state.newFolderName.orEmpty(),
+                    onValueChange = { onIntent(FilePickerIntent.NewFolderNameChanged(it)) },
+                    placeholder = "New folder name",
+                    inputModifier = Modifier.focusRequester(focus).pickerInput("New folder name", onIntent),
+                    error = state.error,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
+            if (target != null) {
+                IntelliJButton("Keep", { onIntent(FilePickerIntent.CancelOverwrite) }, Modifier.focusRequester(focus))
+                IntelliJButton("Replace", { onIntent(FilePickerIntent.ConfirmOverwrite) }, style = ButtonStyle.DANGER)
+            } else {
+                IntelliJButton("Discard", { onIntent(FilePickerIntent.CancelNewFolder) })
+                IntelliJButton(
+                    "Create",
+                    { onIntent(FilePickerIntent.Confirm) },
+                    style = ButtonStyle.PRIMARY,
+                    enabled = !state.newFolderName.isNullOrBlank(),
+                )
+            }
+        }
+    }
+}
+
+/** Only an input submits the form on Enter. Focused buttons handle their own activation. */
+private fun Modifier.pickerInput(
+    label: String,
+    onIntent: (FilePickerIntent) -> Unit,
+): Modifier =
+    semantics { contentDescription = label }.onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+            onIntent(FilePickerIntent.Confirm)
+            true
+        } else {
+            false
+        }
+    }
 
 /** Up button, editable path, and New Folder. The path takes focus when the dialog opens. */
 @Composable
 private fun PathBar(
     state: FilePickerState,
     onIntent: (FilePickerIntent) -> Unit,
+    compact: Boolean,
 ) {
     val focusRequester = remember { FocusRequester() }
     // Save mode focuses the file name instead; see FileNameField.
@@ -203,23 +284,56 @@ private fun PathBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        IntelliJButton(
-            text = "Up",
-            onClick = { onIntent(FilePickerIntent.NavigateUp) },
-            icon = Icons.Default.ArrowUpward,
-        )
+        val up = { onIntent(FilePickerIntent.NavigateUp) }
+        if (compact) {
+            if (state.places.isNotEmpty()) PlacesMenu(state, onIntent)
+            ToolWindowButton(Icons.Default.ArrowUpward, up, "Up")
+        } else {
+            IntelliJButton(text = "Up", onClick = up, icon = Icons.Default.ArrowUpward)
+        }
         IntelliJTextField(
             value = state.pathInput,
             onValueChange = { onIntent(FilePickerIntent.PathInputChanged(it)) },
-            placeholder = "Type a path and press Enter",
+            placeholder = if (compact) "Path" else "Type a path and press Enter",
+            inputModifier = Modifier.pickerInput("Path", onIntent),
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
         )
-        IntelliJButton(
-            text = "New Folder",
-            onClick = { onIntent(FilePickerIntent.StartNewFolder) },
-            icon = Icons.Default.CreateNewFolder,
-            enabled = state.newFolderName == null,
-        )
+        val create = { onIntent(FilePickerIntent.StartNewFolder) }
+        if (compact) {
+            ToolWindowButton(Icons.Default.CreateNewFolder, create, "New Folder")
+        } else {
+            IntelliJButton(
+                text = "New Folder",
+                onClick = create,
+                icon = Icons.Default.CreateNewFolder,
+                enabled = state.newFolderName == null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlacesMenu(
+    state: FilePickerState,
+    onIntent: (FilePickerIntent) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var offset by remember { mutableStateOf(IntOffset.Zero) }
+    Box(Modifier.onSizeChanged { offset = IntOffset(0, it.height) }) {
+        ToolWindowButton(Icons.Default.Home, { expanded = true }, "Places")
+        if (expanded) {
+            val selected = state.places.indexOfFirst { it.path == state.currentDirectory }
+            CommandPopup(
+                offset = offset,
+                entries =
+                    state.places.map { place ->
+                        IdeContextMenuItem(place.label, { onIntent(FilePickerIntent.NavigateTo(place.path)) })
+                    },
+                onDismiss = { expanded = false },
+                initialIndex = selected.coerceAtLeast(0),
+                checkedIndex = selected,
+            )
+        }
     }
 }
 
@@ -234,6 +348,7 @@ private fun PlacesRail(
                 .width(Dimensions.dialogFilePickerPlacesWidth.dp)
                 .fillMaxHeight()
                 .background(LocalIntelliJColors.current.backgroundDarker)
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = Spacing.xs.dp),
     ) {
         state.places.forEach { place ->
@@ -259,19 +374,20 @@ private fun placeIcon(place: FilePickerPlace): ImageVector =
 private fun EntryList(
     state: FilePickerState,
     onIntent: (FilePickerIntent) -> Unit,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
+    error: String? = null,
 ) {
     val entries = state.entries
-    val listState = rememberLazyListState()
     // A second click on the same row within the window counts as a double-click.
     // Handled here rather than with a double-tap detector, which would delay
     // every single-click selection by the double-tap timeout.
     var lastClick by remember(state.currentDirectory) { mutableStateOf<Pair<String, Long>?>(null) }
 
-    LaunchedEffect(state.currentDirectory) { listState.scrollToItem(0) }
+    LaunchedEffect(error) { if (error != null) listState.scrollToItem(0) }
 
     Box(modifier = modifier.fillMaxWidth().background(LocalIntelliJColors.current.treeBackground)) {
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() && error == null) {
             Text(
                 text = emptyListMessage(state),
                 color = LocalIntelliJColors.current.textMuted,
@@ -279,7 +395,17 @@ private fun EntryList(
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(vertical = Spacing.xs.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            if (error != null) {
+                item {
+                    Text(
+                        text = error,
+                        color = LocalIntelliJColors.current.error,
+                        fontSize = FONT_SMALL.sp,
+                        modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                    )
+                }
+            }
             items(entries, key = { it.path }) { entry ->
                 PickerRow(
                     icon = if (entry.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
@@ -292,6 +418,7 @@ private fun EntryList(
                     label = entry.name,
                     isSelected = entry.path == state.selectedPath,
                     isDimmed = entry.isHidden,
+                    onActivate = { onIntent(FilePickerIntent.ActivateEntry(entry.path)) },
                     detail = if (entry.isFile) formatSize(entry.size) else null,
                     onClick = {
                         val now = System.currentTimeMillis()
@@ -331,6 +458,7 @@ private fun PickerRow(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onActivate: () -> Unit = onClick,
     isDimmed: Boolean = false,
     detail: String? = null,
 ) {
@@ -351,7 +479,15 @@ private fun PickerRow(
                 .height(Dimensions.popupRowHeight.dp)
                 .background(background)
                 .hoverable(interactionSource)
-                .clickable(onClick = onClick)
+                .focusOutline()
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                        onActivate()
+                        true
+                    } else {
+                        false
+                    }
+                }.clickable(onClick = onClick)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -408,6 +544,7 @@ private fun NewFolderRow(
             value = name,
             onValueChange = { onIntent(FilePickerIntent.NewFolderNameChanged(it)) },
             placeholder = "New folder name",
+            inputModifier = Modifier.pickerInput("New folder name", onIntent),
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
         )
         IntelliJButton(
@@ -424,6 +561,7 @@ private fun NewFolderRow(
 private fun FileNameField(
     state: FilePickerState,
     onIntent: (FilePickerIntent) -> Unit,
+    compact: Boolean,
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(state.request) { focusRequester.requestFocus() }
@@ -431,7 +569,9 @@ private fun FileNameField(
     IntelliJTextField(
         value = state.fileName,
         onValueChange = { onIntent(FilePickerIntent.FileNameChanged(it)) },
-        label = "File name:",
+        label = if (compact) null else "File name:",
+        placeholder = "File name",
+        inputModifier = Modifier.pickerInput("File name", onIntent),
         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
     )
 }
@@ -474,6 +614,7 @@ private fun Footer(
     state: FilePickerState,
     confirmLabel: String,
     onIntent: (FilePickerIntent) -> Unit,
+    compact: Boolean,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -482,7 +623,8 @@ private fun Footer(
         IntelliJCheckbox(
             checked = state.showHidden,
             onCheckedChange = { onIntent(FilePickerIntent.SetShowHidden(it)) },
-            label = "Show hidden files",
+            label = if (compact) "Hidden" else "Show hidden files",
+            accessibleLabel = "Show hidden files",
         )
         Spacer(modifier = Modifier.weight(1f))
         IntelliJButton(text = "Cancel", onClick = { onIntent(FilePickerIntent.Dismiss) })
