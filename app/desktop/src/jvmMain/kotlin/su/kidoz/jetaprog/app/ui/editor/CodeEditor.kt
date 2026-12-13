@@ -70,7 +70,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -78,7 +77,6 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
@@ -108,6 +106,7 @@ import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.caretScrollOffset
 import su.kidoz.jetaprog.editor.syntax.TokenList
+import su.kidoz.jetaprog.editor.syntax.TokenType
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxColor
@@ -473,15 +472,20 @@ public fun CodeEditor(
             }
         }
 
-    // Built from the editable buffer, not state.content: the highlighted layer and the
-    // input layer are stacked, so if they ever hold different text their layouts disagree
-    // and the caret stops lining up with the glyphs. Tokens may lag by a frame, which at
-    // worst leaves the last typed character unstyled until they catch up.
-    val annotatedString =
+    // Give the field one layout for painting, hit testing, selection and the caret.
+    // Syntax, whitespace and overlays only change the presentation of the source.
+    val tokenStyles =
+        remember(effectiveSyntaxTheme) {
+            val default = TokenStyle(effectiveSyntaxTheme.defaultForeground)
+            TokenType.entries.associateWith { type ->
+                effectiveSyntaxTheme.styleFor(type).takeUnless { it == default }?.toSpanStyle()
+            }
+        }
+    val transformation =
         remember(
-            textFieldValue.text,
+            projection,
             state.tokens,
-            effectiveSyntaxTheme,
+            tokenStyles,
             palette,
             state.findReplaceState.matches,
             state.findReplaceState.currentMatchIndex,
@@ -491,16 +495,25 @@ public fun CodeEditor(
         ) {
             val highlighted =
                 buildHighlightedText(
-                    textFieldValue.text,
+                    projection.source,
                     state.tokens,
-                    effectiveSyntaxTheme,
+                    tokenStyles,
                     palette,
                     state.findReplaceState.matches,
                     state.findReplaceState.currentMatchIndex,
                     diagnosticSpans,
                     settings.showWhitespace,
+                    usageMatches,
                 )
-            withUsageHighlights(highlighted, usageMatches, palette.accentMuted)
+            if (projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() && !settings.showWhitespace) {
+                VisualTransformation.None
+            } else {
+                val displayed = TransformedText(projection.project(highlighted), projection)
+                VisualTransformation { input ->
+                    // IME changes can reach the field before the next composition.
+                    if (input.text == projection.source) displayed else VisualTransformation.None.filter(input)
+                }
+            }
         }
 
     // Matching bracket pair at the caret
@@ -925,7 +938,7 @@ public fun CodeEditor(
                             }
                         }
 
-                    ProvideEditorTextField(textContextMenu, bringIntoViewSpec) {
+                    ProvideEditorTextField(textContextMenu, bringIntoViewSpec, editorSelectionColors) {
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = change@{ newValue ->
@@ -938,21 +951,7 @@ public fun CodeEditor(
                                 val oldText = textFieldValue.text
                                 val oldSelection = textFieldValue.selection
 
-                                // Detect a single typed character (for auto-close and triggers)
-                                val typedChar =
-                                    if (newValue.text.length == oldText.length + 1 &&
-                                        newValue.selection.collapsed &&
-                                        newValue.selection.start > 0 &&
-                                        oldText ==
-                                        newValue.text.removeRange(
-                                            newValue.selection.start - 1,
-                                            newValue.selection.start,
-                                        )
-                                    ) {
-                                        newValue.text[newValue.selection.start - 1]
-                                    } else {
-                                        null
-                                    }
+                                val typedChar = newValue.singleInsertionInto(oldText)
 
                                 // Auto-close brackets/quotes or skip over an existing closer
                                 val processed =
@@ -1001,21 +1000,8 @@ public fun CodeEditor(
                                     }
                                 }
                             },
-                            textStyle =
-                                textStyle.copy(
-                                    // Keep the input layer invisible so the highlighted layer shows through.
-                                    color = Color.Transparent,
-                                ),
-                            visualTransformation =
-                                remember(projection) {
-                                    if (projection.folds.isEmpty()) {
-                                        VisualTransformation.None
-                                    } else {
-                                        VisualTransformation { text ->
-                                            TransformedText(projection.project(text), projection)
-                                        }
-                                    }
-                                },
+                            textStyle = textStyle.copy(color = effectiveSyntaxTheme.defaultForeground.toComposeColor()),
+                            visualTransformation = transformation,
                             cursorBrush = SolidColor(effectiveSyntaxTheme.cursor.toComposeColor()),
                             modifier =
                                 Modifier
@@ -1319,34 +1305,6 @@ public fun CodeEditor(
                                     // a focus target that is never focusable, and a requester
                                     // serves the first target below itself.
                                     .focusRequester(focusRequester),
-                            decorationBox = { innerTextField ->
-                                Box {
-                                    // Render syntax-highlighted text as visual layer
-                                    Text(
-                                        text =
-                                            remember(
-                                                projection,
-                                                annotatedString,
-                                            ) { projection.project(annotatedString) },
-                                        // Same style object as the input layer: two separately
-                                        // declared styles can silently drift out of alignment.
-                                        style =
-                                            textStyle.copy(
-                                                color = effectiveSyntaxTheme.defaultForeground.toComposeColor(),
-                                            ),
-                                    )
-                                    // Invisible input field on top (handles cursor and input). The
-                                    // selection wash is translucent because it paints over the
-                                    // highlighted layer below, not behind the glyphs.
-                                    CompositionLocalProvider(
-                                        LocalTextSelectionColors provides editorSelectionColors,
-                                    ) {
-                                        // Measure both layers independently. A wide, tall document can
-                                        // exceed Compose's packed limits for fixed-size constraints.
-                                        innerTextField()
-                                    }
-                                }
-                            },
                         )
                     }
 
@@ -1437,9 +1395,13 @@ public data class EditorDebugInfo(
 private fun ProvideEditorTextField(
     textContextMenu: TextContextMenu,
     bringIntoViewSpec: EditorBringIntoViewSpec,
+    selectionColors: TextSelectionColors,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalTextContextMenu provides textContextMenu) {
+    CompositionLocalProvider(
+        LocalTextContextMenu provides textContextMenu,
+        LocalTextSelectionColors provides selectionColors,
+    ) {
         ProvideEditorBringIntoViewSpec(bringIntoViewSpec, content)
     }
 }
@@ -1542,7 +1504,7 @@ private fun computeInlineHints(
 /** Frames to keep caret reveals muted after the text field gains focus. */
 private const val FOCUS_REVEAL_GRACE_FRAMES = 2
 
-/** Alpha for the selection wash, which overlays the highlighted text layer. */
+/** Opacity of the editor selection background. */
 private const val SELECTION_OVERLAY_ALPHA = 0.55f
 
 /** Glyph run measured to derive a fractional character advance. */
@@ -1655,107 +1617,65 @@ internal fun positionToOffset(
     return (index + position.column).coerceIn(index, lineEnd)
 }
 
-/**
- * Build an AnnotatedString with syntax highlighting, diagnostics, and find-match
- * highlighting applied.
- */
+/** Recognize a single keystroke without copying the rest of a potentially large document. */
+private fun TextFieldValue.singleInsertionInto(previous: String): Char? {
+    val index = selection.start - 1
+    if (!selection.collapsed || index < 0 || text.length != previous.length + 1) return null
+    return text[index].takeIf {
+        text.regionMatches(0, previous, 0, index) &&
+            text.regionMatches(index + 1, previous, index, previous.length - index)
+    }
+}
+
+/** Apply ranges to one copy of the buffer, even if a token is stale or overlaps another token. */
 private fun buildHighlightedText(
     text: String,
     tokens: TokenList,
-    theme: SyntaxTheme,
+    styles: Map<TokenType, SpanStyle?>,
     palette: IntelliJPalette,
-    findMatches: List<FindMatch> = emptyList(),
-    currentMatchIndex: Int = -1,
-    diagnostics: List<DiagnosticSpan> = emptyList(),
-    showWhitespace: Boolean = false,
-): AnnotatedString =
-    buildAnnotatedString {
-        val displayText = if (showWhitespace) visualizeWhitespace(text) else text
-        if (tokens.isEmpty()) {
-            // No tokens, just append plain text
-            append(displayText)
-        } else {
-            var lastEnd = 0
+    findMatches: List<FindMatch>,
+    currentMatchIndex: Int,
+    diagnostics: List<DiagnosticSpan>,
+    showWhitespace: Boolean,
+    usages: List<FindMatch>,
+): AnnotatedString {
+    val spans =
+        buildList {
+            fun span(
+                style: SpanStyle,
+                start: Int,
+                end: Int,
+            ) {
+                val from = start.coerceAtLeast(0)
+                val to = end.coerceAtMost(text.length)
+                if (from < to) add(AnnotatedString.Range(style, from, to))
+            }
+
             for (token in tokens) {
-                // Add unstyled text before this token
-                if (token.start > lastEnd && lastEnd < text.length) {
-                    val endIndex = minOf(token.start, text.length)
-                    append(displayText.substring(lastEnd, endIndex))
-                }
-
-                // Add styled token
-                if (token.start < text.length) {
-                    val tokenEnd = minOf(token.end, text.length)
-                    val style = theme.styleFor(token.type)
-                    withStyle(style.toSpanStyle()) {
-                        append(displayText.substring(token.start, tokenEnd))
-                    }
-                    lastEnd = tokenEnd
-                }
+                val style = styles[token.type] ?: continue
+                span(style, token.start, token.end)
             }
-
-            // Add remaining text after the last token
-            if (lastEnd < text.length) {
-                append(displayText.substring(lastEnd))
-            }
-        }
-
-        // Overlay diagnostic underlines (find matches draw on top)
-        diagnostics.forEach { diagnostic ->
-            if (diagnostic.start < text.length) {
+            for (diagnostic in diagnostics) {
                 val background =
                     when (diagnostic.severity) {
                         DiagnosticSeverity.ERROR -> palette.errorMuted
                         DiagnosticSeverity.WARNING -> palette.warningMuted
                         DiagnosticSeverity.INFORMATION, DiagnosticSeverity.HINT -> palette.infoMuted
                     }
-                addStyle(
+                span(
                     SpanStyle(background = background, textDecoration = TextDecoration.Underline),
                     diagnostic.start,
-                    diagnostic.end.coerceAtMost(text.length),
+                    diagnostic.end,
                 )
             }
-        }
-
-        // Overlay find-match highlighting
-        findMatches.forEachIndexed { index, match ->
-            if (match.start < text.length) {
-                val background =
-                    if (index == currentMatchIndex) {
-                        palette.accentMuted
-                    } else {
-                        palette.editorSelection
-                    }
-                addStyle(
-                    SpanStyle(background = background),
-                    match.start,
-                    match.end.coerceAtMost(text.length),
-                )
+            findMatches.forEachIndexed { index, match ->
+                val background = if (index == currentMatchIndex) palette.accentMuted else palette.editorSelection
+                span(SpanStyle(background = background), match.start, match.end)
             }
+            for (usage in usages) span(SpanStyle(background = palette.accentMuted), usage.start, usage.end)
         }
-    }
-
-/**
- * [text] with a wash behind each usage in [usages], the way IntelliJ IDEA marks them after
- * Highlight Usages in File. Usages outside the text are ignored.
- */
-internal fun withUsageHighlights(
-    text: AnnotatedString,
-    usages: List<FindMatch>,
-    color: Color,
-): AnnotatedString =
-    if (usages.isEmpty()) {
-        text
-    } else {
-        buildAnnotatedString {
-            append(text)
-            usages.forEach { usage ->
-                if (usage.start < text.length) {
-                    addStyle(SpanStyle(background = color), usage.start, usage.end.coerceAtMost(text.length))
-                }
-            }
-        }
-    }
+    return AnnotatedString(if (showWhitespace) visualizeWhitespace(text) else text, spanStyles = spans)
+}
 
 private fun visualizeWhitespace(text: String): String =
     buildString(text.length) {

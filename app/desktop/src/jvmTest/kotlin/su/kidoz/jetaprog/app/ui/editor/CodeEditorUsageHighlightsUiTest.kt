@@ -11,7 +11,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -124,10 +123,7 @@ class CodeEditorUsageHighlightsUiTest {
 
     /** Ranges of the painted text that carry the usage wash. */
     private fun ComposeUiTest.washedRanges(): List<Pair<Int, Int>> =
-        onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
-            .fetchSemanticsNodes()
-            .flatMap { it.config[SemanticsProperties.Text] }
-            .maxBy { it.text.length }
+        displayedEditorText()
             .spanStyles
             .filter { it.item.background == IntelliJColors.accentMuted }
             .map { it.start to it.end }

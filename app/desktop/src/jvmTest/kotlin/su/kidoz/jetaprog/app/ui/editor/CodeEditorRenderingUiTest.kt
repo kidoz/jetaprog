@@ -1,0 +1,126 @@
+package su.kidoz.jetaprog.app.ui.editor
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.cursor.Cursor
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.syntax.Token
+import su.kidoz.jetaprog.editor.syntax.TokenList
+import su.kidoz.jetaprog.editor.syntax.TokenType
+import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
+import su.kidoz.jetaprog.settings.model.EditorSettings
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Inspect the actual field layout, including visual transformations, independently of the source buffer. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.displayedEditorText(): AnnotatedString {
+    val layouts = mutableListOf<TextLayoutResult>()
+    onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    return layouts.single().layoutInput.text
+}
+
+@OptIn(ExperimentalTestApi::class)
+class CodeEditorRenderingUiTest {
+    private val keyword = Token(TokenType.KEYWORD, 0, 3)
+
+    @Test
+    fun rapidTabChangesRestoreTheLastDocumentsTextStyleAndSelection() =
+        runComposeUiTest {
+            val large =
+                EditorState(activeDocumentUri = DocumentUri.file("/w/large.txt"), content = "line\n".repeat(2400))
+            val plain = EditorState(activeDocumentUri = DocumentUri.file("/w/plain.txt"), content = "val target = 42")
+            val kotlin =
+                plain.copy(
+                    activeDocumentUri = DocumentUri.file("/w/code.kt"),
+                    tokens = TokenList(listOf(keyword)),
+                    cursor = Cursor(position = TextPosition(0, 4), anchor = TextPosition(0, 10)),
+                )
+            val state = mutableStateOf(large)
+            var edited = ""
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(state = state.value, onContentChange = { edited = it })
+                }
+            }
+            assertEquals(large.content, displayedEditorText().text)
+            runOnIdle { state.value = plain }
+            assertTrue(displayedEditorText().spanStyles.isEmpty())
+            runOnIdle {
+                repeat(20) {
+                    state.value = large
+                    state.value = plain
+                }
+                state.value = kotlin
+            }
+            val displayed = displayedEditorText()
+            assertEquals(kotlin.content, displayed.text)
+            assertEquals(DarkSyntaxTheme.styleFor(TokenType.KEYWORD).toSpanStyle(), displayed.spanStyles.single().item)
+            onNode(hasSetTextAction()).performTextInput("answer")
+            runOnIdle { assertEquals("val answer = 42", edited) }
+        }
+
+    @Test
+    fun staleAndOverlappingTokensCannotDuplicateOrTruncateTheBuffer() =
+        runComposeUiTest {
+            val tokens =
+                TokenList(
+                    listOf(
+                        keyword,
+                        Token(TokenType.STRING, 2, 4),
+                        Token(TokenType.NUMBER, 8, 8),
+                        Token(TokenType.STRING, 20, 1),
+                    ),
+                )
+            val state = EditorState(content = "val x = 1", tokens = tokens)
+            setContent { JetaProgTheme { CodeEditor(state = state, onContentChange = {}) } }
+
+            val displayed = displayedEditorText()
+            assertEquals(state.content, displayed.text)
+            assertEquals(listOf(0 to 3, 2 to 6, 8 to 9), displayed.spanStyles.map { it.start to it.end })
+        }
+
+    @Test
+    fun showingWhitespacePreservesSourceAndCaretOffsets() =
+        runComposeUiTest {
+            val state = EditorState(content = "val x\t= 1", cursor = Cursor(TextPosition(0, 6)))
+            var edited = ""
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        state = state,
+                        settings = EditorSettings.DEFAULT.copy(showWhitespace = true),
+                        onContentChange = { edited = it },
+                    )
+                }
+            }
+            assertEquals("val·x→=·1", displayedEditorText().text)
+            onNode(hasSetTextAction()).performTextInput("a")
+            runOnIdle { assertEquals("val x\ta= 1", edited) }
+        }
+
+    @Test
+    fun firstEditNearTheEndOfAVeryLongLinePreservesTheFollowingLines() =
+        runComposeUiTest {
+            val prefix = "x".repeat(47_999)
+            val suffix = "x" + "\nshort".repeat(1_800)
+            val state = EditorState(content = prefix + suffix, cursor = Cursor(TextPosition(0, prefix.length)))
+            var edited = ""
+            setContent { JetaProgTheme { CodeEditor(state = state, onContentChange = { edited = it }) } }
+
+            onNode(hasSetTextAction()).performTextInput("a")
+            runOnIdle { assertEquals(prefix + "a" + suffix, edited) }
+        }
+}
