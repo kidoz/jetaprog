@@ -86,6 +86,7 @@ import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.opensContextMenu
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileNameDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -710,7 +711,9 @@ private fun ProjectTreeNode(
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isDirectory = file.isDirectory
     val focusManager = LocalFocusManager.current
-    var menuOffset by remember { mutableStateOf<IntOffset?>(null) }
+    var menuOffset by remember(file) { mutableStateOf<IntOffset?>(null) }
+    val rowHeight = treeRowHeight()
+    val anchor = with(LocalDensity.current) { IntOffset(Spacing.lg.dp.roundToPx(), rowHeight.roundToPx()) }
 
     val backgroundColor =
         when {
@@ -741,6 +744,10 @@ private fun ProjectTreeNode(
                         if (isDirectory) stateDescription = if (isExpanded) "Expanded" else "Collapsed"
                     }.onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown || isRenaming) return@onPreviewKeyEvent false
+                        if (it.opensContextMenu()) {
+                            menuOffset = anchor
+                            return@onPreviewKeyEvent true
+                        }
                         when (it.key) {
                             Key.DirectionUp -> {
                                 focusManager.moveFocus(FocusDirection.Up)

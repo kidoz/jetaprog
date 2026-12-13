@@ -2,36 +2,48 @@ package su.kidoz.jetaprog.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.FileActions
+import su.kidoz.jetaprog.app.keymap.KeymapManager
+import su.kidoz.jetaprog.app.ui.dialogs.isModalOverlayOpen
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -51,169 +63,161 @@ public fun FileMenu(
     modifier: Modifier = Modifier,
     shortcut: (String) -> String? = { DefaultKeymap.getShortcut(it)?.toDisplayString(DefaultKeymap.isMac) },
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var triggerHeightPx by remember { mutableStateOf(0) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    MenuBarItem(
+        text = "File",
+        modifier = modifier,
+        entries =
+            listOf(
+                MenuEntry("New Project...", onClick = onNewProject),
+                MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
+                null,
+                MenuEntry("Open File...", shortcut(FileActions.OPEN_FILE), onClick = onOpenFile),
+                null,
+                MenuEntry("Save", shortcut(FileActions.SAVE), onClick = onSave),
+                MenuEntry("Save As...", shortcut(FileActions.SAVE_AS), onClick = onSaveAs),
+                null,
+                MenuEntry("Settings...", shortcut(FileActions.SETTINGS), onClick = onSettings),
+                null,
+                MenuEntry("Close Project", onClick = onCloseProject),
+            ),
+    )
+}
 
-    Box(modifier = modifier) {
-        // Menu trigger button
-        Box(
+internal data class MenuEntry(
+    val label: String,
+    val shortcut: String? = null,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit = {},
+)
+
+@Composable
+internal fun MenuBarItem(
+    text: String,
+    entries: List<MenuEntry?>,
+    modifier: Modifier = Modifier,
+) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    var expanded by remember { mutableStateOf(false) }
+    var fromEnd by remember { mutableStateOf(false) }
+    var height by remember { mutableIntStateOf(0) }
+    val colors = LocalIntelliJColors.current
+    val manager = LocalFocusManager.current
+    Box(modifier) {
+        Text(
+            text = text,
+            color = colors.textPrimary,
+            fontSize = 12.sp,
             modifier =
                 Modifier
-                    .onSizeChanged { triggerHeightPx = it.height }
+                    .onSizeChanged { height = it.height }
                     .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                    .background(
-                        if (isHovered ||
-                            expanded
-                        ) {
-                            LocalIntelliJColors.current.buttonBackgroundHover
-                        } else {
-                            Color.Transparent
-                        },
-                    ).focusOutline()
-                    .hoverable(interactionSource)
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-        ) {
-            Text(
-                text = "File",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
+                    .background(if (hovered || expanded) colors.buttonBackgroundHover else Color.Transparent)
+                    .focusOutline()
+                    .hoverable(source)
+                    .onPreviewKeyEvent {
+                        if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (it.key) {
+                            Key.DirectionLeft -> {
+                                manager.moveFocus(FocusDirection.Left)
+                            }
+
+                            Key.DirectionRight -> {
+                                manager.moveFocus(FocusDirection.Right)
+                            }
+
+                            Key.DirectionDown, Key.DirectionUp -> {
+                                fromEnd = it.key == Key.DirectionUp
+                                expanded = true
+                                true
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    }.clickable(role = Role.Button) {
+                        fromEnd = false
+                        expanded = !expanded
+                    }.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        )
+        if (expanded) {
+            val commands =
+                entries.mapIndexedNotNull { index, entry ->
+                    entry?.let {
+                        IdeContextMenuItem(
+                            it.label,
+                            it.onClick,
+                            it.enabled,
+                            it.shortcut,
+                            startsGroup = index > 0 && entries[index - 1] == null,
+                        )
+                    }
+                }
+            CommandPopup(
+                offset = IntOffset(0, height),
+                entries = commands,
+                onDismiss = { expanded = false },
+                modifier = Modifier.width(Dimensions.menuWidth.dp),
+                initialIndex =
+                    if (fromEnd) {
+                        commands.indexOfLast {
+                            it.enabled
+                        }
+                    } else {
+                        commands.indexOfFirst { it.enabled }
+                    },
             )
         }
+    }
+}
 
-        // Dropdown menu, anchored below the trigger so it never covers the menu bar.
-        if (expanded) {
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, triggerHeightPx),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .width(Dimensions.menuWidth.dp)
-                            .popupChrome(Dimensions.cornerRadius.dp)
-                            .padding(vertical = Spacing.xs.dp),
-                ) {
-                    // No shortcut: Ctrl+Shift+N is Go to File.
-                    FileMenuItem(
-                        text = "New Project...",
-                        onClick = {
-                            expanded = false
-                            onNewProject()
-                        },
-                    )
-                    FileMenuItem(
-                        text = "Open Project...",
-                        shortcut = shortcut(FileActions.OPEN_PROJECT),
-                        onClick = {
-                            expanded = false
-                            onOpenProject()
-                        },
-                    )
-                    MenuDivider()
-                    FileMenuItem(
-                        text = "Open File...",
-                        shortcut = shortcut(FileActions.OPEN_FILE),
-                        onClick = {
-                            expanded = false
-                            onOpenFile()
-                        },
-                    )
-                    MenuDivider()
-                    FileMenuItem(
-                        text = "Save",
-                        shortcut = shortcut(FileActions.SAVE),
-                        onClick = {
-                            expanded = false
-                            onSave()
-                        },
-                    )
-                    FileMenuItem(
-                        text = "Save As...",
-                        shortcut = shortcut(FileActions.SAVE_AS),
-                        onClick = {
-                            expanded = false
-                            onSaveAs()
-                        },
-                    )
-                    MenuDivider()
-                    FileMenuItem(
-                        text = "Settings...",
-                        shortcut = shortcut(FileActions.SETTINGS),
-                        onClick = {
-                            expanded = false
-                            onSettings()
-                        },
-                    )
-                    MenuDivider()
-                    FileMenuItem(
-                        text = "Close Project",
-                        onClick = {
-                            expanded = false
-                            onCloseProject()
-                        },
-                    )
+/** Uses unhandled F10 only. Terminal input, modal dialogs and assigned shortcuts take precedence. */
+internal class MenuFocus(
+    private val keymap: KeymapManager,
+    private val restoreEditor: () -> Unit = {},
+) {
+    private val workspace = FocusRequester()
+    private val first = FocusRequester()
+    private var inBar = false
+    private var hasOrigin = false
+    private var editing = false
+    private var fromEditor = false
+
+    val editorModifier = Modifier.onFocusChanged { editing = it.hasFocus }.focusGroup()
+
+    val workspaceModifier =
+        Modifier.focusRequester(workspace).focusGroup().onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown || isModalOverlayOpen()) return@onKeyEvent false
+            when {
+                event.key == Key.F10 && !event.isShiftPressed && !event.isMetaPressed &&
+                    !event.isCtrlPressed && !event.isAltPressed && keymap.findAction(event) == null -> {
+                    if (!inBar) {
+                        fromEditor = editing
+                        hasOrigin = workspace.saveFocusedChild() || fromEditor
+                        first.requestFocus()
+                    }
+                    true
+                }
+
+                event.key == Key.Escape && inBar && hasOrigin -> {
+                    hasOrigin = false
+                    // A scrollable editor can save a non-focusable scroll target as its direct child.
+                    if (!workspace.restoreFocusedChild() && fromEditor) restoreEditor()
+                    true
+                }
+
+                else -> {
+                    false
                 }
             }
         }
-    }
-}
 
-/**
- * Individual menu item in the file menu.
- */
-@Composable
-private fun FileMenuItem(
-    text: String,
-    shortcut: String? = null,
-    onClick: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    if (isHovered) LocalIntelliJColors.current.menuItemHover else Color.Transparent,
-                ).focusOutline()
-                .hoverable(interactionSource)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-        )
-        if (shortcut != null) {
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = shortcut,
-                color = LocalIntelliJColors.current.textSecondary,
-                fontSize = 11.sp,
-            )
-        }
-    }
-}
-
-/**
- * Divider line between menu sections.
- */
-@Composable
-private fun MenuDivider() {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)
-                .height(Dimensions.splitterThickness.dp)
-                .background(LocalIntelliJColors.current.border),
-    )
+    val stripModifier =
+        Modifier
+            .onFocusChanged {
+                inBar = it.hasFocus
+                if (!inBar) hasOrigin = false
+            }.focusGroup()
+    val fileModifier = Modifier.focusRequester(first)
 }

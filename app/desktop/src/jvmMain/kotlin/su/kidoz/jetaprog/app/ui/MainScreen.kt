@@ -4,9 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +26,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.North
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.South
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -106,9 +101,10 @@ import su.kidoz.jetaprog.app.ui.components.FileMenu
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
+import su.kidoz.jetaprog.app.ui.components.MenuBarItem
+import su.kidoz.jetaprog.app.ui.components.MenuEntry
+import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
-import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
-import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.VerticalDragHandle
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
@@ -996,15 +992,14 @@ private fun MainScreenContent(
         session.ideActionRequests.collect { action -> currentPerformIdeAction(action) }
     }
 
+    val menuFocus = remember(session) { MenuFocus(app.keymapManager) { editorFocusRequest++ } }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(LocalIntelliJColors.current.background),
+            modifier = menuFocus.workspaceModifier.fillMaxSize().background(LocalIntelliJColors.current.background),
         ) {
             // Top menu bar
             IntelliJMenuBar(
+                menuFocus = menuFocus,
                 session = session,
                 app = app,
                 editorState = editorState,
@@ -1678,7 +1673,7 @@ private fun MainScreenContent(
                                                 " ".repeat(editorSettings.editor.tabSize)
                                             },
                                         settings = editorSettings.editor,
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = menuFocus.editorModifier.fillMaxSize(),
                                         focusRequest = editorFocusRequest,
                                         onFocusRequestHandled = { editorFocusRequest = 0 },
                                     )
@@ -1801,7 +1796,7 @@ private fun MainScreenContent(
                                                         },
                                                     )
                                                 },
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = menuFocus.editorModifier.fillMaxSize(),
                                         focusRequest = editorFocusRequest,
                                         onFocusRequestHandled = { editorFocusRequest = 0 },
                                         onRunAction = if (isSqlTab) runActiveSql else null,
@@ -2264,6 +2259,7 @@ internal fun ProjectTransitionDialog(
 @Composable
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun IntelliJMenuBar(
+    menuFocus: MenuFocus,
     session: ProjectSession,
     app: JetaProgApplication,
     editorState: EditorState,
@@ -2308,8 +2304,9 @@ private fun IntelliJMenuBar(
         app.keymapManager.getShortcut(action)?.toDisplayString(DefaultKeymap.isMac)
 
     val editModifier = if (DefaultKeymap.isMac) "⌘" else "Ctrl+"
-    MenuStrip(palette.toolWindowHeader) {
+    MenuStrip(palette.toolWindowHeader, menuFocus.stripModifier) {
         FileMenu(
+            modifier = menuFocus.fileModifier,
             shortcut = ::keymapShortcut,
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
@@ -2552,12 +2549,13 @@ private fun IntelliJMenuBar(
 @Composable
 internal fun MenuStrip(
     background: Color,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     Row(
-        modifier = Modifier.fillMaxWidth().height(Dimensions.menuBarHeight.dp).background(background),
+        modifier = modifier.fillMaxWidth().height(Dimensions.menuBarHeight.dp).background(background),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (scroll.maxValue > 0) {
@@ -2909,96 +2907,6 @@ private fun SearchEverywhereField(
                         .padding(horizontal = 5.dp, vertical = 1.dp),
             ) {
                 Text(text = "⇧⇧", color = LocalIntelliJColors.current.iconDefault, fontSize = 10.sp)
-            }
-        }
-    }
-}
-
-/** One actionable row in a menu-bar dropdown; a `null` entry renders a divider. */
-private data class MenuEntry(
-    val label: String,
-    val shortcut: String? = null,
-    val enabled: Boolean = true,
-    val onClick: () -> Unit = {},
-)
-
-/**
- * IntelliJ menu bar item: a hover-highlighted title that opens an on-contract
- * dropdown of [MenuEntry] rows.
- */
-@Composable
-private fun MenuBarItem(
-    text: String,
-    entries: List<MenuEntry?>,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    var expanded by remember { mutableStateOf(false) }
-    var triggerHeightPx by remember { mutableStateOf(0) }
-
-    Box {
-        Box(
-            modifier =
-                Modifier
-                    .onSizeChanged { triggerHeightPx = it.height }
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(
-                        if (isHovered || expanded) {
-                            LocalIntelliJColors.current.buttonBackgroundHover
-                        } else {
-                            Color.Transparent
-                        },
-                    ).hoverable(interactionSource)
-                    .focusOutline()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = text,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
-            )
-        }
-        PopupChromeMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            offsetY = triggerHeightPx,
-        ) {
-            entries.forEachIndexed { index, entry ->
-                if (entry == null) {
-                    if (index != 0 && index != entries.lastIndex) {
-                        HorizontalDivider(color = LocalIntelliJColors.current.border)
-                    }
-                } else {
-                    PopupListRow(
-                        selected = false,
-                        onClick = {
-                            if (entry.enabled) {
-                                expanded = false
-                                entry.onClick()
-                            }
-                        },
-                    ) {
-                        Text(
-                            text = entry.label,
-                            color =
-                                if (entry.enabled) {
-                                    LocalIntelliJColors.current.textPrimary
-                                } else {
-                                    LocalIntelliJColors.current.textDisabled
-                                },
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (entry.shortcut != null) {
-                            Text(
-                                text = entry.shortcut,
-                                color = LocalIntelliJColors.current.textMuted,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
             }
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -32,11 +33,15 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -98,11 +103,20 @@ public fun ToolWindow(
 @Composable
 internal fun ToolWindowTooltip(
     text: String,
+    beside: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
+    val tooltip = rememberTooltipState()
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) tooltip.show()
+    }
+    val side = if (beside) TooltipAnchorPosition.End else TooltipAnchorPosition.Above
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(side),
+        modifier = Modifier.onFocusChanged { focused = it.hasFocus }.focusGroup(),
+        focusable = false,
         tooltip = {
             PlainTooltip(
                 shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
@@ -112,7 +126,7 @@ internal fun ToolWindowTooltip(
                 Text(text = text, style = MaterialTheme.typography.labelMedium)
             }
         },
-        state = rememberTooltipState(),
+        state = tooltip,
         content = content,
     )
 }

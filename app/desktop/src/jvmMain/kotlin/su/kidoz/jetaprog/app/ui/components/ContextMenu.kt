@@ -9,6 +9,7 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -16,25 +17,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,17 +138,41 @@ public fun IdeContextMenu(
     entries: List<ContextMenuItem>,
     onDismiss: () -> Unit,
 ) {
+    CommandPopup(offset, entries, onDismiss)
+}
+
+/** The Menu key or Shift+Enter opens actions without conflicting with Run on Shift+F10. */
+internal fun KeyEvent.opensContextMenu(): Boolean =
+    type == KeyEventType.KeyDown && !isAltPressed && !isCtrlPressed && !isMetaPressed &&
+        (key == Key.Menu || (isShiftPressed && (key == Key.Enter || key == Key.NumPadEnter)))
+
+/** Keyboard cursor and committed choice are separate so browsing a list never changes a setting. */
+@Composable
+internal fun CommandPopup(
+    offset: IntOffset,
+    entries: List<ContextMenuItem>,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier.width(IntrinsicSize.Max),
+    initialIndex: Int = NO_SELECTION,
+    checkedIndex: Int? = null,
+) {
     val palette = LocalIntelliJColors.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
-    // Nothing is highlighted until an arrow key or the pointer picks a row.
-    var selectedIndex by remember { mutableIntStateOf(NO_SELECTION) }
+    var selectedIndex by remember(entries.map { it.label to it.enabled }) { mutableIntStateOf(initialIndex) }
+    var keyboard by remember { mutableStateOf(initialIndex != NO_SELECTION) }
+
+    fun select(index: Int): Boolean {
+        keyboard = true
+        selectedIndex = index
+        return true
+    }
 
     Popup(
         alignment = Alignment.TopStart,
         offset = offset,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
-        onKeyEvent = { event ->
+        onPreviewKeyEvent = { event ->
             val entry = entries.getOrNull(selectedIndex)
             when {
                 event.type != KeyEventType.KeyDown -> {
@@ -142,23 +180,31 @@ public fun IdeContextMenu(
                 }
 
                 event.key == Key.DirectionDown -> {
-                    selectedIndex = entries.indexOfEnabled(selectedIndex, step = 1)
-                    true
+                    select(entries.indexOfEnabled(selectedIndex, step = 1))
                 }
 
                 event.key == Key.DirectionUp -> {
-                    selectedIndex = entries.indexOfEnabled(selectedIndex, step = -1)
-                    true
+                    select(entries.indexOfEnabled(selectedIndex, step = -1))
                 }
 
-                event.key == Key.Escape -> {
+                event.key == Key.MoveHome -> {
+                    select(entries.indexOfEnabled(NO_SELECTION, step = 1))
+                }
+
+                event.key == Key.MoveEnd -> {
+                    select(entries.indexOfEnabled(NO_SELECTION, step = -1))
+                }
+
+                event.key == Key.Escape || event.key == Key.Tab -> {
                     currentOnDismiss()
                     true
                 }
 
-                (event.key == Key.Enter || event.key == Key.NumPadEnter) && entry != null && entry.enabled -> {
-                    currentOnDismiss()
-                    entry.onClick()
+                event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar -> {
+                    if (entry != null && entry.enabled) {
+                        currentOnDismiss()
+                        entry.onClick()
+                    }
                     true
                 }
 
@@ -170,8 +216,7 @@ public fun IdeContextMenu(
     ) {
         Column(
             modifier =
-                Modifier
-                    .width(IntrinsicSize.Max)
+                modifier
                     .popupChrome(Dimensions.cornerRadius.dp)
                     .heightIn(max = Dimensions.popupListMaxHeight.dp)
                     .verticalScroll(rememberScrollState())
@@ -188,7 +233,12 @@ public fun IdeContextMenu(
                 ContextMenuRow(
                     entry = entry,
                     highlighted = index == selectedIndex,
-                    onHighlight = { selectedIndex = index },
+                    keyboard = keyboard,
+                    checked = checkedIndex?.let { it == index },
+                    onHighlight = {
+                        keyboard = false
+                        selectedIndex = index
+                    },
                     onClick = {
                         currentOnDismiss()
                         entry.onClick()
@@ -203,6 +253,8 @@ public fun IdeContextMenu(
 private fun ContextMenuRow(
     entry: ContextMenuItem,
     highlighted: Boolean,
+    keyboard: Boolean,
+    checked: Boolean?,
     onHighlight: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -214,21 +266,37 @@ private fun ContextMenuRow(
         if (isHovered && entry.enabled) onHighlight()
     }
     val ideEntry = entry as? IdeContextMenuItem
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(keyboard, highlighted) {
+        if (keyboard && highlighted && entry.enabled) focus.requestFocus()
+    }
+    val background =
+        when {
+            !highlighted || !entry.enabled -> Color.Transparent
+            keyboard -> palette.treeSelectionBackground
+            else -> palette.menuItemHover
+        }
 
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(Dimensions.popupRowHeight.dp)
-                .background(if (highlighted && entry.enabled) palette.menuItemHover else Color.Transparent)
+                .background(background)
+                .focusRequester(focus)
                 // Published for assistive technology and UI tests.
-                .semantics { selected = highlighted && entry.enabled }
+                .semantics { selected = checked ?: (highlighted && entry.enabled) }
                 .hoverable(interactionSource, enabled = entry.enabled)
-                .clickable(enabled = entry.enabled, onClick = onClick)
+                .clickable(enabled = entry.enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = Spacing.lg.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
+        if (checked != null) {
+            Box(Modifier.size(Dimensions.iconMd.dp)) {
+                if (checked) Icon(Icons.Default.Check, null, tint = palette.textPrimary)
+            }
+        }
         Text(
             text = entry.label,
             color =

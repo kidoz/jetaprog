@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.components
 
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ContextMenuState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -125,7 +127,10 @@ public fun IntelliJEditorTabs(
                             ?.removePrefix("$normalizedRoot/")
                             ?.let { gitStatuses[it] }
                     }
+                val context = remember(tab.uri) { ContextMenuState() }
+                val anchor = with(LocalDensity.current) { Offset(Spacing.lg.dp.toPx(), tabHeight.toPx()) }
                 ContextMenuArea(
+                    state = context,
                     // Built when the menu opens, so the rows act on the tab as it is now.
                     items = {
                         tabContextMenuItems(
@@ -147,6 +152,10 @@ public fun IntelliJEditorTabs(
                                     event.isCtrlPressed || event.isMetaPressed
                                 ) {
                                     return@onPreviewKeyEvent false
+                                }
+                                if (event.opensContextMenu()) {
+                                    context.status = ContextMenuState.Status.Open(Rect(anchor, 0f))
+                                    return@onPreviewKeyEvent true
                                 }
                                 val target =
                                     when (event.key) {

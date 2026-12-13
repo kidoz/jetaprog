@@ -74,18 +74,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.plugin.BundledPluginCatalog
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.JetaProgLogo
-import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.SkeletonList
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
-import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.opensContextMenu
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
@@ -156,21 +156,26 @@ internal fun WelcomeContent(
             if (compact) {
                 Column(Modifier.width(Dimensions.activityBarWidth.dp).verticalScroll(rememberScrollState())) {
                     (RAIL_ENTRIES + RailEntry("Settings", Icons.Filled.Settings)).forEachIndexed { index, entry ->
-                        androidx.compose.material3.IconButton(onClick = {
-                            if (index == RAIL_ENTRIES.size) onOpenSettings() else selectedRailIndex = index
-                        }) {
-                            Icon(
-                                entry.icon,
-                                contentDescription = entry.label,
-                                tint =
-                                    if (selectedRailIndex ==
-                                        index
-                                    ) {
-                                        LocalIntelliJColors.current.accent
-                                    } else {
-                                        LocalIntelliJColors.current.textSecondary
-                                    },
-                            )
+                        ToolWindowTooltip(entry.label, beside = true) {
+                            androidx.compose.material3.IconButton(
+                                modifier = Modifier.focusOutline().semantics { selected = selectedRailIndex == index },
+                                onClick = {
+                                    if (index == RAIL_ENTRIES.size) onOpenSettings() else selectedRailIndex = index
+                                },
+                            ) {
+                                Icon(
+                                    entry.icon,
+                                    contentDescription = entry.label,
+                                    tint =
+                                        if (selectedRailIndex ==
+                                            index
+                                        ) {
+                                            LocalIntelliJColors.current.accent
+                                        } else {
+                                            LocalIntelliJColors.current.textSecondary
+                                        },
+                                )
+                            }
                         }
                     }
                 }
@@ -595,7 +600,14 @@ private fun RecentRow(
                 ).semantics { this.selected = selected }
                 .focusOutline()
                 .hoverable(interactionSource)
-                .clickable(onClick = onOpen)
+                .onPreviewKeyEvent {
+                    if (it.opensContextMenu()) {
+                        menuExpanded = true
+                        true
+                    } else {
+                        false
+                    }
+                }.clickable(onClick = onOpen)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
@@ -677,43 +689,15 @@ private fun RecentRowMenu(
     onRemove: () -> Unit,
 ) {
     if (expanded) {
-        Popup(
-            alignment = Alignment.TopStart,
+        CommandPopup(
             offset = IntOffset(0, offsetY),
-            onDismissRequest = onDismiss,
-            properties = PopupProperties(focusable = true),
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .width(Dimensions.menuWidth.dp)
-                        .popupChrome(Dimensions.cornerRadius.dp)
-                        .padding(vertical = Spacing.xs.dp),
-            ) {
-                RecentRowMenuItem(text = "Copy path") {
-                    onDismiss()
-                    onCopyPath()
-                }
-                RecentRowMenuItem(text = "Remove from list") {
-                    onDismiss()
-                    onRemove()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentRowMenuItem(
-    text: String,
-    onClick: () -> Unit,
-) {
-    PopupListRow(selected = false, onClick = onClick, height = Dimensions.popupRowHeightCompact.dp) {
-        Text(
-            text = text,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
+            entries =
+                listOf(
+                    IdeContextMenuItem("Copy path", onCopyPath),
+                    IdeContextMenuItem("Remove from list", onRemove),
+                ),
+            onDismiss = onDismiss,
+            initialIndex = 0,
         )
     }
 }
