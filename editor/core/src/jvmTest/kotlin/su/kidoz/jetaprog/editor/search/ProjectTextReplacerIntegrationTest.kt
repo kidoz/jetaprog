@@ -140,4 +140,20 @@ class ProjectTextReplacerIntegrationTest {
 
             assertEquals("lastName firstName\n", file.readText())
         }
+
+    @Test
+    fun previewRespectsFileLimitAndNeverAddsUnreviewedFilesAtWriteTime() =
+        runTest {
+            val files = listOf(write("one.kt", "old"), write("two.kt", "old"))
+            val limited = ProjectTextReplacer(JvmFileSystem(), maxFiles = 1)
+            val plan = limited.preview(root.absolutePath, TextSearchQuery("old"), "new") { it }
+            assertTrue(plan.truncated)
+            val reviewed = plan.files.single()
+            assertTrue(files.all { it.readText() == "old" })
+            val added = write("added.kt", "old")
+            assertEquals(listOf(reviewed.path), limited.applyPreview(plan).map { it.filePath })
+            assertEquals("old", added.readText())
+            assertEquals("new", File(reviewed.path).readText())
+            assertEquals("old", files.single { it.path != reviewed.path }.readText())
+        }
 }

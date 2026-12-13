@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -48,7 +50,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,7 +70,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
-import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -78,7 +79,9 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.ReplaceInFilesSummary
 import su.kidoz.jetaprog.app.viewmodel.TextSearchState
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
+import su.kidoz.jetaprog.editor.search.FileReplacementPreview
 import su.kidoz.jetaprog.editor.search.FileTextMatches
+import su.kidoz.jetaprog.editor.search.ProjectReplacementPreview
 import su.kidoz.jetaprog.editor.search.TextSearchMatch
 import su.kidoz.jetaprog.editor.search.TextSearchMatcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
@@ -165,7 +168,13 @@ public fun FindInFilesPanel(
 
                                 Key.Escape -> {
                                     if (state.query.isEmpty()) return@onPreviewKeyEvent false
-                                    viewModel.setQuery("")
+                                    if (state.isSearching &&
+                                        !invalidRegex
+                                    ) {
+                                        viewModel.cancelSearch()
+                                    } else {
+                                        viewModel.setQuery("")
+                                    }
                                     true
                                 }
 
@@ -175,7 +184,12 @@ public fun FindInFilesPanel(
                             }
                         },
                 trailingContent = {
-                    if (state.query.isNotEmpty()) {
+                    if (state.isSearching && !invalidRegex) {
+                        ToolWindowButton(Icons.Default.Stop, {
+                            viewModel.cancelSearch()
+                            queryFocus.requestFocus()
+                        }, "Stop search")
+                    } else if (state.query.isNotEmpty()) {
                         ToolWindowButton(Icons.Default.Close, {
                             viewModel.setQuery("")
                             queryFocus.requestFocus()
@@ -226,7 +240,7 @@ public fun FindInFilesPanel(
                     color = LocalIntelliJColors.current.textMuted,
                     fontSize = 11.sp,
                     fontFamily = JetaProgFonts.codeFont,
-                    maxLines = 1,
+                    maxLines = if (state.replaceSummary == null) 1 else 4,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -243,6 +257,7 @@ public fun FindInFilesPanel(
             if (!invalidRegex) {
                 SearchPanelContent(
                     state = state,
+                    queryFocus = queryFocus,
                     resultsFocus = resultsFocus,
                     onOpenMatch = onOpenMatch,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -253,7 +268,8 @@ public fun FindInFilesPanel(
 
     if (state.awaitingReplaceConfirmation) {
         ReplaceConfirmationDialog(
-            state = state,
+            preview = state.preview,
+            dirtyPaths = dirtyOpenPaths,
             onConfirm = { viewModel.confirmReplaceAll(dirtyOpenPaths) },
             onDismiss = viewModel::cancelReplaceAll,
         )
@@ -275,6 +291,10 @@ private fun replaceStatusText(state: TextSearchState): String? {
 
         state.isSearching -> {
             "Searching files…"
+        }
+
+        state.truncated -> {
+            "Showing first ${state.totalMatches} matches"
         }
 
         state.totalMatches > 0 -> {
@@ -300,32 +320,131 @@ private fun replaceSummaryText(summary: ReplaceInFilesSummary): String =
         }
         if (summary.failures.isNotEmpty()) {
             append(", ${summary.failures.size} failed")
+            val (path, reason) = summary.failures.entries.first()
+            append("\n")
+            append(path.substringAfterLast('/').substringAfterLast('\\'))
+            append(" · ")
+            append(reason)
         }
     }
 
 @Composable
 private fun ReplaceConfirmationDialog(
-    state: TextSearchState,
+    preview: ProjectReplacementPreview?,
+    dirtyPaths: Set<String>,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val fileCount = state.results.size
-    val message =
-        buildString {
-            append("Replace ${state.totalMatches} occurrence")
-            if (state.totalMatches != 1) append("s")
-            append(" of \"${state.query}\" with \"${state.replacement}\"")
-            append(" in $fileCount file")
-            if (fileCount != 1) append("s")
-            append("?")
+    IntelliJDialog(
+        onDismissRequest = onDismiss,
+        minWidth = Dimensions.dialogMinWidth.dp,
+        maxWidth = Dimensions.dialogMinWidth.dp,
+    ) {
+        val cancel = remember { FocusRequester() }
+        LaunchedEffect(Unit) { cancel.requestFocus() }
+        val colors = LocalIntelliJColors.current
+        val files = preview?.files.orEmpty()
+        val eligible = files.filterNot { it.path in dirtyPaths }
+        val count = eligible.sumOf { it.occurrences.toLong() }
+        val status =
+            when {
+                preview == null -> {
+                    "Preparing preview…"
+                }
+
+                files.isEmpty() -> {
+                    "No matches remain on disk."
+                }
+
+                eligible.isEmpty() -> {
+                    "All matching files have unsaved changes."
+                }
+
+                else -> {
+                    val changes = if (count == 1L) "change" else "changes"
+                    val targets = if (eligible.size == 1) "file" else "files"
+                    "$count $changes in ${eligible.size} $targets"
+                }
+            }
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.xl.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        ) {
+            Text("Replace in Files", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(status, color = colors.textPrimary, fontSize = 13.sp)
+            if (preview?.truncated == true) {
+                Text("Only the first ${files.size} matching files are included.", color = colors.warning)
+            }
+            if (files.isNotEmpty()) {
+                Text(
+                    "First change per file. Unsaved files are skipped.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false).heightIn(max = Dimensions.popupListMaxHeight.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    items(files, key = { it.path }) { file ->
+                        ReplacementExample(file, preview?.root.orEmpty(), file.path in dirtyPaths)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+            ) {
+                IntelliJButton(text = "Cancel", onClick = onDismiss, modifier = Modifier.focusRequester(cancel))
+                IntelliJButton(
+                    text = "Replace All",
+                    onClick = onConfirm,
+                    style = ButtonStyle.DANGER,
+                    enabled = count > 0,
+                )
+            }
         }
-    ConfirmationDialog(
-        title = "Replace in Files",
-        message = message,
-        confirmLabel = "Replace All",
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
+    }
+}
+
+@Composable
+private fun ReplacementExample(
+    file: FileReplacementPreview,
+    root: String,
+    skipped: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    val details =
+        if (skipped) {
+            "Skipped · unsaved"
+        } else if (file.occurrences == 1) {
+            "1 change"
+        } else {
+            "${file.occurrences} changes"
+        }
+    Column(Modifier.fillMaxWidth().background(colors.toolWindowHeader).padding(Spacing.sm.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            Text(
+                "${file.path.removePrefix(root).trimStart('/', '\\')} · line ${file.line}",
+                modifier = Modifier.weight(1f),
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(details, color = if (skipped) colors.warning else colors.textSecondary, fontSize = 12.sp)
+        }
+        if (!skipped) {
+            val example =
+                buildAnnotatedString {
+                    withStyle(SpanStyle(background = colors.errorMuted)) { append(file.before) }
+                    append(" → ")
+                    withStyle(
+                        SpanStyle(background = colors.successMuted),
+                    ) { append(file.after.ifEmpty { "Delete match" }) }
+                }
+            Text(example, color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
+        }
+    }
 }
 
 @Composable
@@ -388,6 +507,7 @@ private fun SearchOptionToggle(
 
 @Composable
 private fun SearchPanelContent(
+    queryFocus: FocusRequester,
     resultsFocus: FocusRequester,
     state: TextSearchState,
     onOpenMatch: (String, Int, Int) -> Unit,
@@ -396,7 +516,8 @@ private fun SearchPanelContent(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when {
             state.isSearching -> Unit
-            state.results.isNotEmpty() -> SearchResults(state, resultsFocus, onOpenMatch)
+            state.cancelled -> SearchPanelMessage("Search stopped. Press Enter to retry.")
+            state.results.isNotEmpty() -> SearchResults(state, queryFocus, resultsFocus, onOpenMatch)
             state.searched -> SearchPanelMessage("No matches found")
             else -> SearchPanelMessage("Search across project files")
         }
@@ -416,6 +537,7 @@ private fun SearchPanelMessage(text: String) {
 @Composable
 private fun SearchResults(
     state: TextSearchState,
+    queryFocus: FocusRequester,
     resultsFocus: FocusRequester,
     onOpenMatch: (String, Int, Int) -> Unit,
 ) {
@@ -435,37 +557,93 @@ private fun SearchResults(
             saved.offset = list.firstVisibleItemScrollOffset
         }
     }
-    val focus = LocalFocusManager.current
-    LazyColumn(
-        state = list,
-        modifier =
-            Modifier.fillMaxSize().focusRequester(resultsFocus).onPreviewKeyEvent {
-                if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (it.key) {
-                    Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
-                    Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
-                    else -> false
-                }
-            },
-    ) {
-        results.forEach { file ->
-            val expanded = collapsed[file.filePath] != true
-            item(key = file.filePath) {
-                SearchFileRow(file, expanded) { collapsed[file.filePath] = expanded }
-            }
-            if (expanded) {
-                items(file.matches) { match ->
-                    SearchMatchRow(match) { onOpenMatch(file.filePath, match.line, match.startColumn) }
+    val rows =
+        remember(results, collapsed.toMap()) {
+            buildList {
+                for (file in results) {
+                    val header = size
+                    add(SearchRow(file, header, null))
+                    if (collapsed[file.filePath] != true) {
+                        file.matches.forEach { add(SearchRow(file, header, it)) }
+                    }
                 }
             }
         }
+    var target by remember(rows) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(target) {
+        val index = target ?: return@LaunchedEffect
+        val layout = list.layoutInfo
+        if (layout.visibleItemsInfo.none { it.index == index }) {
+            val last = layout.visibleItemsInfo.lastOrNull()
+            val offset =
+                if (last != null && index == last.index + 1) {
+                    (last.size - layout.viewportEndOffset).coerceAtMost(0)
+                } else {
+                    0
+                }
+            list.scrollToItem(index, offset)
+        }
     }
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().focusRequester(resultsFocus)) {
+        itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+            val file = row.file
+            val match = row.match
+            val expanded = collapsed[file.filePath] != true
+            val focus = remember { FocusRequester() }
+            if (target == index) {
+                LaunchedEffect(Unit) {
+                    focus.requestFocus()
+                    target = null
+                }
+            }
+            val modifier =
+                Modifier.focusRequester(focus).onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val next =
+                        row.destination(it.key, index, rows.lastIndex, expanded)
+                            ?: return@onPreviewKeyEvent false
+                    if (next < 0) queryFocus.requestFocus() else target = next
+                    true
+                }
+            if (match == null) {
+                SearchFileRow(file, expanded, modifier) { collapsed[file.filePath] = expanded }
+            } else {
+                SearchMatchRow(match, modifier) { onOpenMatch(file.filePath, match.line, match.startColumn) }
+            }
+        }
+    }
+}
+
+private class SearchRow(
+    val file: FileTextMatches,
+    val header: Int,
+    val match: TextSearchMatch?,
+) {
+    fun destination(
+        key: Key,
+        index: Int,
+        last: Int,
+        expanded: Boolean,
+    ): Int? =
+        when (key) {
+            Key.MoveHome -> 0
+            Key.MoveEnd -> last
+            Key.DirectionUp -> index - 1
+            Key.DirectionDown -> (index + 1).coerceAtMost(last)
+            Key.Escape -> -1
+            Key.DirectionLeft -> header.takeIf { match != null }
+            Key.DirectionRight -> (index + 1).takeIf { match == null && expanded }
+            else -> null
+        }
+
+    val key = if (match == null) "file:${file.filePath}" else "${match.line}:${match.startColumn}:${file.filePath}"
 }
 
 @Composable
 private fun SearchFileRow(
     file: FileTextMatches,
     expanded: Boolean,
+    modifier: Modifier,
     onToggle: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -475,7 +653,7 @@ private fun SearchFileRow(
     val hovered by interactions.collectIsHoveredAsState()
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .height(Dimensions.toolWindowHeaderHeight.dp)
                 .background(if (hovered) colors.treeHoverBackground else colors.toolWindowHeader)
@@ -513,11 +691,13 @@ private fun SearchFileRow(
     }
 }
 
-private const val MATCH_CONTEXT = 6
+private const val MATCH_CONTEXT = 12
+private const val MAX_SNIPPET = 160
 
 @Composable
 private fun SearchMatchRow(
     match: TextSearchMatch,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -526,15 +706,18 @@ private fun SearchMatchRow(
     val preview =
         buildAnnotatedString {
             withStyle(SpanStyle(color = colors.textMuted)) { append("${match.line + 1}  ") }
-            val prefix = match.lineText.substring(0, match.startColumn).trimStart()
-            if (prefix.length > MATCH_CONTEXT) append("…")
-            append(prefix.takeLast(MATCH_CONTEXT))
+            val text = match.lineText
+            val start = (match.startColumn - MATCH_CONTEXT).coerceAtLeast(0)
+            val end = minOf(text.length, match.startColumn + MAX_SNIPPET)
+            if (start > 0) append("…")
+            append(text.substring(start, match.startColumn).trimStart())
             withStyle(
                 SpanStyle(background = colors.accentSubtle, color = colors.textPrimary, fontWeight = FontWeight.Bold),
             ) {
-                append(match.lineText.substring(match.startColumn, match.endColumn))
+                append(text.substring(match.startColumn, minOf(match.endColumn, end)))
             }
-            append(match.lineText.substring(match.endColumn).trimEnd())
+            if (match.endColumn < end) append(text.substring(match.endColumn, end).trimEnd())
+            if (end < text.length) append("…")
         }
     Text(
         text = preview,
@@ -544,7 +727,7 @@ private fun SearchMatchRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .background(if (isHovered) colors.treeHoverBackground else Color.Transparent)
                 .hoverable(interactionSource)

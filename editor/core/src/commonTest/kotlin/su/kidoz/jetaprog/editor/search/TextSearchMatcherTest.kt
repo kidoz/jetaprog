@@ -72,4 +72,27 @@ class TextSearchMatcherTest {
         assertEquals(3, matches.single().startColumn)
         assertEquals(9, matches.single().endColumn)
     }
+
+    @Test
+    fun literalScanKeepsLineBasedCoordinatesAndCaps() {
+        val text = "title\r\n\r\none hit HIT\n\uD83D\uDD0E Hit\nlast hit\r\n"
+        val query = TextSearchQuery("hit")
+        val regex = requireNotNull(TextSearchMatcher.compile(query))
+        val expected = TextSearchMatcher.matchesInText(text, regex, Int.MAX_VALUE)
+        for (limit in 0..expected.size + 1) {
+            assertEquals(expected.take(limit), TextSearchMatcher.matchesInText(text, regex, limit, query))
+        }
+        val result = TextSearchMatcher.replaceInText(text, query, "ok")
+        assertEquals("title\r\n\r\none ok ok\n\uD83D\uDD0E ok\nlast ok\r\n", result.text)
+    }
+
+    @Test
+    fun anchoredRegexReplacesOnlyTheMatchesShownIncludingOnCrLfLines() {
+        val text = "a1\r\nother a2\nb3\n"
+        val query = TextSearchQuery("^([ab])(\\d)$", regex = true)
+        val hits = TextSearchMatcher.matchesInText(text, query)
+        assertEquals(listOf(0, 2), hits.map { it.line })
+        val result = TextSearchMatcher.replaceInText(text, query, "$2$1")
+        assertEquals(TextReplaceResult("1a\r\nother a2\n3b\n", hits.size), result)
+    }
 }

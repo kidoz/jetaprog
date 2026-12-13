@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.editor.search
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
@@ -31,6 +33,34 @@ public data class FileReplaceResult(
     val error: String? = null,
 )
 
+/** First change and exact count for a file in a replacement preview. */
+public data class FileReplacementPreview(
+    /** Workspace file path. */
+    val path: String,
+    /** Total non-empty matches in this file. */
+    val occurrences: Int,
+    /** One-based line number for the example. */
+    val line: Int,
+    /** Bounded sample of the actual match. */
+    val before: String,
+    /** Bounded sample with replacement group references expanded. */
+    val after: String,
+)
+
+/** The exact set of files reviewed for a replacement, without retaining their full contents. */
+public class ProjectReplacementPreview internal constructor(
+    /** Per-file counts and examples in project traversal order. */
+    public val files: List<FileReplacementPreview>,
+    /** Whether more matching files exist beyond the replacement limit. */
+    public val truncated: Boolean,
+    /** Root used to display unambiguous relative paths. */
+    public val root: String,
+    internal val query: TextSearchQuery,
+    internal val replacement: String,
+    internal val fingerprints: Map<String, String>,
+    internal val fingerprint: (String) -> String,
+)
+
 /**
  * Performs project-wide text replacement ("Replace in Files").
  *
@@ -60,43 +90,127 @@ public class ProjectTextReplacer(
         query: TextSearchQuery,
         replacement: String,
         skipPaths: Set<String> = emptySet(),
-    ): List<FileReplaceResult> {
-        if (TextSearchMatcher.compile(query) == null) return emptyList()
-        val results = mutableListOf<FileReplaceResult>()
-
-        ContainedFileWalker(fileSystem).walk(
-            rootPath = rootPath,
-            onDirectory = { entry -> entry.name !in excludedDirectories },
-        ) { entry ->
-            if (results.size >= maxFiles) return@walk false
-            if (entry.size in 1..maxFileSizeBytes) {
-                val result = replaceInFile(entry.path, query, replacement, skipPaths)
-                if (result != null) results += result
-            }
-            results.size < maxFiles
-        }
-        return results
-    }
+    ): List<FileReplaceResult> = replaceFiles(rootPath, query, replacement, skipPaths, null)
 
     /**
-     * Replaces within a single file and writes it back, returning null when
-     * the file had no matches (and therefore was not reported).
+     * Counts all proposed changes up to the file limit without writing or retaining file buffers.
+     * [fingerprint] must produce a stable digest of the complete file text to detect later edits.
      */
-    private suspend fun replaceInFile(
-        path: String,
+    public suspend fun preview(
+        rootPath: String,
+        query: TextSearchQuery,
+        replacement: String,
+        fingerprint: (String) -> String,
+    ): ProjectReplacementPreview {
+        val files = mutableListOf<FileReplacementPreview>()
+        val digests = mutableMapOf<String, String>()
+        val regex = TextSearchMatcher.compile(query)
+        val context = currentCoroutineContext()
+        var truncated = false
+        if (regex != null) {
+            walk(rootPath) { path ->
+                val text = fileSystem.readText(path).getOrNull() ?: return@walk true
+                var count = 0
+                var firstLine = 0
+                var before = ""
+                var after = ""
+                TextSearchMatcher.forEachMatch(text, regex, query, context) { line, _, _, _, match ->
+                    if (count == 0) {
+                        firstLine = line + 1
+                        before = match.value.sample()
+                        after = TextSearchMatcher.expandReplacement(match, replacement, query.regex).sample()
+                    }
+                    count++
+                }
+                if (count > 0) {
+                    if (files.size >= maxFiles) {
+                        truncated = true
+                        return@walk false
+                    }
+                    files += FileReplacementPreview(path, count, firstLine, before, after)
+                    digests[path] = fingerprint(text)
+                }
+                true
+            }
+        }
+        return ProjectReplacementPreview(files, truncated, rootPath, query, replacement, digests, fingerprint)
+    }
+
+    /** Recheck containment and file contents before applying only the reviewed changes. */
+    public suspend fun applyPreview(
+        preview: ProjectReplacementPreview,
+        skipPaths: Set<String> = emptySet(),
+    ): List<FileReplaceResult> = replaceFiles(preview.root, preview.query, preview.replacement, skipPaths, preview)
+
+    private suspend fun walk(
+        root: String,
+        visit: suspend (String) -> Boolean,
+    ) {
+        ContainedFileWalker(fileSystem).walk(
+            rootPath = root,
+            onDirectory = { entry -> entry.name !in excludedDirectories },
+        ) { entry ->
+            currentCoroutineContext().ensureActive()
+            entry.size !in 1..maxFileSizeBytes || visit(entry.path)
+        }
+    }
+
+    private suspend fun replaceFiles(
+        root: String,
         query: TextSearchQuery,
         replacement: String,
         skipPaths: Set<String>,
-    ): FileReplaceResult? {
-        val content = fileSystem.readText(path).getOrNull() ?: return null
-        val replaceResult = TextSearchMatcher.replaceInText(content, query, replacement)
-        if (replaceResult.occurrences == 0) return null
-        if (path in skipPaths) return FileReplaceResult(path, FileReplaceStatus.SKIPPED)
-        return fileSystem
-            .writeText(path, replaceResult.text)
-            .fold(
-                onSuccess = { FileReplaceResult(path, FileReplaceStatus.REPLACED, replaceResult.occurrences) },
-                onFailure = { FileReplaceResult(path, FileReplaceStatus.FAILED, error = it.message) },
-            )
+        preview: ProjectReplacementPreview?,
+    ): List<FileReplaceResult> {
+        val regex = TextSearchMatcher.compile(query) ?: return emptyList()
+        val results = mutableListOf<FileReplaceResult>()
+        val remaining = preview?.fingerprints?.keys?.toMutableSet()
+        val context = currentCoroutineContext()
+        walk(root) { path ->
+            if (results.size >= maxFiles) return@walk false
+            if (remaining != null && !remaining.remove(path)) return@walk true
+            val text = fileSystem.readText(path).getOrNull()
+            when {
+                preview != null && path in skipPaths -> {
+                    results += FileReplaceResult(path, FileReplaceStatus.SKIPPED)
+                }
+
+                preview != null && (text == null || preview.fingerprint(text) != preview.fingerprints[path]) -> {
+                    results += changedFile(path)
+                }
+
+                text != null -> {
+                    val result = TextSearchMatcher.replaceInText(text, query, replacement, regex, context)
+                    if (result.occurrences > 0) {
+                        context.ensureActive()
+                        results +=
+                            if (path in skipPaths) {
+                                FileReplaceResult(path, FileReplaceStatus.SKIPPED)
+                            } else {
+                                write(path, result)
+                            }
+                    }
+                }
+            }
+            results.size < maxFiles && remaining?.isEmpty() != true
+        }
+        remaining?.forEach { results += changedFile(it) }
+        return results
     }
+
+    private fun changedFile(path: String): FileReplaceResult =
+        FileReplaceResult(path, FileReplaceStatus.FAILED, error = "File changed or unavailable since preview")
+
+    private suspend fun write(
+        path: String,
+        result: TextReplaceResult,
+    ): FileReplaceResult =
+        fileSystem.writeText(path, result.text).fold(
+            onSuccess = { FileReplaceResult(path, FileReplaceStatus.REPLACED, result.occurrences) },
+            onFailure = { FileReplaceResult(path, FileReplaceStatus.FAILED, error = it.message) },
+        )
 }
+
+private const val SAMPLE_LENGTH = 80
+
+private fun String.sample(): String = if (length > SAMPLE_LENGTH) take(SAMPLE_LENGTH) + "…" else this

@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.editor.search
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
@@ -28,6 +30,7 @@ public class ProjectTextSearcher(
     ): List<FileTextMatches> {
         if (maxResults <= 0) return emptyList()
         val regex = TextSearchMatcher.compile(query) ?: return emptyList()
+        val context = currentCoroutineContext()
         val results = mutableListOf<FileTextMatches>()
         var total = 0
 
@@ -35,11 +38,13 @@ public class ProjectTextSearcher(
             rootPath = rootPath,
             onDirectory = { entry -> entry.name !in excludedDirectories },
         ) { entry ->
+            context.ensureActive()
             if (total >= maxResults) return@walk false
             if (entry.size in 1..maxFileSizeBytes) {
                 val content = fileSystem.readText(entry.path).getOrNull()
                 if (content != null) {
-                    val matches = TextSearchMatcher.matchesInText(content, regex, maxResults - total)
+                    context.ensureActive()
+                    val matches = TextSearchMatcher.matchesInText(content, regex, maxResults - total, query, context)
                     if (matches.isNotEmpty()) {
                         results += FileTextMatches(entry.path, matches)
                         total += matches.size

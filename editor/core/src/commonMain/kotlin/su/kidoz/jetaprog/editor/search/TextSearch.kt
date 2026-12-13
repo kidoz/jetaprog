@@ -1,5 +1,8 @@
 package su.kidoz.jetaprog.editor.search
 
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.CoroutineContext
+
 /**
  * A project-wide text search query.
  */
@@ -77,31 +80,67 @@ public object TextSearchMatcher {
         query: TextSearchQuery,
     ): List<TextSearchMatch> {
         val regex = compile(query) ?: return emptyList()
-        return matchesInText(text, regex, Int.MAX_VALUE)
+        return matchesInText(text, regex, Int.MAX_VALUE, query)
     }
 
     internal fun matchesInText(
         text: String,
         regex: Regex,
         limit: Int,
+        query: TextSearchQuery? = null,
+        context: CoroutineContext? = null,
     ): List<TextSearchMatch> {
         if (limit <= 0) return emptyList()
         val results = mutableListOf<TextSearchMatch>()
-        text.splitToSequence('\n').forEachIndexed { index, rawLine ->
-            val line = rawLine.removeSuffix("\r")
-            for (match in regex.findAll(line)) {
-                if (match.range.isEmpty()) continue
-                results +=
-                    TextSearchMatch(
-                        line = index,
-                        startColumn = match.range.first,
-                        endColumn = match.range.last + 1,
-                        lineText = line,
-                    )
-                if (results.size == limit) return results
-            }
+        forEachMatch(text, regex, query, context) { index, line, start, _, match ->
+            val range = match.range
+            results += TextSearchMatch(index, start, start + range.last - range.first + 1, line)
+            if (results.size == limit) return results
         }
         return results
+    }
+
+    /** Share line semantics across search, preview and write, including anchors and CRLF. */
+    internal inline fun forEachMatch(
+        text: String,
+        regex: Regex,
+        query: TextSearchQuery?,
+        context: CoroutineContext?,
+        visit: (lineNumber: Int, line: String, column: Int, offset: Int, match: MatchResult) -> Unit,
+    ) {
+        // A single-line literal cannot cross a line break. Only materialize lines containing a hit.
+        if (query != null && !query.regex && !query.wholeWord && '\n' !in query.query && '\r' !in query.query) {
+            var lineNumber = 0
+            var start = 0
+            var end = -1
+            var line = ""
+            for (hit in regex.findAll(text)) {
+                val position = hit.range.first
+                if (position > end) {
+                    context?.ensureActive()
+                    var newline = text.indexOf('\n', start)
+                    while (newline in 0 until position) {
+                        lineNumber++
+                        start = newline + 1
+                        newline = text.indexOf('\n', start)
+                    }
+                    end = if (newline < 0) text.length else newline
+                    line = text.substring(start, end).removeSuffix("\r")
+                }
+                visit(lineNumber, line, position - start, position, hit)
+            }
+        } else {
+            var offset = 0
+            text.splitToSequence('\n').forEachIndexed { index, rawLine ->
+                context?.ensureActive()
+                val line = rawLine.removeSuffix("\r")
+                for (hit in regex.findAll(line)) {
+                    context?.ensureActive()
+                    if (!hit.range.isEmpty()) visit(index, line, hit.range.first, offset + hit.range.first, hit)
+                }
+                offset += rawLine.length + 1
+            }
+        }
     }
 
     /**
@@ -120,14 +159,23 @@ public object TextSearchMatcher {
         replacement: String,
     ): TextReplaceResult {
         val regex = compile(query) ?: return TextReplaceResult(text, 0)
+        return replaceInText(text, query, replacement, regex, null)
+    }
+
+    internal fun replaceInText(
+        text: String,
+        query: TextSearchQuery,
+        replacement: String,
+        regex: Regex,
+        context: CoroutineContext?,
+    ): TextReplaceResult {
         val builder = StringBuilder()
         var copiedUpTo = 0
         var occurrences = 0
-        for (match in regex.findAll(text)) {
-            if (match.range.isEmpty()) continue
-            builder.append(text, copiedUpTo, match.range.first)
+        forEachMatch(text, regex, query, context) { _, _, _, start, match ->
+            builder.append(text, copiedUpTo, start)
             builder.append(expandReplacement(match, replacement, query.regex))
-            copiedUpTo = match.range.last + 1
+            copiedUpTo = start + (match.range.last - match.range.first + 1)
             occurrences++
         }
         if (occurrences == 0) return TextReplaceResult(text, 0)
@@ -135,7 +183,7 @@ public object TextSearchMatcher {
         return TextReplaceResult(builder.toString(), occurrences)
     }
 
-    private fun expandReplacement(
+    internal fun expandReplacement(
         match: MatchResult,
         replacement: String,
         interpretReferences: Boolean,

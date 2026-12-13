@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,11 +17,13 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.editor.search.FileReplaceStatus
 import su.kidoz.jetaprog.editor.search.FileTextMatches
+import su.kidoz.jetaprog.editor.search.ProjectReplacementPreview
 import su.kidoz.jetaprog.editor.search.ProjectTextReplacer
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.project.state.WorkspaceState
+import java.security.MessageDigest
 
 /** State of the Find-in-Files panel. */
 public data class TextSearchState(
@@ -34,6 +37,12 @@ public data class TextSearchState(
     val wholeWord: Boolean = false,
     /** Whether a search is in progress. */
     val isSearching: Boolean = false,
+    /** True when a scan was stopped with its query intact. */
+    val cancelled: Boolean = false,
+    /** True if the result list omits additional matches. */
+    val truncated: Boolean = false,
+    /** The reviewed scope, populated after the replacement scan finishes. */
+    val preview: ProjectReplacementPreview? = null,
     /** Per-file matches from the last search. */
     val results: List<FileTextMatches> = emptyList(),
     /** Total number of matches across all files. */
@@ -87,6 +96,7 @@ public class TextSearchViewModel(
     private val replacer = ProjectTextReplacer(fileSystem)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var searchJob: Job? = null
+    private var previewJob: Job? = null
 
     private val _state = MutableStateFlow(TextSearchState())
 
@@ -119,6 +129,7 @@ public class TextSearchViewModel(
 
     /** Updates the replacement text used by Replace in Files. */
     public fun setReplacement(replacement: String) {
+        cancelReplaceAll()
         _state.update { it.copy(replacement = replacement) }
     }
 
@@ -151,43 +162,56 @@ public class TextSearchViewModel(
         }
     }
 
-    /**
-     * Opens the replace-all confirmation with the current results. Does
-     * nothing while there is nothing to replace.
-     */
+    /** Stops an in-flight search without clearing the input or publishing partial results. */
+    public fun cancelSearch() {
+        if (!_state.value.isSearching) return
+        searchJob?.cancel()
+        _state.update { it.copy(isSearching = false, cancelled = true) }
+    }
+
+    /** Prepare exact counts for the write scope independently of the shorter displayed result list. */
     public fun requestReplaceAll() {
         val current = _state.value
-        if (current.query.isEmpty() || current.results.isEmpty() || current.isReplacing) return
+        if (!current.searched || current.results.isEmpty() || current.isReplacing ||
+            current.awaitingReplaceConfirmation
+        ) {
+            return
+        }
         _state.update { it.copy(awaitingReplaceConfirmation = true, replaceSummary = null) }
+        previewJob =
+            scope.launch {
+                val preview =
+                    withContext(ioDispatcher) {
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        replacer.preview(projectPath, current.searchQuery(), current.replacement) {
+                            digest.digest(it.encodeToByteArray()).toHexString()
+                        }
+                    }
+                ensureActive()
+                _state.update { it.copy(preview = preview) }
+            }
     }
 
     /** Closes the replace-all confirmation without replacing anything. */
     public fun cancelReplaceAll() {
-        _state.update { it.copy(awaitingReplaceConfirmation = false) }
+        previewJob?.cancel()
+        _state.update { it.copy(awaitingReplaceConfirmation = false, preview = null) }
     }
 
     /**
-     * Replaces every current match on disk with the replacement text,
-     * re-reading each file so stale results never overwrite newer content.
-     *
-     * @param skipPaths files to leave untouched — open editors with unsaved
-     *   changes whose buffers would otherwise clobber the replacement on save.
+     * Applies the completed preview, skipping changed files and [skipPaths] with unsaved edits.
+     * A stale confirmation or a request made before preview completion cannot initiate writes.
      */
     public fun confirmReplaceAll(skipPaths: Set<String> = emptySet()) {
         val current = _state.value
-        if (current.query.isEmpty() || current.isReplacing) return
-        val query =
-            TextSearchQuery(
-                query = current.query,
-                caseSensitive = current.caseSensitive,
-                regex = current.regex,
-                wholeWord = current.wholeWord,
-            )
+        val preview = current.preview ?: return
+        if (!current.awaitingReplaceConfirmation || current.isReplacing || preview.files.isEmpty()) return
         val replacement = current.replacement
         _state.update {
             it.copy(
                 awaitingReplaceConfirmation = false,
                 isReplacing = true,
+                preview = null,
                 replaceSummary = null,
                 searchHistory = (listOf(current.query) + it.searchHistory).distinct().take(MAX_HISTORY_SIZE),
                 replaceHistory = (listOf(replacement) + it.replaceHistory).distinct().take(MAX_HISTORY_SIZE),
@@ -196,7 +220,7 @@ public class TextSearchViewModel(
         scope.launch {
             val results =
                 withContext(ioDispatcher) {
-                    replacer.replaceAll(projectPath, query, replacement, skipPaths)
+                    replacer.applyPreview(preview, skipPaths)
                 }
             val summary =
                 ReplaceInFilesSummary(
@@ -217,6 +241,8 @@ public class TextSearchViewModel(
         }
     }
 
+    private fun TextSearchState.searchQuery(): TextSearchQuery = TextSearchQuery(query, caseSensitive, regex, wholeWord)
+
     // Search-as-you-type: every query/option change lands here; the debounce lets
     // a fast typist supersede a keystroke before the project scan starts, and
     // cancelling the previous job makes the newest input win.
@@ -229,47 +255,44 @@ public class TextSearchViewModel(
         preserveSummary: Boolean = false,
     ) {
         searchJob?.cancel()
-        if (_state.value.query.isEmpty()) {
-            _state.update {
-                it.copy(
-                    results = emptyList(),
-                    totalMatches = 0,
-                    searched = false,
-                    isSearching = false,
-                    awaitingReplaceConfirmation = false,
-                    replaceSummary = null,
-                )
-            }
-            return
-        }
-
-        // New query/options invalidate the previous replace run's summary and
-        // any confirmation built on the old results. The refresh triggered by
-        // a finished replace keeps its summary — it only refreshes the list.
+        previewJob?.cancel()
+        val query = _state.value.searchQuery()
         _state.update {
             it.copy(
-                isSearching = true,
+                results = emptyList(),
+                totalMatches = 0,
+                searched = false,
+                isSearching = query.query.isNotEmpty(),
+                cancelled = false,
+                truncated = false,
                 awaitingReplaceConfirmation = false,
+                preview = null,
                 replaceSummary = if (preserveSummary) it.replaceSummary else null,
             )
         }
+        if (query.query.isEmpty()) return
         searchJob =
             scope.launch {
                 if (debounced) delay(SEARCH_DEBOUNCE_MS)
-                val current = _state.value
-                val query =
-                    TextSearchQuery(
-                        query = current.query,
-                        caseSensitive = current.caseSensitive,
-                        regex = current.regex,
-                        wholeWord = current.wholeWord,
-                    )
-                val results = withContext(ioDispatcher) { searcher.search(projectPath, query) }
+                val limit = ProjectTextSearcher.DEFAULT_MAX_RESULTS
+                // One extra match distinguishes exactly-at-limit from incomplete results.
+                val results = withContext(ioDispatcher) { searcher.search(projectPath, query, limit + 1) }
+                ensureActive()
+                val total = results.sumOf { it.matches.size }
+                val visible =
+                    if (total > limit) {
+                        val last = results.last()
+                        val prefix = results.dropLast(1)
+                        if (last.matches.size == 1) prefix else prefix + last.copy(matches = last.matches.dropLast(1))
+                    } else {
+                        results
+                    }
                 _state.update {
                     it.copy(
                         isSearching = false,
-                        results = results,
-                        totalMatches = results.sumOf { file -> file.matches.size },
+                        results = visible,
+                        totalMatches = minOf(total, limit),
+                        truncated = total > limit,
                         searched = true,
                     )
                 }

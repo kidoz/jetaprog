@@ -103,7 +103,8 @@ class TextSearchViewModelTest {
             viewModel.setQuery("old")
             scheduler.advanceUntilIdle()
             viewModel.setReplacement("new")
-
+            viewModel.requestReplaceAll()
+            scheduler.advanceUntilIdle()
             viewModel.confirmReplaceAll()
 
             val summary = viewModel.state.first { it.replaceSummary != null }.replaceSummary
@@ -121,7 +122,8 @@ class TextSearchViewModelTest {
             viewModel.setQuery("old")
             scheduler.advanceUntilIdle()
             viewModel.setReplacement("new")
-
+            viewModel.requestReplaceAll()
+            scheduler.advanceUntilIdle()
             viewModel.confirmReplaceAll(skipPaths = setOf("/proj/src/a.kt"))
 
             val summary = viewModel.state.first { it.replaceSummary != null }.replaceSummary
@@ -158,6 +160,8 @@ class TextSearchViewModelTest {
             viewModel.setQuery("old")
             scheduler.advanceUntilIdle()
             viewModel.setReplacement("new")
+            viewModel.requestReplaceAll()
+            scheduler.advanceUntilIdle()
             viewModel.confirmReplaceAll()
             viewModel.state.first { it.replaceSummary != null }
 
@@ -180,6 +184,9 @@ class TextSearchViewModelTest {
             scheduler.advanceUntilIdle()
             viewModel.setReplacement("new")
             viewModel.search()
+            scheduler.advanceUntilIdle()
+            viewModel.requestReplaceAll()
+            scheduler.advanceUntilIdle()
             viewModel.confirmReplaceAll()
             viewModel.state.first { it.replaceSummary != null }
 
@@ -202,5 +209,76 @@ class TextSearchViewModelTest {
                     .isEmpty(),
             )
             viewModel.dispose()
+        }
+
+    @Test
+    fun cancellingAScanPreservesInputAndRejectsLateOrStaleReplacement() =
+        runTest {
+            val vm = TextSearchViewModel("/proj", fileSystem, testDispatcher)
+            vm.setQuery("old")
+            scheduler.advanceUntilIdle()
+            vm.requestReplaceAll()
+            vm.cancelReplaceAll()
+            scheduler.advanceUntilIdle()
+            assertNull(vm.state.value.preview)
+            vm.confirmReplaceAll()
+            vm.setQuery("val")
+            vm.requestReplaceAll()
+            assertFalse(vm.state.value.awaitingReplaceConfirmation)
+            vm.cancelSearch()
+            scheduler.advanceUntilIdle()
+            assertEquals("val", vm.state.value.query)
+            assertTrue(vm.state.value.cancelled)
+            assertTrue(
+                vm.state.value.results
+                    .isEmpty(),
+            )
+            assertFalse(vm.state.value.searched)
+            vm.search()
+            scheduler.advanceUntilIdle()
+            assertEquals(1, vm.state.value.totalMatches)
+            vm.requestReplaceAll()
+            scheduler.advanceUntilIdle()
+            vm.setReplacement("let")
+            vm.confirmReplaceAll()
+            scheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.awaitingReplaceConfirmation)
+            assertNull(vm.state.value.preview)
+            assertEquals("val old = 1\n", contents["/proj/src/a.kt"])
+            vm.dispose()
+        }
+
+    @Test
+    fun previewCountsBeyondDisplayLimitAndRejectsChangedFiles() =
+        runTest {
+            val vm = TextSearchViewModel("/proj", fileSystem, testDispatcher)
+            val a = "/proj/src/a.kt"
+            val b = "/proj/src/b.kt"
+            contents[a] = "old1\r\n".repeat(1000)
+            vm.toggleRegex()
+            vm.setQuery("^old(\\d)")
+            vm.setReplacement("new$1")
+            scheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.truncated)
+            contents[b] = "old2\nold3"
+            vm.search()
+            scheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.truncated)
+            assertEquals(1000, vm.state.value.totalMatches)
+            assertEquals(1, vm.state.value.results.size)
+            vm.requestReplaceAll()
+            scheduler.advanceUntilIdle()
+            val preview = requireNotNull(vm.state.value.preview)
+            assertEquals(listOf(1000, 2), preview.files.map { it.occurrences })
+            assertEquals("new2", preview.files.last().after)
+            contents[b] = "old4\nold3"
+            vm.confirmReplaceAll()
+            scheduler.advanceUntilIdle()
+            assertEquals("new1\r\n".repeat(1000), contents[a])
+            assertEquals("old4\nold3", contents[b])
+            val summary = requireNotNull(vm.state.value.replaceSummary)
+            assertEquals(1000, summary.occurrences)
+            assertEquals(setOf(b), summary.failures.keys)
+            vm.dispose()
         }
 }

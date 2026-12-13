@@ -1,22 +1,31 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -24,6 +33,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
@@ -35,6 +45,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -243,4 +254,127 @@ class FindInFilesPanelUiTest {
             lastModified = 0L,
             isHidden = false,
         )
+
+    @Test
+    fun stopPreservesTheQueryAndEnterRetriesAnInterruptedRead() =
+        runComposeUiTest {
+            val fs = stubFileSystem()
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            coEvery { fs.readText("/proj/src/a.kt", any()) } coAnswers {
+                started.complete(Unit)
+                release.await()
+                Result.success("old")
+            }
+            val vm = TextSearchViewModel("/proj", fs)
+            try {
+                setContent { JetaProgTheme { FindInFilesPanel(vm, { _, _, _ -> }) } }
+                val field = onNodeWithContentDescription("Search project text")
+                field.performTextInput("old")
+                waitUntil("reading") { started.isCompleted }
+                onNodeWithContentDescription("Stop search").performClick()
+                release.complete(Unit)
+                onNodeWithText("Search stopped. Press Enter to retry.").assertIsDisplayed()
+                assertEquals("old", vm.state.value.query)
+                field.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+                waitUntil("retry") { vm.state.value.searched }
+                assertEquals(1, vm.state.value.totalMatches)
+            } finally {
+                release.complete(Unit)
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun keyboardReachesOffscreenResultsAndRetainsFullCoordinates() =
+        runComposeUiTest {
+            val fs = stubFileSystem()
+            val longLine = "x".repeat(4000) + "old last" + "z".repeat(3000)
+            coEvery { fs.readText("/proj/src/a.kt", any()) } returns
+                Result.success("old example\n".repeat(99) + longLine)
+            val vm = TextSearchViewModel("/proj", fs)
+            var opened: Triple<String, Int, Int>? = null
+            try {
+                setContent {
+                    JetaProgTheme {
+                        FindInFilesPanel(
+                            vm,
+                            { path, line, col -> opened = Triple(path, line, col) },
+                            Modifier.size(300.dp, 350.dp),
+                        )
+                    }
+                }
+                val field = onNodeWithContentDescription("Search project text")
+                field.performTextInput("old")
+                waitUntil("results") { vm.state.value.searched }
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                val header = onNodeWithText("a.kt")
+                header.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+                onNodeWithText("1  old example").assertIsFocused().performKeyInput { pressKey(Key.MoveEnd) }
+                val last = onNodeWithText("old last", substring = true)
+                last.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.Enter) }
+                assertEquals(Triple("/proj/src/a.kt", 99, 4000), opened)
+                onNodeWithText("z".repeat(200), substring = true).assertDoesNotExist()
+                last.performKeyInput { pressKey(Key.DirectionLeft) }
+                header.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+                field.assertIsFocused()
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun previewShowsExpandedGroupsAndExcludesUnsavedFiles() =
+        runComposeUiTest {
+            val fs = stubFileSystem()
+            coEvery { fs.listDirectory("/proj/src") } returns
+                Result.success(
+                    listOf(
+                        "Account.kt",
+                        "Settings.kt",
+                        "Profile.kt",
+                    ).map { fileEntry(it, "/proj/src/$it", isFile = true) },
+                )
+            coEvery { fs.readText(any(), any()) } returns Result.success("val userId = 1\nreturn userName")
+            val vm = TextSearchViewModel("/proj", fs)
+            val dirty = mutableStateOf(setOf("/proj/src/Settings.kt"))
+            try {
+                setContent {
+                    JetaProgTheme(darkTheme = true) {
+                        FindInFilesPanel(
+                            vm,
+                            { _, _, _ -> },
+                            Modifier.size(340.dp, 480.dp),
+                            dirtyOpenPaths = dirty.value,
+                        )
+                    }
+                }
+                runOnIdle {
+                    vm.toggleRegex()
+                    vm.setQuery("user(\\w+)")
+                    vm.setReplacement("account$1")
+                }
+                waitUntil("results") { vm.state.value.searched }
+                onNodeWithContentDescription("Toggle replace in files").performClick()
+                onNodeWithContentDescription("Replace with").performClick()
+                onNode(isRoot() and hasAnyDescendant(hasText("Find in Files"))).saveUiArtifacts("search-results")
+                onNodeWithText("Replace All…").performClick()
+                waitUntil("preview") { vm.state.value.preview != null }
+                onNodeWithText("4 changes in 2 files").assertIsDisplayed()
+                onNodeWithText("Skipped · unsaved").assertIsDisplayed()
+                onNodeWithText("Cancel").assertIsFocused()
+                onNodeWithText("4 changes in 2 files").onParent().saveUiArtifacts("search-preview")
+                runOnIdle {
+                    dirty.value =
+                        vm.state.value.results
+                            .map { it.filePath }
+                            .toSet()
+                }
+                onNodeWithText("Replace All").assertIsNotEnabled()
+                onNodeWithText("Cancel").performClick()
+                assertNull(vm.state.value.preview)
+            } finally {
+                vm.dispose()
+            }
+        }
 }
