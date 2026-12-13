@@ -12,8 +12,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -201,6 +203,7 @@ class CodeEditorScrollUiTest {
 
             waitForIdle()
             assertEquals(offsetForJumpTo(200), field.scrollOffset(), absoluteTolerance = 0.5f)
+            onNodeWithText("201").assertIsDisplayed()
 
             // Line 205 is on screen at that position; a jump still moves it a third down.
             jumpTo(205)
@@ -208,6 +211,7 @@ class CodeEditorScrollUiTest {
 
             jumpTo(100)
             assertEquals(offsetForJumpTo(100), field.scrollOffset(), absoluteTolerance = 0.5f)
+            onNodeWithText("101").assertIsDisplayed()
 
             // Too close to the start to have a viewport third above it: the scroll stops at the top.
             jumpTo(2)

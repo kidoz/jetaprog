@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,11 +91,13 @@ public fun LineNumbers(
     val lineHeightPxF = with(density) { grid.lineHeight.toPx() }
     val rowHeight = with(density) { lineHeightPxF.toDp() }
 
-    LaunchedEffect(scrollState.value, visibleSourceLines, lineHeightPxF) {
-        val firstVisibleLine = (scrollState.value / lineHeightPxF).toInt()
-        if (firstVisibleLine in visibleSourceLines.indices) {
-            val remainderPx = (scrollState.value - firstVisibleLine * lineHeightPxF).roundToInt()
-            listState.scrollToItem(firstVisibleLine, remainderPx)
+    LaunchedEffect(scrollState, visibleSourceLines.size, lineHeightPxF) {
+        snapshotFlow { scrollState.value }.collect { offset ->
+            val firstVisibleLine = (offset / lineHeightPxF).toInt()
+            if (firstVisibleLine in visibleSourceLines.indices) {
+                val remainderPx = (offset - firstVisibleLine * lineHeightPxF).roundToInt()
+                listState.scrollToItem(firstVisibleLine, remainderPx)
+            }
         }
     }
 
