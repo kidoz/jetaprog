@@ -8,8 +8,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.debug.DebugPrefs
 import su.kidoz.jetaprog.app.debug.DebugPrefsStore
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
@@ -19,8 +21,6 @@ import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.app.ui.debug.FrameView
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.debug.ThreadView
-import su.kidoz.jetaprog.app.ui.debug.VarKind
-import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.app.ui.debug.WatchView
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
@@ -59,8 +59,9 @@ public class DebugViewModel(
     private var sessionJob: Job? = null
     private var rawFrames: List<DapStackFrame> = emptyList()
     private var rootVars: List<DapVariable> = emptyList()
-    private val expandedRefs = mutableSetOf<Int>()
-    private val childrenCache = mutableMapOf<Int, List<DapVariable>>()
+    private var tree = DebugVariables(emptyList())
+    private var inspectionId = -1L
+    private var watchJob: Job? = null
 
     init {
         scope.launch {
@@ -68,10 +69,11 @@ public class DebugViewModel(
             _state.update {
                 it.copy(
                     breakpoints = prefs.breakpoints,
-                    watches = prefs.watches.map { expr -> WatchView(expr, expr, "—", error = false) },
+                    watches = prefs.watches.distinct().map { expr -> WatchView(expr, expr, "—", error = false) },
                     showInlineValues = prefs.showInlineValues,
                 )
             }
+            active?.let { refreshWatches(it) }
         }
         scope.launch {
             debugService.sessions.collect { sessions ->
@@ -93,20 +95,21 @@ public class DebugViewModel(
      * Applies [intent] and returns the debugger state once that change is stored.
      * A later debug-adapter event can still update the state.
      */
-    public suspend fun perform(intent: DebugIntent): DebugUiState {
-        handle(intent)
-        return _state.value
-    }
+    public suspend fun perform(intent: DebugIntent): DebugUiState =
+        withContext(Dispatchers.Main.immediate) {
+            handle(intent)
+            _state.value
+        }
 
     private suspend fun handle(intent: DebugIntent) {
         val session = active
         when (intent) {
             DebugIntent.Resume -> {
-                session?.continueExecution()
+                if (session != null) execute(session, "Resuming…") { session.continueExecution() }
             }
 
             DebugIntent.Pause -> {
-                session?.pause()
+                if (session != null) execute(session, "Pausing…") { session.pause() }
             }
 
             DebugIntent.Stop -> {
@@ -114,23 +117,23 @@ public class DebugViewModel(
             }
 
             DebugIntent.StepOver -> {
-                session?.stepOver()
+                if (session != null) execute(session, "Stepping…") { session.stepOver() }
             }
 
             DebugIntent.StepInto -> {
-                session?.stepInto()
+                if (session != null) execute(session, "Stepping…") { session.stepInto() }
             }
 
             DebugIntent.StepOut -> {
-                session?.stepOut()
+                if (session != null) execute(session, "Stepping…") { session.stepOut() }
             }
 
             is DebugIntent.SelectThread -> {
-                _state.update { it.copy(selectedThreadId = intent.threadId) }
+                session?.selectThread(intent.threadId)
             }
 
             is DebugIntent.SelectFrame -> {
-                selectFrame(intent.frameId)
+                rawFrames.firstOrNull { it.id == intent.frameId }?.let { session?.selectFrame(it) }
             }
 
             is DebugIntent.ToggleVariable -> {
@@ -173,28 +176,26 @@ public class DebugViewModel(
         sessionJob = null
         rawFrames = emptyList()
         rootVars = emptyList()
-        expandedRefs.clear()
-        childrenCache.clear()
-
-        if (session == null) {
-            _state.update {
-                it.copy(
-                    status = DebugStatus.TERMINATED,
-                    hasSession = false,
-                    threads = emptyList(),
-                    selectedThreadId = null,
-                    frames = emptyList(),
-                    selectedFrameId = null,
-                    variables = emptyList(),
-                    variableValues = emptyMap(),
-                    stoppedAt = null,
-                    watches = it.watches.map { w -> w.copy(value = "—", error = false) },
-                )
-            }
-            return
+        inspectionId = -1L
+        tree = DebugVariables(emptyList())
+        watchJob?.cancel()
+        _state.update {
+            it.copy(
+                status = DebugStatus.TERMINATED,
+                hasSession = session != null,
+                threads = emptyList(),
+                selectedThreadId = null,
+                frames = emptyList(),
+                selectedFrameId = null,
+                variables = emptyList(),
+                variableValues = emptyMap(),
+                stoppedAt = null,
+                commandError = null,
+                pendingCommand = null,
+                watches = it.watches.map { w -> w.copy(value = "—", error = false) },
+            )
         }
-
-        _state.update { it.copy(hasSession = true) }
+        if (session == null) return
         scope.launch {
             _state.value.breakpoints.forEach { bp ->
                 session.breakpointManager.addBreakpoint(bp.file, bp.line, bp.condition)
@@ -206,26 +207,21 @@ public class DebugViewModel(
 
         sessionJob =
             scope.launch {
-                launch { session.state.collect { onSessionState(it, session) } }
                 launch {
                     session.threads.collect { ts ->
                         _state.update { st -> st.copy(threads = ts.map { ThreadView(it.id, it.name) }) }
                     }
                 }
                 launch { session.currentThread.collect { id -> _state.update { it.copy(selectedThreadId = id) } } }
-                launch { session.stackFrames.collect { fs -> onFrames(fs) } }
                 launch {
-                    session.selectedFrame.collect { f ->
-                        _state.update { it.copy(selectedFrameId = f?.id) }
-                        evaluateWatches(session)
-                    }
-                }
-                launch {
-                    session.variables.collect { vs ->
-                        rootVars = vs
-                        rebuildVariables()
-                        updateInlineValues()
-                    }
+                    combine(
+                        session.state,
+                        session.stackFrames,
+                        session.selectedFrame,
+                        session.variables,
+                    ) { _, _, _, _ ->
+                        Unit
+                    }.collect { syncInspection(session) }
                 }
                 launch {
                     session.breakpointManager.breakpoints.collect { managed ->
@@ -242,120 +238,93 @@ public class DebugViewModel(
             }
     }
 
-    private fun onSessionState(
-        state: DebugState,
+    private suspend fun execute(
         session: DebugSession,
+        label: String,
+        action: suspend () -> Result<Unit>,
     ) {
+        if (_state.value.pendingCommand != null) return
+        val request = inspectionId
+        _state.update { it.copy(pendingCommand = label, commandError = null) }
+        try {
+            val error = action().exceptionOrNull()
+            if (error != null && active === session && request == inspectionId) {
+                _state.update { it.copy(commandError = error.message ?: "Command failed") }
+            }
+        } finally {
+            if (active === session && request == inspectionId) _state.update { it.copy(pendingCommand = null) }
+        }
+    }
+
+    /** Read the latest adapter values together, even if several flows changed during a step. */
+    private fun syncInspection(session: DebugSession) {
+        if (session !== active) return
+        val version = session.inspectionId
         val status =
-            when (state) {
+            when (session.state.value) {
                 DebugState.PAUSED -> DebugStatus.PAUSED
                 DebugState.STOPPED -> DebugStatus.TERMINATED
                 else -> DebugStatus.RUNNING
             }
-        _state.update { it.copy(status = status) }
-        recomputeStoppedAt()
-        updateInlineValues()
-        if (status != DebugStatus.PAUSED) {
-            _state.update { it.copy(variableValues = emptyMap()) }
-        }
-        scope.launch { evaluateWatches(session) }
-    }
-
-    private fun onFrames(frames: List<DapStackFrame>) {
+        val paused = status == DebugStatus.PAUSED
+        val frames = if (paused) session.stackFrames.value else emptyList()
+        val selected = if (paused) session.selectedFrame.value else null
+        val roots = if (selected != null) session.variables.value else emptyList()
+        if (version != session.inspectionId) return
+        val changed =
+            inspectionId != version ||
+                selected?.id != _state.value.selectedFrameId || status != _state.value.status
+        inspectionId = version
+        val rowsChanged = changed || roots !== rootVars
+        val framesChanged = changed || rawFrames !== frames
         rawFrames = frames
-        val selectedId = _state.value.selectedFrameId ?: frames.firstOrNull()?.id
-        _state.update {
-            it.copy(
-                frames =
-                    frames.map { frame ->
-                        FrameView(
-                            id = frame.id,
-                            method = frame.name,
-                            location = "${frame.source?.name ?: "?"}:${frame.line}",
-                            isCurrent = frame.id == selectedId,
-                        )
-                    },
+        rootVars = roots
+        if (rowsChanged) tree = DebugVariables(roots)
+        val top = frames.firstOrNull()
+        _state.update { previous ->
+            previous.copy(
+                status = status,
+                frames = if (framesChanged) frames.map { it.toView(selected?.id) } else previous.frames,
+                selectedFrameId = selected?.id,
+                stoppedAt = top?.source?.path?.let { SourceLocation(it, top.line) },
+                variables = if (rowsChanged) tree.rows() else previous.variables,
+                variableValues = if (rowsChanged) roots.associate { it.name to it.value } else previous.variableValues,
+                pendingCommand = if (changed) null else previous.pendingCommand,
+                commandError = if (changed) null else previous.commandError,
             )
         }
-        recomputeStoppedAt()
+        if (changed) refreshWatches(session)
     }
 
-    private fun recomputeStoppedAt() {
-        val paused = _state.value.status == DebugStatus.PAUSED
-        val top = rawFrames.firstOrNull()
-        val location = top?.source?.path?.let { SourceLocation(it, top.line) }
-        _state.update { it.copy(stoppedAt = if (paused) location else null) }
-    }
-
-    // ------------------------------------------------------------------------
-    // Variables (lazy tree)
-    // ------------------------------------------------------------------------
-
-    private suspend fun selectFrame(frameId: Int) {
-        val frame = rawFrames.firstOrNull { it.id == frameId } ?: return
-        expandedRefs.clear()
-        childrenCache.clear()
-        active?.selectFrame(frame)
-    }
+    private fun DapStackFrame.toView(selected: Int?): FrameView =
+        FrameView(
+            id = id,
+            method = name,
+            location = "${source?.name ?: "?"}:$line",
+            isCurrent = id == selected,
+            source = source?.path?.let { SourceLocation(it, line) },
+        )
 
     private suspend fun toggleVariable(reference: Int) {
-        if (reference <= 0) return
-        if (reference in expandedRefs) {
-            expandedRefs.remove(reference)
-        } else {
-            if (reference !in childrenCache) {
-                active?.client?.variables(reference)?.onSuccess { childrenCache[reference] = it }
-            }
-            expandedRefs.add(reference)
+        val session = active ?: return
+        val current = tree
+        if (_state.value.status != DebugStatus.PAUSED || session.inspectionId != inspectionId) return
+        if (current.toggle(reference)) {
+            _state.update { it.copy(variables = current.rows()) }
+            val result = session.client.variables(reference)
+            if (tree !== current || session.inspectionId != inspectionId) return
+            current.complete(reference, result)
         }
-        rebuildVariables()
+        _state.update { it.copy(variables = current.rows()) }
     }
-
-    private fun rebuildVariables() {
-        val out = mutableListOf<VarView>()
-        appendVars(rootVars, depth = 0, out = out)
-        _state.update { it.copy(variables = out) }
-    }
-
-    private fun appendVars(
-        vars: List<DapVariable>,
-        depth: Int,
-        out: MutableList<VarView>,
-    ) {
-        for (v in vars) {
-            val expandable = v.variablesReference > 0
-            val expanded = expandable && v.variablesReference in expandedRefs
-            out +=
-                VarView(
-                    reference = v.variablesReference,
-                    name = v.name,
-                    value = v.value,
-                    depth = depth,
-                    expandable = expandable,
-                    expanded = expanded,
-                    kind = kindOf(v),
-                )
-            if (expanded) appendVars(childrenCache[v.variablesReference].orEmpty(), depth + 1, out)
-        }
-    }
-
-    private fun updateInlineValues() {
-        val paused = _state.value.status == DebugStatus.PAUSED
-        _state.update {
-            it.copy(variableValues = if (paused) rootVars.associate { v -> v.name to v.value } else emptyMap())
-        }
-    }
-
-    // ------------------------------------------------------------------------
-    // Watches
-    // ------------------------------------------------------------------------
 
     private suspend fun addWatch(expr: String) {
         val trimmed = expr.trim()
         if (trimmed.isEmpty() || _state.value.watches.any { it.expr == trimmed }) return
-        _state.update { it.copy(watches = it.watches + WatchView(trimmed, trimmed, "—", error = false)) }
+        val watch = WatchView(trimmed, trimmed, "—", error = false)
+        _state.update { it.copy(watches = it.watches + watch) }
         persist()
-        active?.let { evaluateWatches(it) }
+        active?.let { evaluateWatch(it, watch, inspectionId) }
     }
 
     private suspend fun removeWatch(id: String) {
@@ -363,21 +332,37 @@ public class DebugViewModel(
         persist()
     }
 
-    private suspend fun evaluateWatches(session: DebugSession) {
-        if (_state.value.status != DebugStatus.PAUSED) {
-            _state.update { it.copy(watches = it.watches.map { w -> w.copy(value = "—", error = false) }) }
-            return
-        }
-        val evaluated =
-            _state.value.watches.map { w ->
-                session
-                    .evaluate(w.expr)
-                    .fold(
-                        onSuccess = { w.copy(value = it, error = false) },
-                        onFailure = { w.copy(value = it.message ?: "error", error = true) },
-                    )
+    private fun refreshWatches(session: DebugSession) {
+        watchJob?.cancel()
+        val paused = _state.value.selectedFrameId != null
+        val pending = if (paused) "Evaluating…" else "—"
+        _state.update { it.copy(watches = it.watches.map { w -> w.copy(value = pending, error = false) }) }
+        val watches = _state.value.watches
+        if (!paused || watches.isEmpty()) return
+        val request = inspectionId
+        watchJob =
+            scope.launch {
+                for (watch in watches) evaluateWatch(session, watch, request)
             }
-        _state.update { it.copy(watches = evaluated) }
+    }
+
+    private suspend fun evaluateWatch(
+        session: DebugSession,
+        watch: WatchView,
+        request: Long,
+    ) {
+        if (session !== active || request != session.inspectionId || _state.value.selectedFrameId == null) return
+        if (_state.value.watches.none { it === watch }) return
+        val result = session.evaluate(watch.expr)
+        if (session !== active || request != session.inspectionId) return
+        val evaluated =
+            result.fold(
+                onSuccess = { watch.copy(value = it, error = false) },
+                onFailure = { watch.copy(value = it.message ?: "Evaluation failed", error = true) },
+            )
+        _state.update { state ->
+            state.copy(watches = state.watches.map { if (it === watch) evaluated else it })
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -436,20 +421,5 @@ public class DebugViewModel(
 
     override fun dispose() {
         scope.cancel()
-    }
-
-    private companion object {
-        fun kindOf(v: DapVariable): VarKind {
-            if (v.variablesReference > 0) {
-                val isArray =
-                    v.value.startsWith("[") || (v.type?.contains("Array") == true) || (v.type?.contains("List") == true)
-                return if (isArray) VarKind.ARRAY else VarKind.OBJECT
-            }
-            return when {
-                v.value.startsWith("\"") -> VarKind.STRING
-                v.value.toDoubleOrNull() != null -> VarKind.NUMBER
-                else -> VarKind.PRIMITIVE
-            }
-        }
     }
 }

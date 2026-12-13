@@ -121,6 +121,7 @@ import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugSidePanel
+import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryDialog
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryEffect
@@ -532,6 +533,14 @@ private fun MainScreenContent(
     val configurationState by session.configurationViewModel.state.collectAsState()
     val gitState by session.gitViewModel.state.collectAsState()
     val debugState by session.debugViewModel.state.collectAsState()
+    val openDebugLocation: (SourceLocation) -> Unit = { location ->
+        session.editorViewModel.dispatch(
+            EditorIntent.NavigateTo(
+                path = location.path,
+                position = TextPosition((location.line - 1).coerceAtLeast(0), 0),
+            ),
+        )
+    }
     var showBreakpointsDialog by remember { mutableStateOf(false) }
     val databaseState by session.databaseViewModel.state.collectAsState()
     // Bumped when `.gitignore` changes outside the Project tree, so the tree reloads its ignore rules.
@@ -1376,6 +1385,7 @@ private fun MainScreenContent(
                             ActivityBarItem.DEBUG -> {
                                 DebugSidePanel(
                                     state = debugState,
+                                    onOpenLocation = openDebugLocation,
                                     dispatch = { intent -> session.debugViewModel.dispatch(intent) },
                                     onShowBreakpoints = { showBreakpointsDialog = true },
                                     modifier = panelModifier,
@@ -1822,7 +1832,9 @@ private fun MainScreenContent(
                                                                 .map { it.line }
                                                                 .toSet(),
                                                         executionLine =
-                                                            debugState.stoppedAt
+                                                            debugState.frames
+                                                                .firstOrNull { it.isCurrent }
+                                                                ?.source
                                                                 ?.takeIf { it.path == path }
                                                                 ?.line,
                                                         variableValues = debugState.variableValues,
@@ -2009,14 +2021,7 @@ private fun MainScreenContent(
                                     session.configurationViewModel.dispatch(ConfigurationIntent.Restart)
                                 },
                                 onShowBreakpoints = { showBreakpointsDialog = true },
-                                onOpenLocation = { location ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.NavigateTo(
-                                            path = location.path,
-                                            position = TextPosition((location.line - 1).coerceAtLeast(0), 0),
-                                        ),
-                                    )
-                                },
+                                onOpenLocation = openDebugLocation,
                                 onStart =
                                     if (!configurationState.isRunning &&
                                         configurationState.activeConfiguration != null

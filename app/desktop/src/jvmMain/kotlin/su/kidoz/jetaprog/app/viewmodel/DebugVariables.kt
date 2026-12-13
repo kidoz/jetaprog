@@ -1,0 +1,89 @@
+package su.kidoz.jetaprog.app.viewmodel
+
+import su.kidoz.jetaprog.app.ui.debug.VarKind
+import su.kidoz.jetaprog.app.ui.debug.VarView
+import su.kidoz.jetaprog.dap.protocol.DapVariable
+
+/** Child references are valid only for this frame at this stop. */
+internal class DebugVariables(
+    roots: List<DapVariable>,
+) {
+    private val expanded = mutableSetOf<Int>()
+    private val loading = mutableSetOf<Int>()
+    private val failures = mutableMapOf<Int, String>()
+    private val children = mutableMapOf<Int, List<DapVariable>>()
+    private val levels = mutableMapOf<Pair<Int, Int>, List<VarView>>()
+    private val rootRows = convert(roots, 0)
+
+    /** True when a request is needed. A second click while loading cancels expansion. */
+    fun toggle(reference: Int): Boolean {
+        if (reference <= 0 || expanded.remove(reference)) return false
+        expanded.add(reference)
+        failures.remove(reference)
+        return reference !in children && loading.add(reference)
+    }
+
+    fun complete(
+        reference: Int,
+        result: Result<List<DapVariable>>,
+    ) {
+        loading.remove(reference)
+        result.onSuccess { children[reference] = it }.onFailure {
+            if (expanded.remove(reference)) failures[reference] = it.message ?: "Could not load children"
+        }
+    }
+
+    fun rows(): List<VarView> {
+        if (expanded.isEmpty() && failures.isEmpty()) return rootRows
+        return buildList { appendRows(rootRows, mutableSetOf()) }
+    }
+
+    private fun MutableList<VarView>.appendRows(
+        rows: List<VarView>,
+        path: MutableSet<Int>,
+    ) {
+        var start = 0
+        for (i in rows.indices) {
+            val row = rows[i]
+            val ref = row.reference
+            if (ref <= 0 || (ref !in expanded && ref !in failures)) continue
+            addAll(rows.subList(start, i))
+            start = i + 1
+            if (!path.add(ref)) {
+                add(row.copy(expandable = false))
+                continue
+            }
+            add(row.copy(expanded = ref in expanded, loading = ref in loading, failure = failures[ref]))
+            children[ref]?.let { vars ->
+                val depth = row.depth + 1
+                val nested = levels.getOrPut(ref to depth) { convert(vars, depth) }
+                appendRows(nested, path)
+            }
+            path.remove(ref)
+        }
+        if (start < rows.size) addAll(if (start == 0) rows else rows.subList(start, rows.size))
+    }
+
+    private fun convert(
+        vars: List<DapVariable>,
+        depth: Int,
+    ): List<VarView> =
+        vars.map { v ->
+            VarView(v.variablesReference, v.name, v.value, depth, v.variablesReference > 0, false, kindOf(v))
+        }
+
+    private companion object {
+        fun kindOf(v: DapVariable): VarKind {
+            if (v.variablesReference > 0) {
+                val isArray =
+                    v.value.startsWith("[") || (v.type?.contains("Array") == true) || (v.type?.contains("List") == true)
+                return if (isArray) VarKind.ARRAY else VarKind.OBJECT
+            }
+            return when {
+                v.value.startsWith("\"") -> VarKind.STRING
+                v.value.toDoubleOrNull() != null -> VarKind.NUMBER
+                else -> VarKind.PRIMITIVE
+            }
+        }
+    }
+}

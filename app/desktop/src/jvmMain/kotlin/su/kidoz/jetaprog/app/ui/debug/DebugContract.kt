@@ -52,6 +52,8 @@ public data class FrameView(
     val location: String,
     /** Whether this is the current (top/selected) frame. */
     val isCurrent: Boolean,
+    /** Source to reveal when the frame is chosen. */
+    val source: SourceLocation? = null,
 )
 
 /** A node in the variables/watches tree. */
@@ -71,6 +73,10 @@ public data class VarView(
     val expanded: Boolean,
     /** Presentation kind. */
     val kind: VarKind,
+    /** Whether the adapter is still loading children. */
+    val loading: Boolean = false,
+    /** A failed expansion can be retried from this row. */
+    val failure: String? = null,
 )
 
 /** A watch expression and its evaluated value. */
@@ -147,6 +153,10 @@ public data class DebugUiState(
     val showInlineValues: Boolean = true,
     val hasSession: Boolean = false,
     val breakpointsMuted: Boolean = false,
+    /** Transient execution command waiting for the adapter. */
+    val pendingCommand: String? = null,
+    /** Failed execution command or frame request. */
+    val commandError: String? = null,
 )
 
 /** User intents for the debugger. */
@@ -216,4 +226,18 @@ public sealed interface DebugIntent {
     public data class SetBreakpointsMuted(
         val muted: Boolean,
     ) : DebugIntent
+}
+
+private const val PREVIEW_LIMIT = 160
+
+/** Bound text shaping on every step, preserving the original value for inspection. */
+internal fun String.debugPreview(): String {
+    val end =
+        when {
+            length <= PREVIEW_LIMIT -> length
+            this[PREVIEW_LIMIT - 1].isHighSurrogate() -> PREVIEW_LIMIT - 1
+            else -> PREVIEW_LIMIT
+        }
+    val line = take(end).replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
+    return if (end < length) "$line…" else line
 }
