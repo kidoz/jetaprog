@@ -2,8 +2,9 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings.controls
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -30,33 +32,36 @@ public fun SettingRow(
     modifier: Modifier = Modifier,
     control: @Composable () -> Unit,
 ) {
-    Row(
+    BoxWithConstraints(
         modifier =
             modifier
                 .revealSetting(label)
-                .fillMaxWidth()
-                .padding(vertical = Spacing.sm.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+                .fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.weight(1f).padding(end = Spacing.md.dp),
+        val stacked = description != null && maxWidth < Dimensions.settingsRowBreakpoint.dp
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = if (stacked) Spacing.xs.dp else Spacing.sm.dp),
+            maxItemsInEachRow = if (stacked) 1 else 2,
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = label,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 13.sp,
-            )
-            description?.let {
+            Column(modifier = Modifier.weight(1f).padding(end = Spacing.md.dp)) {
                 Text(
-                    text = it,
-                    color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 2.dp),
+                    text = label,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 13.sp,
                 )
+                description?.let {
+                    Text(
+                        text = it,
+                        color = LocalIntelliJColors.current.textMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = Spacing.xxs.dp),
+                    )
+                }
             }
+            control()
         }
-        control()
     }
 }
 

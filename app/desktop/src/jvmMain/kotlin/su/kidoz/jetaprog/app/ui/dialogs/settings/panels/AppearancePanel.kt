@@ -45,7 +45,6 @@ public fun AppearancePanel(
         SettingSection(title = "THEME") {
             SettingRow(
                 label = "Color Theme",
-                description = "Choose the color theme for the IDE",
             ) {
                 IntelliJDropdown(
                     accessibleLabel = "Color Theme",

@@ -479,6 +479,12 @@ public object Dimensions {
     /** Width of a short numeric preference field. */
     public const val settingsNumericWidth: Int = 80
 
+    /** Room for Workspace and its dropdown arrow in the compact settings header. */
+    public const val settingsScopeWidth: Int = 120
+
+    /** Stack labels above wide controls when the description would be squeezed. */
+    public const val settingsRowBreakpoint: Int = 340
+
     /** Minimum pointer target for compact actions. */
     public const val compactActionSize: Int = 24
 
