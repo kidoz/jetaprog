@@ -2,13 +2,19 @@ package su.kidoz.jetaprog.app.ui.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +42,8 @@ public fun ConfirmationDialog(
         minWidth = Dimensions.dialogMinWidth.dp,
         maxWidth = Dimensions.dialogMinWidth.dp,
     ) {
+        val cancel = remember { FocusRequester() }
+        LaunchedEffect(Unit) { cancel.requestFocus() }
         Column(
             modifier = Modifier.fillMaxWidth().padding(Spacing.xl.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
@@ -48,15 +56,16 @@ public fun ConfirmationDialog(
             )
             Text(
                 text = message,
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 13.sp,
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
-                IntelliJButton(text = "Cancel", onClick = onDismiss)
+                IntelliJButton(text = "Cancel", onClick = onDismiss, modifier = Modifier.focusRequester(cancel))
                 IntelliJButton(
                     text = confirmLabel,
                     onClick = onConfirm,
