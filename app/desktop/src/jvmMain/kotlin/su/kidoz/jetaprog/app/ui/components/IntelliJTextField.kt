@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
@@ -131,8 +132,10 @@ public fun IntelliJTextField(
             cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
             modifier =
                 inputModifier
-                    .semantics { if (!label.isNullOrBlank()) contentDescription = label }
-                    .fillMaxWidth()
+                    .semantics {
+                        if (!label.isNullOrBlank()) contentDescription = label
+                        if (error != null) error(error)
+                    }.fillMaxWidth()
                     .heightIn(min = Dimensions.inputHeight.dp)
                     .background(backgroundColor, shape)
                     .border(1.dp, borderColor, shape)
