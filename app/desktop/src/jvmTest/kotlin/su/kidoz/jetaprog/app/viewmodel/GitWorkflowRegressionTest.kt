@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import su.kidoz.jetaprog.app.ui.panels.buildUnifiedDiffRows
 import su.kidoz.jetaprog.app.ui.panels.parseUnifiedDiff
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessConfig
@@ -23,6 +24,8 @@ import su.kidoz.jetaprog.platform.process.ProcessResult
 import su.kidoz.jetaprog.vcs.DefaultGitService
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
+import su.kidoz.jetaprog.vcs.GitCommit
+import su.kidoz.jetaprog.vcs.GitCommitFile
 import su.kidoz.jetaprog.vcs.GitStatusParser
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -616,4 +619,119 @@ class GitWorkflowRegressionTest {
             },
             "",
         )
+
+    @Test
+    fun stagingWaitsForGitStatusAndClearsProgressOnFailure() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            var staged = false
+            val executor =
+                fakeExecutor { command ->
+                    when (command.getOrNull(1)) {
+                        "add" -> {
+                            staged = true
+                            ProcessResult(0, "", "")
+                        }
+
+                        "status" -> {
+                            if (staged) {
+                                delay(100)
+                                stagedStatusResponse(command)
+                            } else {
+                                normalResponse(command)
+                            }
+                        }
+
+                        "reset" -> {
+                            ProcessResult(1, "", "Index locked")
+                        }
+
+                        else -> {
+                            normalResponse(command)
+                        }
+                    }
+                }
+            val vm = GitViewModel(executor, "/nonexistent-jetaprog-audit")
+            try {
+                advanceUntilIdle()
+                vm.stage(
+                    vm.state.value.unstaged
+                        .single(),
+                )
+                runCurrent()
+                assertEquals("Staging tracked.txt…", vm.state.value.stagingMessage)
+                assertTrue(
+                    vm.state.value.staged
+                        .isEmpty(),
+                )
+                advanceUntilIdle()
+                assertEquals(null, vm.state.value.stagingMessage)
+                vm.unstage(
+                    vm.state.value.staged
+                        .single(),
+                )
+                assertEquals("Unstaging tracked.txt…", vm.state.value.stagingMessage)
+                advanceUntilIdle()
+                assertEquals(null, vm.state.value.stagingMessage)
+                assertTrue(
+                    vm.state.value.error
+                        .orEmpty()
+                        .contains("Index locked"),
+                )
+                assertEquals(
+                    "tracked.txt",
+                    vm.state.value.staged
+                        .single()
+                        .path,
+                )
+            } finally {
+                vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun switchingCommitsCannotRelabelAnOlderDiff() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val executor =
+                fakeExecutor { command ->
+                    if ("--format=" in command) {
+                        withContext(NonCancellable) { delay(100) }
+                        ProcessResult(0, "old revision", "")
+                    } else {
+                        normalResponse(command)
+                    }
+                }
+            val vm = GitViewModel(executor, "/nonexistent-jetaprog-audit")
+            try {
+                advanceUntilIdle()
+                val commit = GitCommit("a".repeat(40), "aaaaaaa", "First", "A", "", "")
+                vm.selectCommitFile(commit, GitCommitFile("tracked.txt", GitChangeType.MODIFIED))
+                runCurrent()
+                vm.selectCommit(commit.copy(hash = "b".repeat(40), shortHash = "bbbbbbb"))
+                advanceUntilIdle()
+                assertEquals(null, vm.state.value.selectedCommitFile)
+                assertEquals("", vm.state.value.diff)
+                assertTrue(!vm.state.value.isDiffLoading)
+            } finally {
+                vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun unifiedIndexPreservesBothSidesOfUnequalReplacements() {
+        val lines =
+            listOf("@@ -3,5 +7,5 @@", "-old a", "-old b", "+new a", " middle", "-old c", "+new b", "+new c", " last")
+        for (ending in listOf("\n", "\r\n", "\r")) {
+            val (old, new) = parseUnifiedDiff(lines.joinToString(ending))
+            val rows = buildUnifiedDiffRows(old, new)
+            assertEquals(lines.drop(1).map { it.drop(1) }, rows.map { it.line.text })
+            assertEquals(listOf(3, 4, null, 5, 6, null, null, 7), rows.map { it.oldNumber })
+            assertEquals(listOf(null, null, 7, 8, null, 9, 10, 11), rows.map { it.newNumber })
+            assertEquals(listOf(0, 1, 0, 2, 3, 3, 4, 5), rows.indices.map(rows::alignedIndex))
+            for (i in old.indices) assertEquals(i, rows.alignedIndex(rows.unifiedIndex(i)))
+        }
+    }
 }
