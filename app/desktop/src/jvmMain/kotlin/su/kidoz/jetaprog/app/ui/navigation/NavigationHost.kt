@@ -12,7 +12,6 @@ import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.notification.NotificationCenter
-import su.kidoz.jetaprog.editor.state.CaretScroll
 
 /**
  * Host composable that renders all navigation popups.
@@ -22,7 +21,7 @@ import su.kidoz.jetaprog.editor.state.CaretScroll
 @Composable
 public fun NavigationHost(
     viewModel: NavigationViewModel,
-    onNavigate: (filePath: String, line: Int, column: Int, scroll: CaretScroll) -> Unit,
+    onNavigate: (NavigationEffect.NavigateTo) -> Unit,
     notificationCenter: NotificationCenter,
     modifier: Modifier = Modifier,
     projectPath: String = "",
@@ -36,7 +35,7 @@ public fun NavigationHost(
         viewModel.effects.collect { effect ->
             when (effect) {
                 is NavigationEffect.NavigateTo -> {
-                    onNavigate(effect.filePath, effect.line, effect.column, effect.scroll)
+                    onNavigate(effect)
                 }
 
                 is NavigationEffect.ShowError -> {
@@ -68,6 +67,7 @@ public fun NavigationHost(
                 }
             },
         canShowMore = state.canShowMoreResults,
+        isSearching = state.isSearching,
         onExpand = {
             scope.launch {
                 viewModel.processIntent(NavigationIntent.ExpandResults)
@@ -151,6 +151,7 @@ public fun NavigationHost(
     UsagesPopup(
         isVisible = state.isUsagesPopupVisible,
         result = state.usagesResult,
+        projectPath = projectPath,
         mode = state.usagesPopupMode,
         onUsageSelect = { usage ->
             scope.launch {

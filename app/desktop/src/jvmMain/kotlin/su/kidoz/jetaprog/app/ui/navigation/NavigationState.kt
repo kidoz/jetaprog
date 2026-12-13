@@ -242,6 +242,8 @@ public sealed interface NavigationEffect {
         val line: Int,
         val column: Int,
         val scroll: CaretScroll = CaretScroll.Center,
+        /** Back and Forward already moved the history pointer. */
+        val fromHistory: Boolean = false,
     ) : NavigationEffect
 
     /**

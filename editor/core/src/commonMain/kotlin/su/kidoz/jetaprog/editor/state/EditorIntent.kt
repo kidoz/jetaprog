@@ -579,6 +579,8 @@ public sealed interface EditorIntent : Intent {
         val path: String,
         val position: TextPosition,
         val scroll: CaretScroll = CaretScroll.Center,
+        /** Back and Forward already moved the history pointer. */
+        val fromHistory: Boolean = false,
     ) : EditorIntent
 
     // Formatting

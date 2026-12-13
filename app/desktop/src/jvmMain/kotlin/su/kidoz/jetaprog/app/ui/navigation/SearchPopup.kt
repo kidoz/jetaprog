@@ -106,19 +106,18 @@ public fun SearchPopup(
     canShowMore: Boolean = false,
     onExpand: () -> Unit = {},
     onOpenCommands: (() -> Unit)? = null,
+    isSearching: Boolean = false,
 ) {
     if (!isVisible) return
 
-    var selectedIndex by remember { mutableIntStateOf(0) }
+    var selectedIndex by remember(query, mode) { mutableIntStateOf(0) }
+    val lastRow = if (canShowMore) results.size else results.lastIndex
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    // Reset selection when results change
-    LaunchedEffect(results) {
-        selectedIndex = 0
-        if (results.isNotEmpty()) {
-            listState.scrollToItem(0)
-        }
+    // The first newly loaded result takes the place of the Show more row.
+    LaunchedEffect(lastRow) {
+        selectedIndex = selectedIndex.coerceAtMost(lastRow.coerceAtLeast(0))
     }
 
     // Focus the text field when popup opens
@@ -164,21 +163,24 @@ public fun SearchPopup(
                         false
                     } else {
                         when (keyEvent.key) {
-                            Key.DirectionDown -> {
-                                if (results.isNotEmpty()) {
-                                    selectedIndex = (selectedIndex + 1).coerceAtMost(results.size - 1)
-                                }
-                                true
-                            }
-
-                            Key.DirectionUp -> {
-                                selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                            Key.DirectionDown, Key.DirectionUp, Key.PageDown, Key.PageUp -> {
+                                val page = (listState.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+                                val step =
+                                    when (keyEvent.key) {
+                                        Key.DirectionDown -> 1
+                                        Key.DirectionUp -> -1
+                                        Key.PageDown -> page
+                                        else -> -page
+                                    }
+                                selectedIndex = (selectedIndex + step).coerceIn(0, lastRow.coerceAtLeast(0))
                                 true
                             }
 
                             Key.Enter -> {
-                                if (results.isNotEmpty() && selectedIndex in results.indices) {
+                                if (selectedIndex in results.indices) {
                                     onResultSelect(results[selectedIndex])
+                                } else if (canShowMore && !isSearching) {
+                                    onExpand()
                                 }
                                 true
                             }
@@ -234,7 +236,7 @@ public fun SearchPopup(
                         }
                         if (canShowMore) {
                             item(key = "show-more") {
-                                ShowMoreRow(onClick = onExpand)
+                                ShowMoreRow(selectedIndex == results.size, isSearching, onExpand)
                             }
                         }
                     }
@@ -247,8 +249,8 @@ public fun SearchPopup(
                 }
 
                 // Scroll to selected item
-                LaunchedEffect(selectedIndex) {
-                    if (selectedIndex in results.indices) {
+                LaunchedEffect(selectedIndex, lastRow, query, mode) {
+                    if (selectedIndex in 0..lastRow) {
                         listState.revealSelection(selectedIndex)
                     }
                 }
@@ -261,7 +263,12 @@ public fun SearchPopup(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (query.isEmpty()) getEmptyHint(mode) else "No matches found",
+                        text =
+                            when {
+                                isSearching -> "Searching…"
+                                query.isBlank() -> getEmptyHint(mode)
+                                else -> "No matches found"
+                            },
                         color = LocalIntelliJColors.current.textMuted,
                         fontSize = 13.sp,
                     )
@@ -351,7 +358,7 @@ private fun SearchInput(
             imageVector = Icons.Default.Search,
             contentDescription = null,
             tint = LocalIntelliJColors.current.textSecondary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(Dimensions.iconLg.dp),
         )
 
         BasicTextField(
@@ -415,7 +422,7 @@ private fun SearchResultItem(
 
             // Name with highlighted matches
             Text(
-                text = highlightMatches(result.target.name, result.matchRanges),
+                text = highlightMatches(result.target.name, result.matchRanges, isSelected),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -485,7 +492,7 @@ private fun FooterHint(
                     .background(
                         LocalIntelliJColors.current.surfaceContainer,
                         RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                    ).padding(horizontal = 4.dp, vertical = 1.dp),
+                    ).padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
         )
         Text(
             text = description,
@@ -502,8 +509,10 @@ private fun FooterHint(
 private fun highlightMatches(
     text: String,
     matchRanges: List<MatchRange>,
+    selected: Boolean,
 ): AnnotatedString =
     buildAnnotatedString {
+        val colors = LocalIntelliJColors.current
         var lastEnd = 0
         val sortedRanges = matchRanges.sortedBy { it.start }
 
@@ -512,14 +521,14 @@ private fun highlightMatches(
             val end = (range.endInclusive + 1).coerceIn(0, text.length)
 
             if (start > lastEnd) {
-                withStyle(SpanStyle(color = LocalIntelliJColors.current.textPrimary)) {
+                withStyle(SpanStyle(color = colors.textPrimary)) {
                     append(text.substring(lastEnd, start))
                 }
             }
             if (start < end) {
                 withStyle(
                     SpanStyle(
-                        color = LocalIntelliJColors.current.accent,
+                        color = if (selected) colors.textPrimary else colors.textLink,
                         fontWeight = FontWeight.Bold,
                     ),
                 ) {
@@ -530,7 +539,7 @@ private fun highlightMatches(
         }
 
         if (lastEnd < text.length) {
-            withStyle(SpanStyle(color = LocalIntelliJColors.current.textPrimary)) {
+            withStyle(SpanStyle(color = colors.textPrimary)) {
                 append(text.substring(lastEnd))
             }
         }
@@ -612,20 +621,17 @@ private fun NavigationSymbolKind.toColor(): Color =
 /** A trailing "Show more" row that grows the search result limit. */
 @Composable
 private fun ShowMoreRow(
+    selected: Boolean,
+    isSearching: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PopupListRow(
+        selected = selected,
+        onClick = { if (!isSearching) onClick() },
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "Show more results",
+            text = if (isSearching) "Searching…" else "Show more results",
             color = LocalIntelliJColors.current.textLink,
             fontSize = 12.sp,
         )

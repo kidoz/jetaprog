@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.ui.components
 
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,6 +92,7 @@ public fun PopupListRow(
     height: Dp = Dimensions.popupRowHeight.dp,
     horizontalPadding: Dp = Spacing.sm.dp,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    indication: Indication? = LocalIndication.current,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -109,7 +112,7 @@ public fun PopupListRow(
                 .background(background)
                 .focusOutline()
                 .hoverable(interactionSource)
-                .clickable(onClick = onClick),
+                .clickable(interactionSource = interactionSource, indication = indication, onClick = onClick),
     ) {
         if (selected) {
             Box(

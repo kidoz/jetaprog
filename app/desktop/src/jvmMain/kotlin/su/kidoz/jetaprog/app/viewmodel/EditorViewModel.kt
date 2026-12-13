@@ -390,7 +390,7 @@ public class EditorViewModel(
             }
 
             is EditorIntent.NavigateTo -> {
-                navigateTo(intent.path, intent.position, intent.scroll)
+                navigateTo(intent.path, intent.position, intent.scroll, intent.fromHistory)
                 revealEditor(intent.path)
             }
 
@@ -2362,8 +2362,6 @@ public class EditorViewModel(
         val target = service.getDefinition(path, position)
 
         if (target != null) {
-            // Record navigation before jumping
-            service.recordNavigation(path, position)
             emitEffect(EditorEffect.NavigateTo(target.filePath, target.position))
         } else {
             emitEffect(EditorEffect.ShowNotification("No definition found", NotificationType.INFO))
@@ -2403,13 +2401,21 @@ public class EditorViewModel(
 
     private suspend fun navigateTo(
         path: String,
-        position: su.kidoz.jetaprog.common.text.TextPosition,
-        scroll: CaretScroll = CaretScroll.Center,
+        position: TextPosition,
+        scroll: CaretScroll,
+        fromHistory: Boolean,
     ) {
-        // Record navigation for back/forward support
-        navigationService?.recordNavigation(path, position)
+        val origin = currentState.activeTab?.uri?.toPath()
+        val caret = currentState.cursor.position
         openFile(path, recordInHistory = false)
-        goToLine(position.line + 1, scroll)
+        if (currentState.activeDocumentUri != DocumentUri.file(path)) return
+
+        if (!fromHistory) {
+            if (origin != null && (origin != path || caret != position)) {
+                navigationService?.recordNavigation(origin, caret)
+            }
+            navigationService?.recordNavigation(path, position)
+        }
         moveCursor(position, synchronizeUi = true, scroll = scroll)
     }
 

@@ -496,7 +496,7 @@ private fun MainScreenContent(
     val navigationState by session.navigationViewModel.state.collectAsState()
     // Visits are recorded by the editor, outside the navigation view model, so Back and
     // Forward availability is re-read whenever the shown document changes.
-    LaunchedEffect(editorState.activeDocumentUri, editorState.activeTabIndex) {
+    LaunchedEffect(editorState.activeDocumentUri, editorState.activeTabIndex, editorState.caretSyncVersion) {
         session.navigationViewModel.processIntent(NavigationIntent.RefreshHistory)
     }
     // Ctrl/Cmd+Click in the editor: same path as the Go to Declaration shortcut.
@@ -2217,9 +2217,14 @@ private fun MainScreenContent(
         NavigationHost(
             viewModel = session.navigationViewModel,
             onOpenCommands = { session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show) },
-            onNavigate = { filePath, line, column, scroll ->
+            onNavigate = { jump ->
                 session.editorViewModel.dispatch(
-                    EditorIntent.NavigateTo(path = filePath, position = TextPosition(line, column), scroll = scroll),
+                    EditorIntent.NavigateTo(
+                        path = jump.filePath,
+                        position = TextPosition(jump.line, jump.column),
+                        scroll = jump.scroll,
+                        fromHistory = jump.fromHistory,
+                    ),
                 )
             },
             notificationCenter = notificationCenter,

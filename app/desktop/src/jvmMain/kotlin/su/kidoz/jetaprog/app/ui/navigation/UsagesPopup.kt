@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +39,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -77,28 +79,36 @@ public fun UsagesPopup(
     onDismiss: () -> Unit,
     mode: UsagesPopupMode = UsagesPopupMode.USAGES,
     modifier: Modifier = Modifier,
+    projectPath: String = "",
 ) {
     if (!isVisible || result == null) return
 
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    var selectedIndex by remember { mutableIntStateOf(0) }
-    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
-
-    // Initialize all groups as expanded
-    LaunchedEffect(result) {
-        result.groups.forEach { group ->
-            if (!expandedGroups.containsKey(group.filePath)) {
-                expandedGroups[group.filePath] = true
-            }
-        }
+    var selectedIndex by remember(result) {
+        mutableIntStateOf(
+            if (result.groups
+                    .firstOrNull()
+                    ?.usages
+                    .isNullOrEmpty()
+            ) {
+                0
+            } else {
+                1
+            },
+        )
     }
+    var collapsed by remember(result) { mutableStateOf(emptySet<String>()) }
+    val visibleItems = remember(result, collapsed) { UsageRows(result.groups, collapsed) }
 
-    // Build flat list of visible items
-    val visibleItems =
-        remember(result, expandedGroups.toMap()) {
-            buildVisibleItems(result.groups, expandedGroups)
-        }
+    fun toggle(
+        index: Int,
+        group: UsageGroup,
+    ) {
+        selectedIndex = index
+        val path = group.filePath
+        collapsed = if (path in collapsed) collapsed - path else collapsed + path
+    }
 
     LaunchedEffect(isVisible) {
         if (isVisible) {
@@ -122,7 +132,7 @@ public fun UsagesPopup(
                         if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (keyEvent.key) {
                             Key.DirectionDown -> {
-                                if (visibleItems.isNotEmpty()) {
+                                if (visibleItems.size > 0) {
                                     selectedIndex = (selectedIndex + 1).coerceAtMost(visibleItems.size - 1)
                                 }
                                 true
@@ -133,13 +143,26 @@ public fun UsagesPopup(
                                 true
                             }
 
+                            Key.DirectionLeft, Key.DirectionRight -> {
+                                if (selectedIndex in 0 until visibleItems.size) {
+                                    val header = visibleItems.headerIndex(selectedIndex)
+                                    val group = (visibleItems[header] as UsageListItem.GroupHeader).group
+                                    val expand = keyEvent.key == Key.DirectionRight
+                                    if (expand == (group.filePath in collapsed)) {
+                                        toggle(header, group)
+                                    } else if (expand && selectedIndex == header && group.usages.isNotEmpty()) {
+                                        selectedIndex++
+                                    }
+                                }
+                                true
+                            }
+
                             Key.Enter -> {
-                                if (selectedIndex in visibleItems.indices) {
+                                if (selectedIndex in 0 until visibleItems.size) {
                                     val item = visibleItems[selectedIndex]
                                     when (item) {
                                         is UsageListItem.GroupHeader -> {
-                                            expandedGroups[item.group.filePath] =
-                                                !(expandedGroups[item.group.filePath] ?: true)
+                                            toggle(selectedIndex, item.group)
                                         }
 
                                         is UsageListItem.Usage -> {
@@ -165,7 +188,7 @@ public fun UsagesPopup(
             UsagesHeader(result = result, mode = mode)
 
             // Usages list
-            if (visibleItems.isNotEmpty()) {
+            if (visibleItems.size > 0) {
                 Box(
                     modifier =
                         Modifier
@@ -180,17 +203,16 @@ public fun UsagesPopup(
                                 .fillMaxWidth()
                                 .padding(vertical = Spacing.xs.dp),
                     ) {
-                        itemsIndexed(visibleItems) { index, item ->
+                        items(visibleItems.size) { index ->
+                            val item = visibleItems[index]
                             when (item) {
                                 is UsageListItem.GroupHeader -> {
                                     UsageGroupHeaderRow(
                                         group = item.group,
-                                        isExpanded = expandedGroups[item.group.filePath] ?: true,
+                                        projectPath = projectPath,
+                                        isExpanded = item.group.filePath !in collapsed,
                                         isSelected = index == selectedIndex,
-                                        onClick = {
-                                            expandedGroups[item.group.filePath] =
-                                                !(expandedGroups[item.group.filePath] ?: true)
-                                        },
+                                        onClick = { toggle(index, item.group) },
                                     )
                                 }
 
@@ -214,8 +236,8 @@ public fun UsagesPopup(
 
                 // Scroll to selected item
                 LaunchedEffect(selectedIndex) {
-                    if (selectedIndex in visibleItems.indices) {
-                        listState.revealSelection(selectedIndex)
+                    if (selectedIndex in 0 until visibleItems.size) {
+                        if (selectedIndex <= 1) listState.scrollToItem(0) else listState.revealSelection(selectedIndex)
                     }
                 }
             } else {
@@ -253,7 +275,9 @@ private fun UsagesHeader(
             UsagesPopupMode.DECLARATION_CHOOSER -> "Choose declaration"
             UsagesPopupMode.IMPLEMENTATION_CHOOSER -> "Choose implementation"
         }
-    val countNoun = if (chooserLabel == null) "usages" else "candidates"
+    val noun = if (chooserLabel == null) "usage" else "candidate"
+    val countNoun = if (result.totalCount == 1) noun else noun + "s"
+    val fileNoun = if (result.groups.size == 1) "file" else "files"
     Row(
         modifier =
             Modifier
@@ -271,13 +295,16 @@ private fun UsagesHeader(
         if (chooserLabel == null) {
             Text(
                 text = result.symbol.name,
-                color = LocalIntelliJColors.current.accent,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = LocalIntelliJColors.current.textLink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
             )
         }
         Text(
-            text = "(${result.totalCount} $countNoun in ${result.groups.size} files)",
+            text = "(${result.totalCount} $countNoun in ${result.groups.size} $fileNoun)",
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
         )
@@ -287,11 +314,15 @@ private fun UsagesHeader(
 @Composable
 private fun UsageGroupHeaderRow(
     group: UsageGroup,
+    projectPath: String,
     isExpanded: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     PopupListRow(
+        indication = null,
+        modifier = Modifier.semantics { stateDescription = if (isExpanded) "Expanded" else "Collapsed" },
         selected = isSelected,
         onClick = onClick,
         horizontalPadding = Spacing.md.dp,
@@ -305,35 +336,49 @@ private fun UsageGroupHeaderRow(
             Icon(
                 imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = LocalIntelliJColors.current.textSecondary,
-                modifier = Modifier.size(16.dp),
+                tint = colors.textSecondary,
+                modifier = Modifier.size(Dimensions.iconMd.dp),
             )
 
             // File icon
             FileIcon(fileName = group.fileName)
 
-            // File name
-            Text(
-                text = group.fileName,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+            Row(
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                // File name
+                Text(
+                    text = group.fileName,
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.widthIn(max = Dimensions.popupUsagesWidth.dp / 2),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = searchResultPath(group.filePath, projectPath).substringBeforeLast('/', ""),
+                    color = if (isSelected) colors.textPrimary else colors.textMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                )
+            }
 
             // Usage count
             Text(
                 text = "${group.usages.size}",
-                color = LocalIntelliJColors.current.textMuted,
+                color = colors.textMuted,
                 fontSize = 11.sp,
                 modifier =
                     Modifier
                         .background(
-                            LocalIntelliJColors.current.surfaceContainer,
-                            RoundedCornerShape(8.dp),
-                        ).padding(horizontal = 6.dp, vertical = 1.dp),
+                            colors.surfaceContainer,
+                            RoundedCornerShape(Dimensions.cornerRadiusLarge.dp),
+                        ).padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
             )
         }
     }
@@ -345,6 +390,7 @@ private fun UsageRow(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     PopupListRow(
         selected = isSelected,
         onClick = onClick,
@@ -361,17 +407,17 @@ private fun UsageRow(
             // Line number
             Text(
                 text = "${usage.lineNumber}:",
-                color = LocalIntelliJColors.current.lineNumberText,
+                color = if (isSelected) colors.textPrimary else colors.lineNumberText,
                 fontSize = 11.sp,
                 fontFamily = JetaProgFonts.codeFont,
             )
 
             // Usage kind badge
-            UsageKindBadge(kind = usage.usageKind)
+            UsageKindBadge(usage.usageKind, isSelected)
 
             // Context line with highlighted usage
             Text(
-                text = highlightUsageInLine(usage.contextLine, usage.columnRange.toIntRange()),
+                text = highlightUsageInLine(usage.contextLine, usage.columnRange.toIntRange(), isSelected),
                 fontSize = 12.sp,
                 fontFamily = JetaProgFonts.codeFont,
                 maxLines = 1,
@@ -383,7 +429,10 @@ private fun UsageRow(
 }
 
 @Composable
-private fun UsageKindBadge(kind: UsageKind) {
+private fun UsageKindBadge(
+    kind: UsageKind,
+    selected: Boolean,
+) {
     val (text, color) =
         when (kind) {
             UsageKind.DEFINITION -> "def" to LocalIntelliJColors.current.success
@@ -400,15 +449,15 @@ private fun UsageKindBadge(kind: UsageKind) {
 
     Text(
         text = text,
-        color = color,
-        fontSize = 9.sp,
+        color = if (selected) LocalIntelliJColors.current.textPrimary else color,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
         modifier =
             Modifier
                 .background(
-                    color.copy(alpha = 0.15f),
+                    if (selected) LocalIntelliJColors.current.surfaceContainer else color.copy(alpha = 0.15f),
                     RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                ).padding(horizontal = 4.dp, vertical = 1.dp),
+                ).padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
     )
 }
 
@@ -423,7 +472,8 @@ private fun UsagesFooter() {
         horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
     ) {
         UsageFooterHint("↑↓", "Navigate")
-        UsageFooterHint("Enter", "Go to / Expand")
+        UsageFooterHint("←→", "Fold / unfold")
+        UsageFooterHint("Enter", "Open")
         UsageFooterHint("Esc", "Close")
     }
 }
@@ -447,7 +497,7 @@ private fun UsageFooterHint(
                     .background(
                         LocalIntelliJColors.current.surfaceContainer,
                         RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                    ).padding(horizontal = 4.dp, vertical = 1.dp),
+                    ).padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
         )
         Text(
             text = description,
@@ -470,23 +520,36 @@ private sealed class UsageListItem {
     ) : UsageListItem()
 }
 
-/**
- * Build a flat list of visible items based on expanded state.
- */
-private fun buildVisibleItems(
-    groups: List<UsageGroup>,
-    expandedGroups: Map<String, Boolean>,
-): List<UsageListItem> {
-    val result = mutableListOf<UsageListItem>()
-    for (group in groups) {
-        result.add(UsageListItem.GroupHeader(group))
-        if (expandedGroups[group.filePath] != false) {
-            group.usages.forEach { usage ->
-                result.add(UsageListItem.Usage(usage))
-            }
+/** Only store header offsets. LazyColumn requests the individual rows it displays. */
+private class UsageRows(
+    private val groups: List<UsageGroup>,
+    collapsed: Set<String>,
+) {
+    private val headers = IntArray(groups.size)
+    val size: Int
+
+    init {
+        var count = 0
+        groups.forEachIndexed { index, group ->
+            headers[index] = count++
+            if (group.filePath !in collapsed) count += group.usages.size
         }
+        size = count
     }
-    return result
+
+    private fun groupIndex(index: Int): Int {
+        val result = headers.binarySearch(index)
+        return if (result >= 0) result else -result - 2
+    }
+
+    fun headerIndex(index: Int): Int = headers[groupIndex(index)]
+
+    operator fun get(index: Int): UsageListItem {
+        val groupIndex = groupIndex(index)
+        val group = groups[groupIndex]
+        val offset = index - headers[groupIndex]
+        return if (offset == 0) UsageListItem.GroupHeader(group) else UsageListItem.Usage(group.usages[offset - 1])
+    }
 }
 
 /**
@@ -496,34 +559,31 @@ private fun buildVisibleItems(
 private fun highlightUsageInLine(
     line: String,
     range: IntRange,
-): AnnotatedString =
-    buildAnnotatedString {
-        val start = range.first.coerceIn(0, line.length)
-        val end = (range.last + 1).coerceIn(0, line.length)
-
-        // Text before usage
-        if (start > 0) {
-            withStyle(SpanStyle(color = LocalIntelliJColors.current.textSecondary)) {
-                append(line.substring(0, start))
-            }
+    selected: Boolean,
+): AnnotatedString {
+    val colors = LocalIntelliJColors.current
+    val start = range.first.coerceIn(0, line.length)
+    val end = (range.last + 1).coerceIn(start, line.length)
+    // Keep deeply indented matches visible without laying out a whole minified line.
+    val left = (start - PREVIEW_BEFORE).coerceAtLeast(0)
+    val right = (end + PREVIEW_AFTER).coerceAtMost(line.length)
+    return buildAnnotatedString {
+        val context = SpanStyle(color = if (selected) colors.textPrimary else colors.textSecondary)
+        withStyle(context) {
+            if (left > 0) append("…")
+            append(line, left, start)
         }
-
-        // Highlighted usage
-        if (start < end) {
-            withStyle(
-                SpanStyle(
-                    color = LocalIntelliJColors.current.accent,
-                    fontWeight = FontWeight.Bold,
-                ),
-            ) {
-                append(line.substring(start, end))
-            }
+        withStyle(
+            SpanStyle(color = colors.textLink, background = colors.surfaceContainer, fontWeight = FontWeight.Bold),
+        ) {
+            append(line, start, end)
         }
-
-        // Text after usage
-        if (end < line.length) {
-            withStyle(SpanStyle(color = LocalIntelliJColors.current.textSecondary)) {
-                append(line.substring(end))
-            }
+        withStyle(context) {
+            append(line, end, right)
+            if (right < line.length) append("…")
         }
     }
+}
+
+private const val PREVIEW_BEFORE = 32
+private const val PREVIEW_AFTER = 96

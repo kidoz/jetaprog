@@ -37,6 +37,7 @@ public class NavigationViewModel(
     public val effects: kotlinx.coroutines.flow.Flow<NavigationEffect> = _effects.receiveAsFlow()
 
     private var searchGeneration = 0
+    private var lookupGeneration = 0
 
     /**
      * Process a navigation intent.
@@ -206,60 +207,62 @@ public class NavigationViewModel(
     }
 
     private fun hideSearchPopup() {
+        searchGeneration++
         _state.update {
             it.copy(
                 isSearchPopupVisible = false,
+                isSearching = false,
+                canShowMoreResults = false,
+                resultsLimit = RESULTS_PAGE,
                 searchResults = emptyList(),
             )
         }
     }
 
-    private suspend fun search(query: String) {
-        // Each keystroke arrives as its own call; the generation counter makes the
-        // newest one win — older calls stop at the checks below, which both
-        // debounces typing and keeps a slow early search from overwriting fresher
-        // results after they arrived.
+    private suspend fun search(
+        query: String,
+        expand: Boolean = false,
+    ) {
         val generation = ++searchGeneration
-        _state.update { it.copy(searchQuery = query) }
-
-        if (query.isBlank()) {
-            _state.update { it.copy(searchResults = emptyList(), isSearching = false) }
-            return
+        val mode = _state.value.searchMode
+        val limit = if (expand) _state.value.resultsLimit + RESULTS_PAGE else RESULTS_PAGE
+        _state.update {
+            it.copy(
+                searchQuery = query,
+                isSearching = query.isNotBlank(),
+                searchResults = if (expand) it.searchResults else emptyList(),
+                canShowMoreResults = expand,
+                resultsLimit = limit,
+            )
         }
-
-        _state.update { it.copy(isSearching = true) }
-        delay(SEARCH_DEBOUNCE_MS)
+        if (query.isBlank()) return
+        if (!expand) delay(SEARCH_DEBOUNCE_MS)
         if (generation != searchGeneration) return
 
-        // Index scans and disk walks are CPU/IO work; keep them off the caller
-        // (usually the UI) dispatcher.
-        val results =
+        // Fetch one extra per category. A full page need not have another result.
+        val pages =
             withContext(Dispatchers.Default) {
-                val limit = _state.value.resultsLimit
-                navigationService?.let { service ->
-                    when (_state.value.searchMode) {
-                        SearchMode.ALL -> service.searchEverywhere(query, limit).values.flatten()
-                        SearchMode.CLASSES -> service.searchClasses(query, limit = limit)
-                        SearchMode.FILES -> service.searchFiles(query, limit = limit)
-                        SearchMode.SYMBOLS -> service.searchSymbols(query, limit = limit)
-                    }
-                } ?: emptyList()
+                val service = navigationService ?: return@withContext emptyList()
+                when (mode) {
+                    SearchMode.ALL -> service.searchEverywhere(query, limit + 1).values.toList()
+                    SearchMode.CLASSES -> listOf(service.searchClasses(query, limit = limit + 1))
+                    SearchMode.FILES -> listOf(service.searchFiles(query, limit = limit + 1))
+                    SearchMode.SYMBOLS -> listOf(service.searchSymbols(query, limit = limit + 1))
+                }
             }
-
         if (generation != searchGeneration) return
         _state.update {
             it.copy(
-                searchResults = results,
+                searchResults = pages.flatMap { page -> page.take(limit) },
                 isSearching = false,
-                canShowMoreResults = results.size >= _state.value.resultsLimit,
+                canShowMoreResults = pages.any { page -> page.size > limit },
             )
         }
     }
 
-    /** Raises the results limit and re-runs the current search. */
     private suspend fun expandResults() {
-        _state.update { it.copy(resultsLimit = it.resultsLimit + RESULTS_PAGE) }
-        search(_state.value.searchQuery)
+        val state = _state.value
+        if (state.canShowMoreResults && !state.isSearching) search(state.searchQuery, expand = true)
     }
 
     private suspend fun changeSearchMode(mode: SearchMode) {
@@ -356,15 +359,14 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
     ) {
-        val result = navigationService?.findUsages(filePath, TextPosition(line, column))
-        if (result != null && result.totalCount > 0) {
-            _state.update {
-                it.copy(
-                    isUsagesPopupVisible = true,
-                    usagesResult = result,
-                    usagesPopupMode = UsagesPopupMode.USAGES,
-                )
+        val generation = ++lookupGeneration
+        val result =
+            withContext(Dispatchers.Default) {
+                navigationService?.findUsages(filePath, TextPosition(line, column))
             }
+        if (generation != lookupGeneration) return
+        if (result != null && result.totalCount > 0) {
+            showUsagesResult(result, UsagesPopupMode.USAGES)
         } else {
             _effects.send(NavigationEffect.ShowNotification("No usages found"))
         }
@@ -384,6 +386,7 @@ public class NavigationViewModel(
     }
 
     private fun hideUsages() {
+        lookupGeneration++
         _state.update {
             it.copy(
                 isUsagesPopupVisible = false,
@@ -452,7 +455,12 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
     ) {
-        val targets = navigationService?.getDefinitions(filePath, TextPosition(line, column)).orEmpty()
+        val generation = ++lookupGeneration
+        val targets =
+            withContext(Dispatchers.Default) {
+                navigationService?.getDefinitions(filePath, TextPosition(line, column)).orEmpty()
+            }
+        if (generation != lookupGeneration) return
         when (targets.size) {
             0 -> _effects.send(NavigationEffect.ShowNotification("No declaration found"))
 
@@ -650,7 +658,7 @@ public class NavigationViewModel(
     private suspend fun goBack() {
         val entry = navigationService?.goBack()
         if (entry != null) {
-            navigateTo(entry.filePath, entry.position.line, entry.position.column)
+            navigateTo(entry.filePath, entry.position.line, entry.position.column, fromHistory = true)
         }
         refreshHistoryState()
     }
@@ -658,7 +666,7 @@ public class NavigationViewModel(
     private suspend fun goForward() {
         val entry = navigationService?.goForward()
         if (entry != null) {
-            navigateTo(entry.filePath, entry.position.line, entry.position.column)
+            navigateTo(entry.filePath, entry.position.line, entry.position.column, fromHistory = true)
         }
         refreshHistoryState()
     }
@@ -685,8 +693,9 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
         scroll: CaretScroll = CaretScroll.Center,
+        fromHistory: Boolean = false,
     ) {
-        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll))
+        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll, fromHistory))
     }
 
     private companion object {
@@ -705,9 +714,15 @@ public class NavigationViewModel(
      * Dismiss all popups.
      */
     public fun dismissAll() {
+        searchGeneration++
+        lookupGeneration++
         _state.update {
             it.copy(
                 isSearchPopupVisible = false,
+                isSearching = false,
+                canShowMoreResults = false,
+                resultsLimit = RESULTS_PAGE,
+                searchResults = emptyList(),
                 isFileStructureVisible = false,
                 isQuickDefinitionVisible = false,
                 isUsagesPopupVisible = false,
