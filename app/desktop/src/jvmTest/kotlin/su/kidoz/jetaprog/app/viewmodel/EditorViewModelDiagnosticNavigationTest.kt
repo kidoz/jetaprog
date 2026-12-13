@@ -65,22 +65,22 @@ class EditorViewModelDiagnosticNavigationTest {
                     settingsService = settingsService,
                     languageRegistry = languageRegistry,
                 )
-            viewModel.dispatch(EditorIntent.OpenFile("/w/A.kt"))
+            viewModel.perform(EditorIntent.OpenFile("/w/A.kt"))
             viewModel.state.first { it.tabs.size == 1 }
             diagnosticsListener.captured("server", "file:///w/A.kt", listOf(diagnostic(7), diagnostic(2)))
             viewModel.state.first { it.diagnostics.size == 2 }
 
-            viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
+            viewModel.perform(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(2, 2), viewModel.state.value.cursor.position)
             assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll)
-            viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
+            viewModel.perform(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(7, 2), viewModel.state.value.cursor.position)
             assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll)
-            viewModel.dispatch(EditorIntent.GoToNextDiagnostic)
+            viewModel.perform(EditorIntent.GoToNextDiagnostic)
             assertEquals(TextPosition(2, 2), viewModel.state.value.cursor.position, "wraps to the first")
             assertEquals(CaretScroll.Backward, viewModel.state.value.caretSyncScroll, "a wrap is a step back")
 
-            viewModel.dispatch(EditorIntent.GoToPreviousDiagnostic)
+            viewModel.perform(EditorIntent.GoToPreviousDiagnostic)
             assertEquals(TextPosition(7, 2), viewModel.state.value.cursor.position, "wraps to the last")
             assertEquals(CaretScroll.Forward, viewModel.state.value.caretSyncScroll, "a wrap is a step forward")
             viewModel.dispose()
