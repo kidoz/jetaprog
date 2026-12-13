@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
 import su.kidoz.jetaprog.app.launchProblem
+import su.kidoz.jetaprog.app.nameProblem
 import su.kidoz.jetaprog.app.validationProblem
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
@@ -99,11 +100,11 @@ public class ConfigurationViewModel(
             }
 
             is ConfigurationIntent.Create -> {
-                createConfiguration(intent.configuration)
+                persistConfiguration(intent.configuration, isNew = true)
             }
 
             is ConfigurationIntent.Update -> {
-                updateConfiguration(intent.configuration)
+                persistConfiguration(intent.configuration, isNew = false)
             }
 
             is ConfigurationIntent.Delete -> {
@@ -123,7 +124,7 @@ public class ConfigurationViewModel(
             }
 
             is ConfigurationIntent.OpenDialog -> {
-                openDialog()
+                openDialog(currentState.activeConfiguration)
             }
 
             is ConfigurationIntent.EditConfiguration -> {
@@ -143,7 +144,7 @@ public class ConfigurationViewModel(
             }
 
             is ConfigurationIntent.SaveFromDialog -> {
-                saveFromDialog(intent.configuration)
+                saveFromDialog(intent.configuration, intent.closeAfterSave)
             }
 
             is ConfigurationIntent.ClearError -> {
@@ -1065,33 +1066,43 @@ public class ConfigurationViewModel(
         }
     }
 
-    private suspend fun createConfiguration(configuration: RunConfiguration) {
-        configurationManager
-            .addConfiguration(configuration)
-            .onSuccess { state ->
+    private suspend fun persistConfiguration(
+        configuration: RunConfiguration,
+        isNew: Boolean,
+        closeAfterSave: Boolean? = null,
+    ) {
+        val result =
+            if (isNew) {
+                configurationManager.addConfiguration(configuration)
+            } else {
+                configurationManager.updateConfiguration(configuration)
+            }
+        result
+            .onSuccess { saved ->
                 updateState {
                     copy(
-                        configurations = state.configurations,
-                        activeConfigurationId = state.activeConfigurationId,
-                        recentConfigurationIds = state.recentConfigurationIds,
+                        configurations = saved.configurations,
+                        activeConfigurationId = saved.activeConfigurationId,
+                        recentConfigurationIds = saved.recentConfigurationIds,
+                        isDialogOpen = isDialogOpen && closeAfterSave != true,
+                        editingConfiguration =
+                            when (closeAfterSave) {
+                                null -> editingConfiguration
+                                true -> null
+                                false -> configuration
+                            },
+                        dialogError = null,
                     )
                 }
                 emitEffect(ConfigurationEffect.ConfigurationSaved(configuration))
             }.onFailure { error ->
-                updateState { copy(error = error.message) }
-                emitEffect(ConfigurationEffect.ShowError("Failed to create configuration: ${error.message}"))
-            }
-    }
-
-    private suspend fun updateConfiguration(configuration: RunConfiguration) {
-        configurationManager
-            .updateConfiguration(configuration)
-            .onSuccess { state ->
-                updateState { copy(configurations = state.configurations) }
-                emitEffect(ConfigurationEffect.ConfigurationSaved(configuration))
-            }.onFailure { error ->
-                updateState { copy(error = error.message) }
-                emitEffect(ConfigurationEffect.ShowError("Failed to update configuration: ${error.message}"))
+                val message = "Could not save configuration. ${error.message.orEmpty()}"
+                if (closeAfterSave == null) {
+                    updateState { copy(error = message) }
+                    emitEffect(ConfigurationEffect.ShowError(message))
+                } else {
+                    updateState { copy(dialogError = message) }
+                }
             }
     }
 
@@ -1102,12 +1113,16 @@ public class ConfigurationViewModel(
                 updateState {
                     copy(
                         configurations = state.configurations,
+                        editingConfiguration = editingConfiguration?.takeUnless { it.id == id },
+                        dialogError = null,
                         activeConfigurationId = state.activeConfigurationId,
                         recentConfigurationIds = state.recentConfigurationIds,
                     )
                 }
             }.onFailure { error ->
-                updateState { copy(error = error.message) }
+                updateState {
+                    if (isDialogOpen) copy(dialogError = error.message) else copy(error = error.message)
+                }
             }
     }
 
@@ -1116,11 +1131,19 @@ public class ConfigurationViewModel(
             .duplicateConfiguration(id)
             .onSuccess { duplicated ->
                 updateState {
-                    copy(configurations = configurationManager.getState().configurations)
+                    copy(
+                        configurations = configurationManager.getState().configurations,
+                        activeConfigurationId = duplicated.id,
+                        recentConfigurationIds = configurationManager.getState().recentConfigurationIds,
+                        editingConfiguration = if (isDialogOpen) duplicated else editingConfiguration,
+                        dialogError = null,
+                    )
                 }
                 emitEffect(ConfigurationEffect.ConfigurationSaved(duplicated))
             }.onFailure { error ->
-                updateState { copy(error = error.message) }
+                updateState {
+                    if (isDialogOpen) copy(dialogError = error.message) else copy(error = error.message)
+                }
             }
     }
 
@@ -1143,24 +1166,24 @@ public class ConfigurationViewModel(
             }
     }
 
-    private fun openDialog() {
-        updateState { copy(isDialogOpen = true, editingConfiguration = null) }
+    private fun openDialog(configuration: RunConfiguration? = null) {
+        updateState { copy(isDialogOpen = true, dialogError = null, editingConfiguration = configuration) }
     }
 
     private fun editConfiguration(id: ConfigurationId) {
         val config = currentState.configurations.find { it.id == id }
-        updateState { copy(isDialogOpen = true, editingConfiguration = config) }
+        openDialog(config)
     }
 
     private fun createNewConfiguration(type: ConfigurationType) {
         val newConfig = createConfigurationForType(type, defaultNameForType(type))
-        updateState { copy(isDialogOpen = true, editingConfiguration = newConfig) }
+        openDialog(newConfig)
     }
 
     private fun createRecommendedConfiguration() {
         val recommendedType = detectRecommendedType() ?: return openDialog()
         val recommendedConfig = createConfigurationForType(recommendedType, recommendedNameForType(recommendedType))
-        updateState { copy(isDialogOpen = true, editingConfiguration = recommendedConfig) }
+        openDialog(recommendedConfig)
     }
 
     private fun detectRecommendedType(): ConfigurationType? {
@@ -1753,21 +1776,20 @@ public class ConfigurationViewModel(
         }.getOrNull()
 
     private fun closeDialog() {
-        updateState { copy(isDialogOpen = false, editingConfiguration = null) }
+        updateState { copy(isDialogOpen = false, dialogError = null, editingConfiguration = null) }
     }
 
-    private suspend fun saveFromDialog(configuration: RunConfiguration) {
-        configuration.validationProblem?.let { reason ->
-            emitEffect(ConfigurationEffect.ShowError(reason))
+    private suspend fun saveFromDialog(
+        configuration: RunConfiguration,
+        closeAfterSave: Boolean,
+    ) {
+        val configurations = currentState.configurations
+        val problem = configuration.nameProblem(configurations) ?: configuration.validationProblem
+        if (problem != null) {
+            updateState { copy(dialogError = problem) }
             return
         }
-        val isNew = currentState.configurations.none { it.id == configuration.id }
-        if (isNew) {
-            createConfiguration(configuration)
-        } else {
-            updateConfiguration(configuration)
-        }
-        closeDialog()
+        persistConfiguration(configuration, configurations.none { it.id == configuration.id }, closeAfterSave)
     }
 
     private fun clearError() {

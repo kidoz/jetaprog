@@ -2084,8 +2084,8 @@ private fun MainScreenContent(
         // Run Configuration Dialog
         RunConfigurationDialog(
             state = configurationState,
-            onSave = { config ->
-                session.configurationViewModel.dispatch(ConfigurationIntent.SaveFromDialog(config))
+            onSave = { config, close ->
+                session.configurationViewModel.dispatch(ConfigurationIntent.SaveFromDialog(config, close))
             },
             onDelete = { id ->
                 session.configurationViewModel.dispatch(ConfigurationIntent.Delete(id))
@@ -2094,6 +2094,7 @@ private fun MainScreenContent(
                 session.configurationViewModel.dispatch(ConfigurationIntent.Duplicate(id))
             },
             onSelect = { id ->
+                session.configurationViewModel.dispatch(ConfigurationIntent.EditConfiguration(id))
                 session.configurationViewModel.dispatch(ConfigurationIntent.SelectConfiguration(id))
             },
             onCreateNew = { type ->

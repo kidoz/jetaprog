@@ -10,6 +10,13 @@ internal val RunConfiguration.launchProblem: String?
 internal val RunConfiguration.validationProblem: String?
     get() = (settings as? ConfigurationSettings.Application)?.pathProblem
 
+internal fun RunConfiguration.nameProblem(configurations: List<RunConfiguration>): String? =
+    when {
+        name.isBlank() -> "Enter a configuration name."
+        configurations.any { it.id != id && it.name == name } -> "This name is already in use. Choose another name."
+        else -> null
+    }
+
 internal val ConfigurationSettings.Application.pathProblem: String?
     get() = if (executablePath.isBlank()) "Enter an executable path to run this application." else null
 

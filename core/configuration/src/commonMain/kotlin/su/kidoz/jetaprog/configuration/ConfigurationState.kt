@@ -24,6 +24,8 @@ public data class ConfigurationState(
     val isDialogOpen: Boolean = false,
     /** Configuration being edited in dialog. */
     val editingConfiguration: RunConfiguration? = null,
+    /** Persistence error for the open editor, independent of execution errors. */
+    val dialogError: String? = null,
     /** Error message if any. */
     val error: String? = null,
     /** Configuration whose streamed output is shown in the Build tool window. */
@@ -154,6 +156,8 @@ public sealed interface ConfigurationIntent : Intent {
     /** Save changes from dialog. */
     public data class SaveFromDialog(
         val configuration: RunConfiguration,
+        /** OK closes the editor after success. Apply keeps editing the saved configuration. */
+        val closeAfterSave: Boolean = true,
     ) : ConfigurationIntent
 
     /** Clear error. */

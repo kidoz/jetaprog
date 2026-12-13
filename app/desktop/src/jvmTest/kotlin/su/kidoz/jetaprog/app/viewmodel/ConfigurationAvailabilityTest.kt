@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationState
+import su.kidoz.jetaprog.configuration.ConfigurationStorage
 import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
@@ -33,6 +34,44 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConfigurationAvailabilityTest {
+    @Test
+    fun failedSaveCanBeRetriedWithoutDuplicatingOrLosingTheDraft() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val storage = mockk<ConfigurationStorage>()
+            val manager = ConfigurationManager(storage)
+            val vm = ConfigurationViewModel(manager, mockk(), mockk(), mockk(), mockk(), mockk())
+            try {
+                vm.perform(ConfigurationIntent.CreateNew(ConfigurationType.APPLICATION))
+                val draft = manager.createApplicationConfiguration("Example", "/program")
+                coEvery { storage.save(any(), any()) } returns Result.failure(IllegalStateException("Disk full"))
+                val failed = vm.perform(ConfigurationIntent.SaveFromDialog(draft))
+                assertTrue(failed.isDialogOpen)
+                assertTrue(failed.dialogError.orEmpty().contains("Disk full"))
+                assertTrue(manager.getState().configurations.isEmpty())
+
+                coEvery { storage.save(any(), any()) } returns Result.success(Unit)
+                val applied = vm.perform(ConfigurationIntent.SaveFromDialog(draft, closeAfterSave = false))
+                assertTrue(applied.isDialogOpen)
+                assertNull(applied.dialogError)
+                assertEquals(draft, applied.editingConfiguration)
+                assertEquals(listOf(draft), manager.getState().configurations)
+
+                val renamed = draft.copy(name = "Renamed")
+                val closed = vm.perform(ConfigurationIntent.SaveFromDialog(renamed))
+                assertFalse(closed.isDialogOpen)
+                assertEquals(listOf(renamed), manager.getState().configurations)
+                val reopened = vm.perform(ConfigurationIntent.OpenDialog)
+                assertEquals(renamed, reopened.editingConfiguration)
+                val deleted = vm.perform(ConfigurationIntent.Delete(renamed.id))
+                assertNull(deleted.editingConfiguration)
+                assertTrue(deleted.configurations.isEmpty())
+            } finally {
+                vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
     @Test
     fun unsupportedConfigurationCannotStartThroughRunOrDebugIntents() =
         runTest {

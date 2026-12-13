@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,13 +53,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import su.kidoz.jetaprog.app.nameProblem
 import su.kidoz.jetaprog.app.pathProblem
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -65,6 +78,10 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.revealSelection
+import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -89,7 +106,7 @@ import su.kidoz.jetaprog.configuration.RunConfiguration
 @Composable
 public fun RunConfigurationDialog(
     state: ConfigurationState,
-    onSave: (RunConfiguration) -> Unit,
+    onSave: (RunConfiguration, closeAfterSave: Boolean) -> Unit,
     onDelete: (ConfigurationId) -> Unit,
     onDuplicate: (ConfigurationId) -> Unit,
     onSelect: (ConfigurationId) -> Unit,
@@ -99,26 +116,58 @@ public fun RunConfigurationDialog(
 ) {
     if (!state.isDialogOpen) return
 
-    var editingConfig by remember(state.editingConfiguration) {
+    var editingConfig by remember(state.editingConfiguration?.id) {
         mutableStateOf(state.editingConfiguration)
     }
 
+    val saved = state.configurations.find { it.id == editingConfig?.id }
+    val modified = editingConfig != state.editingConfiguration
+    val nameError = editingConfig?.nameProblem(state.configurations)
+    val valid = editingConfig != null && nameError == null && editingConfig?.validationProblem == null
+    val canApply = valid && editingConfig != saved
+    var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var deleteTarget by remember { mutableStateOf<RunConfiguration?>(null) }
+
+    fun leaveEditor(action: () -> Unit) {
+        if (modified) discardAction = action else action()
+    }
+
+    fun save(close: Boolean) {
+        val draft = editingConfig ?: return
+        if (!valid) return
+        if (canApply) {
+            onSave(draft, close)
+        } else if (close) {
+            onClose()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { leaveEditor(onClose) },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         BoxWithConstraints(
             modifier =
                 Modifier
-                    .size(Dimensions.configurationWidth.dp, Dimensions.configurationHeight.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.S &&
+                            (event.isCtrlPressed || event.isMetaPressed)
+                        ) {
+                            save(close = false)
+                            true
+                        } else {
+                            false
+                        }
+                    }.size(Dimensions.configurationWidth.dp, Dimensions.configurationHeight.dp)
                     .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                     .background(LocalIntelliJColors.current.background),
         ) {
             val narrow = maxWidth < Dimensions.configurationSplitWidth.dp
+            val split = !narrow && (state.configurations.isNotEmpty() || editingConfig != null)
             var listOpen by remember(narrow, editingConfig?.id) { mutableStateOf(false) }
             Column(modifier = Modifier.fillMaxSize()) {
                 DialogHeader(
-                    onClose = onClose,
+                    onClose = { leaveEditor(onClose) },
                     onToggle = if (narrow && state.configurations.isNotEmpty()) ({ listOpen = !listOpen }) else null,
                     showingList = listOpen,
                     hasSelection = editingConfig != null,
@@ -128,19 +177,22 @@ public fun RunConfigurationDialog(
 
                 // Main content
                 Row(modifier = Modifier.weight(1f)) {
-                    if (!narrow || listOpen) {
+                    if (split || listOpen) {
                         ConfigurationListPanel(
                             configurations = state.configurations,
-                            selectedId = editingConfig?.id,
+                            selectedId = saved?.id,
+                            showingChooser = editingConfig == null && !listOpen,
                             onSelect = { id ->
-                                editingConfig = state.configurations.find { it.id == id }
-                                listOpen = false
-                                onSelect(id)
+                                if (id == saved?.id) {
+                                    listOpen = false
+                                } else {
+                                    leaveEditor { onSelect(id) }
+                                }
                             },
-                            onDelete = onDelete,
-                            onDuplicate = onDuplicate,
-                            onCreateNew = onCreateNew,
-                            onCreateRecommended = onCreateRecommended,
+                            onDelete = { deleteTarget = saved },
+                            onDuplicate = { id -> leaveEditor { onDuplicate(id) } },
+                            onCreateNew = { type -> leaveEditor { onCreateNew(type) } },
+                            onCreateRecommended = { leaveEditor(onCreateRecommended) },
                             modifier =
                                 if (narrow) {
                                     Modifier.fillMaxSize()
@@ -150,7 +202,7 @@ public fun RunConfigurationDialog(
                         )
                     }
 
-                    if (!narrow) {
+                    if (split) {
                         Box(
                             modifier =
                                 Modifier
@@ -163,6 +215,8 @@ public fun RunConfigurationDialog(
                         key(editingConfig?.id) {
                             ConfigurationEditorPanel(
                                 configuration = editingConfig,
+                                nameError = nameError,
+                                onRecommended = onCreateRecommended,
                                 onCreateNew = onCreateNew,
                                 onConfigurationChange = { editingConfig = it },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -173,19 +227,56 @@ public fun RunConfigurationDialog(
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
 
-                // Dialog footer
+                state.dialogError?.let { message ->
+                    Text(
+                        text = message,
+                        color = LocalIntelliJColors.current.error,
+                        fontSize = 12.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    )
+                }
                 DialogFooter(
-                    onCancel = onClose,
-                    onApply = {
-                        editingConfig?.let { onSave(it) }
-                    },
-                    onOk = {
-                        editingConfig?.let { onSave(it) }
-                        onClose()
-                    },
-                    canApply = editingConfig?.let { it.validationProblem == null } == true,
+                    onCancel = { leaveEditor(onClose) },
+                    onApply = { save(close = false) },
+                    onOk = { save(close = true) },
+                    canApply = canApply,
+                    canAccept = valid,
+                    status =
+                        when {
+                            editingConfig == null -> null
+                            saved == null -> "New configuration"
+                            modified -> "Unsaved changes"
+                            else -> null
+                        },
                 )
             }
+        }
+
+        discardAction?.let { action ->
+            ConfirmationDialog(
+                title = "Discard configuration changes?",
+                message = "You will lose your edits. Cancel to keep editing or apply them first.",
+                confirmLabel = "Discard",
+                onConfirm = {
+                    discardAction = null
+                    action()
+                },
+                onDismiss = { discardAction = null },
+            )
+        }
+        deleteTarget?.let { target ->
+            ConfirmationDialog(
+                title = "Delete configuration?",
+                message = "“${target.name}” and any unsaved edits will be removed from this project.",
+                confirmLabel = "Delete",
+                onConfirm = {
+                    deleteTarget = null
+                    onDelete(target.id)
+                },
+                onDismiss = { deleteTarget = null },
+            )
         }
     }
 }
@@ -224,17 +315,7 @@ private fun DialogHeader(
         }
         Spacer(modifier = Modifier.weight(1f))
 
-        Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = "Close",
-            tint = LocalIntelliJColors.current.textSecondary,
-            modifier =
-                Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(onClick = onClose)
-                    .padding(2.dp),
-        )
+        ToolWindowButton(Icons.Default.Close, onClose, "Close")
     }
 }
 
@@ -242,6 +323,7 @@ private fun DialogHeader(
 private fun ConfigurationListPanel(
     configurations: List<RunConfiguration>,
     selectedId: ConfigurationId?,
+    showingChooser: Boolean,
     onSelect: (ConfigurationId) -> Unit,
     onDelete: (ConfigurationId) -> Unit,
     onDuplicate: (ConfigurationId) -> Unit,
@@ -253,8 +335,14 @@ private fun ConfigurationListPanel(
         var addMenuExpanded by remember { mutableStateOf(false) }
         var addMenuAnchorPx by remember { mutableStateOf(0) }
 
-        // Toolbar
-        Box {
+        if (showingChooser) {
+            Text(
+                text = "Saved configurations",
+                fontSize = 12.sp,
+                color = LocalIntelliJColors.current.textSecondary,
+                modifier = Modifier.padding(Spacing.sm.dp),
+            )
+        } else {
             Row(
                 modifier =
                     Modifier
@@ -267,68 +355,40 @@ private fun ConfigurationListPanel(
                 Box(
                     modifier = Modifier.onSizeChanged { addMenuAnchorPx = it.height },
                 ) {
-                    ListToolbarButton(
+                    ToolWindowButton(
                         icon = Icons.Default.Add,
-                        tooltip = "Add",
+                        contentDescription = "Add configuration",
                         onClick = { addMenuExpanded = true },
                     )
                     PopupChromeMenu(
                         expanded = addMenuExpanded,
                         onDismissRequest = { addMenuExpanded = false },
-                        modifier = Modifier.width(190.dp),
+                        modifier = Modifier.width(Dimensions.configurationListWidth.dp),
                         offsetY = addMenuAnchorPx,
                     ) {
-                        PopupListRow(selected = false, onClick = {
-                            addMenuExpanded = false
-                            onCreateRecommended()
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                tint = LocalIntelliJColors.current.textSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.sm.dp))
-                            Text(
-                                text = "Add Recommended",
-                                color = LocalIntelliJColors.current.textPrimary,
-                                fontSize = 12.sp,
-                            )
-                        }
-
-                        HorizontalDivider(color = LocalIntelliJColors.current.border)
-
-                        configurationCreationTypes.forEach { type ->
-                            PopupListRow(selected = false, onClick = {
+                        ConfigurationTypeChooser(
+                            onCreate = { type ->
                                 addMenuExpanded = false
                                 onCreateNew(type)
-                            }) {
-                                Icon(
-                                    imageVector = type.toIcon(),
-                                    contentDescription = null,
-                                    tint = LocalIntelliJColors.current.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(Spacing.sm.dp))
-                                Text(
-                                    text = "Add ${type.displayName}",
-                                    color = LocalIntelliJColors.current.textPrimary,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
+                            },
+                            onRecommended = {
+                                addMenuExpanded = false
+                                onCreateRecommended()
+                            },
+                            modifier = Modifier.heightIn(max = Dimensions.popupListMaxHeight.dp).padding(Spacing.xs.dp),
+                        )
                     }
                 }
 
-                ListToolbarButton(
+                ToolWindowButton(
                     icon = Icons.Default.Delete,
-                    tooltip = "Delete",
+                    contentDescription = "Delete configuration",
                     enabled = selectedId != null,
                     onClick = { selectedId?.let { onDelete(it) } },
                 )
-                ListToolbarButton(
+                ToolWindowButton(
                     icon = Icons.Default.ContentCopy,
-                    tooltip = "Duplicate",
+                    contentDescription = "Duplicate configuration",
                     enabled = selectedId != null,
                     onClick = { selectedId?.let { onDuplicate(it) } },
                 )
@@ -356,40 +416,6 @@ private fun ConfigurationListPanel(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ListToolbarButton(
-    icon: ImageVector,
-    tooltip: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    Box(
-        modifier =
-            Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(
-                    if (isHovered && enabled) {
-                        LocalIntelliJColors.current.buttonBackgroundHover
-                    } else {
-                        LocalIntelliJColors.current.toolWindowBackground
-                    },
-                ).hoverable(interactionSource)
-                .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = tooltip,
-            tint = if (enabled) LocalIntelliJColors.current.textSecondary else LocalIntelliJColors.current.textMuted,
-            modifier = Modifier.size(16.dp),
-        )
     }
 }
 
@@ -438,6 +464,8 @@ private fun ConfigurationListItem(
                         else -> LocalIntelliJColors.current.toolWindowBackground
                     },
                 ).hoverable(interactionSource)
+                .focusOutline()
+                .semantics { selected = isSelected }
                 .clickable(onClick = onClick)
                 .padding(start = Spacing.lg.dp, end = Spacing.sm.dp, top = Spacing.xs.dp, bottom = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -458,32 +486,95 @@ private fun ConfigurationListItem(
 }
 
 @Composable
+private fun ConfigurationTypeChooser(
+    onCreate: (ConfigurationType) -> Unit,
+    onRecommended: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var query by remember { mutableStateOf("") }
+    val types = configurationCreationTypes.filter { it.displayName.contains(query.trim(), ignoreCase = true) }
+    var index by remember(query) { mutableStateOf(0) }
+    val search = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    LaunchedEffect(Unit) { search.requestFocus() }
+    LaunchedEffect(index, query) {
+        if (types.isNotEmpty()) list.revealSelection(index)
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        IntelliJTextField(
+            label = "Choose a configuration type",
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "Filter types…",
+            inputModifier =
+                Modifier.focusRequester(search).onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionDown -> index = (index + 1).coerceAtMost(types.lastIndex.coerceAtLeast(0))
+                        Key.DirectionUp -> index = (index - 1).coerceAtLeast(0)
+                        Key.Enter -> types.getOrNull(index)?.let(onCreate)
+                        Key.Escape -> if (query.isNotEmpty()) query = "" else return@onPreviewKeyEvent false
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+            trailingContent = {
+                if (query.isNotEmpty()) {
+                    ToolWindowButton(Icons.Default.Close, {
+                        query = ""
+                        search.requestFocus()
+                    }, "Clear type filter")
+                }
+            },
+        )
+        if (query.isBlank()) {
+            PopupListRow(selected = false, onClick = onRecommended) {
+                Icon(
+                    Icons.Default.Add,
+                    null,
+                    Modifier.size(Dimensions.iconMd.dp),
+                    LocalIntelliJColors.current.iconDefault,
+                )
+                Spacer(Modifier.width(Spacing.sm.dp))
+                Text("Add Recommended", color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
+            }
+            HorizontalDivider(color = LocalIntelliJColors.current.border)
+        }
+        if (types.isEmpty()) {
+            Text("No matching types", color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
+        }
+        LazyColumn(Modifier.weight(1f, fill = false), state = list) {
+            itemsIndexed(types, key = { _, type -> type.name }) { position, type ->
+                PopupListRow(selected = position == index, onClick = { onCreate(type) }) {
+                    Icon(
+                        type.toIcon(),
+                        null,
+                        Modifier.size(Dimensions.iconMd.dp),
+                        LocalIntelliJColors.current.iconDefault,
+                    )
+                    Spacer(Modifier.width(Spacing.sm.dp))
+                    Text(type.displayName, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConfigurationEditorPanel(
     configuration: RunConfiguration?,
+    nameError: String?,
+    onRecommended: () -> Unit,
     onCreateNew: (ConfigurationType) -> Unit,
     onConfigurationChange: (RunConfiguration) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (configuration == null) {
-        LazyColumn(modifier = modifier.padding(Spacing.md.dp)) {
-            item {
-                Text(
-                    text = "Choose a configuration type",
-                    color = LocalIntelliJColors.current.textPrimary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = Spacing.sm.dp),
-                )
-            }
-            configurationCreationTypes.forEach { type ->
-                item(key = type.name) {
-                    PopupListRow(selected = false, onClick = { onCreateNew(type) }) {
-                        Icon(type.toIcon(), null, Modifier.size(Dimensions.iconMd.dp))
-                        Spacer(Modifier.width(Spacing.sm.dp))
-                        Text(type.displayName, color = LocalIntelliJColors.current.textPrimary)
-                    }
-                }
-            }
-        }
+        ConfigurationTypeChooser(
+            onCreate = onCreateNew,
+            onRecommended = onRecommended,
+            modifier = modifier.padding(Spacing.md.dp),
+        )
         return
     }
 
@@ -495,8 +586,13 @@ private fun ConfigurationEditorPanel(
                 .padding(Spacing.md.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
-        // Name field
+        val nameFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            if (nameError != null || configuration.validationProblem == null) nameFocus.requestFocus()
+        }
         IntelliJTextField(
+            inputModifier = Modifier.focusRequester(nameFocus),
+            error = nameError,
             value = configuration.name,
             onValueChange = { onConfigurationChange(configuration.copy(name = it)) },
             label = "Name:",
@@ -1726,6 +1822,8 @@ private fun DialogFooter(
     onApply: () -> Unit,
     onOk: () -> Unit,
     canApply: Boolean,
+    canAccept: Boolean,
+    status: String?,
 ) {
     Row(
         modifier =
@@ -1737,6 +1835,14 @@ private fun DialogFooter(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.End,
     ) {
+        Text(
+            text = status.orEmpty(),
+            fontSize = 12.sp,
+            color = LocalIntelliJColors.current.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         IntelliJButton(
             text = "Cancel",
             onClick = onCancel,
@@ -1757,7 +1863,7 @@ private fun DialogFooter(
         IntelliJButton(
             text = "OK",
             onClick = onOk,
-            enabled = canApply,
+            enabled = canAccept,
             style = ButtonStyle.PRIMARY,
             modifier = Modifier.width(80.dp),
         )

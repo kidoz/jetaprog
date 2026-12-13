@@ -66,14 +66,13 @@ public class ConfigurationManager(
                 state.configurations + configuration
             }
 
-        state =
+        return saveState(
             state.copy(
                 configurations = newConfigurations,
                 activeConfigurationId = configuration.id,
                 recentConfigurationIds = updateRecent(configuration.id),
-            )
-
-        return saveState()
+            ),
+        )
     }
 
     /**
@@ -97,8 +96,7 @@ public class ConfigurationManager(
                 set(index, configuration)
             }
 
-        state = state.copy(configurations = newConfigurations)
-        return saveState()
+        return saveState(state.copy(configurations = newConfigurations))
     }
 
     /**
@@ -114,14 +112,13 @@ public class ConfigurationManager(
                 state.activeConfigurationId
             }
 
-        state =
+        return saveState(
             state.copy(
                 configurations = newConfigurations,
                 activeConfigurationId = newActive,
                 recentConfigurationIds = state.recentConfigurationIds.filter { it != id },
-            )
-
-        return saveState()
+            ),
+        )
     }
 
     /**
@@ -150,13 +147,12 @@ public class ConfigurationManager(
             return Result.failure(IllegalArgumentException("Configuration not found: $id"))
         }
 
-        state =
+        return saveState(
             state.copy(
                 activeConfigurationId = id,
                 recentConfigurationIds = updateRecent(id),
-            )
-
-        return saveState()
+            ),
+        )
     }
 
     /**
@@ -273,15 +269,19 @@ public class ConfigurationManager(
             settings = ConfigurationSettings.Application(executablePath = executablePath),
         )
 
-    private suspend fun saveState(): Result<ConfigurationState> {
+    private suspend fun saveState(candidate: ConfigurationState): Result<ConfigurationState> {
         val data =
             ConfigurationStorageData(
-                configurations = state.configurations.filter { !it.isTemporary || it.storeAsProjectFile },
-                activeConfigurationId = state.activeConfigurationId,
-                recentConfigurationIds = state.recentConfigurationIds,
+                configurations = candidate.configurations.filter { !it.isTemporary || it.storeAsProjectFile },
+                activeConfigurationId = candidate.activeConfigurationId,
+                recentConfigurationIds = candidate.recentConfigurationIds,
             )
 
-        return storage.save(projectPath, data).map { state }
+        // A failed write must leave the previous list intact so the same draft can be retried.
+        return storage.save(projectPath, data).map {
+            state = candidate
+            candidate
+        }
     }
 
     private fun updateRecent(id: ConfigurationId): List<ConfigurationId> {
