@@ -1,37 +1,23 @@
 package su.kidoz.jetaprog.app.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import su.kidoz.jetaprog.app.ui.theme.Dimensions
-import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -71,42 +57,16 @@ public fun IntelliJTextField(
     inputModifier: Modifier = Modifier,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
-
-    val backgroundColor =
-        when {
-            !enabled -> LocalIntelliJColors.current.backgroundLighter
-            isHovered && !isFocused -> LocalIntelliJColors.current.inputBackgroundHover
-            else -> LocalIntelliJColors.current.inputBackground
-        }
-
-    val borderColor =
-        when {
-            error != null -> LocalIntelliJColors.current.error
-            isFocused -> LocalIntelliJColors.current.inputBorderFocused
-            isHovered -> LocalIntelliJColors.current.inputBorderHover
-            else -> LocalIntelliJColors.current.inputBorder
-        }
+    val colors = LocalIntelliJColors.current
+    val typography = MaterialTheme.typography
 
     Column(modifier = modifier) {
         // Label
         label?.let {
             Text(
                 text = it,
-                color =
-                    if (error !=
-                        null
-                    ) {
-                        LocalIntelliJColors.current.error
-                    } else {
-                        LocalIntelliJColors.current.textSecondary
-                    },
-                fontSize = 12.sp,
-                fontFamily = JetaProgFonts.codeFont,
+                color = if (error != null) colors.error else colors.textSecondary,
+                style = typography.bodyMedium,
                 modifier = Modifier.padding(bottom = Spacing.xs.dp),
             )
         }
@@ -118,29 +78,14 @@ public fun IntelliJTextField(
             enabled = enabled,
             singleLine = singleLine,
             visualTransformation = visualTransformation,
-            textStyle =
-                TextStyle(
-                    color =
-                        if (enabled) {
-                            LocalIntelliJColors.current.textPrimary
-                        } else {
-                            LocalIntelliJColors.current.textDisabled
-                        },
-                    fontSize = 13.sp,
-                    fontFamily = JetaProgFonts.codeFont,
-                ),
-            cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
+            textStyle = typography.bodyLarge.copy(color = if (enabled) colors.textPrimary else colors.textDisabled),
+            cursorBrush = SolidColor(colors.accent),
             modifier =
                 inputModifier
                     .semantics {
                         if (!label.isNullOrBlank()) contentDescription = label
                         if (error != null) error(error)
-                    }.fillMaxWidth()
-                    .heightIn(min = Dimensions.inputHeight.dp)
-                    .background(backgroundColor, shape)
-                    .border(1.dp, borderColor, shape)
-                    .hoverable(interactionSource)
-                    .onFocusChanged { isFocused = it.isFocused },
+                    }.inputFrame(enabled, invalid = error != null),
             decorationBox = { innerTextField ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp),
@@ -153,9 +98,10 @@ public fun IntelliJTextField(
                         if (value.isEmpty()) {
                             Text(
                                 text = placeholder,
-                                color = LocalIntelliJColors.current.inputPlaceholder,
-                                fontSize = 13.sp,
-                                fontFamily = JetaProgFonts.codeFont,
+                                color = if (enabled) colors.inputPlaceholder else colors.textDisabled,
+                                style = typography.bodyLarge,
+                                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         innerTextField()
@@ -176,9 +122,8 @@ public fun IntelliJTextField(
         error?.let {
             Text(
                 text = it,
-                color = LocalIntelliJColors.current.error,
-                fontSize = 11.sp,
-                fontFamily = JetaProgFonts.codeFont,
+                color = colors.error,
+                style = typography.bodySmall,
                 modifier = Modifier.padding(top = Spacing.xxs.dp),
             )
         }

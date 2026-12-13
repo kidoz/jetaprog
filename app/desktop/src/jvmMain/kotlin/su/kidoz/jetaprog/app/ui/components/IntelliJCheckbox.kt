@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,20 +26,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-/**
- * Modern flat-styled checkbox with IntelliJ-inspired design.
- *
- * Features:
- * - 18dp checkbox size for better visibility
- * - 4dp rounded corners
- * - Hover state for better interactivity feedback
- * - Smooth checked state transitions
- */
+/** Checkbox with a single focus and toggle target spanning the control and label. */
 @Composable
 public fun IntelliJCheckbox(
     checked: Boolean,
@@ -53,27 +45,29 @@ public fun IntelliJCheckbox(
 
     val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
 
+    val colors = LocalIntelliJColors.current
     val backgroundColor =
         when {
-            !enabled && checked -> LocalIntelliJColors.current.accent.copy(alpha = 0.5f)
-            checked -> LocalIntelliJColors.current.accent
-            isHovered -> LocalIntelliJColors.current.inputBackgroundHover
-            else -> LocalIntelliJColors.current.inputBackground
+            !enabled && checked -> colors.textDisabled
+            !enabled -> colors.backgroundLighter
+            checked && isHovered -> colors.accentHover
+            checked -> colors.accent
+            isHovered -> colors.inputBackgroundHover
+            else -> colors.inputBackground
         }
-
     val borderColor =
         when {
-            !enabled -> LocalIntelliJColors.current.inputBorder.copy(alpha = 0.5f)
-            checked -> LocalIntelliJColors.current.accent
-            isHovered -> LocalIntelliJColors.current.inputBorderHover
-            else -> LocalIntelliJColors.current.inputBorder
+            checked -> backgroundColor
+            !enabled -> colors.border
+            isHovered -> colors.inputBorderHover
+            else -> colors.inputBorder
         }
 
     Row(
         modifier =
             modifier
                 .focusOutline()
-                .hoverable(interactionSource)
+                .hoverable(interactionSource, enabled = enabled)
                 .semantics { accessibleLabel?.let { contentDescription = it } }
                 .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
                 .padding(vertical = Spacing.xs.dp),
@@ -83,11 +77,11 @@ public fun IntelliJCheckbox(
         Box(
             modifier =
                 Modifier
-                    .size(18.dp)
+                    .size(Dimensions.iconLg.dp)
                     .clip(shape)
                     .background(backgroundColor)
                     .border(
-                        width = 1.dp,
+                        width = Dimensions.dividerThickness.dp,
                         color = borderColor,
                         shape = shape,
                     ),
@@ -97,8 +91,8 @@ public fun IntelliJCheckbox(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = LocalIntelliJColors.current.buttonPrimaryForeground,
-                    modifier = Modifier.size(14.dp),
+                    tint = colors.buttonPrimaryForeground,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
                 )
             }
         }
@@ -107,13 +101,8 @@ public fun IntelliJCheckbox(
         label?.let {
             Text(
                 text = it,
-                color =
-                    if (enabled) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        LocalIntelliJColors.current.textDisabled
-                    },
-                fontSize = 13.sp,
+                color = if (enabled) colors.textPrimary else colors.textDisabled,
+                style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(start = Spacing.sm.dp),
             )
         }

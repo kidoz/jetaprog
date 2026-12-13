@@ -732,6 +732,7 @@ private fun StageCheckbox(
     contentDescription: String,
     onToggle: () -> Unit,
 ) {
+    val colors = LocalIntelliJColors.current
     val isSelected = selection != StageSelection.UNCHECKED
     val toggleableState =
         when (selection) {
@@ -744,18 +745,20 @@ private fun StageCheckbox(
             Modifier
                 .size(Dimensions.gitStageCheckboxSize.dp)
                 .clip(RoundedCornerShape(Dimensions.gitStageCheckboxCornerRadius.dp))
-                .background(if (isSelected) LocalIntelliJColors.current.accent else Color.Transparent)
+                .background(if (isSelected) colors.accent else Color.Transparent)
                 .border(
                     Dimensions.gitStageCheckboxBorderWidth.dp,
                     when {
-                        !enabled -> LocalIntelliJColors.current.border
-                        isSelected -> LocalIntelliJColors.current.accent
-                        else -> LocalIntelliJColors.current.iconDefault
+                        !enabled -> colors.border
+                        isSelected -> colors.accent
+                        else -> colors.iconDefault
                     },
                     RoundedCornerShape(Dimensions.gitStageCheckboxCornerRadius.dp),
                 ).semantics { this.contentDescription = contentDescription }
-                .focusOutline(filled = isSelected)
-                .triStateToggleable(
+                .focusOutline(
+                    color = if (isSelected) colors.buttonPrimaryForeground else colors.inputBorderFocused,
+                    shape = RoundedCornerShape(Dimensions.gitStageCheckboxCornerRadius.dp),
+                ).triStateToggleable(
                     state = toggleableState,
                     enabled = enabled,
                     role = Role.Checkbox,
@@ -772,7 +775,7 @@ private fun StageCheckbox(
                         Icons.Default.Remove
                     },
                 contentDescription = null,
-                tint = Color.White,
+                tint = colors.buttonPrimaryForeground,
                 modifier = Modifier.size(Dimensions.gitStageCheckboxIconSize.dp),
             )
         }

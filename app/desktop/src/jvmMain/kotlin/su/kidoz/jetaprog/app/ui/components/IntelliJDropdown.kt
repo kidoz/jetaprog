@@ -1,25 +1,18 @@
 package su.kidoz.jetaprog.app.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -44,7 +36,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -73,32 +64,16 @@ public fun <T> IntelliJDropdown(
     val available = enabled && items.isNotEmpty()
     var expanded by remember(available) { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(IntSize.Zero) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
-
-    val backgroundColor =
-        when {
-            !available -> LocalIntelliJColors.current.backgroundLighter
-            isHovered -> LocalIntelliJColors.current.inputBackgroundHover
-            else -> LocalIntelliJColors.current.inputBackground
-        }
-
-    val borderColor =
-        when {
-            expanded -> LocalIntelliJColors.current.inputBorderFocused
-            isHovered -> LocalIntelliJColors.current.inputBorderHover
-            else -> LocalIntelliJColors.current.inputBorder
-        }
+    val colors = LocalIntelliJColors.current
+    val typography = MaterialTheme.typography
 
     Column(modifier = modifier) {
         // Label
         label?.let {
             Text(
                 text = it,
-                color = LocalIntelliJColors.current.textSecondary,
-                fontSize = 12.sp,
+                color = colors.textSecondary,
+                style = typography.bodyMedium,
                 modifier = Modifier.padding(bottom = Spacing.xs.dp),
             )
         }
@@ -108,14 +83,8 @@ public fun <T> IntelliJDropdown(
             Row(
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Dimensions.inputHeight.dp)
-                        .clip(shape)
-                        .background(backgroundColor)
-                        .border(Dimensions.dividerThickness.dp, borderColor, shape)
+                        .inputFrame(available, expanded = expanded)
                         .onSizeChanged { anchor = it }
-                        .focusOutline()
-                        .hoverable(interactionSource)
                         .semantics {
                             val selection = itemToString(selectedItem)
                             val menuState = if (expanded) "expanded" else "collapsed"
@@ -130,19 +99,19 @@ public fun <T> IntelliJDropdown(
                             } else {
                                 false
                             }
-                        }.clickable(enabled = available, role = Role.DropdownList) { expanded = true }
+                        }.clickable(
+                            enabled = available,
+                            role = Role.DropdownList,
+                            interactionSource = null,
+                            indication = null,
+                        ) { expanded = true }
                         .padding(horizontal = Spacing.md.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = itemToString(selectedItem),
-                    color =
-                        if (available) {
-                            LocalIntelliJColors.current.textPrimary
-                        } else {
-                            LocalIntelliJColors.current.textDisabled
-                        },
-                    fontSize = 13.sp,
+                    color = if (available) colors.textPrimary else colors.textDisabled,
+                    style = typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -150,7 +119,7 @@ public fun <T> IntelliJDropdown(
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = LocalIntelliJColors.current.textSecondary,
+                    tint = if (available) colors.textSecondary else colors.textDisabled,
                     modifier = Modifier.size(Dimensions.iconLg.dp),
                 )
             }

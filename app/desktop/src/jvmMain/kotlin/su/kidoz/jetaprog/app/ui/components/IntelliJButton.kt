@@ -1,8 +1,8 @@
 package su.kidoz.jetaprog.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,11 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -44,15 +45,7 @@ public enum class ButtonStyle {
     DANGER,
 }
 
-/**
- * Modern flat-styled button with IntelliJ-inspired design.
- *
- * Features:
- * - 32dp minimum height for better click targets
- * - 6dp rounded corners for modern flat design
- * - No borders on secondary buttons (uses background color change)
- * - Smooth hover and press state transitions
- */
+/** Desktop action with a visible edge for secondary actions and a neutral disabled state. */
 @Composable
 public fun IntelliJButton(
     text: String,
@@ -67,6 +60,8 @@ public fun IntelliJButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val (backgroundColor, textColor) = resolveButtonColors(style, enabled, isHovered, isPressed)
+    val colors = LocalIntelliJColors.current
+    val secondary = style == ButtonStyle.SECONDARY
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
 
     Box(
@@ -75,9 +70,14 @@ public fun IntelliJButton(
                 .heightIn(min = Dimensions.buttonHeight.dp)
                 .clip(shape)
                 .background(backgroundColor)
-                .focusOutline(filled = style != ButtonStyle.SECONDARY)
-                .hoverable(interactionSource)
-                .clickable(
+                .focusOutline(if (secondary) colors.inputBorderFocused else textColor, shape)
+                .then(
+                    when {
+                        !enabled -> Modifier.border(Dimensions.dividerThickness.dp, colors.border, shape)
+                        secondary -> Modifier.border(Dimensions.dividerThickness.dp, colors.inputBorder, shape)
+                        else -> Modifier
+                    },
+                ).clickable(
                     enabled = enabled,
                     role = Role.Button,
                     interactionSource = interactionSource,
@@ -94,14 +94,14 @@ public fun IntelliJButton(
                 Icon(
                     imageVector = it,
                     contentDescription = null,
-                    tint = if (enabled) textColor else textColor.copy(alpha = 0.5f),
-                    modifier = Modifier.size(16.dp),
+                    tint = textColor,
+                    modifier = Modifier.size(Dimensions.iconMd.dp),
                 )
             }
             Text(
                 text = text,
-                color = if (enabled) textColor else textColor.copy(alpha = 0.5f),
-                fontSize = 13.sp,
+                color = textColor,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -118,38 +118,38 @@ private fun resolveButtonColors(
     enabled: Boolean,
     isHovered: Boolean,
     isPressed: Boolean,
-): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> =
-    when (style) {
+): Pair<Color, Color> {
+    val colors = LocalIntelliJColors.current
+    if (!enabled) return colors.buttonBackground to colors.textDisabled
+    return when (style) {
         ButtonStyle.PRIMARY -> {
-            val bg =
+            val fill =
                 when {
-                    !enabled -> LocalIntelliJColors.current.buttonPrimaryBackground.copy(alpha = 0.5f)
-                    isPressed -> LocalIntelliJColors.current.accentPressed
-                    isHovered -> LocalIntelliJColors.current.buttonPrimaryBackgroundHover
-                    else -> LocalIntelliJColors.current.buttonPrimaryBackground
+                    isPressed -> colors.accentPressed
+                    isHovered -> colors.buttonPrimaryBackgroundHover
+                    else -> colors.buttonPrimaryBackground
                 }
-            bg to LocalIntelliJColors.current.buttonPrimaryForeground
+            fill to colors.buttonPrimaryForeground
         }
 
         ButtonStyle.SECONDARY -> {
-            val bg =
+            val fill =
                 when {
-                    !enabled -> LocalIntelliJColors.current.buttonBackground.copy(alpha = 0.5f)
-                    isPressed -> LocalIntelliJColors.current.buttonBackgroundPressed
-                    isHovered -> LocalIntelliJColors.current.buttonBackgroundHover
-                    else -> LocalIntelliJColors.current.buttonBackground
+                    isPressed -> colors.buttonBackgroundPressed
+                    isHovered -> colors.buttonBackgroundHover
+                    else -> colors.buttonBackground
                 }
-            bg to LocalIntelliJColors.current.buttonForeground
+            fill to colors.buttonForeground
         }
 
         ButtonStyle.DANGER -> {
-            val bg =
+            val fill =
                 when {
-                    !enabled -> LocalIntelliJColors.current.buttonDangerBackground.copy(alpha = 0.5f)
-                    isPressed -> LocalIntelliJColors.current.buttonDangerBackground.copy(alpha = 0.8f)
-                    isHovered -> LocalIntelliJColors.current.buttonDangerBackgroundHover
-                    else -> LocalIntelliJColors.current.buttonDangerBackground
+                    isPressed -> colors.buttonDangerBackgroundPressed
+                    isHovered -> colors.buttonDangerBackgroundHover
+                    else -> colors.buttonDangerBackground
                 }
-            bg to LocalIntelliJColors.current.buttonDangerForeground
+            fill to colors.buttonDangerForeground
         }
     }
+}

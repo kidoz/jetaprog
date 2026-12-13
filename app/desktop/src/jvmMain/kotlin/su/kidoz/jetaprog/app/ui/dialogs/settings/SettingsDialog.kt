@@ -344,14 +344,15 @@ private fun ScopeSelector(
         horizontalArrangement = Arrangement.Center,
     ) {
         SettingsScope.entries.forEach { scope ->
+            val colors = LocalIntelliJColors.current
             val isSelected = scope == activeScope
             val interactionSource = remember { MutableInteractionSource() }
             val isHovered by interactionSource.collectIsHoveredAsState()
             val background =
                 when {
-                    isSelected -> LocalIntelliJColors.current.accent
-                    isHovered -> LocalIntelliJColors.current.surfaceHover
-                    else -> LocalIntelliJColors.current.backgroundDarker
+                    isSelected -> colors.accent
+                    isHovered -> colors.surfaceHover
+                    else -> colors.backgroundDarker
                 }
             Box(
                 modifier =
@@ -359,8 +360,10 @@ private fun ScopeSelector(
                         .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                         .background(background)
                         .hoverable(interactionSource)
-                        .focusOutline(filled = isSelected)
-                        .semantics { selected = isSelected }
+                        .focusOutline(
+                            color = if (isSelected) colors.buttonPrimaryForeground else colors.inputBorderFocused,
+                            shape = RoundedCornerShape(Dimensions.cornerRadius.dp),
+                        ).semantics { selected = isSelected }
                         .clickable { onScopeChange(scope) }
                         .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             ) {
@@ -368,9 +371,9 @@ private fun ScopeSelector(
                     text = scope.label,
                     color =
                         if (isSelected) {
-                            LocalIntelliJColors.current.textInverse
+                            colors.textInverse
                         } else {
-                            LocalIntelliJColors.current.textSecondary
+                            colors.textSecondary
                         },
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = Spacing.xs.dp),
