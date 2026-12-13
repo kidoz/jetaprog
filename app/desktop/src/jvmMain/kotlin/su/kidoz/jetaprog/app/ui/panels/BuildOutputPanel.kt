@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -51,11 +50,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.OutputHistory
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -545,14 +542,8 @@ private fun BuildOutputArea(
 ) {
     val listState = rememberLazyListState()
     val horizontalState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
-    val shouldFollowOutput = !listState.canScrollForward
-
-    LaunchedEffect(output) {
-        if (output.isNotEmpty() && shouldFollowOutput) {
-            listState.scrollToItem(output.lastIndex)
-        }
-    }
+    val firstLine = (output as? OutputHistory)?.firstLine ?: 0L
+    val selection = listState.rememberOutputSelection(output.size) { firstLine + it }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (output.isEmpty()) {
@@ -563,7 +554,7 @@ private fun BuildOutputArea(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else {
-            SelectionContainer {
+            SelectionContainer(selection) {
                 LazyColumn(
                     modifier =
                         Modifier
@@ -577,8 +568,8 @@ private fun BuildOutputArea(
                             ),
                     state = listState,
                 ) {
-                    items(output) { line ->
-                        OutputLineRow(line = line, colors = colors)
+                    items(output.size, key = { firstLine + it }) { index ->
+                        OutputLineRow(line = output[index], colors = colors)
                     }
                 }
             }
@@ -595,9 +586,8 @@ private fun BuildOutputArea(
                     ToolWindowTooltip("Jump to latest output") {
                         IconButton(
                             onClick = {
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(output.lastIndex)
-                                }
+                                selection.clear()
+                                listState.requestScrollToItem(output.lastIndex)
                             },
                             modifier =
                                 Modifier

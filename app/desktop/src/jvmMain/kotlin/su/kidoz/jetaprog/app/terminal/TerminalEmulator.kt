@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.terminal
 
+import su.kidoz.jetaprog.app.OutputHistory
+
 /**
  * Snapshot of the terminal screen grid.
  */
@@ -16,6 +18,7 @@ internal data class TerminalScreenSnapshot(
 
 internal fun terminalCellWidth(codePoint: Int): Int =
     when {
+        codePoint in ' '.code..'~'.code -> 1
         codePoint == ZERO_WIDTH_JOINER -> 0
         ZERO_WIDTH_RANGES.any { codePoint in it } -> 0
         Character.getType(codePoint).isZeroWidthCharacterType() -> 0
@@ -48,12 +51,12 @@ internal class TerminalEmulator(
     private val sequenceBuffer: StringBuilder = StringBuilder()
     private var sequenceOverflowed: Boolean = false
     private var controlStringType: Char = ' '
-    private val scrollback: ArrayDeque<TerminalStyledLine> = ArrayDeque()
+    private var scrollback = OutputHistory<TerminalStyledLine>(maxScrollbackLines)
     private var currentStyle: TerminalCellStyle = TerminalCellStyle()
     private var currentHyperlink: String? = null
-    private var primaryScreen: MutableList<MutableList<MutableTerminalCell>> = blankScreen()
-    private var alternateScreen: MutableList<MutableList<MutableTerminalCell>>? = null
-    private var screen: MutableList<MutableList<MutableTerminalCell>> = primaryScreen
+    private var primaryScreen: MutableList<GridRow> = blankScreen()
+    private var alternateScreen: MutableList<GridRow>? = null
+    private var screen: MutableList<GridRow> = primaryScreen
     private var applicationCursorKeys: Boolean = false
     private var bracketedPaste: Boolean = false
     private var focusReporting: Boolean = false
@@ -85,7 +88,7 @@ internal class TerminalEmulator(
      */
     internal fun clear(): TerminalScreenSnapshot {
         setAlternateScreen(false)
-        scrollback.clear()
+        scrollback = OutputHistory(maxScrollbackLines)
         primaryScreen = blankScreen()
         screen = primaryScreen
         cursorRow = 0
@@ -139,9 +142,9 @@ internal class TerminalEmulator(
      */
     internal fun snapshot(): TerminalScreenSnapshot {
         val visible = visibleScreenLines()
-        val allLines = scrollback.toList() + visible
+        val allLines = TerminalLines(scrollback, visible)
         return TerminalScreenSnapshot(
-            lines = allLines.map(TerminalStyledLine::plainText),
+            lines = allLines.plainText,
             styledLines = allLines,
             cursorRow = cursorRow,
             cursorColumn = cursorColumn,
@@ -159,7 +162,7 @@ internal class TerminalEmulator(
     }
 
     private fun visibleScreenLines(): List<TerminalStyledLine> {
-        val lines = screen.map { row -> row.toStyledLine(columns) }
+        val lines = screen.map { row -> row.styled() }
         val lastContentRow = lines.indexOfLast { row -> row.plainText.isNotEmpty() }
         return lines.take(maxOf(lastContentRow, cursorRow) + 1)
     }
@@ -563,11 +566,9 @@ internal class TerminalEmulator(
             cursorColumn = 0
             lineFeed()
         }
-        clearCell(cursorRow, cursorColumn)
-        screen[cursorRow][cursorColumn] =
-            MutableTerminalCell(value, cellWidth, currentStyle, currentHyperlink)
+        replaceCell(cursorRow, cursorColumn, TerminalCell(value, cellWidth, currentStyle, currentHyperlink))
         if (cellWidth == WIDE_CELL_WIDTH) {
-            screen[cursorRow][cursorColumn + 1] = MutableTerminalCell.continuation()
+            screen[cursorRow][cursorColumn + 1] = TerminalCell.continuation()
         }
         cursorColumn = (cursorColumn + cellWidth).coerceAtMost(columns)
     }
@@ -575,7 +576,9 @@ internal class TerminalEmulator(
     private fun appendToPreviousCell(value: String) {
         val targetColumn = previousBaseColumn() ?: return
         val cell = screen[cursorRow][targetColumn]
-        if (cell.text.length + value.length <= MAX_CELL_TEXT_LENGTH) cell.text += value
+        if (cell.text.length + value.length <= MAX_CELL_TEXT_LENGTH) {
+            screen[cursorRow][targetColumn] = cell.copy(text = cell.text + value)
+        }
     }
 
     private fun previousBaseColumn(): Int? {
@@ -608,10 +611,9 @@ internal class TerminalEmulator(
     }
 
     private fun scrollUp() {
-        val removedLine = screen.removeAt(scrollTop).toStyledLine(columns)
+        val removedLine = screen.removeAt(scrollTop).styled()
         if (!isAlternateScreenActive() && scrollTop == 0) {
-            scrollback.addLast(removedLine)
-            while (scrollback.size > maxScrollbackLines) scrollback.removeFirst()
+            scrollback = scrollback.append(removedLine)
         }
         screen.add(scrollBottom, blankLine())
     }
@@ -621,14 +623,15 @@ internal class TerminalEmulator(
         screen.removeAt(scrollBottom + 1)
     }
 
-    private fun clearCell(
+    private fun replaceCell(
         row: Int,
         column: Int,
+        cell: TerminalCell,
     ) {
         val line = screen[row]
         if (line[column].isContinuation && column > 0) line[column - 1] = blankCell()
         if (column + 1 < columns && line[column + 1].isContinuation) line[column + 1] = blankCell()
-        line[column] = blankCell()
+        line[column] = cell
     }
 
     private fun moveCursor(
@@ -684,7 +687,7 @@ internal class TerminalEmulator(
             }
 
             3 -> {
-                scrollback.clear()
+                scrollback = OutputHistory(maxScrollbackLines)
             }
         }
     }
@@ -702,14 +705,14 @@ internal class TerminalEmulator(
     private fun deleteCharacters(count: Int) {
         val safeCount = count.coerceIn(0, columns - cursorColumn)
         val row = screen[cursorRow]
-        for (column in cursorColumn until columns - safeCount) row[column] = row[column + safeCount].copy()
+        for (column in cursorColumn until columns - safeCount) row[column] = row[column + safeCount]
         for (column in columns - safeCount until columns) row[column] = blankCell()
     }
 
     private fun insertCharacters(count: Int) {
         val safeCount = count.coerceIn(0, columns - cursorColumn)
         val row = screen[cursorRow]
-        for (column in columns - 1 downTo cursorColumn + safeCount) row[column] = row[column - safeCount].copy()
+        for (column in columns - 1 downTo cursorColumn + safeCount) row[column] = row[column - safeCount]
         for (column in cursorColumn until cursorColumn + safeCount) row[column] = blankCell()
     }
 
@@ -753,23 +756,23 @@ internal class TerminalEmulator(
         toColumnExclusive: Int,
     ) {
         for (column in fromColumn.coerceAtLeast(0) until toColumnExclusive.coerceAtMost(columns)) {
-            clearCell(row, column)
+            replaceCell(row, column, blankCell())
         }
     }
 
-    private fun blankCell(): MutableTerminalCell = MutableTerminalCell(style = currentStyle)
+    private fun blankCell(): TerminalCell = TerminalCell(style = currentStyle)
 
-    private fun blankLine(): MutableList<MutableTerminalCell> = MutableList(columns) { blankCell() }
+    private fun blankLine(): GridRow = GridRow(columns, blankCell())
 
-    private fun blankScreen(): MutableList<MutableList<MutableTerminalCell>> = MutableList(rows) { blankLine() }
+    private fun blankScreen(): MutableList<GridRow> = MutableList(rows) { blankLine() }
 
     private fun resizeScreen(
-        source: List<List<MutableTerminalCell>>,
+        source: List<GridRow>,
         oldColumns: Int,
         newColumns: Int,
         newRows: Int,
         anchorRow: Int,
-    ): Pair<MutableList<MutableList<MutableTerminalCell>>, Int> {
+    ): Pair<MutableList<GridRow>, Int> {
         val removedTopRows =
             if (source.size > newRows) {
                 (anchorRow - newRows + 1).coerceIn(0, source.size - newRows)
@@ -777,13 +780,13 @@ internal class TerminalEmulator(
                 0
             }
         val visibleRows = source.drop(removedTopRows).take(newRows)
-        val result = mutableListOf<MutableList<MutableTerminalCell>>()
+        val result = mutableListOf<GridRow>()
         visibleRows.forEach { oldRow ->
-            val newRow = MutableList(newColumns) { blankCell() }
-            for (column in 0 until minOf(oldColumns, newColumns, oldRow.size)) newRow[column] = oldRow[column].copy()
+            val newRow = GridRow(newColumns, blankCell())
+            for (column in 0 until minOf(oldColumns, newColumns)) newRow[column] = oldRow[column]
             result += newRow
         }
-        while (result.size < newRows) result += MutableList(newColumns) { blankCell() }
+        while (result.size < newRows) result += GridRow(newColumns, blankCell())
         return result to removedTopRows
     }
 
@@ -823,15 +826,36 @@ internal class TerminalEmulator(
         ControlStringEscape,
     }
 
-    internal data class MutableTerminalCell(
-        var text: String = "",
+    /** Cells are immutable. Reuse a row's styled result until the parser actually edits it. */
+    private class GridRow(
+        columns: Int,
+        blank: TerminalCell,
+    ) {
+        private val cells = MutableList(columns) { blank }
+        private var cached: TerminalStyledLine? = null
+
+        operator fun get(column: Int): TerminalCell = cells[column]
+
+        operator fun set(
+            column: Int,
+            cell: TerminalCell,
+        ) {
+            cells[column] = cell
+            cached = null
+        }
+
+        fun styled(): TerminalStyledLine = cached ?: cells.toStyledLine(cells.size).also { cached = it }
+    }
+
+    internal data class TerminalCell(
+        val text: String = "",
         val width: Int = 1,
         val style: TerminalCellStyle = TerminalCellStyle(),
         val hyperlink: String? = null,
         val isContinuation: Boolean = false,
     ) {
         companion object {
-            fun continuation(): MutableTerminalCell = MutableTerminalCell(width = 0, isContinuation = true)
+            fun continuation(): TerminalCell = TerminalCell(width = 0, isContinuation = true)
         }
     }
 
@@ -881,7 +905,7 @@ internal class TerminalEmulator(
     }
 }
 
-private fun List<TerminalEmulator.MutableTerminalCell>.toStyledLine(columns: Int): TerminalStyledLine {
+private fun List<TerminalEmulator.TerminalCell>.toStyledLine(columns: Int): TerminalStyledLine {
     val lastContentColumn = indexOfLast { it.text.isNotEmpty() || it.isContinuation }
     if (lastContentColumn < 0) return TerminalStyledLine("", emptyList())
     val segments = mutableListOf<TerminalStyledSegment>()

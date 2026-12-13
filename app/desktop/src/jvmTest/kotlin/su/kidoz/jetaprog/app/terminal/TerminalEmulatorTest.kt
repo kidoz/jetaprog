@@ -314,4 +314,58 @@ class TerminalEmulatorTest {
         assertTrue(snapshot.lines.first().endsWith("|"))
         assertTrue(snapshot.lines.first().length <= 300)
     }
+
+    @Test
+    fun filteredHistoryReusesOnlyRetainedRowsAndRechecksTheLiveScreen() {
+        val emulator = TerminalEmulator(columns = 48, rows = 4, maxScrollbackLines = 71)
+        val filter = TerminalRowFilter("warn")
+
+        fun checkRows(snapshot: TerminalScreenSnapshot) {
+            val result = filter.apply(snapshot.styledLines)
+            val hits = snapshot.lines.indices.filter { snapshot.lines[it].contains("warn", ignoreCase = true) }
+            assertEquals(hits.map { snapshot.lines[it] }, List(result.size) { result[it].plainText })
+            assertEquals(hits.map { result.firstLine + it }, List(result.size) { result.lineId(it) })
+        }
+        val original = emulator.accept("Init\r\nWARN: bootstrap")
+        checkRows(original)
+        checkRows(emulator.accept("\r\u001b[2KDone"))
+        for (i in 1..220) {
+            val tag = if (i % 3 == 0) "WARNING" else "info"
+            checkRows(emulator.accept("\r\n$tag $i"))
+        }
+        checkRows(emulator.resize(columns = 40, rows = 6))
+        checkRows(emulator.accept("\u001b[?1049hWARN alternate"))
+        checkRows(emulator.accept("\u001b[?1049l"))
+        checkRows(emulator.clear())
+        checkRows(emulator.accept("warn after clear"))
+        assertEquals(listOf("Init", "WARN: bootstrap"), original.lines)
+        assertEquals(
+            "WARN: bootstrap",
+            original.styledLines
+                .last()
+                .segments
+                .single()
+                .text,
+        )
+    }
+
+    @Test
+    fun immutableSnapshotsFollowEditsAndRetainUnchangedStyles() {
+        val emulator = TerminalEmulator(columns = 48, rows = 4)
+        val original = emulator.accept("\u001b[31mred\u001b[0m\r\ncafe")
+        assertEquals(original.lines, emulator.snapshot().lines)
+        assertEquals(original.lines, original.lines.toList())
+        assertEquals(original.lines.toList().hashCode(), original.lines.hashCode())
+        assertEquals(original.styledLines, original.styledLines.toList())
+        val edited = emulator.accept("\u0301")
+        assertTrue(original.lines != edited.lines)
+        assertTrue(original.styledLines != edited.styledLines)
+        assertEquals("cafe", original.lines.last())
+        assertEquals("cafe\u0301", edited.lines.last())
+        assertEquals(original.styledLines.first(), edited.styledLines.first())
+        assertEquals("cfe\u0301", emulator.accept("\r\u001b[1C\u001b[P").lines.last())
+        assertEquals("c fe\u0301", emulator.accept("\u001b[@").lines.last())
+        assertEquals("c", emulator.accept("\u001b[K").lines.last())
+        assertEquals("cafe\u0301", edited.styledLines.last().plainText)
+    }
 }

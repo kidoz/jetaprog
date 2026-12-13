@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -35,11 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
+import su.kidoz.jetaprog.app.OutputHistory
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -76,11 +73,8 @@ public fun RunOutputPanel(
     val horizontalScrollState = rememberScrollState()
 
     var wrap by remember { mutableStateOf(true) }
-    val scope = rememberCoroutineScope()
-    val following = !listState.canScrollForward
-    LaunchedEffect(output) {
-        if (following && output.isNotEmpty()) listState.scrollToItem(output.lastIndex)
-    }
+    val firstLine = (output as? OutputHistory)?.firstLine ?: 0L
+    val selection = listState.rememberOutputSelection(output.size) { firstLine + it }
 
     Column(
         modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background),
@@ -98,7 +92,10 @@ public fun RunOutputPanel(
             hasOutput = output.isNotEmpty(),
             onLatest =
                 if (listState.canScrollForward && output.isNotEmpty()) {
-                    { scope.launch { listState.scrollToItem(output.lastIndex) } }
+                    {
+                        selection.clear()
+                        listState.requestScrollToItem(output.lastIndex)
+                    }
                 } else {
                     null
                 },
@@ -114,7 +111,7 @@ public fun RunOutputPanel(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                SelectionContainer {
+                SelectionContainer(selection) {
                     LazyColumn(
                         state = listState,
                         modifier =
@@ -124,7 +121,8 @@ public fun RunOutputPanel(
                                 .padding(Spacing.sm.dp),
                         verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
                     ) {
-                        items(output) { line ->
+                        items(output.size, key = { firstLine + it }) { index ->
+                            val line = output[index]
                             Text(
                                 text = line.text,
                                 color = line.type.outputColor(),

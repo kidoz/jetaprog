@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
+import su.kidoz.jetaprog.app.EXECUTION_OUTPUT_LIMIT
+import su.kidoz.jetaprog.app.appendOutputLine
 import su.kidoz.jetaprog.app.launchProblem
 import su.kidoz.jetaprog.app.nameProblem
 import su.kidoz.jetaprog.app.validationProblem
@@ -786,7 +788,7 @@ public class ConfigurationViewModel(
             try {
                 process.closeStdin()
                 var exitCode: Int? = null
-                process.output.buffer(MAX_EXECUTION_OUTPUT_LINES).collect { event ->
+                process.output.buffer(EXECUTION_OUTPUT_LIMIT).collect { event ->
                     when (event) {
                         is ProcessOutput.Stdout -> {
                             appendExecutionOutput(
@@ -1819,7 +1821,7 @@ public class ConfigurationViewModel(
 
     private fun appendExecutionOutput(line: RunOutputLine) {
         updateState {
-            copy(executionOutput = (executionOutput + line).takeLast(MAX_EXECUTION_OUTPUT_LINES))
+            copy(executionOutput = executionOutput.appendOutputLine(line))
         }
     }
 
@@ -1947,4 +1949,3 @@ private val JAVA_BUILD_PLUGIN_PATTERN =
     Regex("""(?m)(\bjava\b|id\s*\(\s*["']java(?:-library)?["']\s*\)|id\s+["']java(?:-library)?["'])""")
 private val JAVA_GRADLE_MAIN_PATTERN = Regex("""mainClass(?:\.set\s*\(|\s*=\s*)["']([^"']+)["']""")
 private val JAVA_MAVEN_MAIN_PATTERN = Regex("""<mainClass>\s*([^<]+)\s*</mainClass>""")
-private const val MAX_EXECUTION_OUTPUT_LINES = 5_000

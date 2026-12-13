@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -42,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +85,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.terminal.TerminalColor
 import su.kidoz.jetaprog.app.terminal.TerminalInputMode
+import su.kidoz.jetaprog.app.terminal.TerminalRowFilter
+import su.kidoz.jetaprog.app.terminal.TerminalRows
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
@@ -98,6 +99,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -153,7 +155,8 @@ public fun TerminalPanel(
         )
 
         val activeTab = state.activeTab
-        val lines = state.filteredStyledLines
+        val rowFilter = remember(activeTab?.id, state.searchQuery) { TerminalRowFilter(state.searchQuery) }
+        val lines = rowFilter.apply(activeTab?.styledLines.orEmpty())
         val errors = state.filteredErrors
         if (state.isSearchVisible && activeTab != null) {
             SearchBar(
@@ -484,7 +487,7 @@ private fun SearchBar(
 @Composable
 private fun TerminalContent(
     tab: TerminalTab,
-    lines: List<TerminalStyledLine>,
+    lines: TerminalRows,
     errors: List<String>,
     searching: Boolean,
     filter: String,
@@ -501,7 +504,18 @@ private fun TerminalContent(
         remember(viewports, tab.id, filter) {
             if (filter.isEmpty()) viewports.terminals[tab.id] else null
         }
-    val listState = remember(viewports, tab.id, filter) { LazyListState(saved?.line ?: 0, saved?.offset ?: 0) }
+    val listState =
+        remember(viewports, tab.id, filter) {
+            val line =
+                saved?.lineId?.let { id ->
+                    if (id >= ERROR_KEY_BASE) {
+                        lines.size + (id - ERROR_KEY_BASE).toInt()
+                    } else {
+                        (id - lines.firstLine).coerceIn(0L, lines.size.toLong()).toInt()
+                    }
+                }
+            LazyListState(line ?: saved?.line ?: 0, saved?.offset ?: 0)
+        }
     val horizontalScrollState = remember(viewports, tab.id, filter) { ScrollState(saved?.x ?: 0) }
     DisposableEffect(viewports, tab.id, filter) {
         onDispose {
@@ -509,6 +523,10 @@ private fun TerminalContent(
                 viewports.terminals[tab.id] =
                     WorkspaceViewports.Terminal(
                         listState.firstVisibleItemIndex,
+                        listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull {
+                                it.index == listState.firstVisibleItemIndex
+                            }?.key as? Long,
                         listState.firstVisibleItemScrollOffset,
                         horizontalScrollState.value,
                         !listState.canScrollForward,
@@ -546,22 +564,12 @@ private fun TerminalContent(
         if (!searching) focusRequester.requestFocus()
     }
 
-    // Auto-scroll to bottom when content changes. Keyed on the cheap [revision] counter so it
-    // also fires when the last line updates in place (progress bars, spinners), and uses a
-    // non-animated jump to keep up with fast output.
     val totalItems = lines.size + errors.size
-    val followOutput =
-        remember(listState) {
-            derivedStateOf {
-                val beforeLayout = listState.layoutInfo.totalItemsCount == 0
-                if (beforeLayout) saved?.following != false else !listState.canScrollForward
-            }
-        }.value
-    LaunchedEffect(listState, tab.revision) {
-        if (followOutput && totalItems > 0) {
-            listState.scrollToItem(totalItems - 1)
+    // Diagnostic rows follow the grid and use a separate, higher range of stable keys.
+    val selection =
+        listState.rememberOutputSelection(totalItems, saved?.following != false) { index ->
+            if (index < lines.size) lines.lineId(index) else ERROR_KEY_BASE + (index - lines.size)
         }
-    }
 
     Box(
         modifier =
@@ -592,25 +600,43 @@ private fun TerminalContent(
                 )
             },
         ) {
-            SelectionContainer {
+            SelectionContainer(selection) {
                 LazyColumn(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .padding(Spacing.sm.dp),
+                    modifier = Modifier.fillMaxSize().padding(Spacing.sm.dp).horizontalScroll(horizontalScrollState),
                     state = listState,
                 ) {
-                    itemsIndexed(lines, key = { index, _ -> "line$index" }) { index, line ->
+                    items(lines.size, key = { lines.lineId(it) }) { index ->
                         TerminalOutputLine(
-                            line = line,
+                            line = lines[index],
                             cursorColumn = if (showCursor && index == tab.cursorLineIndex) tab.cursorColumn else -1,
-                            horizontalScrollState = horizontalScrollState,
                         )
                     }
-                    itemsIndexed(errors, key = { index, _ -> "error$index" }) { _, message ->
-                        TerminalErrorLine(text = message, horizontalScrollState = horizontalScrollState)
+                    items(errors.size, key = { ERROR_KEY_BASE + it }) { index ->
+                        TerminalErrorLine(text = errors[index])
                     }
                 }
+            }
+        }
+
+        if (listState.canScrollForward && totalItems > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(Spacing.sm.dp)
+                    .background(
+                        LocalIntelliJColors.current.surfaceElevated,
+                        RoundedCornerShape(Dimensions.cornerRadius.dp),
+                    ),
+            ) {
+                ToolWindowButton(
+                    Icons.Default.KeyboardArrowDown,
+                    onClick = {
+                        selection.clear()
+                        listState.requestScrollToItem(totalItems - 1)
+                        if (!searching) focusRequester.requestFocus()
+                    },
+                    contentDescription = "Jump to latest output",
+                )
             }
         }
 
@@ -693,11 +719,12 @@ private fun TerminalInputCapture(
 private fun TerminalOutputLine(
     line: TerminalStyledLine,
     cursorColumn: Int,
-    horizontalScrollState: ScrollState,
 ) {
-    val lineModifier = Modifier.horizontalScroll(horizontalScrollState).padding(vertical = 1.dp)
+    val colors = LocalIntelliJColors.current
+    val annotated = remember(line, cursorColumn, colors) { line.toAnnotatedString(cursorColumn, colors) }
+    val lineModifier = Modifier.padding(vertical = Spacing.xxs.dp / 2)
     Text(
-        text = line.toAnnotatedString(cursorColumn),
+        text = annotated,
         color = LocalIntelliJColors.current.terminalForeground,
         fontFamily = JetaProgFonts.codeFont,
         fontSize = TERMINAL_FONT_SIZE.sp,
@@ -710,10 +737,7 @@ private fun TerminalOutputLine(
 }
 
 @Composable
-private fun TerminalErrorLine(
-    text: String,
-    horizontalScrollState: ScrollState,
-) {
+private fun TerminalErrorLine(text: String) {
     Text(
         text = text.ifEmpty { " " },
         color = LocalIntelliJColors.current.terminalRed,
@@ -723,22 +747,24 @@ private fun TerminalErrorLine(
         maxLines = 1,
         overflow = TextOverflow.Clip,
         softWrap = false,
-        modifier = Modifier.horizontalScroll(horizontalScrollState).padding(vertical = 1.dp),
+        modifier = Modifier.padding(vertical = Spacing.xxs.dp / 2),
     )
 }
 
-@Composable
-private fun TerminalStyledLine.toAnnotatedString(cursorColumn: Int): AnnotatedString =
+private fun TerminalStyledLine.toAnnotatedString(
+    cursorColumn: Int,
+    colors: IntelliJPalette,
+): AnnotatedString =
     buildAnnotatedString {
         segments.forEach { segment ->
             val start = length
             append(segment.text)
             val foreground =
-                segment.style.foreground?.toComposeColor() ?: LocalIntelliJColors.current.terminalForeground
+                segment.style.foreground?.toComposeColor() ?: colors.terminalForeground
             val background = segment.style.background?.toComposeColor()
             val effectiveForeground =
                 if (segment.style.isInverse) {
-                    background ?: LocalIntelliJColors.current.terminalBackground
+                    background ?: colors.terminalBackground
                 } else {
                     foreground
                 }
@@ -781,8 +807,8 @@ private fun TerminalStyledLine.toAnnotatedString(cursorColumn: Int): AnnotatedSt
             while (length <= cursorOffset) append(" ")
             addStyle(
                 SpanStyle(
-                    color = LocalIntelliJColors.current.terminalBackground,
-                    background = LocalIntelliJColors.current.terminalForeground,
+                    color = colors.terminalBackground,
+                    background = colors.terminalForeground,
                 ),
                 cursorOffset,
                 cursorOffset + 1,
@@ -823,6 +849,7 @@ private data class TerminalCellSize(
     val height: Int,
 )
 
+private const val ERROR_KEY_BASE = Long.MAX_VALUE / 2
 private const val TERMINAL_FONT_SIZE = 13
 private const val TERMINAL_LINE_HEIGHT = 1.25f
 private const val DIM_TEXT_ALPHA = 0.65f

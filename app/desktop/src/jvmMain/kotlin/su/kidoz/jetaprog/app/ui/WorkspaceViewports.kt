@@ -21,6 +21,7 @@ internal class WorkspaceViewports {
 
     class Terminal(
         val line: Int,
+        val lineId: Long?,
         val offset: Int,
         val x: Int,
         val following: Boolean,

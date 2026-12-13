@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.appendOutputLine
 import su.kidoz.jetaprog.build.gradle.GradleDiagnostic
 import su.kidoz.jetaprog.build.gradle.GradleDiagnosticsParser
 import su.kidoz.jetaprog.build.gradle.GradleOutput
@@ -257,15 +258,7 @@ public class GradleViewModel(
         type: OutputType,
     ) {
         _state.update { state ->
-            val newOutput = state.output + OutputLine(text, type)
-            // Keep only last 5000 lines
-            val trimmedOutput =
-                if (newOutput.size > 5000) {
-                    newOutput.takeLast(5000)
-                } else {
-                    newOutput
-                }
-            state.copy(output = trimmedOutput)
+            state.copy(output = state.output.appendOutputLine(OutputLine(text, type)))
         }
     }
 
