@@ -106,6 +106,7 @@ public data class ActivityBadge(
  * @param onItemClick Receives the item of the button that was clicked.
  * @param modifier Layout modifiers for the bar.
  * @param badges The badge of each item whose tool window holds something new.
+ * @param shortcuts Current platform key labels for actions that have a binding.
  */
 @Composable
 public fun ActivityBar(
@@ -113,6 +114,7 @@ public fun ActivityBar(
     onItemClick: (ActivityBarItem) -> Unit,
     modifier: Modifier = Modifier,
     badges: Map<ActivityBarItem, ActivityBadge> = emptyMap(),
+    shortcuts: Map<ActivityBarItem, String> = emptyMap(),
 ) {
     BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
         val colors = LocalIntelliJColors.current
@@ -134,7 +136,10 @@ public fun ActivityBar(
             Spacer(Modifier.height(Spacing.sm.dp))
             visible.forEach { item ->
                 if (item == ActivityBarItem.SETTINGS) Spacer(Modifier.weight(1f))
-                ActivityBarButton(item, selectedItem == item, { onItemClick(item) }, badges[item])
+                val hint = shortcuts[item]?.let { "${item.label}  $it" } ?: item.label
+                ToolWindowTooltip(hint, beside = true) {
+                    ActivityBarButton(item, selectedItem == item, { onItemClick(item) }, badges[item])
+                }
             }
             if (visible.size < items.size) {
                 val hidden = items.filterNot { it in visible }
@@ -166,6 +171,14 @@ public fun ActivityBar(
                                     modifier = Modifier.weight(1f),
                                     color = LocalIntelliJColors.current.textPrimary,
                                 )
+                                shortcuts[item]?.let {
+                                    Text(
+                                        it,
+                                        color = colors.textSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(end = Spacing.sm.dp),
+                                    )
+                                }
                                 badges[item]?.takeIf { it.count > 0 }?.let {
                                     Text(
                                         it.count.toString(),

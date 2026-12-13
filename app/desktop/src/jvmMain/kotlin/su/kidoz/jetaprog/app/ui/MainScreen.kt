@@ -1091,7 +1091,25 @@ private fun MainScreenContent(
             // Main content area
             Row(modifier = Modifier.weight(1f)) {
                 // Activity bar (far left)
+                val bindings by app.keymapManager.customShortcuts.collectAsState()
+                val stripeShortcuts =
+                    remember(app, bindings) {
+                        app.keymapManager
+                            .getAllShortcuts()
+                            .mapNotNull { (action, shortcut) ->
+                                val item =
+                                    if (action ==
+                                        FileActions.SETTINGS
+                                    ) {
+                                        ActivityBarItem.SETTINGS
+                                    } else {
+                                        toolWindowItemFor(action)
+                                    }
+                                item?.let { it to shortcut.toDisplayString(DefaultKeymap.isMac) }
+                            }.toMap()
+                    }
                 ActivityBar(
+                    shortcuts = stripeShortcuts,
                     selectedItem = selectedActivityItem,
                     onItemClick = { item ->
                         when (item) {

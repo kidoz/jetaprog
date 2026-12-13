@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -145,8 +146,19 @@ public fun DialogOverlay(
                 }
             }.focusRequester(group)
             .onFocusChanged { focused.value = it.hasFocus }
-            .focusProperties { onExit = { if (stack == null || stack.active == group) cancelFocusChange() } }
-            .focusGroup(),
+            .focusProperties {
+                onExit = {
+                    if (stack == null || stack.active == group) {
+                        val direction = requestedFocusDirection
+                        if (direction == FocusDirection.Next || direction == FocusDirection.Previous) {
+                            // A focus group takes a spatial entry direction, even for Tab traversal.
+                            val edge = if (direction == FocusDirection.Next) FocusDirection.Down else FocusDirection.Up
+                            group.requestFocus(edge)
+                        }
+                        cancelFocusChange()
+                    }
+                }
+            }.focusGroup(),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
