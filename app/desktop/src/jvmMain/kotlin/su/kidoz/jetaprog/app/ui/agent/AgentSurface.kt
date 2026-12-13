@@ -937,7 +937,8 @@ private fun ConversationList(
             }
         }
     }
-    LaunchedEffect(listState, state.turns, followOutput) {
+    val viewportHeight by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.height } }
+    LaunchedEffect(listState, state.turns, followOutput, viewportHeight) {
         if (followOutput && state.turns.isNotEmpty()) {
             autoScrolling = true
             try {
@@ -947,7 +948,8 @@ private fun ConversationList(
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxWidth < Dimensions.agentTranscriptCompactWidth.dp
         LazyColumn(
             state = listState,
             modifier =
@@ -975,11 +977,11 @@ private fun ConversationList(
                             Modifier
                                 .widthIn(max = CONVERSATION_MAX_WIDTH.dp)
                                 .fillMaxWidth()
-                                .padding(horizontal = Spacing.xl.dp - 2.dp),
+                                .padding(horizontal = if (compact) Spacing.sm.dp else Spacing.xl.dp),
                     ) {
                         when (turn) {
                             is Turn.User -> UserTurnView(turn, state.isStreaming, dispatch)
-                            is Turn.Agent -> AgentTurnView(turn, dispatch, onAnnotateLine)
+                            is Turn.Agent -> AgentTurnView(turn, dispatch, onAnnotateLine, compact)
                         }
                     }
                 }
@@ -1168,6 +1170,7 @@ private fun AgentTurnView(
     turn: Turn.Agent,
     dispatch: (AgentIntent) -> Unit,
     onAnnotateLine: (path: String, line: Int) -> Unit,
+    compact: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         Row(
@@ -1184,13 +1187,13 @@ private fun AgentTurnView(
             Text(turn.timeLabel, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
         }
         Column(
-            modifier = Modifier.padding(start = 34.dp),
+            modifier = if (compact) Modifier else Modifier.padding(start = Spacing.xxl.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             groupToolBlocks(turn.blocks).forEach { run ->
                 when (run) {
                     is BlockRun.Single -> BlockView(run.block, dispatch, onAnnotateLine)
-                    is BlockRun.Tools -> ToolGroupView(run.group, dispatch)
+                    is BlockRun.Tools -> ToolGroupView(run.group, dispatch, compact)
                 }
             }
         }
@@ -1201,6 +1204,7 @@ private fun AgentTurnView(
 private fun ToolGroupView(
     group: ToolGroup,
     dispatch: (AgentIntent) -> Unit,
+    compact: Boolean,
 ) {
     val failures = group.failures
     var expanded by remember(group.tools.first().id, group.tools.last().id, group.tools.size, failures) {
@@ -1220,7 +1224,7 @@ private fun ToolGroupView(
                 group.tools
                     .lastOrNull()
                     ?.name
-                    ?.takeIf { !expanded && failures == 0 },
+                    ?.takeIf { !expanded && !compact && failures == 0 },
             trailing =
                 if (failures > 0) {
                     { StatusChip("$failures failed", tone = StatusTone.ERROR) }
@@ -1237,6 +1241,7 @@ private fun ToolGroupView(
                 group.tools.forEach { tool ->
                     ToolLedgerRow(
                         tool = tool,
+                        compact = compact,
                         onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
                         onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
                         onKillTerminal = { terminalId -> dispatch(AgentIntent.KillTerminal(terminalId)) },
@@ -1251,6 +1256,7 @@ private fun ToolGroupView(
 @Composable
 private fun ToolLedgerRow(
     tool: Block.Tool,
+    compact: Boolean,
     onToggle: () -> Unit,
     onOpenLocation: (path: String, line: Int?) -> Unit,
     onKillTerminal: (terminalId: String) -> Unit = {},
@@ -1325,7 +1331,7 @@ private fun ToolLedgerRow(
             if (!showingTerminal && tool.exitCode != null && tool.exitCode != 0) {
                 Text("exit ${tool.exitCode}", color = colors.error, fontSize = 11.sp)
             }
-            tool.durationMillis?.let {
+            tool.durationMillis?.takeUnless { compact }?.let {
                 Text(
                     formatDuration(it).removePrefix(" · "),
                     color = colors.textMuted,
