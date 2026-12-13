@@ -26,6 +26,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LintService
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -45,8 +46,10 @@ class EditorViewModelLintTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         coEvery { fileSystem.readText(any(), any()) } returns Result.success("fun main() {}")
-        every { settingsService.getCurrentSettings() } returns AllSettings()
-        every { settingsService.settings } returns MutableStateFlow(AllSettings())
+        // Keep virtual time from running save actions while checking the unsaved buffer.
+        val settings = AllSettings(editor = EditorSettings(autoSave = false))
+        every { settingsService.getCurrentSettings() } returns settings
+        every { settingsService.settings } returns MutableStateFlow(settings)
         every { lintService.observeProviderChanges() } returns providerChanges
     }
 
