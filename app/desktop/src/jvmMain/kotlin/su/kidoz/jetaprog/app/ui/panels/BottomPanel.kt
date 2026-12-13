@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
@@ -17,8 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.revealSelectedTab
 import su.kidoz.jetaprog.app.ui.components.workspacePanelSize
 import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -184,28 +183,28 @@ public fun BottomPanel(
                 val tabScroll = rememberScrollState()
                 Row(Modifier.weight(1f).horizontalScroll(tabScroll)) {
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.Terminal,
                         label = "Terminal",
                         selected = selectedTab == BottomTab.TERMINAL,
                         onClick = { onSelectTab(BottomTab.TERMINAL) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.PlayArrow,
                         label = "Run",
                         selected = selectedTab == BottomTab.RUN,
                         onClick = { onSelectTab(BottomTab.RUN) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.Build,
                         label = "Build",
                         selected = selectedTab == BottomTab.BUILD,
                         onClick = { onSelectTab(BottomTab.BUILD) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.Science,
                         label = "Tests",
                         selected = selectedTab == BottomTab.TESTS,
@@ -222,7 +221,7 @@ public fun BottomPanel(
                         onClick = { onSelectTab(BottomTab.TESTS) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.Warning,
                         label = "Problems",
                         selected = selectedTab == BottomTab.PROBLEMS,
@@ -231,14 +230,14 @@ public fun BottomPanel(
                         onClick = { onSelectTab(BottomTab.PROBLEMS) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.BugReport,
                         label = "Debugger",
                         selected = selectedTab == BottomTab.DEBUGGER,
                         onClick = { onSelectTab(BottomTab.DEBUGGER) },
                     )
                     BottomTabItem(
-                        viewport = tabScroll.viewportSize,
+                        scroll = tabScroll,
                         icon = Icons.Filled.Storage,
                         label = "Query Results",
                         selected = selectedTab == BottomTab.DATABASE,
@@ -268,7 +267,7 @@ public fun BottomPanel(
 
 @Composable
 private fun BottomTabItem(
-    viewport: Int,
+    scroll: ScrollState,
     icon: ImageVector,
     label: String,
     selected: Boolean,
@@ -279,14 +278,10 @@ private fun BottomTabItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
-    val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(selected, viewport) {
-        if (selected && viewport > 0) reveal.bringIntoView()
-    }
     Box(
         modifier =
             Modifier
-                .bringIntoViewRequester(reveal)
+                .revealSelectedTab(scroll, selected)
                 .focusOutline()
                 .fillMaxHeightTabStrip()
                 .width(IntrinsicSize.Max)

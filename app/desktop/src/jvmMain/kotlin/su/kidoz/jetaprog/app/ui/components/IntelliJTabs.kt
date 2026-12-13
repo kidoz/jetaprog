@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.components
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ContextMenuState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,8 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,10 +29,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,8 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -59,8 +62,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.collectLatest
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -68,6 +73,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.vcs.GitChangeType
+import kotlin.math.roundToInt
 
 /**
  * Modern flat-styled editor tabs with IntelliJ-inspired design.
@@ -107,6 +113,18 @@ public fun IntelliJEditorTabs(
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
     val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
     val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val labelLimit by remember(scroll, density) {
+        derivedStateOf {
+            val viewport = scroll.viewportSize
+            if (viewport > 0) {
+                val available = with(density) { viewport.toDp() } - Dimensions.tabContentInsets.dp
+                available.coerceIn(Dimensions.iconLg.dp, Dimensions.menuWidth.dp)
+            } else {
+                Dimensions.menuWidth.dp
+            }
+        }
+    }
     val focusTargets = remember(tabs.size) { List(tabs.size) { FocusRequester() } }
     val compact = LocalAppearance.current.compactMode
     val tabHeight = if (compact) Dimensions.popupRowHeight.dp else Dimensions.tabHeight.dp
@@ -131,53 +149,55 @@ public fun IntelliJEditorTabs(
                     }
                 val context = remember(tab.uri) { ContextMenuState() }
                 val anchor = with(LocalDensity.current) { Offset(Spacing.lg.dp.toPx(), tabHeight.toPx()) }
-                ContextMenuArea(
-                    state = context,
-                    // Built when the menu opens, so the rows act on the tab as it is now.
-                    items = {
-                        tabContextMenuItems(
-                            path = tab.filePath,
-                            onClose = { onTabClose(index) },
-                            onCloseOthers = onTabCloseOthers?.let { action -> { action(index) } },
-                            onCloseAll = onTabCloseAll,
-                            onCopyPath = onTabCopyPath,
-                        )
-                    },
-                ) {
-                    IntelliJTab(
-                        tab = tab,
-                        label = labels[index],
-                        viewport = scroll.viewportSize,
-                        modifier =
-                            Modifier.focusRequester(focusTargets[index]).onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown || event.isAltPressed ||
-                                    event.isCtrlPressed || event.isMetaPressed
-                                ) {
-                                    return@onPreviewKeyEvent false
-                                }
-                                if (event.opensContextMenu()) {
-                                    context.status = ContextMenuState.Status.Open(Rect(anchor, 0f))
-                                    return@onPreviewKeyEvent true
-                                }
-                                val target =
-                                    when (event.key) {
-                                        Key.DirectionLeft -> index - 1
-                                        Key.DirectionRight -> index + 1
-                                        Key.MoveHome -> 0
-                                        Key.MoveEnd -> tabs.lastIndex
-                                        else -> return@onPreviewKeyEvent false
+                Box(Modifier.revealSelectedTab(scroll, index == activeTabIndex, tab.uri)) {
+                    ContextMenuArea(
+                        state = context,
+                        // Built when the menu opens, so the rows act on the tab as it is now.
+                        items = {
+                            tabContextMenuItems(
+                                path = tab.filePath,
+                                onClose = { onTabClose(index) },
+                                onCloseOthers = onTabCloseOthers?.let { action -> { action(index) } },
+                                onCloseAll = onTabCloseAll,
+                                onCopyPath = onTabCopyPath,
+                            )
+                        },
+                    ) {
+                        IntelliJTab(
+                            tab = tab,
+                            label = labels[index],
+                            labelLimit = labelLimit,
+                            modifier =
+                                Modifier.focusRequester(focusTargets[index]).onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown || event.isAltPressed ||
+                                        event.isCtrlPressed || event.isMetaPressed
+                                    ) {
+                                        return@onPreviewKeyEvent false
                                     }
-                                if (target in tabs.indices && target != index) {
-                                    focusTargets[target].requestFocus()
-                                    onTabNavigate(target)
-                                }
-                                true
-                            },
-                        isActive = index == activeTabIndex,
-                        gitStatus = tabGitStatus,
-                        onClick = { onTabClick(index) },
-                        onClose = { onTabClose(index) },
-                    )
+                                    if (event.opensContextMenu()) {
+                                        context.status = ContextMenuState.Status.Open(Rect(anchor, 0f))
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    val target =
+                                        when (event.key) {
+                                            Key.DirectionLeft -> index - 1
+                                            Key.DirectionRight -> index + 1
+                                            Key.MoveHome -> 0
+                                            Key.MoveEnd -> tabs.lastIndex
+                                            else -> return@onPreviewKeyEvent false
+                                        }
+                                    if (target in tabs.indices && target != index) {
+                                        focusTargets[target].requestFocus()
+                                        onTabNavigate(target)
+                                    }
+                                    true
+                                },
+                            isActive = index == activeTabIndex,
+                            gitStatus = tabGitStatus,
+                            onClick = { onTabClick(index) },
+                            onClose = { onTabClose(index) },
+                        )
+                    }
                 }
             }
         }
@@ -263,13 +283,47 @@ internal fun tabContextMenuItems(
 private val EditorTab.filePath: String?
     get() = uri.value.takeIf { it.startsWith(FILE_URI_PREFIX) }?.filePath()
 
+/**
+ * Attach to a direct child of the scrolling row. Reveal the selection when its bounds
+ * or viewport change, without restarting an animation on each resize or fighting
+ * deliberate scrolling while the selected tab stays the same.
+ */
+@Composable
+internal fun Modifier.revealSelectedTab(
+    scroll: ScrollState,
+    selected: Boolean,
+    selectionKey: Any? = null,
+): Modifier {
+    if (!selected) return this
+    var bounds by remember(scroll) { mutableStateOf<IntRange?>(null) }
+    // A replacement file can occupy the same slot with identical bounds.
+    LaunchedEffect(scroll, selectionKey) {
+        snapshotFlow { scroll.viewportSize to bounds }.collectLatest { (width, range) ->
+            if (range == null || width <= 0) return@collectLatest
+            val left = range.first
+            val right = range.last + 1
+            val target =
+                when {
+                    left < scroll.value || right - left > width -> left
+                    right > scroll.value + width -> right - width
+                    else -> return@collectLatest
+                }
+            scroll.scrollTo(target)
+        }
+    }
+    return onPlaced {
+        val left = it.positionInParent().x.roundToInt()
+        bounds = left until left + it.size.width
+    }
+}
+
 private const val FILE_URI_PREFIX = "file://"
 
 @Composable
 private fun IntelliJTab(
     tab: EditorTab,
     label: String,
-    viewport: Int,
+    labelLimit: Dp,
     modifier: Modifier,
     isActive: Boolean,
     gitStatus: GitChangeType?,
@@ -278,17 +332,6 @@ private fun IntelliJTab(
 ) {
     val palette = LocalIntelliJColors.current
     val compact = LocalAppearance.current.compactMode
-    val reveal = remember { BringIntoViewRequester() }
-    val availableWidth = with(LocalDensity.current) { viewport.toDp() }
-    val labelLimit =
-        if (viewport > 0) {
-            (availableWidth - Dimensions.tabContentInsets.dp).coerceIn(Dimensions.iconLg.dp, Dimensions.menuWidth.dp)
-        } else {
-            Dimensions.menuWidth.dp
-        }
-    LaunchedEffect(isActive, tab.uri, label, viewport) {
-        if (isActive && viewport > 0) reveal.bringIntoView()
-    }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -318,7 +361,6 @@ private fun IntelliJTab(
         modifier =
             modifier
                 .fillMaxHeight()
-                .bringIntoViewRequester(reveal)
                 .semantics {
                     selected = isActive
                     if (tab.isDirty) stateDescription = "Unsaved changes"
