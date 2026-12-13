@@ -380,7 +380,7 @@ internal fun AgentSurfaceContent(
                             if (state.turns.isEmpty()) {
                                 BoxWithConstraints(Modifier.fillMaxSize()) {
                                     val short = maxHeight < Dimensions.agentIntroMinHeight.dp
-                                    EmptyState(dispatch, promptFocus, compact = short)
+                                    EmptyState(state, dispatch, promptFocus, compact = short)
                                 }
                             } else {
                                 Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
@@ -1588,11 +1588,48 @@ private fun ThinkingBlock(block: Block.Text) {
 
 @Composable
 private fun EmptyState(
+    state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
     promptFocus: FocusRequester,
     compact: Boolean,
 ) {
     val colors = LocalIntelliJColors.current
+
+    fun addPrompt(prompt: String) {
+        if (prompt == FILE_TEST_PROMPT) {
+            dispatch(AgentIntent.PrepareFileTests)
+        } else {
+            val draft = state.composerInput
+            val separator = if (draft.isBlank() || draft.endsWith('\n')) "" else "\n"
+            dispatch(AgentIntent.SetComposerInput(draft + separator + prompt))
+        }
+        promptFocus.requestFocus()
+    }
+    if (compact) {
+        var open by remember { mutableStateOf(false) }
+        var anchorHeight by remember { mutableStateOf(0) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.onSizeChanged { anchorHeight = it.height }) {
+                IntelliJButton("Prompt starters", { open = true }, icon = Icons.Default.AutoAwesome)
+                PopupChromeMenu(
+                    expanded = open,
+                    onDismissRequest = { open = false },
+                    modifier = Modifier.width(Dimensions.agentTranscriptCompactWidth.dp),
+                    offsetY = anchorHeight,
+                ) {
+                    EXAMPLE_PROMPTS.forEach { prompt ->
+                        PopupListRow(selected = false, onClick = {
+                            open = false
+                            addPrompt(prompt)
+                        }) {
+                            Text(prompt, color = colors.textPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val starterIcons =
         listOf(
             Icons.Default.AutoAwesome,
@@ -1605,13 +1642,13 @@ private fun EmptyState(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(if (compact) Spacing.sm.dp else Spacing.xl.dp),
+                .padding(Spacing.xl.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (!compact) AgentAvatar(tileSize = 44, iconSize = 24)
+        AgentAvatar(tileSize = 44, iconSize = 24)
         Text(
-            text = "Ask the agent to build, refactor, or explain your project",
+            text = "Start with an editable prompt",
             color = colors.textSecondary,
             fontSize = 13.5.sp,
         )
@@ -1635,13 +1672,9 @@ private fun EmptyState(
                                 if (hovered) colors.border else colors.divider,
                                 shape,
                             ).hoverable(interactionSource)
-                            .clickable(role = Role.Button) {
-                                if (prompt == FILE_TEST_PROMPT) {
-                                    dispatch(AgentIntent.PrepareFileTests)
-                                    promptFocus.requestFocus()
-                                } else {
-                                    dispatch(AgentIntent.Send(prompt))
-                                }
+                            .agentFocusRing(shape)
+                            .clickable(role = Role.Button, onClickLabel = "Add to draft") {
+                                addPrompt(prompt)
                             }.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -1662,7 +1695,7 @@ private fun EmptyState(
         ) {
             ShortcutHintChip("@", "files")
             ShortcutHintChip("/", "commands")
-            ShortcutHintChip("Shift+Tab", "mode")
+            if (state.availableModes.size > 1) ShortcutHintChip("Shift+Tab", "mode")
         }
     }
 }
