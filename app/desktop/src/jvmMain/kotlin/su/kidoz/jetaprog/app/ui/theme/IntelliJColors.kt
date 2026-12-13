@@ -35,7 +35,7 @@ public object IntelliJColors : IntelliJPalette {
     public override val textPrimary: Color = Color(0xFFD4D4D4)
     public override val textSecondary: Color = Color(0xFF9D9D9D)
     public override val textMuted: Color = Color(0xFF95979C)
-    public override val textDisabled: Color = Color(0xFF505050)
+    public override val textDisabled: Color = Color(0xFF7F8287)
     public override val textLink: Color = Color(0xFF6BB3F8)
     public override val textInverse: Color = Color(0xFF1A1B1E)
 
@@ -53,10 +53,10 @@ public object IntelliJColors : IntelliJPalette {
     public override val successMuted: Color = Color(0xFF2D4A35)
     public override val warning: Color = Color(0xFFDBA800)
     public override val warningMuted: Color = Color(0xFF4A4020)
-    public override val error: Color = Color(0xFFF85149)
+    public override val error: Color = Color(0xFFFF7067)
     public override val errorMuted: Color = Color(0xFF4A2A2A)
     public override val info: Color = Color(0xFF58A6FF)
-    public override val infoMuted: Color = Color(0xFF264F78)
+    public override val infoMuted: Color = Color(0xFF1D3957)
 
     // ============================================================
     // EDITOR COLORS
@@ -107,7 +107,7 @@ public object IntelliJColors : IntelliJPalette {
     public override val treeHoverBackground: Color = Color(0xFF252629)
 
     /** Rows for paths excluded by `.gitignore` — dimmed, but still readable. */
-    public override val treeForegroundIgnored: Color = Color(0xFF6E7175)
+    public override val treeForegroundIgnored: Color = textMuted
 
     /** Vertical indent-guide line in the project tree (one per depth level). */
     public override val treeIndentGuide: Color = Color(0xFF2A2C30)
@@ -137,6 +137,7 @@ public object IntelliJColors : IntelliJPalette {
 
     public override val buttonDangerBackground: Color = Color(0xFF8B3038)
     public override val buttonDangerBackgroundHover: Color = Color(0xFFA03840)
+    public override val buttonDangerBackgroundPressed: Color = Color(0xFF76262E)
     public override val buttonDangerForeground: Color = Color(0xFFFFFFFF)
 
     // ============================================================
@@ -757,25 +758,25 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val textPrimary: Color = Color(0xFF1F1F1F)
     public override val textSecondary: Color = Color(0xFF555555)
     public override val textMuted: Color = Color(0xFF64666A)
-    public override val textDisabled: Color = Color(0xFFB0B0B0)
-    public override val textLink: Color = Color(0xFF2470B3)
+    public override val textDisabled: Color = Color(0xFF797C81)
+    public override val textLink: Color = Color(0xFF1C609F)
     public override val textInverse: Color = Color(0xFFFFFFFF)
 
     // Accent
-    public override val accent: Color = Color(0xFF2D7DD2)
-    public override val accentHover: Color = Color(0xFF3A8AE0)
-    public override val accentPressed: Color = Color(0xFF246BB5)
+    public override val accent: Color = Color(0xFF1F62A5)
+    public override val accentHover: Color = Color(0xFF174E88)
+    public override val accentPressed: Color = Color(0xFF174B82)
     public override val accentMuted: Color = Color(0xFFB0CCEB)
     public override val accentSubtle: Color = Color(0xFFCFE0F4)
 
     // Semantic
-    public override val success: Color = Color(0xFF2EA043)
+    public override val success: Color = Color(0xFF187235)
     public override val successMuted: Color = Color(0xFFD7EFDD)
-    public override val warning: Color = Color(0xFFB58800)
+    public override val warning: Color = Color(0xFF855F00)
     public override val warningMuted: Color = Color(0xFFFAEFC8)
-    public override val error: Color = Color(0xFFD13438)
+    public override val error: Color = Color(0xFFB42530)
     public override val errorMuted: Color = Color(0xFFF7D6D7)
-    public override val info: Color = Color(0xFF1E7AC9)
+    public override val info: Color = Color(0xFF14649D)
     public override val infoMuted: Color = Color(0xFFCFE0F4)
 
     // Editor
@@ -810,7 +811,7 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val treeForeground: Color = textPrimary
 
     /** Rows for paths excluded by `.gitignore` — dimmed, but still readable. */
-    public override val treeForegroundIgnored: Color = Color(0xFF8C8C8C)
+    public override val treeForegroundIgnored: Color = textMuted
     public override val treeHoverBackground: Color = Color(0xFFEDEDED)
     public override val treeIndentGuide: Color = Color(0xFFE2E2E2)
     public override val treeSelectionAccent: Color = accent
@@ -834,7 +835,8 @@ public object IntelliJLightColors : IntelliJPalette {
 
     // Buttons (danger)
     public override val buttonDangerBackground: Color = Color(0xFFD13438)
-    public override val buttonDangerBackgroundHover: Color = Color(0xFFE04A4E)
+    public override val buttonDangerBackgroundHover: Color = Color(0xFFB42530)
+    public override val buttonDangerBackgroundPressed: Color = Color(0xFF971C26)
     public override val buttonDangerForeground: Color = Color(0xFFFFFFFF)
 
     // Inputs

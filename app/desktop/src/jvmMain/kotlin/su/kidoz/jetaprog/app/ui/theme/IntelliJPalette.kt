@@ -83,6 +83,9 @@ public interface IntelliJPalette {
     public val buttonPrimaryForeground: Color
     public val buttonDangerBackground: Color
     public val buttonDangerBackgroundHover: Color
+
+    /** Opaque fill while pressing a destructive action, including on elevated surfaces. */
+    public val buttonDangerBackgroundPressed: Color
     public val buttonDangerForeground: Color
     public val inputBackground: Color
     public val inputBackgroundHover: Color

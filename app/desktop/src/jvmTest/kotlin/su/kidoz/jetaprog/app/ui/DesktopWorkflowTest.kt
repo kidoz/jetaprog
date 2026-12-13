@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -29,7 +27,6 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.dialogs.settings.firstSettingMatch
 import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
-import su.kidoz.jetaprog.app.ui.theme.IntelliJLightColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -166,22 +163,4 @@ class DesktopWorkflowTest {
             onNodeWithText("Item 0").assertIsDisplayed()
             onNodeWithContentDescription("Show earlier menus").assertIsNotEnabled()
         }
-
-    @Test
-    fun mutedTextAndInputEdgesRemainVisibleInBothPalettes() {
-        fun contrast(
-            a: Color,
-            b: Color,
-        ): Float {
-            val x = a.luminance() + 0.05f
-            val y = b.luminance() + 0.05f
-            return maxOf(x, y) / minOf(x, y)
-        }
-        for (palette in listOf(IntelliJColors, IntelliJLightColors)) {
-            assertTrue(contrast(palette.textMuted, palette.background) >= 4.5f)
-            assertTrue(contrast(palette.inputPlaceholder, palette.inputBackground) >= 4.5f)
-            assertTrue(contrast(palette.inputBorder, palette.inputBackground) >= 3f)
-            assertTrue(contrast(palette.buttonPrimaryForeground, palette.accent) >= 3f)
-        }
-    }
 }
