@@ -339,7 +339,7 @@ public object IntelliJColors : IntelliJPalette {
     public override val executionLineBackground: Color = Color(0x21DBA800)
 
     /** End-of-line inline variable value hint. */
-    public override val inlineValueText: Color = Color(0xFF6E7E6B)
+    public override val inlineValueText: Color = Color(0xFF9CBA98)
 
     /** PAUSED state chip text. */
     public override val debugPausedText: Color = Color(0xFFE0C060)
@@ -348,10 +348,10 @@ public object IntelliJColors : IntelliJPalette {
     public override val debugRunningText: Color = Color(0xFF7FCB8C)
 
     /** Variable name in the variables/watches tree. */
-    public override val debugVarName: Color = Color(0xFF9876AA)
+    public override val debugVarName: Color = Color(0xFFC09AD4)
 
     /** String variable value. */
-    public override val debugVarString: Color = Color(0xFF6A8759)
+    public override val debugVarString: Color = Color(0xFF93B57F)
 
     /** Numeric variable value. */
     public override val debugVarNumber: Color = Color(0xFF6897BB)
@@ -978,13 +978,13 @@ public object IntelliJLightColors : IntelliJPalette {
     // Debugger (parity with IntelliJColors)
     public override val breakpointRed: Color = Color(0xFFDB5C5C)
     public override val executionLineBackground: Color = Color(0x29B58800)
-    public override val inlineValueText: Color = Color(0xFF5E7A5B)
-    public override val debugPausedText: Color = Color(0xFF8A6D00)
+    public override val inlineValueText: Color = Color(0xFF3E603B)
+    public override val debugPausedText: Color = Color(0xFF795D00)
     public override val debugRunningText: Color = Color(0xFF2E7D43)
     public override val debugVarName: Color = Color(0xFF6A4BA0)
     public override val debugVarString: Color = Color(0xFF2E7D43)
     public override val debugVarNumber: Color = Color(0xFF1E66A8)
-    public override val debugVarType: Color = Color(0xFF2A8A86)
+    public override val debugVarType: Color = Color(0xFF206D69)
 
     // File type badges (brand colors, shared with the dark palette)
     public override val fileIconMarkup: Color = Color(0xFFCC7832)

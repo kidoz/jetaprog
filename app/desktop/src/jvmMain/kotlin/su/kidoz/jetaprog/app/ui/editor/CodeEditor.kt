@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
+import su.kidoz.jetaprog.app.ui.debug.debugPreview
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
@@ -797,19 +799,18 @@ public fun CodeEditor(
 
                     // End-of-line inline variable values (debugger)
                     if (debug?.showInlineValues == true && debug.executionLine != null) {
-                        val docLines =
-                            remember(textFieldValue.text) {
-                                textFieldValue.text
-                                    .lineSequence()
-                                    .take(MAX_INLINE_SCAN_LINES)
-                                    .toList()
+                        val visibleRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx) {
+                            derivedStateOf {
+                                val top = verticalScrollState.value - editorPaddingTopPx
+                                val bottom = top + verticalScrollState.viewportSize
+                                (top / lineHeightPxF).toInt().coerceAtLeast(0)..(bottom / lineHeightPxF).toInt()
                             }
+                        }
                         val inlineHints =
-                            remember(textFieldValue.text, debug.variableValues, debug.executionLine) {
-                                computeInlineHints(docLines, debug.variableValues)
+                            remember(projection, visibleRows, debug.variableValues) {
+                                inlineDebugHints(documentLines, projection, visibleRows, debug.variableValues)
                             }
-                        inlineHints.forEach { (lineIndex, hint) ->
-                            val column = docLines.getOrNull(lineIndex)?.length ?: 0
+                        inlineHints.forEach { (row, column, hint) ->
                             Box(
                                 modifier =
                                     Modifier.offset {
@@ -817,13 +818,14 @@ public fun CodeEditor(
                                             editorPaddingStartPx + ((column + 2) * charWidthPx).roundToInt() -
                                                 horizontalScrollState.value,
                                             editorPaddingTopPx +
-                                                (projection.visualLine(lineIndex) * lineHeightPxF).roundToInt() -
+                                                (row * lineHeightPxF).roundToInt() -
                                                 verticalScrollState.value,
                                         )
                                     },
                             ) {
                                 Text(
                                     text = hint,
+                                    maxLines = 1,
                                     color = LocalIntelliJColors.current.inlineValueText,
                                     fontStyle = FontStyle.Italic,
                                     fontFamily = textStyle.fontFamily,
@@ -1496,35 +1498,43 @@ private fun shortcutLabel(
     alt: Boolean = false,
 ): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString()
 
-/** Maximum lines scanned for inline value hints, to bound work on large files. */
-private const val MAX_INLINE_SCAN_LINES = 4000
-
 private val IDENTIFIER_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
-/**
- * Compute end-of-line inline value hints by matching in-scope variable names that
- * appear as whole-word identifiers on each line.
- */
-private fun computeInlineHints(
-    lines: List<String>,
-    variableValues: Map<String, String>,
-): Map<Int, String> {
-    if (variableValues.isEmpty()) return emptyMap()
-    val hints = mutableMapOf<Int, String>()
-    lines.forEachIndexed { index, line ->
-        val names =
-            IDENTIFIER_REGEX
-                .findAll(line)
-                .map { it.value }
-                .filter { it in variableValues }
-                .distinct()
-                .take(2)
-                .toList()
-        if (names.isNotEmpty()) {
-            hints[index] = names.joinToString("  ") { "$it = ${variableValues[it]}" }
+internal data class InlineDebugHint(
+    val row: Int,
+    val column: Int,
+    val text: String,
+)
+
+/** Resolve only visible source rows. Hidden declarations must not share a hint with their fold. */
+internal fun inlineDebugHints(
+    lines: EditorLineIndex,
+    projection: FoldProjection,
+    rows: IntRange,
+    values: Map<String, String>,
+): List<InlineDebugHint> {
+    if (values.isEmpty()) return emptyList()
+    return buildList {
+        for (row in rows) {
+            val line = projection.visibleSourceLines.getOrNull(row) ?: break
+            if (projection.folds.any { it.startLine == line }) continue
+            val content =
+                if (lines.displayLineCount == lines.lineCount) {
+                    lines.text.substring(lines.start(line), lines.end(line))
+                } else {
+                    projection.visualLines[row]
+                }
+            val names =
+                IDENTIFIER_REGEX
+                    .findAll(content)
+                    .map { it.value }
+                    .filter { it in values }
+                    .distinct()
+                    .take(2)
+            val hint = names.joinToString("  ") { "$it = ${values.getValue(it).debugPreview()}" }
+            if (hint.isNotEmpty()) add(InlineDebugHint(row, content.length, hint))
         }
     }
-    return hints
 }
 
 /** Frames to keep caret reveals muted after the text field gains focus. */

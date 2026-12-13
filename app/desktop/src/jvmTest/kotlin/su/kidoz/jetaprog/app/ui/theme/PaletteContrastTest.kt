@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -27,6 +28,23 @@ class PaletteContrastTest {
                 checkContrast(treeForegroundIgnored, treeHoverBackground)
                 checkContrast(treeForeground, treeSelectionBackground)
                 checkContrast(background, warning)
+            }
+        }
+    }
+
+    @Test
+    fun debuggerValuesRemainReadableOnThePanelAndPausedLine() {
+        for (palette in palettes) {
+            with(palette) {
+                for (value in listOf(debugVarName, debugVarNumber, debugVarString, debugVarType)) {
+                    checkContrast(value, toolWindowBackground)
+                }
+                checkContrast(debugPausedText, toolWindowHeader)
+                checkContrast(debugRunningText, toolWindowHeader)
+                for (line in listOf(editorBackground, editorCurrentLine)) {
+                    checkContrast(inlineValueText, line)
+                    checkContrast(inlineValueText, executionLineBackground.compositeOver(line))
+                }
             }
         }
     }

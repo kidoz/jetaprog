@@ -36,7 +36,7 @@ internal class EditorLineIndex(
         return if (found >= 0) found else -found - 2
     }
 
-    private fun end(line: Int): Int {
+    fun end(line: Int): Int {
         if (line == starts.lastIndex) return text.length
         val newline = starts[line + 1] - 1
         return if (newline > starts[line] && text[newline - 1] == '\r') newline - 1 else newline
