@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -44,6 +45,19 @@ class ProjectTextSearcherIntegrationTest {
             assertTrue(paths.any { it.endsWith("a.kt") }, "expected a match in src/a.kt: $paths")
             assertTrue(paths.any { it.endsWith("b.kt") }, "expected a match in src/sub/b.kt: $paths")
             assertTrue(paths.none { it.contains("/build/") }, "build/ should be excluded: $paths")
+        }
+
+    @Test
+    fun remainingBudgetAppliesWithinTheNextFile() =
+        runTest {
+            write("a.txt", "hit hit\r\n")
+            write("b.txt", "hit hit\r\n")
+            val query = TextSearchQuery("hit")
+            val results = searcher.search(root.absolutePath, query, maxResults = 3)
+            assertEquals(listOf(2, 1), results.map { it.matches.size })
+            assertEquals(listOf(0, 4, 0), results.flatMap { it.matches }.map { it.startColumn })
+            assertTrue(results.flatMap { it.matches }.all { it.lineText == "hit hit" })
+            assertTrue(searcher.search(root.absolutePath, query, maxResults = 0).isEmpty())
         }
 
     @Test

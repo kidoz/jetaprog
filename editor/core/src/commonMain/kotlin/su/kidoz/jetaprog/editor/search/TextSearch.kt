@@ -77,8 +77,17 @@ public object TextSearchMatcher {
         query: TextSearchQuery,
     ): List<TextSearchMatch> {
         val regex = compile(query) ?: return emptyList()
+        return matchesInText(text, regex, Int.MAX_VALUE)
+    }
+
+    internal fun matchesInText(
+        text: String,
+        regex: Regex,
+        limit: Int,
+    ): List<TextSearchMatch> {
+        if (limit <= 0) return emptyList()
         val results = mutableListOf<TextSearchMatch>()
-        text.split('\n').forEachIndexed { index, rawLine ->
+        text.splitToSequence('\n').forEachIndexed { index, rawLine ->
             val line = rawLine.removeSuffix("\r")
             for (match in regex.findAll(line)) {
                 if (match.range.isEmpty()) continue
@@ -89,6 +98,7 @@ public object TextSearchMatcher {
                         endColumn = match.range.last + 1,
                         lineText = line,
                     )
+                if (results.size == limit) return results
             }
         }
         return results

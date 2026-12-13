@@ -13,6 +13,18 @@ class TextSearchMatcherTest {
         """.trimIndent()
 
     @Test
+    fun cappedSearchIgnoresEmptyMatchesAndPreservesDocumentOrder() {
+        val text = "\r\nhit\r\nhit hit\n"
+        val query = TextSearchQuery("hit|$", regex = true)
+        val all = TextSearchMatcher.matchesInText(text, query)
+        assertEquals(listOf(1, 2, 2), all.map { it.line })
+        val regex = requireNotNull(TextSearchMatcher.compile(query))
+        for (limit in 0..all.size + 1) {
+            assertEquals(all.take(limit), TextSearchMatcher.matchesInText(text, regex, limit))
+        }
+    }
+
+    @Test
     fun literalMatchIsCaseInsensitiveByDefault() {
         val matches = TextSearchMatcher.matchesInText(sample, TextSearchQuery("name"))
 

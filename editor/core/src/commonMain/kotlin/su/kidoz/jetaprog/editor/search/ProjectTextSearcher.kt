@@ -26,7 +26,8 @@ public class ProjectTextSearcher(
         query: TextSearchQuery,
         maxResults: Int = DEFAULT_MAX_RESULTS,
     ): List<FileTextMatches> {
-        if (TextSearchMatcher.compile(query) == null) return emptyList()
+        if (maxResults <= 0) return emptyList()
+        val regex = TextSearchMatcher.compile(query) ?: return emptyList()
         val results = mutableListOf<FileTextMatches>()
         var total = 0
 
@@ -38,11 +39,10 @@ public class ProjectTextSearcher(
             if (entry.size in 1..maxFileSizeBytes) {
                 val content = fileSystem.readText(entry.path).getOrNull()
                 if (content != null) {
-                    val matches = TextSearchMatcher.matchesInText(content, query)
+                    val matches = TextSearchMatcher.matchesInText(content, regex, maxResults - total)
                     if (matches.isNotEmpty()) {
-                        val capped = matches.take(maxResults - total)
-                        results += FileTextMatches(entry.path, capped)
-                        total += capped.size
+                        results += FileTextMatches(entry.path, matches)
+                        total += matches.size
                     }
                 }
             }
