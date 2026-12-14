@@ -93,6 +93,30 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun wrappingAndBareReturnsKeepStylesOutsideTheEstimatedViewport() =
+        runComposeUiTest {
+            val text = "val a = 1\n".repeat(500)
+            val last = keyword.copy(start = text.lastIndexOf("val"))
+            val wrap = mutableStateOf(true)
+            val editor = mutableStateOf(EditorState(content = text, tokens = TokenList(listOf(last))))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    CodeEditor(
+                        state = editor.value,
+                        settings = EditorSettings(wordWrap = wrap.value),
+                        onContentChange = {},
+                    )
+                }
+            }
+            assertEquals(last.start, displayedEditorText().spanStyles.single().start)
+            runOnIdle {
+                wrap.value = false
+                editor.value = editor.value.copy(content = text.replace('\n', '\r'))
+            }
+            assertEquals(last.start, displayedEditorText().spanStyles.single().start)
+        }
+
+    @Test
     fun showingWhitespacePreservesSourceAndCaretOffsets() =
         runComposeUiTest {
             val state = EditorState(content = "val x\t= 1", cursor = Cursor(TextPosition(0, 6)))

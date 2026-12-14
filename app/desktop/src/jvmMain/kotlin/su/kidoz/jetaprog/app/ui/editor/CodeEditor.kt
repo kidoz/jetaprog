@@ -484,9 +484,34 @@ public fun CodeEditor(
                 effectiveSyntaxTheme.styleFor(type).takeUnless { it == default }?.toSpanStyle()
             }
         }
+    // Keep the fractional line height and round per row: the text layout accumulates
+    // the float value, so multiplying a pre-rounded height under-shoots by the lost
+    // fraction every line and the overlays drift a full row over a screenful on
+    // fractional density scales (e.g. 125%).
+    val lineHeightPxF = with(density) { textStyle.lineHeight.toPx() }
+    val editorPaddingStartPx = with(density) { Spacing.sm.dp.roundToPx() }
+    val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
+
+    // Move the highlight window in pages so small scrolls reuse the existing text layout.
+    val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx) {
+        derivedStateOf {
+            syntaxRowsForViewport(
+                verticalScrollState.value - editorPaddingTopPx,
+                verticalScrollState.viewportSize,
+                lineHeightPxF,
+            )
+        }
+    }
+    val syntaxRange =
+        if (settings.wordWrap || documentLines.lineCount != documentLines.displayLineCount) {
+            projection.source.indices
+        } else {
+            syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
+        }
     val transformation =
         remember(
             projection,
+            syntaxRange,
             state.tokens,
             tokenStyles,
             palette,
@@ -499,6 +524,7 @@ public fun CodeEditor(
             val highlighted =
                 buildHighlightedText(
                     projection.source,
+                    syntaxRange,
                     state.tokens,
                     tokenStyles,
                     palette,
@@ -529,13 +555,6 @@ public fun CodeEditor(
             }
         }
 
-    // Keep the fractional line height and round per row: the text layout accumulates
-    // the float value, so multiplying a pre-rounded height under-shoots by the lost
-    // fraction every line and the overlays drift a full row over a screenful on
-    // fractional density scales (e.g. 125%).
-    val lineHeightPxF = with(density) { textStyle.lineHeight.toPx() }
-    val editorPaddingStartPx = with(density) { Spacing.sm.dp.roundToPx() }
-    val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
     val charWidthDp = with(density) { charWidthPx.toDp() }
     val lineHeightDp = with(density) { lineHeightPxF.toDp() }
 
@@ -1666,6 +1685,7 @@ private fun TextFieldValue.singleInsertionInto(previous: String): Char? {
 /** Apply ranges to one copy of the buffer, even if a token is stale or overlaps another token. */
 private fun buildHighlightedText(
     text: String,
+    syntaxRange: IntRange,
     tokens: TokenList,
     styles: Map<TokenType, SpanStyle?>,
     palette: IntelliJPalette,
@@ -1688,8 +1708,9 @@ private fun buildHighlightedText(
             }
 
             for (token in tokens) {
+                if (token.end <= syntaxRange.first || token.start > syntaxRange.last) continue
                 val style = styles[token.type] ?: continue
-                span(style, token.start, token.end)
+                span(style, maxOf(token.start, syntaxRange.first), minOf(token.end, syntaxRange.last + 1))
             }
             for (diagnostic in diagnostics) {
                 val background =

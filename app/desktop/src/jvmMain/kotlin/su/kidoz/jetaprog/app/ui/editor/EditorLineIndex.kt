@@ -56,3 +56,27 @@ internal class EditorLineIndex(
         return TextPosition(line, offset.coerceIn(starts[line], end(line)) - starts[line])
     }
 }
+
+private const val SYNTAX_PAGE_LINES = 64
+
+/** Include a page above and below the visible pages for smooth incremental scrolling. */
+internal fun syntaxRowsForViewport(
+    topPx: Int,
+    heightPx: Int,
+    lineHeightPx: Float,
+): IntRange {
+    val first = (topPx.coerceAtLeast(0) / lineHeightPx).toInt() / SYNTAX_PAGE_LINES
+    val last = ((topPx + heightPx).coerceAtLeast(0) / lineHeightPx).toInt() / SYNTAX_PAGE_LINES
+    return (first - 1).coerceAtLeast(0) * SYNTAX_PAGE_LINES until (last + 2) * SYNTAX_PAGE_LINES
+}
+
+/** Translate unfolded display rows back to source offsets, including folds that cross a page boundary. */
+internal fun syntaxOffsets(
+    lines: EditorLineIndex,
+    visibleSourceLines: List<Int>,
+    rows: IntRange,
+): IntRange {
+    val start = visibleSourceLines.getOrNull(rows.first) ?: return lines.text.indices
+    val end = visibleSourceLines.getOrNull(rows.last + 1) ?: lines.lineCount
+    return lines.start(start) until lines.start(end)
+}

@@ -36,6 +36,9 @@ import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.FindReplaceState
+import su.kidoz.jetaprog.editor.syntax.Token
+import su.kidoz.jetaprog.editor.syntax.TokenList
+import su.kidoz.jetaprog.editor.syntax.TokenType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -90,6 +93,32 @@ class CodeEditorScrollUiTest {
             }
         }
     }
+
+    @Test
+    fun scrollingMovesSyntaxStylesWithoutChangingTheBufferOrPullingTheCaretIntoView() =
+        runComposeUiTest {
+            val text = "val a = 1\n".repeat(900)
+            val index = EditorLineIndex(text)
+            val tokens = TokenList(List(900) { Token(TokenType.KEYWORD, index.start(it), 3, it) })
+            val state = mutableStateOf(EditorState(content = text, tokens = tokens))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            val first = displayedEditorText()
+            assertEquals(text, first.text)
+            assertEquals(0, first.spanStyles.first().start)
+            assertTrue(first.spanStyles.size < 300)
+
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600 * 21f) }
+            val scrolled = displayedEditorText()
+            assertEquals(text, scrolled.text)
+            assertEquals(600 * 21f, field.scrollOffset())
+            assertTrue(scrolled.spanStyles.none { it.start == 0 })
+            for (line in 600..614) {
+                assertTrue(scrolled.spanStyles.any { it.start == index.start(line) })
+            }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -600 * 21f) }
+            assertEquals(first, displayedEditorText())
+        }
 
     @Test
     fun fractionalScaleGutterTracksPartialRowsAndTargetsTheUnfoldedSourceLine() =

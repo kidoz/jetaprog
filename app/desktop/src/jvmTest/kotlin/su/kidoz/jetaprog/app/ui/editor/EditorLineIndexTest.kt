@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.editor
 import su.kidoz.jetaprog.common.text.TextPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class EditorLineIndexTest {
     @Test
@@ -23,6 +24,18 @@ class EditorLineIndexTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun projectedPagesCoverFractionalRowsAcrossCollapsedSourceLines() {
+        val lines = EditorLineIndex("a\r\n".repeat(2000))
+        val visible = (0 until lines.lineCount).filterNot { it in 4..800 }
+        val rows = syntaxRowsForViewport(4_000, 630, 26.25f)
+        val offsets = syntaxOffsets(lines, visible, rows)
+        for (row in 152..176) assertTrue(lines.start(visible[row]) in offsets)
+        assertTrue(lines.start(100) !in offsets)
+        assertEquals(lines.start(visible[rows.first]), offsets.first)
+        assertEquals(lines.start(visible[rows.last + 1]), offsets.last + 1)
     }
 
     @Test
