@@ -343,6 +343,20 @@ internal class DatabaseViewModelTest {
         }
 
     @Test
+    fun `CSV keeps trailing spaces and final empty rows`() {
+        val result =
+            DatabaseQueryResult(
+                listOf(DatabaseResultColumn("id", "text")),
+                listOf(listOf("end  "), listOf(null)),
+                null,
+                1L,
+                false,
+                emptyList(),
+            )
+        assertEquals("id\nend  \n", resultToCsv(result))
+    }
+
+    @Test
     fun `password retry uses the original explain statement and row limit`() =
         runBlocking {
             val profile = DatabaseConnectionProfile.create().copy(name = "Warehouse")

@@ -1,16 +1,15 @@
 package su.kidoz.jetaprog.app.ui.database
 
-import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,9 +21,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -55,6 +53,7 @@ import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -70,9 +71,11 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,7 @@ import su.kidoz.jetaprog.app.ui.components.SkeletonList
 import su.kidoz.jetaprog.app.ui.components.ToolWindow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -108,14 +112,6 @@ import java.awt.datatransfer.StringSelection
 private data class ConnectionDialogRequest(
     val profile: DatabaseConnectionProfile,
     val isNew: Boolean,
-)
-
-private data class SelectedCell(
-    val rowIndex: Int,
-    val columnIndex: Int,
-    val columnLabel: String,
-    val columnType: String,
-    val value: String?,
 )
 
 private val ROW_LIMIT_OPTIONS: List<Int> = listOf(100, 500, 1_000, 5_000)
@@ -224,10 +220,8 @@ public fun DatabaseToolWindow(
             state.error?.let { error ->
                 DatabaseErrorBanner(
                     message = error,
-                    showPasswordAction = state.isAuthError && state.selectedProfile != null,
-                    onRequestPassword = {
-                        dispatch(DatabaseIntent.RequestPasswordPrompt(PendingDatabaseAction.REFRESH_SCHEMA))
-                    },
+                    retry = state.authRetryAction.takeIf { state.isAuthError },
+                    dispatch = dispatch,
                     compact = true,
                 )
             }
@@ -512,24 +506,12 @@ private fun DatabaseSchemaTree(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember(profile?.id) { mutableStateOf(setOf<String>()) }
-    val filteredSchemas = remember(schemas, filter) { filterSchemas(schemas, filter) }
-    val effectiveExpanded =
-        remember(filteredSchemas, expanded, filter) {
-            if (filter.isNotBlank()) {
-                buildSet {
-                    filteredSchemas.forEach { schema ->
-                        val schemaKey = SchemaTreeNode.schemaKey(schema)
-                        add(schemaKey)
-                        schema.tables.forEach { table ->
-                            add(SchemaTreeNode.tableKey(schemaKey, table))
-                        }
-                    }
-                }
-            } else {
-                expanded
-            }
-        }
-    val nodes = remember(filteredSchemas, effectiveExpanded) { flattenSchemaTree(filteredSchemas, effectiveExpanded) }
+    var collapsed by remember(profile?.id, filter) { mutableStateOf(setOf<String>()) }
+    val searching = filter.isNotBlank()
+    val toggles = if (searching) collapsed else expanded
+    val matches = remember(schemas, filter) { filterSchemas(schemas, filter) }
+    val nodes = remember(matches, toggles, searching) { SchemaRows(matches, toggles, searching) }
+    val focusManager = LocalFocusManager.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (profile != null) {
@@ -542,6 +524,26 @@ private fun DatabaseSchemaTree(
                     value = filter,
                     onValueChange = { dispatch(DatabaseIntent.UpdateSchemaFilter(it)) },
                     placeholder = "Filter objects…",
+                    inputModifier =
+                        Modifier
+                            .semantics { contentDescription = "Filter database objects" }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    event.key == Key.Escape && filter.isNotEmpty() -> {
+                                        dispatch(DatabaseIntent.UpdateSchemaFilter(""))
+                                        true
+                                    }
+
+                                    event.key == Key.DirectionDown && nodes.size > 0 -> {
+                                        focusManager.moveFocus(FocusDirection.Down)
+                                    }
+
+                                    else -> {
+                                        false
+                                    }
+                                }
+                            },
                     modifier = Modifier.weight(1f),
                 )
                 IntelliJCheckbox(
@@ -580,7 +582,7 @@ private fun DatabaseSchemaTree(
                 )
             }
 
-            nodes.isEmpty() -> {
+            nodes.size == 0 -> {
                 EmptyNavigatorMessage(
                     text = "No database objects match \"$filter\".",
                     modifier = Modifier.weight(1f),
@@ -589,16 +591,24 @@ private fun DatabaseSchemaTree(
 
             else -> {
                 val listState = rememberLazyListState()
+                LaunchedEffect(profile.id, filter) {
+                    if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                        listState.scrollToItem(0)
+                    }
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        items(nodes, key = { it.key }) { node ->
+                        // Filtered rows restart at the top and can reuse slots as the user types.
+                        val rowKey: ((Int) -> Any)? = if (searching) null else { index -> nodes[index].key }
+                        items(nodes.size, key = rowKey) { index ->
+                            val node = nodes[index]
                             SchemaTreeRow(
                                 node = node,
                                 dialect = profile.dialect,
-                                expanded = node.key in effectiveExpanded,
+                                expanded = nodes.expanded(node.key),
                                 onToggle = {
-                                    expanded =
-                                        if (node.key in expanded) expanded - node.key else expanded + node.key
+                                    val next = if (node.key in toggles) toggles - node.key else toggles + node.key
+                                    if (searching) collapsed = next else expanded = next
                                 },
                                 onPreviewTable = { schema, table ->
                                     dispatch(DatabaseIntent.PreviewTable(schema, table))
@@ -632,18 +642,59 @@ private fun SchemaTreeRow(
     onInspectDdl: (DatabaseSchema, DatabaseTable) -> Unit,
     onCopyQualifiedName: (String) -> Unit,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
     val colors = LocalIntelliJColors.current
+    var showActions = false
+    val interaction =
+        if (node is SchemaTreeNode.ColumnNode) {
+            Modifier
+        } else {
+            val focusManager = LocalFocusManager.current
+            var focused by remember { mutableStateOf(false) }
+            val interactionSource = remember { MutableInteractionSource() }
+            val isHovered by interactionSource.collectIsHoveredAsState()
+            showActions = isHovered || focused
+            Modifier
+                .background(if (isHovered) colors.treeHoverBackground else Color.Transparent)
+                .hoverable(interactionSource)
+                .onFocusChanged { focused = it.hasFocus }
+                .focusGroup()
+                .focusOutline()
+                .semantics {
+                    if (node.expandable) stateDescription = if (expanded) "Expanded" else "Collapsed"
+                }.onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionDown -> {
+                            focusManager.moveFocus(FocusDirection.Down)
+                        }
 
+                        Key.DirectionUp -> {
+                            focusManager.moveFocus(FocusDirection.Up)
+                        }
+
+                        Key.DirectionLeft, Key.DirectionRight -> {
+                            if (!node.expandable) return@onPreviewKeyEvent false
+                            if (expanded == (event.key == Key.DirectionLeft)) onToggle()
+                            true
+                        }
+
+                        else -> {
+                            false
+                        }
+                    }
+                }.clickable(
+                    enabled = node.expandable || node is SchemaTreeNode.TableNode,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onToggle,
+                )
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(Dimensions.databaseSchemaRowHeight.dp)
-                .background(if (isHovered) colors.treeHoverBackground else Color.Transparent)
-                .hoverable(interactionSource)
-                .clickable(enabled = node.expandable, onClick = onToggle)
+                .then(interaction)
                 .padding(start = (Spacing.sm + node.depth * Spacing.md).dp, end = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
@@ -729,7 +780,7 @@ private fun SchemaTreeRow(
         }
 
         if (node is SchemaTreeNode.TableNode) {
-            if (isHovered) {
+            if (showActions) {
                 ToolWindowButton(
                     icon = Icons.Default.PlayArrow,
                     onClick = { onPreviewTable(node.schema, node.table) },
@@ -766,153 +817,178 @@ public fun DatabaseQueryResultsPanel(
 ) {
     val colors = LocalIntelliJColors.current
 
-    Column(modifier = modifier.fillMaxSize().background(colors.background)) {
-        // Console context & actions bar
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface)
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (state.profiles.isNotEmpty() && state.selectedProfile != null) {
-                IntelliJDropdown(
-                    selectedItem = state.selectedProfile!!,
-                    items = state.profiles,
-                    onItemSelected = { dispatch(DatabaseIntent.SelectProfile(it.id)) },
-                    itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
-                    modifier = Modifier.width(Dimensions.databaseProfilePickerWidth.dp),
+    BoxWithConstraints(modifier.fillMaxSize().background(colors.background)) {
+        val compact = maxHeight < (Dimensions.databaseQueryEditorHeight * 4).dp
+        val narrow = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
+        val showLimit = maxWidth >= Dimensions.databaseConsoleBarTightWidth.dp
+        val running = state.operation == DatabaseOperation.EXECUTING
+        val context = state.queryContext
+        Column(Modifier.fillMaxSize()) {
+            // Console context & actions bar
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(colors.surface)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.profiles.isNotEmpty() && state.selectedProfile != null) {
+                    IntelliJDropdown(
+                        selectedItem = state.selectedProfile!!,
+                        items = state.profiles,
+                        onItemSelected = { dispatch(DatabaseIntent.SelectProfile(it.id)) },
+                        itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
+                        accessibleLabel = "Connection",
+                        modifier =
+                            Modifier
+                                .weight(
+                                    1f,
+                                    fill = false,
+                                ).widthIn(max = Dimensions.databaseProfilePickerWidth.dp),
+                    )
+                } else {
+                    Text(
+                        text = "No connection selected",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                if (showLimit) {
+                    IntelliJDropdown(
+                        selectedItem = state.rowLimit,
+                        items = ROW_LIMIT_OPTIONS,
+                        onItemSelected = { dispatch(DatabaseIntent.UpdateRowLimit(it)) },
+                        itemToString = { "Limit $it" },
+                        modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
+                    )
+                }
+
+                if (state.queryHistory.isNotEmpty() && !narrow) {
+                    IntelliJDropdown(
+                        selectedItem = state.queryHistory.firstOrNull { it == state.query } ?: "History",
+                        accessibleLabel = "Query history",
+                        items = state.queryHistory,
+                        onItemSelected = { dispatch(DatabaseIntent.UpdateQuery(it)) },
+                        itemToString = { sql ->
+                            val singleLine = sql.take(HISTORY_PREVIEW_CHARS + 1).replace('\n', ' ').trim()
+                            if (singleLine.length <= HISTORY_PREVIEW_CHARS) {
+                                singleLine
+                            } else {
+                                singleLine.take(HISTORY_PREVIEW_CHARS) + "…"
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else if (!narrow || state.selectedProfile == null) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                if (!state.isBusy || !narrow) {
+                    IntelliJButton(
+                        text = if (running) "Running…" else "Run",
+                        onClick = { dispatch(DatabaseIntent.ExecuteQuery) },
+                        style = ButtonStyle.PRIMARY,
+                        enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
+                        icon = Icons.Default.PlayArrow,
+                    )
+                }
+                IntelliJButton(
+                    text = "Explain",
+                    onClick = { dispatch(DatabaseIntent.ExplainQuery) },
+                    enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
                 )
-            } else {
-                Text(
-                    text = "No connection selected",
-                    color = colors.textMuted,
-                    fontSize = 11.sp,
+                if (state.isBusy) {
+                    IntelliJButton(
+                        text = "Stop",
+                        onClick = { dispatch(DatabaseIntent.CancelOperation) },
+                        style = ButtonStyle.DANGER,
+                        icon = Icons.Default.Cancel,
+                    )
+                }
+                IntelliJButton(
+                    text = "Clear",
+                    onClick = { dispatch(DatabaseIntent.ClearResult) },
+                    enabled = !state.isBusy && (state.result != null || state.error != null || state.queryStopped),
                 )
             }
 
-            IntelliJDropdown(
-                selectedItem = state.rowLimit,
-                items = ROW_LIMIT_OPTIONS,
-                onItemSelected = { dispatch(DatabaseIntent.UpdateRowLimit(it)) },
-                itemToString = { "Limit $it" },
-                modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
+            // SQL input with Cmd/Ctrl+Enter execution shortcut
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                IntelliJTextField(
+                    value = state.query,
+                    onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
+                    placeholder = "Enter SQL statement (Cmd/Ctrl+Enter to run)",
+                    singleLine = false,
+                    inputModifier =
+                        Modifier.semantics { contentDescription = "SQL statement" }.onPreviewKeyEvent { keyEvent ->
+                            val isRunShortcut =
+                                keyEvent.type == KeyEventType.KeyDown &&
+                                    keyEvent.key == Key.Enter &&
+                                    (keyEvent.isMetaPressed || keyEvent.isCtrlPressed)
+                            if (isRunShortcut && state.selectedProfile != null && !state.isBusy &&
+                                state.query.isNotBlank()
+                            ) {
+                                dispatch(DatabaseIntent.ExecuteQuery)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    modifier =
+                        Modifier.fillMaxWidth().heightIn(
+                            max = if (compact) Dimensions.inputHeight.dp else Dimensions.databaseQueryEditorHeight.dp,
+                        ),
+                )
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Dimensions.editorGuideWidth.dp)
+                        .background(colors.divider),
             )
 
-            if (state.queryHistory.isNotEmpty()) {
-                IntelliJDropdown(
-                    selectedItem = state.queryHistory.first(),
-                    items = state.queryHistory,
-                    onItemSelected = { dispatch(DatabaseIntent.UpdateQuery(it)) },
-                    itemToString = { sql ->
-                        val singleLine = sql.replace('\n', ' ').trim()
-                        if (singleLine.length <= HISTORY_PREVIEW_CHARS) {
-                            singleLine
-                        } else {
-                            singleLine.take(HISTORY_PREVIEW_CHARS) + "…"
-                        }
-                    },
+            state.error?.let { error ->
+                DatabaseErrorBanner(
+                    message = error,
+                    retry = state.authRetryAction.takeIf { state.isAuthError },
+                    dispatch = dispatch,
+                    compact = false,
+                )
+            }
+
+            if (state.result != null) {
+                QueryResultGrid(
+                    result = state.result,
+                    context = context,
+                    compact = compact,
                     modifier = Modifier.weight(1f),
                 )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
+            } else if (state.error == null) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val target = context?.let { " · ${it.profileName}" }.orEmpty()
+                    Text(
+                        text =
+                            when {
+                                running && context?.explain == true -> "Explaining query…$target"
+                                running -> "Executing query…$target"
+                                state.queryStopped -> "Stop requested$target"
+                                state.selectedProfile == null -> "Select a connection in Database to run SQL."
+                                else -> "Run a query (Cmd/Ctrl+Enter) or preview a table from the Database explorer."
+                            },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
             }
-
-            IntelliJButton(
-                text = if (state.operation == DatabaseOperation.EXECUTING) "Running…" else "Run",
-                onClick = { dispatch(DatabaseIntent.ExecuteQuery) },
-                style = ButtonStyle.PRIMARY,
-                enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
-                icon = Icons.Default.PlayArrow,
-            )
-            IntelliJButton(
-                text = "Explain",
-                onClick = { dispatch(DatabaseIntent.ExplainQuery) },
-                enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
-            )
-            if (state.isBusy) {
-                IntelliJButton(
-                    text = "Stop",
-                    onClick = { dispatch(DatabaseIntent.CancelOperation) },
-                    style = ButtonStyle.DANGER,
-                    icon = Icons.Default.Cancel,
-                )
-            }
-            IntelliJButton(
-                text = "Clear",
-                onClick = { dispatch(DatabaseIntent.ClearResult) },
-                enabled = state.result != null || state.error != null,
-            )
-        }
-
-        // SQL input with Cmd/Ctrl+Enter execution shortcut
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            IntelliJTextField(
-                value = state.query,
-                onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
-                placeholder = "Enter SQL statement (Cmd/Ctrl+Enter to run)",
-                singleLine = false,
-                inputModifier =
-                    Modifier.onPreviewKeyEvent { keyEvent ->
-                        val isRunShortcut =
-                            keyEvent.type == KeyEventType.KeyDown &&
-                                keyEvent.key == Key.Enter &&
-                                (keyEvent.isMetaPressed || keyEvent.isCtrlPressed)
-                        if (isRunShortcut && state.selectedProfile != null && !state.isBusy &&
-                            state.query.isNotBlank()
-                        ) {
-                            dispatch(DatabaseIntent.ExecuteQuery)
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                modifier = Modifier.fillMaxWidth().height(Dimensions.databaseQueryEditorHeight.dp),
-            )
-        }
-
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(Dimensions.editorGuideWidth.dp)
-                    .background(colors.divider),
-        )
-
-        state.error?.let { error ->
-            DatabaseErrorBanner(
-                message = error,
-                showPasswordAction = state.isAuthError && state.selectedProfile != null,
-                onRequestPassword = {
-                    dispatch(DatabaseIntent.RequestPasswordPrompt(PendingDatabaseAction.EXECUTE_QUERY))
-                },
-                compact = false,
-            )
-        }
-
-        state.result?.let { result ->
-            QueryResultGrid(
-                result = result,
-                rowLimit = state.rowLimit,
-                modifier = Modifier.weight(1f),
-            )
-        } ?: Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(
-                text =
-                    if (state.operation == DatabaseOperation.EXECUTING) {
-                        "Executing query…"
-                    } else {
-                        "Run a query (Cmd/Ctrl+Enter) or preview a table from the Database explorer."
-                    },
-                color = colors.textMuted,
-                fontSize = 12.sp,
-            )
         }
     }
 }
@@ -920,8 +996,8 @@ public fun DatabaseQueryResultsPanel(
 @Composable
 private fun DatabaseErrorBanner(
     message: String,
-    showPasswordAction: Boolean,
-    onRequestPassword: () -> Unit,
+    retry: PendingDatabaseAction?,
+    dispatch: (DatabaseIntent) -> Unit,
     compact: Boolean,
 ) {
     val colors = LocalIntelliJColors.current
@@ -954,10 +1030,10 @@ private fun DatabaseErrorBanner(
                 fontFamily = JetaProgFonts.codeFont,
             )
         }
-        if (showPasswordAction) {
+        if (retry != null) {
             IntelliJButton(
                 text = "Password",
-                onClick = onRequestPassword,
+                onClick = { dispatch(DatabaseIntent.RequestPasswordPrompt(retry)) },
                 style = ButtonStyle.SECONDARY,
             )
         }
@@ -966,323 +1042,6 @@ private fun DatabaseErrorBanner(
             onClick = { copyToClipboard(message) },
             contentDescription = "Copy error message",
         )
-    }
-}
-
-@Composable
-private fun QueryResultGrid(
-    result: DatabaseQueryResult,
-    rowLimit: Int,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalIntelliJColors.current
-    var selectedCell by remember(result) { mutableStateOf<SelectedCell?>(null) }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        // Result status strip + CSV copy
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface)
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val status =
-                if (result.columns.isEmpty()) {
-                    "${result.affectedRows ?: 0} rows affected · ${result.elapsedMillis} ms"
-                } else {
-                    val limitNote = if (result.truncated) " (limited at $rowLimit)" else ""
-                    "${result.rows.size} rows$limitNote · ${result.columns.size} cols · ${result.elapsedMillis} ms"
-                }
-            Text(
-                text = status,
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                fontFamily = JetaProgFonts.codeFont,
-                modifier = Modifier.weight(1f),
-            )
-            if (result.columns.isNotEmpty()) {
-                IntelliJButton(
-                    text = "Copy CSV",
-                    onClick = { copyToClipboard(resultToCsv(result)) },
-                    icon = Icons.Default.ContentCopy,
-                )
-            }
-        }
-
-        result.warnings.forEach { warning ->
-            InlineStatus(warning, colors.warning)
-        }
-
-        if (result.columns.isNotEmpty()) {
-            val columnWidths = remember(result) { computeColumnWidths(result) }
-            val horizontalScroll = rememberScrollState()
-            val listState = rememberLazyListState()
-
-            Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // Sticky 2-line column header synchronized horizontally with rows
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(horizontalScroll)
-                            .background(colors.surfaceContainer),
-                ) {
-                    RowNumberCell(text = "#", header = true)
-                    result.columns.forEachIndexed { colIndex, column ->
-                        HeaderResultCell(
-                            label = column.label,
-                            typeName = column.typeName,
-                            width = columnWidths[colIndex],
-                        )
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().horizontalScroll(horizontalScroll),
-                    ) {
-                        itemsIndexed(result.rows) { rowIndex, row ->
-                            val rowBg =
-                                if (rowIndex % 2 == 1) {
-                                    colors.surface.copy(alpha = 0.55f)
-                                } else {
-                                    Color.Transparent
-                                }
-                            Row(modifier = Modifier.background(rowBg)) {
-                                RowNumberCell(text = (rowIndex + 1).toString(), header = false)
-                                row.forEachIndexed { colIndex, value ->
-                                    val column = result.columns.getOrNull(colIndex)
-                                    val isSelected =
-                                        selectedCell?.rowIndex == rowIndex && selectedCell?.columnIndex == colIndex
-                                    DataResultCell(
-                                        value = value,
-                                        width = columnWidths[colIndex],
-                                        selected = isSelected,
-                                        onClick = {
-                                            if (column != null) {
-                                                selectedCell =
-                                                    SelectedCell(
-                                                        rowIndex = rowIndex,
-                                                        columnIndex = colIndex,
-                                                        columnLabel = column.label,
-                                                        columnType = column.typeName,
-                                                        value = value,
-                                                    )
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    )
-                    HorizontalScrollbar(
-                        adapter = rememberScrollbarAdapter(horizontalScroll),
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-                    )
-                }
-            }
-
-            selectedCell?.let { cell ->
-                CellInspectorBar(
-                    cell = cell,
-                    onCopy = { copyToClipboard(cell.value ?: "NULL") },
-                    onDismiss = { selectedCell = null },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RowNumberCell(
-    text: String,
-    header: Boolean,
-) {
-    val colors = LocalIntelliJColors.current
-    Box(
-        modifier =
-            Modifier
-                .width(Dimensions.databaseResultRowNumberWidth.dp)
-                .height(
-                    if (header) {
-                        Dimensions.databaseResultHeaderHeight.dp
-                    } else {
-                        Dimensions.databaseResultRowHeight.dp
-                    },
-                ).border(Dimensions.editorGuideWidth.dp, colors.borderSubtle)
-                .padding(horizontal = Spacing.xs.dp),
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        Text(
-            text = text,
-            color = colors.textMuted,
-            fontSize = 10.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun HeaderResultCell(
-    label: String,
-    typeName: String,
-    width: Dp,
-) {
-    val colors = LocalIntelliJColors.current
-    Column(
-        modifier =
-            Modifier
-                .width(width)
-                .height(Dimensions.databaseResultHeaderHeight.dp)
-                .border(Dimensions.editorGuideWidth.dp, colors.borderSubtle)
-                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = label,
-            color = colors.textPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = JetaProgFonts.codeFont,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = typeName,
-            color = colors.textMuted,
-            fontSize = 10.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun DataResultCell(
-    value: String?,
-    width: Dp,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = LocalIntelliJColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val background =
-        when {
-            selected -> colors.treeSelectionBackground
-            isHovered -> colors.treeHoverBackground
-            else -> Color.Transparent
-        }
-
-    Box(
-        modifier =
-            Modifier
-                .width(width)
-                .height(Dimensions.databaseResultRowHeight.dp)
-                .background(background)
-                .border(
-                    Dimensions.editorGuideWidth.dp,
-                    if (selected) colors.accent else colors.borderSubtle,
-                ).hoverable(interactionSource)
-                .clickable(onClick = onClick)
-                .padding(horizontal = Spacing.sm.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (value == null) {
-            Box(
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                        .background(colors.surfaceContainer)
-                        .padding(horizontal = Spacing.xs.dp),
-            ) {
-                Text(
-                    text = "NULL",
-                    color = colors.textMuted,
-                    fontSize = 10.sp,
-                    fontStyle = FontStyle.Italic,
-                    fontFamily = JetaProgFonts.codeFont,
-                    maxLines = 1,
-                )
-            }
-        } else {
-            Text(
-                text = value.replace('\n', ' '),
-                color = colors.textPrimary,
-                fontSize = 12.sp,
-                fontFamily = JetaProgFonts.codeFont,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CellInspectorBar(
-    cell: SelectedCell,
-    onCopy: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalIntelliJColors.current
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.databaseCellInspectorHeight.dp)
-                .background(colors.surfaceElevated)
-                .border(Dimensions.editorGuideWidth.dp, colors.divider)
-                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        ) {
-            Text(
-                text = "Row ${cell.rowIndex + 1} · ${cell.columnLabel} (${cell.columnType})",
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = JetaProgFonts.codeFont,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            ToolWindowButton(
-                icon = Icons.Default.ContentCopy,
-                onClick = onCopy,
-                contentDescription = "Copy cell value",
-            )
-            ToolWindowButton(
-                icon = Icons.Default.Close,
-                onClick = onDismiss,
-                contentDescription = "Close cell inspector",
-            )
-        }
-        SelectionContainer(
-            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-        ) {
-            Text(
-                text = cell.value ?: "NULL",
-                color = if (cell.value == null) colors.textMuted else colors.textPrimary,
-                fontSize = 11.sp,
-                fontStyle = if (cell.value == null) FontStyle.Italic else FontStyle.Normal,
-                fontFamily = JetaProgFonts.codeFont,
-            )
-        }
     }
 }
 
@@ -1297,7 +1056,7 @@ private fun EmptyNavigatorMessage(
 }
 
 @Composable
-private fun InlineStatus(
+internal fun InlineStatus(
     text: String,
     color: Color,
 ) {
@@ -1363,6 +1122,8 @@ private fun filterSchemas(
 ): List<DatabaseSchema> {
     val needle = rawFilter.trim()
     if (needle.isEmpty()) return schemas
+    // Identifiers such as id and created_at often occur on every table.
+    val columnMatches = HashMap<String, Boolean>()
     return schemas.mapNotNull { schema ->
         val schemaMatches =
             schema.name.contains(needle, ignoreCase = true) ||
@@ -1376,7 +1137,10 @@ private fun filterSchemas(
                     if (tableMatches) {
                         table
                     } else {
-                        val matchingColumns = table.columns.filter { it.name.contains(needle, ignoreCase = true) }
+                        val matchingColumns =
+                            table.columns.filter { column ->
+                                columnMatches.getOrPut(column.name) { column.name.contains(needle, ignoreCase = true) }
+                            }
                         if (matchingColumns.isNotEmpty()) table.copy(columns = matchingColumns) else null
                     }
                 }
@@ -1385,25 +1149,48 @@ private fun filterSchemas(
     }
 }
 
-private fun flattenSchemaTree(
+/** Only store schema and table offsets. Column labels are built as they scroll into view. */
+private class SchemaRows(
     schemas: List<DatabaseSchema>,
-    expanded: Set<String>,
-): List<SchemaTreeNode> =
-    buildList {
-        schemas.forEach { schema ->
-            val schemaNode = SchemaTreeNode.SchemaNode(schema)
-            add(schemaNode)
-            if (schemaNode.key in expanded) {
-                schema.tables.forEach { table ->
-                    val tableNode = SchemaTreeNode.TableNode(schema, schemaNode.key, table)
-                    add(tableNode)
-                    if (tableNode.key in expanded) {
-                        table.columns.forEach { column -> add(SchemaTreeNode.ColumnNode(tableNode.key, column)) }
-                    }
-                }
+    private val toggles: Set<String>,
+    private val searching: Boolean,
+) {
+    private class Header(
+        val index: Int,
+        val schema: DatabaseSchema,
+        val table: DatabaseTable?,
+    )
+
+    private val headers = mutableListOf<Header>()
+    val size: Int
+
+    init {
+        var index = 0
+        for (schema in schemas) {
+            headers.add(Header(index++, schema, null))
+            val key = SchemaTreeNode.schemaKey(schema)
+            if (!expanded(key)) continue
+            for (table in schema.tables) {
+                headers.add(Header(index++, schema, table))
+                val open = if (toggles.isEmpty()) searching else expanded(SchemaTreeNode.tableKey(key, table))
+                if (open) index += table.columns.size
             }
         }
+        size = index
     }
+
+    fun expanded(key: String): Boolean = (key in toggles) != searching
+
+    operator fun get(index: Int): SchemaTreeNode {
+        val slot = headers.binarySearchBy(index) { it.index }
+        val header = headers[if (slot >= 0) slot else -slot - 2]
+        val table = header.table ?: return SchemaTreeNode.SchemaNode(header.schema)
+        val schemaKey = SchemaTreeNode.schemaKey(header.schema)
+        if (index == header.index) return SchemaTreeNode.TableNode(header.schema, schemaKey, table)
+        val key = SchemaTreeNode.tableKey(schemaKey, table)
+        return SchemaTreeNode.ColumnNode(key, table.columns[index - header.index - 1])
+    }
+}
 
 private fun compactTableType(rawType: String): String =
     when (rawType.uppercase()) {
@@ -1414,44 +1201,44 @@ private fun compactTableType(rawType: String): String =
         else -> "tbl"
     }
 
-private fun computeColumnWidths(result: DatabaseQueryResult): List<Dp> {
-    val sampleRows = result.rows.take(COLUMN_WIDTH_SAMPLE_ROWS)
-    return result.columns.mapIndexed { index, column ->
-        val headerChars = maxOf(column.label.length, column.typeName.length)
-        val dataChars =
-            sampleRows.maxOfOrNull { row ->
-                row.getOrNull(index)?.substringBefore('\n')?.length ?: NULL_LABEL_LENGTH
-            } ?: 0
-        val estimatedDp = (maxOf(headerChars, dataChars) * CHAR_WIDTH_DP + CELL_HORIZONTAL_PADDING_DP)
-        estimatedDp
-            .coerceIn(Dimensions.databaseResultCellMinWidth, Dimensions.databaseResultCellMaxWidth)
-            .dp
+private const val MAX_CSV_INITIAL_CAPACITY = 4_194_304L
+
+internal fun resultToCsv(result: DatabaseQueryResult): String {
+    val rowLength = result.rows.lastOrNull()?.sumOf { (it?.length ?: 0) + 1L } ?: 0L
+    val capacity = (rowLength * (result.rows.size + 1L)).coerceAtMost(MAX_CSV_INITIAL_CAPACITY)
+    return buildString(capacity.toInt()) {
+        result.columns.forEachIndexed { index, column ->
+            if (index > 0) append(',')
+            appendCsvField(column.label)
+        }
+        for (row in result.rows) {
+            append('\n')
+            for (index in row.indices) {
+                if (index > 0) append(',')
+                val value = row[index] ?: continue
+                appendCsvField(value)
+            }
+        }
     }
 }
 
-internal fun resultToCsv(result: DatabaseQueryResult): String =
-    buildString {
-        appendLine(result.columns.joinToString(",") { escapeCsv(it.label) })
-        result.rows.forEach { row ->
-            appendLine(row.joinToString(",") { value -> if (value == null) "" else escapeCsv(value) })
-        }
-    }.trimEnd()
-
-private fun escapeCsv(value: String): String =
-    if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
-        "\"${value.replace("\"", "\"\"")}\""
-    } else {
-        value
+private fun StringBuilder.appendCsvField(value: String) {
+    if (value.none { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+        append(value)
+        return
     }
+    append('"')
+    for (char in value) {
+        if (char == '"') append('"')
+        append(char)
+    }
+    append('"')
+}
 
-private fun copyToClipboard(text: String) {
+internal fun copyToClipboard(text: String) {
     runCatching {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }
 }
 
 private const val HISTORY_PREVIEW_CHARS = 48
-private const val COLUMN_WIDTH_SAMPLE_ROWS = 50
-private const val CHAR_WIDTH_DP = 8
-private const val CELL_HORIZONTAL_PADDING_DP = 24
-private const val NULL_LABEL_LENGTH = 4
