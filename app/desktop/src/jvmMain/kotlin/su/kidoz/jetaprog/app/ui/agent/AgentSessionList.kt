@@ -80,9 +80,7 @@ internal fun sessionTitle(
     maxChars: Int = 40,
 ): String? {
     val text =
-        turns
-            .filterIsInstance<Turn.User>()
-            .firstOrNull()
+        (turns.firstOrNull { it is Turn.User } as? Turn.User)
             ?.text
             ?.replace('\n', ' ')
             ?.trim()
