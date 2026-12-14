@@ -140,14 +140,7 @@ public fun MarkdownEditor(
                             goToDeclarationShortcut = goToDeclarationShortcut,
                             findUsagesShortcut = findUsagesShortcut,
                             indentUnit = indentUnit,
-                            settings =
-                                if (viewMode ==
-                                    MarkdownViewMode.SPLIT
-                                ) {
-                                    settings.copy(showMinimap = false)
-                                } else {
-                                    settings
-                                },
+                            settings = settings,
                             modifier = Modifier.fillMaxSize(),
                             syntaxTheme = syntaxTheme,
                             focusRequest = focusRequest,

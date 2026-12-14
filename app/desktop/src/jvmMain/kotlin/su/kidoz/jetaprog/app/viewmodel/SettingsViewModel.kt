@@ -91,10 +91,6 @@ public class SettingsViewModel(
                 updateEditor { copy(showLineNumbers = intent.show) }
             }
 
-            is SettingsIntent.SetShowMinimap -> {
-                updateEditor { copy(showMinimap = intent.show) }
-            }
-
             is SettingsIntent.SetWordWrap -> {
                 updateEditor { copy(wordWrap = intent.wrap) }
             }

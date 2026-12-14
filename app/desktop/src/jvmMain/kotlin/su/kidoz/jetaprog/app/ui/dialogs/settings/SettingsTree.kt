@@ -276,7 +276,6 @@ private val searchableRows =
                 "Indentation Style",
                 "Max Line Length",
                 "Show Line Numbers",
-                "Show Minimap",
                 "Word Wrap",
                 "Show Whitespace",
                 "Highlight Current Line",

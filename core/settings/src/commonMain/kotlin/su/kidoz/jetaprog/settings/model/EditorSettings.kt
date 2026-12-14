@@ -20,10 +20,6 @@ public data class EditorSettings(
      */
     val showLineNumbers: Boolean = true,
     /**
-     * Show minimap on the right side.
-     */
-    val showMinimap: Boolean = true,
-    /**
      * Wrap long lines at the viewport edge.
      */
     val wordWrap: Boolean = false,

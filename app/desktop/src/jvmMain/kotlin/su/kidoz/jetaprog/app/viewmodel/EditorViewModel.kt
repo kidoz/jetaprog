@@ -234,7 +234,6 @@ public class EditorViewModel(
                 updateState {
                     copy(
                         showLineNumbers = newSettings.editor.showLineNumbers,
-                        showMinimap = newSettings.editor.showMinimap,
                         wordWrap = newSettings.editor.wordWrap,
                     )
                 }
@@ -350,10 +349,6 @@ public class EditorViewModel(
 
             is EditorIntent.ToggleLineNumbers -> {
                 toggleLineNumbers()
-            }
-
-            is EditorIntent.ToggleMinimap -> {
-                toggleMinimap()
             }
 
             is EditorIntent.ToggleWordWrap -> {
@@ -2056,10 +2051,6 @@ public class EditorViewModel(
 
     private fun toggleLineNumbers() {
         updateState { copy(showLineNumbers = !showLineNumbers) }
-    }
-
-    private fun toggleMinimap() {
-        updateState { copy(showMinimap = !showMinimap) }
     }
 
     private fun toggleWordWrap() {

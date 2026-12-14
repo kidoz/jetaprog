@@ -195,15 +195,6 @@ public class SettingsSearchIndex {
         )
         addEntry(
             SettingsSearchEntry(
-                "editor.showMinimap",
-                "Show Minimap",
-                "Display minimap on the right side",
-                "editor",
-                listOf("minimap", "overview", "preview"),
-            ),
-        )
-        addEntry(
-            SettingsSearchEntry(
                 "editor.collapseImportsByDefault",
                 "Collapse imports by default",
                 "Display import and include blocks on one line",

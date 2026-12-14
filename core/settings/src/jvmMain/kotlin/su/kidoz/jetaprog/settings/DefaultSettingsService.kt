@@ -265,14 +265,6 @@ public class DefaultSettingsService(
                 } else {
                     user.showLineNumbers
                 },
-            showMinimap =
-                if (workspace.showMinimap !=
-                    defaults.showMinimap
-                ) {
-                    workspace.showMinimap
-                } else {
-                    user.showMinimap
-                },
             wordWrap = if (workspace.wordWrap != defaults.wordWrap) workspace.wordWrap else user.wordWrap,
             collapseImportsByDefault =
                 if (workspace.collapseImportsByDefault != defaults.collapseImportsByDefault) {

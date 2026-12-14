@@ -203,11 +203,7 @@ class ResponsiveLayoutUiTest {
                 active.assertIsFocused().assertWholeTabVisible()
                 onNodeWithText("Problems").assertWholeTabVisible()
                 onNode(hasSetTextAction()).assertIsDisplayed()
-                if (size == 920) {
-                    onNodeWithContentDescription("Minimap").assertIsDisplayed()
-                } else {
-                    onNodeWithContentDescription("Minimap").assertDoesNotExist()
-                }
+                onNodeWithContentDescription("Editor scrollbar").assertIsDisplayed()
                 if (factor == 1f) onRoot().saveUiArtifacts("resize-workspace-$size")
             }
         }

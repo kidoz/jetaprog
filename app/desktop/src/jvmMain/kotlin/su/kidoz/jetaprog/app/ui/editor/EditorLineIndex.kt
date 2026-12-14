@@ -2,7 +2,7 @@ package su.kidoz.jetaprog.app.ui.editor
 
 import su.kidoz.jetaprog.common.text.TextPosition
 
-/** Shared by the editor and minimap for the lifetime of one immutable buffer. */
+/** Line starts shared by editor features for the lifetime of one immutable buffer. */
 internal class EditorLineIndex(
     val text: String,
 ) {

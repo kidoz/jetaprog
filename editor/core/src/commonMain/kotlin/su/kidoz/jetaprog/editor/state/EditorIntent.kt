@@ -332,11 +332,6 @@ public sealed interface EditorIntent : Intent {
     public data object ToggleLineNumbers : EditorIntent
 
     /**
-     * Toggle minimap.
-     */
-    public data object ToggleMinimap : EditorIntent
-
-    /**
      * Toggle word wrap.
      */
     public data object ToggleWordWrap : EditorIntent

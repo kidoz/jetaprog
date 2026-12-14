@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
@@ -180,7 +181,7 @@ public fun LineNumbers(
                                     .align(if (deleted) Alignment.BottomStart else Alignment.CenterStart)
                                     .width(Dimensions.gutterChangeWidth.dp)
                                     .height(if (deleted) Dimensions.gutterDeletionHeight.dp else rowHeight)
-                                    .background(marker.toGutterColor()),
+                                    .background(marker.toGutterColor(LocalIntelliJColors.current)),
                         )
                     }
                     Text(
@@ -244,10 +245,9 @@ private fun GutterViewport(
 /**
  * Gutter bar color for a VCS line change marker.
  */
-@Composable
-private fun LineChangeMarker.toGutterColor(): Color =
+internal fun LineChangeMarker.toGutterColor(palette: IntelliJPalette): Color =
     when (this) {
-        LineChangeMarker.ADDED -> LocalIntelliJColors.current.diffAddedGutter
-        LineChangeMarker.MODIFIED -> LocalIntelliJColors.current.accent
-        LineChangeMarker.DELETED -> LocalIntelliJColors.current.diffRemovedText
+        LineChangeMarker.ADDED -> palette.diffAddedGutter
+        LineChangeMarker.MODIFIED -> palette.accent
+        LineChangeMarker.DELETED -> palette.diffRemovedText
     }

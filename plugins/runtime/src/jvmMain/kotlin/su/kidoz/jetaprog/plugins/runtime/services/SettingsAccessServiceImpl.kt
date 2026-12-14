@@ -58,7 +58,6 @@ public class SettingsAccessServiceImpl(
             put("editor.tabSize", settings.editor.tabSize.toString())
             put("editor.useTabs", settings.editor.useTabs.toString())
             put("editor.showLineNumbers", settings.editor.showLineNumbers.toString())
-            put("editor.showMinimap", settings.editor.showMinimap.toString())
             put("editor.wordWrap", settings.editor.wordWrap.toString())
             put("editor.autoSave", settings.editor.autoSave.toString())
         }
@@ -95,7 +94,6 @@ public class SettingsAccessServiceImpl(
             "tabSize" -> settings.editor.tabSize.toString()
             "useTabs" -> settings.editor.useTabs.toString()
             "showLineNumbers" -> settings.editor.showLineNumbers.toString()
-            "showMinimap" -> settings.editor.showMinimap.toString()
             "wordWrap" -> settings.editor.wordWrap.toString()
             "autoSave" -> settings.editor.autoSave.toString()
             else -> null

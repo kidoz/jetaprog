@@ -246,6 +246,7 @@ public object IntelliJColors : IntelliJPalette {
     public override val diagnosticWarningStripe: Color = warning
     public override val diagnosticInfoStripe: Color = info
     public override val diagnosticHintStripe: Color = textMuted
+    public override val findMatchStripe: Color = Color(0xFFFF994D)
 
     // ============================================================
     // NOTIFICATIONS (toast / banner)
@@ -650,13 +651,12 @@ public object Dimensions {
     public const val diagnosticPositionWidth: Int = 56
     public const val breadcrumbsHeight: Int = 24
     public const val editorGuideWidth: Int = 1
-    public const val editorMinimapWidth: Int = 80
 
-    /** Width of the stripe at the minimap's left edge, where diagnostics leave a mark. */
-    public const val editorMinimapGutterWidth: Int = 4
+    /** Width of the editor scrollbar including the change, search and diagnostic marks. */
+    public const val editorScrollbarWidth: Int = 12
 
-    /** Shortest viewport slider the minimap draws, so it stays grabbable in long documents. */
-    public const val editorMinimapSliderMinHeight: Int = 16
+    /** Minimum visible height of a mark on the editor scrollbar. */
+    public const val editorScrollbarMarkHeight: Int = 3
     public const val lineHeightCode: Int = 21
 
     // Controls
@@ -942,6 +942,7 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val diagnosticWarningStripe: Color = warning
     public override val diagnosticInfoStripe: Color = info
     public override val diagnosticHintStripe: Color = textMuted
+    public override val findMatchStripe: Color = Color(0xFFC25C00)
 
     // Notifications
     public override val notificationBackground: Color = surface

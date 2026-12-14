@@ -186,10 +186,6 @@ public sealed interface SettingsIntent : Intent {
         val show: Boolean,
     ) : SettingsIntent
 
-    public data class SetShowMinimap(
-        val show: Boolean,
-    ) : SettingsIntent
-
     /** Controls the default visual folding of dependency declarations. */
     public data class SetCollapseImportsByDefault(
         val collapse: Boolean,

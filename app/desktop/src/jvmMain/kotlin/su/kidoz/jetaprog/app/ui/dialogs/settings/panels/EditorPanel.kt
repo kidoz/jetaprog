@@ -124,17 +124,6 @@ public fun EditorPanel(
             }
 
             SettingRow(
-                label = "Show Minimap",
-                description = "Display minimap on the right side",
-            ) {
-                IntelliJCheckbox(
-                    accessibleLabel = "Show Minimap",
-                    checked = settings.showMinimap,
-                    onCheckedChange = { onIntent(SettingsIntent.SetShowMinimap(it)) },
-                )
-            }
-
-            SettingRow(
                 label = "Word Wrap",
                 description = "Wrap long lines at the viewport edge",
             ) {

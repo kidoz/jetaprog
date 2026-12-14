@@ -6,12 +6,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.contextMenuOpenDetector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -70,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +77,6 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
@@ -467,13 +465,7 @@ public fun CodeEditor(
             }
         }
 
-    // The same diagnostics for the minimap, worst severity first where they overlap
-    val minimapMarks =
-        remember(diagnosticSpans, palette) {
-            diagnosticSpans.map { span ->
-                MinimapMark(span.start, span.end, span.severity.stripeColor(palette), span.severity.ordinal)
-            }
-        }
+    val textLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
 
     // Give the field one layout for painting, hit testing, selection and the caret.
     // Syntax, whitespace and overlays only change the presentation of the source.
@@ -584,13 +576,7 @@ public fun CodeEditor(
                 onIntent = onIntent,
             )
         }
-        val digits =
-            documentLines.displayLineCount
-                .toString()
-                .length
-                .coerceAtLeast(3)
-        val minimum = charWidthDp * (Dimensions.editorMinColumns + digits) + Dimensions.editorFixedInsets.dp
-        EditorViewport(Modifier.weight(1f).fillMaxWidth(), minimum + Dimensions.editorMinimapWidth.dp) { minimapFits ->
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             // The input must be composed before it can accept the initial focus request.
             LaunchedEffect(focusRequest) {
                 if (focusRequest != 0) {
@@ -644,13 +630,10 @@ public fun CodeEditor(
                                 var lastHoverPosition: TextPosition? = null
                                 var swallowRelease = false
 
-                                // The scrollbars overlay the content area: a pointer over one is not over text.
-                                fun overScrollbar(pointer: Offset): Boolean {
-                                    val onVertical = pointer.x >= size.width - scrollbarThicknessPx
-                                    val onHorizontal =
-                                        wordWrapEnabled.not() && pointer.y >= size.height - scrollbarThicknessPx
-                                    return onVertical || onHorizontal
-                                }
+                                // The horizontal scrollbar overlays the bottom of the text field.
+                                fun overScrollbar(pointer: Offset): Boolean =
+                                    !wordWrapEnabled && pointer.y >= size.height - scrollbarThicknessPx
+
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1018,6 +1001,7 @@ public fun CodeEditor(
                             },
                             textStyle = textStyle.copy(color = effectiveSyntaxTheme.defaultForeground.toComposeColor()),
                             visualTransformation = transformation,
+                            onTextLayout = { textLayout.value = it },
                             cursorBrush = SolidColor(effectiveSyntaxTheme.cursor.toComposeColor()),
                             modifier =
                                 Modifier
@@ -1338,12 +1322,6 @@ public fun CodeEditor(
                         )
                     }
 
-                    // Vertical scrollbar
-                    VerticalScrollbar(
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                        adapter = rememberScrollbarAdapter(verticalScrollState),
-                    )
-
                     // Horizontal scrollbar
                     HorizontalScrollbar(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -1387,31 +1365,17 @@ public fun CodeEditor(
                         )
                     }
                 }
-                if (settings.showMinimap && minimapFits) {
-                    EditorMinimap(
-                        index = documentLines,
-                        tokens = state.tokens,
-                        sourceLines = projection.visibleSourceLines,
-                        marks = minimapMarks,
-                        theme = effectiveSyntaxTheme,
-                        scrollState = verticalScrollState,
-                        lineHeightPx = lineHeightPxF,
-                    )
-                }
+                EditorScrollbar(
+                    scroll = verticalScrollState,
+                    layout = textLayout,
+                    lines = documentLines,
+                    projection = projection,
+                    diagnostics = state.diagnostics,
+                    changes = state.lineChangeMarkers,
+                    matches = state.findReplaceState.matches,
+                )
             }
         }
-    }
-}
-
-/** Only a threshold crossing changes the editor's composition during a resize. */
-@Composable
-private fun EditorViewport(
-    modifier: Modifier,
-    minimapThreshold: Dp,
-    content: @Composable (Boolean) -> Unit,
-) {
-    BoxWithConstraints(modifier) {
-        content(maxWidth >= minimapThreshold)
     }
 }
 
@@ -1623,15 +1587,6 @@ private data class DiagnosticSpan(
     val end: Int,
     val severity: DiagnosticSeverity,
 )
-
-/** The color the minimap paints a diagnostic in: the stripe token of its severity. */
-private fun DiagnosticSeverity.stripeColor(palette: IntelliJPalette): Color =
-    when (this) {
-        DiagnosticSeverity.ERROR -> palette.diagnosticErrorStripe
-        DiagnosticSeverity.WARNING -> palette.diagnosticWarningStripe
-        DiagnosticSeverity.INFORMATION -> palette.diagnosticInfoStripe
-        DiagnosticSeverity.HINT -> palette.diagnosticHintStripe
-    }
 
 /**
  * Map a pointer location to the text position under it, or null when the pointer

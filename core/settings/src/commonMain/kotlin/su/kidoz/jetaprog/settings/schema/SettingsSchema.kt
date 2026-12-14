@@ -215,7 +215,6 @@ public object SettingsSchemaGenerator {
         )
         fields.add(SettingsFieldSchema("editor.useTabs", SchemaType.BOOLEAN, "Use tabs for indentation", "false"))
         fields.add(SettingsFieldSchema("editor.showLineNumbers", SchemaType.BOOLEAN, "Show line numbers", "true"))
-        fields.add(SettingsFieldSchema("editor.showMinimap", SchemaType.BOOLEAN, "Show minimap", "true"))
         fields.add(SettingsFieldSchema("editor.wordWrap", SchemaType.BOOLEAN, "Enable word wrap", "false"))
         fields.add(
             SettingsFieldSchema(

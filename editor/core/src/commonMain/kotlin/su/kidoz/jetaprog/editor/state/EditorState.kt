@@ -113,10 +113,6 @@ public data class EditorState(
      */
     val showLineNumbers: Boolean = true,
     /**
-     * Whether the minimap is shown.
-     */
-    val showMinimap: Boolean = true,
-    /**
      * Whether word wrap is enabled.
      */
     val wordWrap: Boolean = false,

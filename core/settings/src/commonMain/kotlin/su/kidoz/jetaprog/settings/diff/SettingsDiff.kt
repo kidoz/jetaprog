@@ -126,10 +126,6 @@ public data class SettingsDiff(
                 fields.add("editor.showLineNumbers")
                 changed = true
             }
-            if (old.showMinimap != new.showMinimap) {
-                fields.add("editor.showMinimap")
-                changed = true
-            }
             if (old.collapseImportsByDefault != new.collapseImportsByDefault) {
                 fields.add("editor.collapseImportsByDefault")
                 changed = true

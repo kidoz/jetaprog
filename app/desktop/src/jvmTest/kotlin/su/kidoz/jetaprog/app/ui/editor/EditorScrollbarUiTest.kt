@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -30,30 +28,24 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.search.FindMatch
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.FindReplaceState
+import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import su.kidoz.jetaprog.editor.syntax.Diagnostic
-import su.kidoz.jetaprog.editor.syntax.Token
-import su.kidoz.jetaprog.editor.syntax.TokenList
-import su.kidoz.jetaprog.editor.syntax.TokenType
 import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The minimap is the editor's second way to move through a file, as in VS Code: a click centres the
- * viewport on the spot, the slider drags, and the wheel scrolls the editor under the pointer.
- */
 @OptIn(ExperimentalTestApi::class)
-class EditorMinimapUiTest {
+class EditorScrollbarUiTest {
     private val content = (1..300).joinToString(separator = "\n") { "line $it" }
 
-    /** Rows that fit a 600dp minimap, two device px each. */
-    private val rowsThatFit = 300
-
-    /** Middle of the minimap, which fills the last 80dp of a 600dp-wide editor. */
-    private val minimapX = 560f
+    private val scrollbarX = 594f
 
     private fun SemanticsNodeInteraction.scrollOffset(): Float =
         fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
@@ -72,35 +64,18 @@ class EditorMinimapUiTest {
     }
 
     @Test
-    fun shrinkingBelowTheCodeBudgetHidesTheMapUntilThereIsRoomAgain() =
-        runComposeUiTest {
-            val width = mutableStateOf(600.dp)
-            setContent {
-                JetaProgTheme {
-                    Box(Modifier.size(width.value, 300.dp)) {
-                        CodeEditor(EditorState(content = content), {}, modifier = Modifier.fillMaxSize())
-                    }
-                }
-            }
-            onNodeWithContentDescription("Minimap").assertExists()
-            runOnIdle { width.value = 400.dp }
-            onNodeWithContentDescription("Minimap").assertDoesNotExist()
-            runOnIdle { width.value = 600.dp }
-            onNodeWithContentDescription("Minimap").assertExists()
-        }
-
-    @Test
-    fun clickOnMinimapCentresTheViewportOnTheClick() =
+    fun clickOnScrollbarCentresTheViewportOnTheClick() =
         runComposeUiTest {
             showEditor { EditorState(content = content) }
             val field = onNode(hasSetTextAction())
             assertEquals(0f, field.scrollOffset())
 
-            // A 300-line document is squeezed into the 300px minimap: one pixel per line.
-            onRoot().performMouseInput { click(Offset(minimapX, 200f)) }
+            // Click two thirds of the way through the document.
+            onRoot().performMouseInput { click(Offset(scrollbarX, 200f)) }
             waitForIdle()
 
-            assertEquals(200 * 21 - 150f, field.scrollOffset(), absoluteTolerance = 1f)
+            val maxScroll = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+            assertEquals((maxScroll + 300) * 2 / 3 - 150, field.scrollOffset(), absoluteTolerance = 1f)
         }
 
     @Test
@@ -113,9 +88,9 @@ class EditorMinimapUiTest {
             val maxScroll = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
             // The slider starts at the top, 16px tall. Grab it ten pixels down: the hold is kept.
             onRoot().performMouseInput {
-                updatePointerTo(Offset(minimapX, 10f))
+                updatePointerTo(Offset(scrollbarX, 10f))
                 press()
-                moveTo(Offset(minimapX, 100f))
+                moveTo(Offset(scrollbarX, 100f))
                 release()
             }
             waitForIdle()
@@ -123,9 +98,9 @@ class EditorMinimapUiTest {
 
             // It now spans 90..106, so the pointer is still on it: drag on from there.
             onRoot().performMouseInput {
-                updatePointerTo(Offset(minimapX, 100f))
+                updatePointerTo(Offset(scrollbarX, 100f))
                 press()
-                moveTo(Offset(minimapX, 200f))
+                moveTo(Offset(scrollbarX, 200f))
                 release()
             }
             waitForIdle()
@@ -133,9 +108,9 @@ class EditorMinimapUiTest {
 
             // Past the end of the document the viewport stops at its last line.
             onRoot().performMouseInput {
-                updatePointerTo(Offset(minimapX, 200f))
+                updatePointerTo(Offset(scrollbarX, 200f))
                 press()
-                moveTo(Offset(minimapX, 299f))
+                moveTo(Offset(scrollbarX, 299f))
                 release()
             }
             waitForIdle()
@@ -151,14 +126,18 @@ class EditorMinimapUiTest {
 
             // A click below the slider centres line 200; the hold is kept for the drag.
             onRoot().performMouseInput {
-                updatePointerTo(Offset(minimapX, 200f))
+                updatePointerTo(Offset(scrollbarX, 200f))
                 press()
-                moveTo(Offset(minimapX, 210f))
+                moveTo(Offset(scrollbarX, 210f))
                 release()
             }
             waitForIdle()
             val maxScroll = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
-            assertEquals(200 * 21 - 150 + 10 * maxScroll / 284, field.scrollOffset(), absoluteTolerance = 2f)
+            assertEquals(
+                (maxScroll + 300) * 2 / 3 - 150 + 10 * maxScroll / 284,
+                field.scrollOffset(),
+                absoluteTolerance = 2f,
+            )
         }
 
     @Test
@@ -167,7 +146,7 @@ class EditorMinimapUiTest {
             val state = mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/A.kt"), content = content))
             showEditor { state.value }
             val field = onNode(hasSetTextAction())
-            onRoot().performMouseInput { click(Offset(minimapX, 200f)) }
+            onRoot().performMouseInput { click(Offset(scrollbarX, 200f)) }
             waitForIdle()
             assertTrue(field.scrollOffset() > 0f)
             runOnIdle { state.value = state.value.copy(activeDocumentUri = DocumentUri.file("/w/B.kt")) }
@@ -176,9 +155,9 @@ class EditorMinimapUiTest {
 
             // Grab the new tab's slider at the top and move it halfway down its track.
             onRoot().performMouseInput {
-                updatePointerTo(Offset(minimapX, 8f))
+                updatePointerTo(Offset(scrollbarX, 8f))
                 press()
-                moveTo(Offset(minimapX, 150f))
+                moveTo(Offset(scrollbarX, 150f))
                 release()
             }
             waitForIdle()
@@ -197,23 +176,23 @@ class EditorMinimapUiTest {
             val root = onRoot()
             val range = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             root.performMouseInput {
-                updatePointerTo(Offset(minimapX, 8f))
+                updatePointerTo(Offset(scrollbarX, 8f))
                 press()
-                moveTo(Offset(minimapX, 292f))
+                moveTo(Offset(scrollbarX, 292f))
             }
             waitForIdle()
             assertEquals(range.maxValue(), field.scrollOffset(), absoluteTolerance = 1f)
             onNodeWithText(lastLine.toString()).assertIsDisplayed()
             root.saveUiArtifacts("editor-scroll-end")
 
-            root.performMouseInput { moveTo(Offset(minimapX, 150f)) }
+            root.performMouseInput { moveTo(Offset(scrollbarX, 150f)) }
             waitForIdle()
             assertEquals(range.maxValue() / 2, field.scrollOffset(), absoluteTolerance = 1f)
             onNodeWithText((lastLine / 2).toString()).assertIsDisplayed()
             root.saveUiArtifacts("editor-scroll-middle")
 
             root.performMouseInput {
-                moveTo(Offset(minimapX, 8f))
+                moveTo(Offset(scrollbarX, 8f))
                 release()
             }
             waitForIdle()
@@ -222,18 +201,18 @@ class EditorMinimapUiTest {
         }
 
     @Test
-    fun wheelOverTheMinimapScrollsTheEditor() =
+    fun wheelOverTheScrollbarScrollsTheEditor() =
         runComposeUiTest {
             showEditor { EditorState(content = content) }
             val field = onNode(hasSetTextAction())
 
-            // The wheel arrives after the pointer has moved onto the minimap, as it does in use.
-            onRoot().performMouseInput { moveTo(Offset(minimapX, 150f)) }
+            // The wheel arrives after the pointer has moved onto the scrollbar, as it does in use.
+            onRoot().performMouseInput { moveTo(Offset(scrollbarX, 150f)) }
             waitForIdle()
             onRoot().performMouseInput { scroll(120f) }
             waitForIdle()
 
-            assertTrue(field.scrollOffset() > 0f, "the wheel should scroll the editor over the minimap")
+            assertTrue(field.scrollOffset() > 0f, "the wheel should scroll the editor over the scrollbar")
         }
 
     @Test
@@ -242,126 +221,118 @@ class EditorMinimapUiTest {
             showEditor { EditorState(content = "one\ntwo\nthree") }
             val field = onNode(hasSetTextAction())
 
-            onRoot().performMouseInput { click(Offset(minimapX, 250f)) }
+            onRoot().performMouseInput { click(Offset(scrollbarX, 250f)) }
             waitForIdle()
 
             assertEquals(0f, field.scrollOffset(), "a document that fits has nothing to scroll to")
         }
 
-    @Test
-    fun repeatedBlankSeparatorsDoNotEraseTheCompressedMinimap() =
-        runComposeUiTest {
-            // At two source lines per minimap row, sampling the first would always draw a blank.
-            val source = List(150) { "\nval x = 1" }.joinToString("\n")
-            val state = EditorState(content = source, tokens = KotlinLexer().tokenize(source))
-            showEditor { state }
-            val minimap = onNodeWithContentDescription("Minimap").captureToImage().toPixelMap()
-            // Check every row below the slider, inside the leading keyword.
-            for (y in 20 until minimap.height step 2) {
-                val ink = minimap[6, y]
-                assertTrue(ink.blue - ink.red > 0.15f, "missing keyword at y=$y")
-            }
-        }
+    private fun issue(
+        line: Int,
+        severity: DiagnosticSeverity,
+    ): Diagnostic =
+        Diagnostic(TextRange(TextPosition(line, 0), TextPosition(line, 2)), "Issue at line ${line + 1}", severity)
 
     @Test
-    fun minimapPaintsTokensAndDiagnosticMarks() =
-        runComposeUiTest {
-            val source = "fun main() {\n    val x = 1 // note\n}\n"
-            val error = TextRange(TextPosition(1, 8), TextPosition(1, 9))
-            showEditor {
-                EditorState(
-                    content = source,
-                    tokens =
-                        TokenList(
-                            listOf(
-                                Token(TokenType.KEYWORD, 0, 3),
-                                Token(TokenType.FUNCTION, 4, 4),
-                                Token(TokenType.PUNCTUATION, 8, 2),
-                                Token(TokenType.BRACKET, 11, 1),
-                                Token(TokenType.KEYWORD, 17, 3),
-                                Token(TokenType.PROPERTY, 21, 1),
-                                Token(TokenType.NUMBER, 25, 1),
-                                Token(TokenType.COMMENT_LINE, 27, 7),
-                            ),
-                        ),
-                    diagnostics =
-                        listOf(
-                            Diagnostic(error, "Unresolved reference: x", DiagnosticSeverity.ERROR),
-                        ),
-                )
-            }
-            waitForIdle()
-
-            val minimap = onNodeWithContentDescription("Minimap").captureToImage()
-            // Colors are compared in their 0..1 components.
-            // Line 0 is the first pixel row: "fun" starts at the text origin, in the keyword blue.
-            assertTrue(minimap.at(6, 0).blue - minimap.at(6, 0).red > 0.15f, "keyword should be painted blue")
-            // The diagnostic colours its own characters and leaves a stripe in the gutter.
-            assertTrue(minimap.at(13, 2).red - minimap.at(13, 2).green > 0.2f, "diagnostic should be painted red")
-            assertTrue(minimap.at(2, 2).red - minimap.at(2, 2).green > 0.2f, "gutter should mark the diagnostic")
-            assertTrue(minimap.at(2, 0).red - minimap.at(2, 0).green < 0.1f, "line 0 has no diagnostic")
-        }
-
-    /**
-     * Real tokens in both themes. A short file leaves the bottom of the minimap blank; a long one
-     * is squeezed to fill it.
-     */
-    @Test
-    fun fileIsDrawnFromTheTopAndLongFilesFillTheMinimap() {
-        val renders =
-            listOf(
-                Triple(true, 20, "dark"),
-                Triple(false, 20, "light"),
-                Triple(true, 90, "squeezed"),
-            )
-        for ((dark, functions, name) in renders) {
+    fun changesMatchesAndDiagnosticsShareOneCompactTrack() {
+        for (dark in listOf(true, false)) {
             runComposeUiTest {
-                val source = kotlinFile(functions)
-                val lines = source.lines()
-                val failing = lines.indexOfFirst { it.contains("val row =") }
-                setContent {
-                    JetaProgTheme(darkTheme = dark) {
-                        Box(Modifier.size(900.dp, 600.dp)) {
-                            CodeEditor(
-                                state =
-                                    EditorState(
-                                        content = source,
-                                        tokens = KotlinLexer().tokenize(source),
-                                        diagnostics =
-                                            listOf(
-                                                Diagnostic(
-                                                    TextRange(TextPosition(failing, 18), TextPosition(failing, 27)),
-                                                    "Unresolved reference: sliderTop",
-                                                    DiagnosticSeverity.ERROR,
-                                                ),
-                                            ),
-                                    ),
-                                onContentChange = {},
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-                waitForIdle()
-
-                // Lines are two device px apart, and the slider covers only the top of the viewport.
-                val minimap = onNodeWithContentDescription("Minimap").captureToImage()
-                val background = (if (dark) IntelliJColors else IntelliJLightColors).gutterBackground
-                val paintedBelow =
-                    (minimap.height * 9 / 10 until minimap.height).sumOf { y ->
-                        (9 until minimap.width).count { x -> minimap.at(x, y) != background }
-                    }
-                if (lines.size > rowsThatFit) {
-                    assertTrue(paintedBelow > 0, "a long file fills the minimap")
-                } else {
-                    assertEquals(0, paintedBelow, "a short file leaves the bottom of the minimap blank")
-                    // The last line is a closing brace in the first text column, 4dp gutter and 1px gap in.
-                    assertTrue(minimap.at(5, 2 * (lines.size - 1)) != background, "the last line is painted")
-                }
-                onRoot().saveUiArtifacts("editor-minimap-$name")
+                val match = content.indexOf("line 101")
+                val state =
+                    EditorState(
+                        content = content,
+                        diagnostics =
+                            listOf(
+                                issue(100, DiagnosticSeverity.ERROR),
+                                issue(100, DiagnosticSeverity.WARNING),
+                                issue(200, DiagnosticSeverity.WARNING),
+                            ),
+                        lineChangeMarkers = mapOf(100 to LineChangeMarker.ADDED, 150 to LineChangeMarker.MODIFIED),
+                        findReplaceState = FindReplaceState(matches = listOf(FindMatch(match, match + 4))),
+                    )
+                showEditor(dark) { state }
+                val palette = if (dark) IntelliJColors else IntelliJLightColors
+                val track = onNodeWithContentDescription("Editor scrollbar").captureToImage().toPixelMap()
+                assertEquals(12, track.width)
+                assertEquals(palette.diffAddedGutter, track[2, 100])
+                assertEquals(palette.accent, track[2, 150])
+                assertEquals(palette.findMatchStripe, track[6, 100])
+                assertEquals(palette.diagnosticErrorStripe, track[10, 100])
+                assertEquals(palette.diagnosticWarningStripe, track[10, 200])
+                assertEquals(palette.gutterBackground, track[6, 250])
+                onRoot().saveUiArtifacts(if (dark) "editor-scrollbar-dark" else "editor-scrollbar-light")
             }
         }
     }
+
+    @Test
+    fun hoveringAMarkPreviewsTheCodeAndClickingJumpsToTheMarkedRow() =
+        runComposeUiTest {
+            showEditor { EditorState(content = content, diagnostics = listOf(issue(200, DiagnosticSeverity.ERROR))) }
+            val field = onNode(hasSetTextAction())
+            val bar = onNodeWithContentDescription("Editor scrollbar")
+            bar.performMouseInput { moveTo(Offset(10f, 199.5f)) }
+            mainClock.advanceTimeBy(500)
+            waitForIdle()
+            onNodeWithText("Issue at line 201").assertIsDisplayed()
+            onNodeWithText("201  line 201", substring = true).assertIsDisplayed()
+            onNodeWithContentDescription("Code preview").saveUiArtifacts("editor-scrollbar-preview")
+            assertEquals(0f, field.scrollOffset())
+            bar.performMouseInput { click(Offset(10f, 199.5f)) }
+            waitForIdle()
+            onNodeWithText("Issue at line 201").assertDoesNotExist()
+            onNodeWithText("201").assertIsDisplayed()
+            assertEquals(4 + 200.5f * 21 - 150, field.scrollOffset(), absoluteTolerance = 1f)
+        }
+
+    @Test
+    fun aClickOnAMarkerUnderTheThumbStillReachesTheOffscreenLine() =
+        runComposeUiTest {
+            val source = (1..3000).joinToString("\n") { "line $it" }
+            showEditor { EditorState(content = source, diagnostics = listOf(issue(100, DiagnosticSeverity.ERROR))) }
+            onNodeWithContentDescription("Editor scrollbar").performMouseInput { click(Offset(10f, 10f)) }
+            waitForIdle()
+            onNodeWithText("101").assertIsDisplayed()
+        }
+
+    @Test
+    fun aWrappedLineMovesTheFollowingMarkerDownWithTheText() =
+        runComposeUiTest {
+            val state =
+                EditorState(
+                    content = "x".repeat(90) + "\nend",
+                    diagnostics = listOf(issue(1, DiagnosticSeverity.ERROR)),
+                )
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(
+                        state,
+                        {},
+                        settings = EditorSettings(wordWrap = true),
+                        modifier = Modifier.size(600.dp, 300.dp),
+                    )
+                }
+            }
+            val track = onNodeWithContentDescription("Editor scrollbar").captureToImage().toPixelMap()
+            // The first line wraps once. The second starts on the third display row.
+            assertEquals(IntelliJColors.diagnosticErrorStripe, track[10, 56])
+        }
+
+    @Test
+    fun collapsedImportsKeepTheirDiagnosticOnTheFoldedRow() =
+        runComposeUiTest {
+            val source = "package demo\n\nimport a.B\nimport c.D\n\nfun main() {}\n"
+            showEditor {
+                EditorState(
+                    content = source,
+                    languageId = LanguageId.KOTLIN,
+                    diagnostics = listOf(issue(3, DiagnosticSeverity.ERROR)),
+                )
+            }
+            val track = onNodeWithContentDescription("Editor scrollbar").captureToImage().toPixelMap()
+            // A short file keeps the stripe next to the third display row, including the top padding.
+            assertEquals(IntelliJColors.diagnosticErrorStripe, track[10, 56])
+        }
 
     /** A Kotlin file of about eight lines per [function], with something to highlight in each. */
     private fun kotlinFile(functions: Int): String =
@@ -373,7 +344,7 @@ class EditorMinimapUiTest {
             appendLine("import androidx.compose.ui.Modifier")
             appendLine()
             appendLine("/** Moves a viewport over the lines of a document. */")
-            appendLine("internal class MinimapScroller(private val lines: Int) {")
+            appendLine("internal class ScrollbarScroller(private val lines: Int) {")
             appendLine("    private var offset = 0")
             appendLine()
             repeat(functions) { index ->
@@ -416,8 +387,8 @@ class EditorMinimapUiTest {
             val overText = hovers.size
             assertTrue(overText > 0, "moving over text should report the symbol under it")
 
-            // Four pixels inside the content's right edge is the 8dp-wide vertical scrollbar.
-            onRoot().performMouseInput { moveTo(Offset(516f, 10f)) }
+            // The vertical scrollbar occupies its own column.
+            onRoot().performMouseInput { moveTo(Offset(scrollbarX, 10f)) }
             waitForIdle()
             assertEquals(overText, hovers.size, "the vertical scrollbar is not over text: $hovers")
 
@@ -426,9 +397,4 @@ class EditorMinimapUiTest {
             waitForIdle()
             assertEquals(overText, hovers.size, "the horizontal scrollbar is not over text: $hovers")
         }
-
-    private fun ImageBitmap.at(
-        x: Int,
-        y: Int,
-    ): Color = toPixelMap()[x, y]
 }

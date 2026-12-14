@@ -146,6 +146,9 @@ public interface IntelliJPalette {
     public val diagnosticWarningStripe: Color
     public val diagnosticInfoStripe: Color
     public val diagnosticHintStripe: Color
+
+    /** Search result marker on the editor scrollbar. */
+    public val findMatchStripe: Color
     public val notificationBackground: Color
     public val notificationBorder: Color
     public val notificationInfoStripe: Color
