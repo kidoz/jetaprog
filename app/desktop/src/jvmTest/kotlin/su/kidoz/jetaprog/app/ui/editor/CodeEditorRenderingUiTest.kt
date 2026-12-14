@@ -22,6 +22,8 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Inspect the actual field layout, including visual transformations, independently of the source buffer. */
@@ -35,6 +37,39 @@ internal fun ComposeUiTest.displayedEditorText(): AnnotatedString {
 @OptIn(ExperimentalTestApi::class)
 class CodeEditorRenderingUiTest {
     private val keyword = Token(TokenType.KEYWORD, 0, 3)
+
+    @Test
+    fun largeEditsRotateLayoutCachesWithoutChangingGlyphWidthsOrTheSelection() =
+        runComposeUiTest {
+            val content = "val target = 42\n".repeat(4_500)
+            val file =
+                EditorState(
+                    activeDocumentUri = DocumentUri.file("/w/large.kt"),
+                    content = content,
+                    cursor = Cursor(position = TextPosition(0, 4), anchor = TextPosition(0, 10)),
+                    tokens = TokenList(listOf(keyword)),
+                )
+            val state = mutableStateOf(file)
+            var edited = ""
+            setContent { JetaProgTheme { CodeEditor(state = state.value, onContentChange = { edited = it }) } }
+
+            fun layout(): TextLayoutResult {
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return layouts.single()
+            }
+
+            val first = layout()
+            runOnIdle { state.value = file.copy(documentVersion = 2, content = content + "a") }
+            assertSame(first.layoutInput.fontFamilyResolver, layout().layoutInput.fontFamilyResolver)
+            runOnIdle { state.value = file.copy(documentVersion = 16, content = content + "ab") }
+            val next = layout()
+            assertNotSame(first.layoutInput.fontFamilyResolver, next.layoutInput.fontFamilyResolver)
+            assertEquals(first.getBoundingBox(5), next.getBoundingBox(5))
+            assertEquals(first.layoutInput.text.spanStyles, next.layoutInput.text.spanStyles)
+            onNode(hasSetTextAction()).performTextInput("answer")
+            runOnIdle { assertEquals(content.replaceFirst("target", "answer") + "ab", edited) }
+        }
 
     @Test
     fun rapidTabChangesRestoreTheLastDocumentsTextStyleAndSelection() =

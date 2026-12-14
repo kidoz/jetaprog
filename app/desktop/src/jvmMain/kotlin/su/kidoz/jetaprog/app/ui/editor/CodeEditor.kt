@@ -66,12 +66,15 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
@@ -937,7 +940,12 @@ public fun CodeEditor(
                             }
                         }
 
-                    ProvideEditorTextField(textContextMenu, bringIntoViewSpec, editorSelectionColors) {
+                    ProvideEditorTextField(
+                        textContextMenu,
+                        bringIntoViewSpec,
+                        editorSelectionColors,
+                        editorFontResolver(documentKey, textFieldValue.text.length, state.documentVersion),
+                    ) {
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = change@{ newValue ->
@@ -1396,6 +1404,23 @@ public data class EditorDebugInfo(
     val onToggleBreakpoint: (Int) -> Unit,
 )
 
+private const val LARGE_DOCUMENT_CHARS = 64 * 1024
+private const val LARGE_DOCUMENT_VERSIONS = 16
+
+/**
+ * Skia keeps shaped paragraphs in the font resolver's native cache. Keep large buffers out
+ * of the window-wide cache and let old layouts go on a tab switch or after a batch of edits.
+ */
+@Composable
+private fun editorFontResolver(
+    documentKey: String,
+    length: Int,
+    version: Int,
+): FontFamily.Resolver {
+    if (length < LARGE_DOCUMENT_CHARS) return LocalFontFamilyResolver.current
+    return remember(documentKey, version / LARGE_DOCUMENT_VERSIONS) { createFontFamilyResolver() }
+}
+
 /**
  * Wraps the editor's text field in what it needs on top of a plain Compose text
  * field: the editor's context menu and the bring-into-view policy its caret
@@ -1407,9 +1432,11 @@ private fun ProvideEditorTextField(
     textContextMenu: TextContextMenu,
     bringIntoViewSpec: EditorBringIntoViewSpec,
     selectionColors: TextSelectionColors,
+    resolver: FontFamily.Resolver,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
+        LocalFontFamilyResolver provides resolver,
         LocalTextContextMenu provides textContextMenu,
         LocalTextSelectionColors provides selectionColors,
     ) {
