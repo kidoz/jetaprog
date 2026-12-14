@@ -9,8 +9,15 @@ import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.keymap.keyDown
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
+import su.kidoz.jetaprog.build.gradle.GradleProject
+import su.kidoz.jetaprog.build.gradle.state.BuildResult
+import su.kidoz.jetaprog.build.gradle.state.GradleState
+import su.kidoz.jetaprog.build.gradle.state.OutputLine
+import su.kidoz.jetaprog.build.gradle.state.OutputType
+import su.kidoz.jetaprog.build.gradle.test.GradleTestRun
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 /**
@@ -18,6 +25,19 @@ import kotlin.test.assertNull
  * main area back from the Git and Agent perspectives.
  */
 class MainLayoutTest {
+    @Test
+    fun buildLogUpdatesLeaveWorkspaceControlsAloneButResultsAndAvailabilityPropagate() {
+        val running = GradleState(project = GradleProject("/workspace"), isRunning = true)
+        val state = running.workspaceBuild()
+        val withLog = running.copy(output = listOf(OutputLine("Compiling", OutputType.STDOUT)))
+        assertEquals(state, withLog.workspaceBuild())
+        assertNotEquals(state, running.copy(project = null).workspaceBuild())
+        assertNotEquals(state, running.copy(isRunning = false).workspaceBuild())
+        assertNotEquals(state, running.copy(testRun = GradleTestRun(emptyList())).workspaceBuild())
+        val result = BuildResult(true, 0, "build", 42, 0)
+        assertEquals(result, running.copy(lastBuildResult = result).workspaceBuild().lastBuildResult)
+    }
+
     @Test
     fun toolWindowActionsSelectTheirActivityBarItem() {
         val expected =

@@ -55,7 +55,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.JetaProgApplication
@@ -175,7 +177,11 @@ import su.kidoz.jetaprog.app.viewmodel.AgentAttentionLink
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
+import su.kidoz.jetaprog.build.gradle.GradleProject
+import su.kidoz.jetaprog.build.gradle.state.BuildResult
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.build.gradle.state.GradleState
+import su.kidoz.jetaprog.build.gradle.test.GradleTestRun
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
@@ -472,6 +478,16 @@ private suspend fun handlePickedPath(
     }
 }
 
+/** Build information consumed outside the output panel. Log batches must not invalidate the editor. */
+internal data class WorkspaceBuild(
+    val project: GradleProject?,
+    val isRunning: Boolean,
+    val lastBuildResult: BuildResult?,
+    val testRun: GradleTestRun?,
+)
+
+internal fun GradleState.workspaceBuild(): WorkspaceBuild = WorkspaceBuild(project, isRunning, lastBuildResult, testRun)
+
 /**
  * Main screen content rendered when a project session is active.
  */
@@ -528,7 +544,10 @@ private fun MainScreenContent(
     LaunchedEffect(terminalIds) {
         viewports.terminals.keys.retainAll(terminalIds.toSet())
     }
-    val gradleState by session.gradleViewModel.state.collectAsState()
+    val build = session.gradleViewModel.state
+    val gradleState by remember(build) {
+        build.map { it.workspaceBuild() }.distinctUntilChanged()
+    }.collectAsState(remember(build) { build.value.workspaceBuild() })
     val gradleSyncState by session.gradleImportCoordinator.state.collectAsState()
     val configurationState by session.configurationViewModel.state.collectAsState()
     val gitState by session.gitViewModel.state.collectAsState()
@@ -555,7 +574,10 @@ private fun MainScreenContent(
     // The main session owns the agent's docked flag even while the worktree agent is
     // showing, so layout changes made there are mirrored onto it.
     val agentViewModel by session.agentSessionHost.active.collectAsState()
-    val mainAgentState by session.agentSessionViewModel.state.collectAsState()
+    val mainAgent = session.agentSessionViewModel.state
+    val mainDocked by remember(mainAgent) {
+        mainAgent.map { it.docked }.distinctUntilChanged()
+    }.collectAsState(mainAgent.value.docked)
     val viewingWorktree = agentViewModel !== session.agentSessionViewModel
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
@@ -581,7 +603,7 @@ private fun MainScreenContent(
         if (terminalState.isVisible) {
             session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
         }
-        if (gradleState.isVisible) {
+        if (build.value.isVisible) {
             session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
         }
         selectedBottomTab = null
@@ -589,7 +611,7 @@ private fun MainScreenContent(
 
     val showingEditor =
         selectedActivityItem != ActivityBarItem.VCS &&
-            !(selectedActivityItem == ActivityBarItem.AGENT && !mainAgentState.docked)
+            !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
 
     val dismissBottomPanel: () -> Unit = {
         closeBottomPanel()
@@ -622,9 +644,9 @@ private fun MainScreenContent(
             )
         }
     val agentUnseen by agentAttention.unseen.collectAsState()
-    val activeAgentState by agentViewModel.state.collectAsState()
     val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
-    val activeAgentPath = activeAgentState.workspacePath
+    // A session owns one checkout for its lifetime. Reading the path does not require the transcript.
+    val activeAgentPath = agentViewModel.state.value.workspacePath
     LaunchedEffect(agentAttention, agentWindowShown, activeAgentPath) {
         agentAttention.window(agentWindowShown, activeAgentPath)
     }
@@ -687,7 +709,7 @@ private fun MainScreenContent(
         selectedBottomTab = BottomTab.TERMINAL
     }
     val openBuildTab: () -> Unit = {
-        if (!gradleState.isVisible) {
+        if (!build.value.isVisible) {
             session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
         }
         selectedBottomTab = BottomTab.BUILD
@@ -741,7 +763,7 @@ private fun MainScreenContent(
         if (narrowWorkspace) {
             changeActivity(null)
         } else {
-            when (val reveal = editorRevealFor(selectedActivityItem, mainAgentState.docked)) {
+            when (val reveal = editorRevealFor(selectedActivityItem, mainDocked)) {
                 is EditorReveal.SelectActivityItem -> changeActivity(reveal.item)
                 EditorReveal.DockAgent -> dockAgent()
                 null -> Unit
@@ -1052,6 +1074,7 @@ private fun MainScreenContent(
             // Top menu bar
             IntelliJMenuBar(
                 menuFocus = menuFocus,
+                gradleState = gradleState,
                 session = session,
                 app = app,
                 editorState = editorState,
@@ -1214,17 +1237,6 @@ private fun MainScreenContent(
                 val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
                 val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
                 val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
-                val worktreeSummaries =
-                    worktreeEntries.map { entry ->
-                        val wtState by entry.session.state.collectAsState()
-                        checkoutSummary(
-                            checkout = AgentCheckout.WORKTREE,
-                            state = wtState,
-                            active = agentViewModel === entry.session,
-                            branch = entry.tree.branch,
-                            unseen = wtState.workspacePath in agentUnseen.paths,
-                        )
-                    }
                 val checkoutLabel =
                     when {
                         viewingWorktree -> "Main"
@@ -1239,20 +1251,36 @@ private fun MainScreenContent(
                     }
                 }
                 val workspaceSwitcher =
-                    AgentWorkspaceSwitcherState(
-                        main =
-                            checkoutSummary(
-                                checkout = AgentCheckout.MAIN,
-                                state = mainAgentState,
-                                active = !viewingWorktree,
-                                branch = gitState.branch,
-                                unseen = mainAgentState.workspacePath in agentUnseen.paths,
-                            ),
-                        worktree = worktreeSummaries.firstOrNull(),
-                        worktrees = worktreeSummaries,
-                        isGitRepository = gitState.isRepository,
-                        kept = keptWorktrees,
-                    )
+                    if (agentWindowShown) {
+                        val mainAgentState by mainAgent.collectAsState()
+                        val worktreeSummaries =
+                            worktreeEntries.map { entry ->
+                                val wtState by entry.session.state.collectAsState()
+                                checkoutSummary(
+                                    checkout = AgentCheckout.WORKTREE,
+                                    state = wtState,
+                                    active = agentViewModel === entry.session,
+                                    branch = entry.tree.branch,
+                                    unseen = wtState.workspacePath in agentUnseen.paths,
+                                )
+                            }
+                        AgentWorkspaceSwitcherState(
+                            main =
+                                checkoutSummary(
+                                    checkout = AgentCheckout.MAIN,
+                                    state = mainAgentState,
+                                    active = !viewingWorktree,
+                                    branch = gitState.branch,
+                                    unseen = mainAgentState.workspacePath in agentUnseen.paths,
+                                ),
+                            worktree = worktreeSummaries.firstOrNull(),
+                            worktrees = worktreeSummaries,
+                            isGitRepository = gitState.isRepository,
+                            kept = keptWorktrees,
+                        )
+                    } else {
+                        null
+                    }
                 val workspaceSwitcherActions =
                     AgentWorkspaceSwitcherActions(
                         onSelectCheckout = { target ->
@@ -1316,7 +1344,7 @@ private fun MainScreenContent(
                                 previous = agentSessionShortcut(AgentActions.PREVIOUS_SESSION),
                             ),
                     )
-                val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainAgentState.docked
+                val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainDocked
                 if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
                     ResizableSidebar(session.panelLayout, narrowWorkspace, sidebarLimit) { panelModifier ->
                         when (sidebarItem) {
@@ -1373,7 +1401,7 @@ private fun MainScreenContent(
                                             modifier = panelModifier,
                                             checkoutLabel = checkoutLabel,
                                             onSwitchCheckout = onSwitchCheckout,
-                                            layoutDocked = mainAgentState.docked,
+                                            layoutDocked = mainDocked,
                                             mirrorLayout = mirrorLayout,
                                             workspaceSwitcher = workspaceSwitcher,
                                             workspaceSwitcherActions = workspaceSwitcherActions,
@@ -1499,7 +1527,7 @@ private fun MainScreenContent(
                                     modifier = Modifier.fillMaxSize(),
                                     checkoutLabel = checkoutLabel,
                                     onSwitchCheckout = onSwitchCheckout,
-                                    layoutDocked = mainAgentState.docked,
+                                    layoutDocked = mainDocked,
                                     mirrorLayout = mirrorLayout,
                                     workspaceSwitcher = workspaceSwitcher,
                                     workspaceSwitcherActions = workspaceSwitcherActions,
@@ -1962,8 +1990,9 @@ private fun MainScreenContent(
                         }
 
                         BottomTab.BUILD -> {
+                            val output by build.collectAsState()
                             BuildOutputPanel(
-                                state = gradleState,
+                                state = output,
                                 onIntent = { intent ->
                                     if (intent is su.kidoz.jetaprog.build.gradle.state.GradleIntent.RefreshTasks) {
                                         session.syncGradleProject()
@@ -2310,6 +2339,7 @@ internal fun ProjectTransitionDialog(
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun IntelliJMenuBar(
     menuFocus: MenuFocus,
+    gradleState: WorkspaceBuild,
     session: ProjectSession,
     app: JetaProgApplication,
     editorState: EditorState,
@@ -2336,7 +2366,6 @@ private fun IntelliJMenuBar(
     onRevealUnseenAgentSession: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val gradleState by session.gradleViewModel.state.collectAsState()
     val worktreeSessions by session.agentSessionHost.worktrees.collectAsState()
     val palette = LocalIntelliJColors.current
     // Session cycling is an agent-surface action: it needs the surface showing and another session.
