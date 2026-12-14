@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import androidx.compose.ui.graphics.toPixelMap
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -173,6 +174,37 @@ class AgentImageAttachmentTest {
         assertEquals("bug.png", loaded.label)
         val txtFile = File(tempDir, "notes.txt").apply { writeText("hello") }
         assertTrue(readImageAttachmentFile(txtFile).isFailure)
+    }
+
+    @Test
+    fun thumbnailBoundsTheLongEdgeWithoutUpscalingOrChangingTheAttachment() {
+        val raster = BufferedImage(1024, 576, BufferedImage.TYPE_INT_ARGB)
+        val graphics = raster.createGraphics()
+        try {
+            graphics.color = java.awt.Color.RED
+            graphics.fillRect(0, 0, raster.width / 2, raster.height)
+        } finally {
+            graphics.dispose()
+        }
+        val bytes =
+            ByteArrayOutputStream().use { out ->
+                ImageIO.write(raster, "png", out)
+                out.toByteArray()
+            }
+        val image = encodeImageAttachment("large", "wide.png", "image/png", bytes).getOrThrow()
+        val preview = assertNotNull(decodeImageThumbnail(image.base64Data))
+        assertEquals(128, preview.width)
+        assertEquals(72, preview.height)
+        val pixels = preview.toPixelMap()
+        assertEquals(1f, pixels[2, 2].red)
+        assertEquals(0f, pixels[100, 2].alpha)
+        assertTrue(bytes.contentEquals(Base64.getDecoder().decode(image.base64Data)))
+
+        val tiny = assertNotNull(decodeImageThumbnail(Base64.getEncoder().encodeToString(samplePngBytes())))
+        assertEquals(4, tiny.width)
+        assertEquals(4, tiny.height)
+        assertNull(decodeImageThumbnail("invalid!"))
+        assertNull(decodeImageThumbnail(Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))))
     }
 
     @Test

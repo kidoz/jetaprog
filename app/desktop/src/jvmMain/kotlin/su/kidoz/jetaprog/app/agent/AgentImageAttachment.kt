@@ -1,8 +1,9 @@
 package su.kidoz.jetaprog.app.agent
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.SamplingMode
 import su.kidoz.jetaprog.app.ui.agent.ComposerImageAttachment
 import java.awt.FileDialog
 import java.awt.Frame
@@ -16,6 +17,7 @@ import java.io.FilenameFilter
 import java.util.Base64
 import java.util.Locale
 import javax.imageio.ImageIO
+import kotlin.math.roundToInt
 
 /** Maximum raw byte size accepted for a single attached image (5 MiB). */
 internal const val MAX_IMAGE_ATTACHMENT_BYTES: Int = 5 * 1024 * 1024
@@ -145,11 +147,27 @@ internal fun pickImageAttachmentFile(initialDirectory: String? = null): File? =
         if (dir != null && file != null) File(dir, file) else null
     }.getOrNull()
 
+// Enough for the inspector at high pixel density. The original attachment is sent unchanged.
+private const val THUMBNAIL_MAX_PIXELS = 128
+
 /** Decodes a Base64 image attachment into a Compose [ImageBitmap] thumbnail, or null if invalid. */
 internal fun decodeImageThumbnail(base64Data: String): ImageBitmap? =
     runCatching {
         val bytes = Base64.getDecoder().decode(base64Data)
-        Image.makeFromEncoded(bytes).toComposeImageBitmap()
+        Image.makeFromEncoded(bytes).use { source ->
+            val scale = minOf(1.0, THUMBNAIL_MAX_PIXELS.toDouble() / maxOf(source.width, source.height))
+            val thumbnail =
+                ImageBitmap(
+                    width = (source.width * scale).roundToInt().coerceAtLeast(1),
+                    height = (source.height * scale).roundToInt().coerceAtLeast(1),
+                )
+            // Compose owns the small destination. Release the temporary view and encoded source
+            // immediately and do not keep a full-size decoded image in Skia's cache.
+            checkNotNull(thumbnail.asSkiaBitmap().peekPixels()).use { pixels ->
+                check(source.scalePixels(pixels, SamplingMode.LINEAR, cache = false))
+            }
+            thumbnail
+        }
     }.getOrNull()
 
 /** Formats a raw byte count for compact chip labels (`840 B`, `42 KB`, `1.4 MB`). */

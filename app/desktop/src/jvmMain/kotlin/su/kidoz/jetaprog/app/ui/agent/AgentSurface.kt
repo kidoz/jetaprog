@@ -117,7 +117,6 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.agent.AgentConversationView
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.clipboardHasImage
-import su.kidoz.jetaprog.app.agent.decodeImageThumbnail
 import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.pickImageAttachmentFile
 import su.kidoz.jetaprog.app.agent.readClipboardImageAttachment
@@ -2487,7 +2486,7 @@ private fun ImageAttachmentChip(
     onRemove: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val bitmap = remember(image.base64Data) { decodeImageThumbnail(image.base64Data) }
+    val bitmap = rememberImageThumbnail(image.base64Data)
     val sizeLabel = formatImageByteSize(image.byteSize)
     Row(
         modifier =
@@ -2504,14 +2503,14 @@ private fun ImageAttachmentChip(
                 bitmap = bitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(3.dp)),
+                modifier = Modifier.size(Dimensions.iconLg.dp).clip(RoundedCornerShape(3.dp)),
             )
         } else {
             Icon(
                 imageVector = Icons.Default.Image,
                 contentDescription = null,
                 tint = colors.accent,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
+                modifier = Modifier.size(Dimensions.iconLg.dp),
             )
         }
         Text(

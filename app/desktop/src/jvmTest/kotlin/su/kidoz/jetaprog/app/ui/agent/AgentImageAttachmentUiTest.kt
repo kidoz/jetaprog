@@ -3,8 +3,10 @@ package su.kidoz.jetaprog.app.ui.agent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -21,13 +23,31 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Covers composer image attachment chips, `+` menu gating, and context inspector image previews. */
 @OptIn(ExperimentalTestApi::class)
 class AgentImageAttachmentUiTest {
+    @Test
+    fun replacingAnImageCannotDisplayThePreviousThumbnail() =
+        runComposeUiTest {
+            val data = mutableStateOf(Base64.getEncoder().encodeToString(sampleThumbnailPng()))
+            val rendered = AtomicReference<ImageBitmap?>()
+            setContent {
+                val bitmap = rememberImageThumbnail(data.value)
+                SideEffect { rendered.set(bitmap) }
+            }
+            waitUntil { rendered.get() != null }
+            assertEquals(16, rendered.get()?.width)
+            runOnIdle { data.value = "invalid!" }
+            runOnIdle { assertNull(rendered.get()) }
+        }
+
     @Test
     fun composerDisplaysImageChipsEnablesImageOnlySendAndMenusGateOnCapabilityInBothThemes() {
         val sampleBytes = sampleThumbnailPng()

@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import su.kidoz.jetaprog.app.agent.decodeImageThumbnail
 import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
@@ -222,7 +221,7 @@ private fun ContextImageAttachment(
     dispatch: (AgentIntent) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val bitmap = remember(image.base64Data) { decodeImageThumbnail(image.base64Data) }
+    val bitmap = rememberImageThumbnail(image.base64Data)
     val sizeLabel = formatImageByteSize(image.byteSize)
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = Spacing.sm.dp),
@@ -234,14 +233,14 @@ private fun ContextImageAttachment(
                 bitmap = bitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)),
+                modifier = Modifier.size(Spacing.xxl.dp).clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)),
             )
         } else {
             Icon(
                 imageVector = Icons.Default.Image,
                 contentDescription = null,
                 tint = colors.accent,
-                modifier = Modifier.size(Dimensions.iconLg.dp),
+                modifier = Modifier.size(Spacing.xxl.dp),
             )
         }
         Column(Modifier.weight(1f)) {
