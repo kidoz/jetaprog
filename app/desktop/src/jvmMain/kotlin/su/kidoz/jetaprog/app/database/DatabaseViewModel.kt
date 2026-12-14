@@ -3,6 +3,8 @@ package su.kidoz.jetaprog.app.database
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
@@ -86,6 +88,19 @@ public data class PendingPasswordPrompt(
     val reason: String? = null,
 )
 
+/** Execution settings that stay with the result when the editor controls change. */
+@Immutable
+public data class QueryContext(
+    /** Connection used for the statement. */
+    val profileId: String,
+    /** Profile name at execution time. */
+    val profileName: String,
+    /** Maximum returned rows at execution time. */
+    val rowLimit: Int,
+    /** Whether this result is a query plan. */
+    val explain: Boolean,
+)
+
 /** Immutable state for the Database navigator and Query Results tool window. */
 @Immutable
 public data class DatabaseState(
@@ -113,12 +128,18 @@ public data class DatabaseState(
     val documentProfileBindings: Map<String, String> = emptyMap(),
     /** Most recent query result. */
     val result: DatabaseQueryResult? = null,
+    /** Connection and row limit captured when the displayed statement started. */
+    val queryContext: QueryContext? = null,
+    /** Whether the last execution was stopped by the user. */
+    val queryStopped: Boolean = false,
     /** Current shared database operation. */
     val operation: DatabaseOperation = DatabaseOperation.IDLE,
     /** User-facing failure message. */
     val error: String? = null,
     /** Whether the last error appears to be an authentication failure. */
     val isAuthError: Boolean = false,
+    /** Operation to retry for a password error on the selected profile. */
+    val authRetryAction: PendingDatabaseAction? = null,
     /** Whether profiles are being loaded from disk. */
     val isLoadingProfiles: Boolean = true,
     /** Status of the in-dialog draft connection test. */
@@ -339,7 +360,6 @@ public class DatabaseViewModel(
     private var operationGeneration: Long = 0L
     private var consoleSequence: Int = 0
     private var lastRetrySql: String? = null
-    private var lastRetryProfileId: String? = null
 
     init {
         dispatch(DatabaseIntent.LoadProfiles)
@@ -448,7 +468,17 @@ public class DatabaseViewModel(
             }
 
             DatabaseIntent.ClearResult -> {
-                updateState { copy(result = null, error = null, isAuthError = false) }
+                if (!currentState.isBusy) {
+                    updateState {
+                        copy(
+                            result = null,
+                            error = null,
+                            isAuthError = false,
+                            queryContext = null,
+                            queryStopped = false,
+                        )
+                    }
+                }
             }
         }
     }
@@ -574,6 +604,7 @@ public class DatabaseViewModel(
             retryAction = PendingDatabaseAction.TEST,
         ) {
             val info = executionService.testConnection(profile, credentialFor(profile.id))
+            currentCoroutineContext().ensureActive()
             updateState {
                 copy(connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info))
             }
@@ -609,10 +640,14 @@ public class DatabaseViewModel(
             viewModelScope.launch {
                 try {
                     val info = executionService.testConnection(profile, effectiveCredential)
+                    currentCoroutineContext().ensureActive()
                     updateState { copy(dialogTestState = ConnectionTestState.Success(info)) }
                 } catch (_: CancellationException) {
-                    updateState { copy(dialogTestState = ConnectionTestState.Idle) }
+                    if (generation == operationGeneration) {
+                        updateState { copy(dialogTestState = ConnectionTestState.Idle) }
+                    }
                 } catch (error: Exception) {
+                    if (generation != operationGeneration) return@launch
                     val message = error.message?.takeIf { it.isNotBlank() } ?: "Connection test failed"
                     updateState { copy(dialogTestState = ConnectionTestState.Failure(message)) }
                 } finally {
@@ -632,6 +667,7 @@ public class DatabaseViewModel(
             retryAction = PendingDatabaseAction.REFRESH_SCHEMA,
         ) {
             val schemas = executionService.introspect(profile, credentialFor(profile.id), includeSystem)
+            currentCoroutineContext().ensureActive()
             updateState {
                 copy(schemasByProfileId = schemasByProfileId + (profile.id to schemas))
             }
@@ -660,6 +696,7 @@ public class DatabaseViewModel(
         sql: String,
         profileId: String?,
     ) {
+        if (currentState.isBusy) return
         val profile = resolveProfileOrFail(profileId) ?: return
         if (sql.isBlank()) {
             updateState { copy(error = "Enter a SQL statement to execute", isAuthError = false) }
@@ -677,6 +714,7 @@ public class DatabaseViewModel(
         sql: String,
         profileId: String?,
     ) {
+        if (currentState.isBusy) return
         val profile = resolveProfileOrFail(profileId) ?: return
         if (sql.isBlank()) {
             updateState { copy(error = "Enter a SQL statement to explain", isAuthError = false) }
@@ -735,6 +773,7 @@ public class DatabaseViewModel(
         schema: DatabaseSchema,
         table: DatabaseTable,
     ) {
+        if (currentState.isBusy) return
         val profile = selectedProfileOrFail() ?: return
         val sql = profile.dialect.previewQuery(schema, table, limit = minOf(PREVIEW_LIMIT, currentState.rowLimit))
         updateState { copy(query = sql) }
@@ -745,6 +784,7 @@ public class DatabaseViewModel(
         schema: DatabaseSchema,
         table: DatabaseTable,
     ) {
+        if (currentState.isBusy) return
         val profile = selectedProfileOrFail() ?: return
         val sql = profile.dialect.showDdlQuery(schema, table)
         updateState { copy(query = sql) }
@@ -755,10 +795,11 @@ public class DatabaseViewModel(
         profile: DatabaseConnectionProfile,
         sql: String,
         recordInHistory: Boolean,
+        rowLimit: Int = currentState.rowLimit,
     ) {
-        val rowLimit = currentState.rowLimit
         lastRetrySql = sql
-        lastRetryProfileId = profile.id
+        val context = QueryContext(profile.id, profile.name, rowLimit, explain = !recordInHistory)
+        updateState { copy(result = null, queryContext = context, queryStopped = false) }
         if (recordInHistory) {
             recordHistory(sql)
         }
@@ -769,6 +810,7 @@ public class DatabaseViewModel(
             retryAction = PendingDatabaseAction.EXECUTE_QUERY,
         ) {
             val result = executionService.execute(profile, credentialFor(profile.id), sql, rowLimit = rowLimit)
+            currentCoroutineContext().ensureActive()
             updateState { copy(result = result) }
         }
     }
@@ -786,7 +828,13 @@ public class DatabaseViewModel(
         action: PendingDatabaseAction,
         reason: String? = null,
     ) {
-        val profile = currentState.selectedProfile ?: return
+        if (!currentState.isAuthError || currentState.authRetryAction != action) return
+        val profile =
+            if (action == PendingDatabaseAction.EXECUTE_QUERY) {
+                currentState.profiles.firstOrNull { it.id == currentState.queryContext?.profileId } ?: return
+            } else {
+                currentState.selectedProfile ?: return
+            }
         updateState {
             copy(
                 pendingPasswordPrompt =
@@ -815,7 +863,7 @@ public class DatabaseViewModel(
                 isAuthError = false,
             )
         }
-        if (prompt != null && prompt.profileId == profileId) {
+        if (prompt != null && prompt.profileId == profileId && !currentState.isBusy) {
             when (prompt.action) {
                 PendingDatabaseAction.TEST -> {
                     testConnection()
@@ -826,9 +874,10 @@ public class DatabaseViewModel(
                 }
 
                 PendingDatabaseAction.EXECUTE_QUERY -> {
-                    val sql = lastRetrySql ?: currentState.query
-                    val targetProfile = lastRetryProfileId ?: profileId
-                    executeSql(sql, targetProfile)
+                    val context = currentState.queryContext ?: return
+                    if (context.profileId != profileId) return
+                    val profile = resolveProfileOrFail(profileId) ?: return
+                    runSqlStatement(profile, lastRetrySql ?: return, !context.explain, context.rowLimit)
                 }
             }
         }
@@ -850,7 +899,7 @@ public class DatabaseViewModel(
                 } catch (_: CancellationException) {
                     // Cancellation is reflected by the IDLE state below.
                 } catch (error: Exception) {
-                    handleOperationFailure(profile, retryAction, error)
+                    if (operationGeneration == generation) handleOperationFailure(profile, retryAction, error)
                 } finally {
                     if (operationGeneration == generation) {
                         updateState { copy(operation = DatabaseOperation.IDLE) }
@@ -866,8 +915,9 @@ public class DatabaseViewModel(
     ) {
         val authFailure = isAuthenticationError(error)
         val message = error.message?.takeIf { it.isNotBlank() } ?: "Database operation failed"
+        val selected = currentState.selectedProfileId == profile.id
         val prompt =
-            if (authFailure && !currentState.hasSessionCredential(profile.id)) {
+            if (selected && authFailure && !currentState.hasSessionCredential(profile.id)) {
                 PendingPasswordPrompt(
                     profileId = profile.id,
                     profileName = profile.name,
@@ -881,8 +931,9 @@ public class DatabaseViewModel(
         updateState {
             copy(
                 operation = DatabaseOperation.IDLE,
-                error = message,
+                error = if (selected) message else "${profile.name} · $message",
                 isAuthError = authFailure,
+                authRetryAction = retryAction.takeIf { selected && authFailure },
                 pendingPasswordPrompt = prompt,
                 isLoadingProfiles = false,
             )
@@ -890,13 +941,14 @@ public class DatabaseViewModel(
     }
 
     private fun cancelOperation() {
+        operationGeneration += 1L
         operationJob?.cancel()
         operationJob = null
-        operationGeneration += 1L
         executionService.cancel()
         updateState {
             copy(
                 operation = DatabaseOperation.IDLE,
+                queryStopped = queryStopped || operation == DatabaseOperation.EXECUTING,
                 dialogTestState =
                     if (dialogTestState is ConnectionTestState.Testing) {
                         ConnectionTestState.Idle
@@ -911,8 +963,11 @@ public class DatabaseViewModel(
 
     private fun resolveProfileOrFail(profileId: String?): DatabaseConnectionProfile? {
         val resolved =
-            profileId?.let { id -> currentState.profiles.firstOrNull { it.id == id } }
-                ?: currentState.selectedProfile
+            if (profileId == null) {
+                currentState.selectedProfile
+            } else {
+                currentState.profiles.firstOrNull { it.id == profileId }
+            }
         if (resolved == null) {
             updateState { copy(error = "Select a database connection first", isAuthError = false) }
         }

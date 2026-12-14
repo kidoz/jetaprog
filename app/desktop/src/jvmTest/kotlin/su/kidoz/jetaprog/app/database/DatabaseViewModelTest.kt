@@ -1,9 +1,14 @@
 package su.kidoz.jetaprog.app.database
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.ui.database.extractEditorSqlStatement
 import su.kidoz.jetaprog.app.ui.database.isSqlDocument
@@ -337,6 +342,115 @@ internal class DatabaseViewModelTest {
             assertEquals("SELECT a. FROM public.accounts a", extracted?.sql)
         }
 
+    @Test
+    fun `password retry uses the original explain statement and row limit`() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(name = "Warehouse")
+            val calls = mutableListOf<Pair<String, Int>>()
+            val service =
+                FakeExecutionService { _, _, sql, limit ->
+                    calls += sql to limit
+                    if (calls.size == 1) throw SQLException("password authentication failed", "28P01")
+                    DatabaseQueryResult(emptyList(), emptyList(), 1L, 1L, false, emptyList())
+                }
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+            vm.perform(DatabaseIntent.UpdateRowLimit(100))
+            vm.perform(DatabaseIntent.ExplainQuery)
+            awaitCondition { vm.state.value.pendingPasswordPrompt != null }
+            vm.perform(DatabaseIntent.UpdateRowLimit(500))
+            vm.perform(DatabaseIntent.UpdateQuery("SELECT 2"))
+            vm.perform(DatabaseIntent.SubmitSessionPassword(profile.id, DatabaseCredential.fromPassword("secret")))
+            awaitCondition { vm.state.value.result != null }
+            assertEquals(2, calls.size)
+            assertEquals(calls.first(), calls.last())
+            assertEquals(QueryContext(profile.id, profile.name, 100, true), vm.state.value.queryContext)
+            assertEquals(500, vm.state.value.rowLimit)
+            assertTrue(
+                vm.state.value.queryHistory
+                    .isEmpty(),
+            )
+            vm.dispose()
+        }
+
+    @Test
+    fun `stop rejects late results and busy shortcuts cannot replace a query`() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(name = "Warehouse")
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val returned = CompletableDeferred<Unit>()
+            val service =
+                FakeExecutionService { _, _, sql, _ ->
+                    if (sql == "first") {
+                        started.complete(Unit)
+                        withContext(NonCancellable) { release.await() }
+                        returned.complete(Unit)
+                    }
+                    val affected = if (sql == "first") 1L else 2L
+                    DatabaseQueryResult(emptyList(), emptyList(), affected, 1L, false, emptyList())
+                }
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+            vm.perform(DatabaseIntent.ExecuteSql("missing", "deleted"))
+            assertNotNull(vm.state.value.error)
+            assertNull(vm.state.value.queryContext)
+            vm.perform(DatabaseIntent.ExecuteSql("first"))
+            withTimeout(3000) { started.await() }
+            vm.perform(DatabaseIntent.ExecuteSql("ignored"))
+            assertEquals("first", vm.state.value.query)
+            vm.perform(DatabaseIntent.CancelOperation)
+            assertTrue(vm.state.value.queryStopped)
+            vm.perform(DatabaseIntent.ExecuteSql("second"))
+            awaitCondition { !vm.state.value.isBusy }
+            release.complete(Unit)
+            withTimeout(3000) { returned.await() }
+            withContext(Dispatchers.Main) { Unit }
+            assertEquals(
+                2L,
+                vm.state.value.result
+                    ?.affectedRows,
+            )
+            assertFalse(vm.state.value.queryStopped)
+            vm.perform(DatabaseIntent.ClearResult)
+            assertNull(vm.state.value.queryContext)
+            vm.dispose()
+        }
+
+    @Test
+    fun `switching profiles while a query fails cannot prompt for the wrong connection`() =
+        runBlocking {
+            val first = DatabaseConnectionProfile.create().copy(name = "Warehouse")
+            val second = DatabaseConnectionProfile.create().copy(name = "Reporting")
+            val release = CompletableDeferred<Unit>()
+            val service =
+                FakeExecutionService { _, _, _, _ ->
+                    release.await()
+                    throw SQLException("password authentication failed", "28P01")
+                }
+            val profiles = InMemoryProfileStore(listOf(first, second))
+            val vm = DatabaseViewModel(profiles, SessionDatabaseCredentialStore(), service)
+            awaitCondition { !vm.state.value.isLoadingProfiles }
+            vm.perform(DatabaseIntent.ExecuteSql("SELECT 1", first.id))
+            vm.perform(DatabaseIntent.SelectProfile(second.id))
+            release.complete(Unit)
+            awaitCondition { !vm.state.value.isBusy }
+            assertEquals(second.id, vm.state.value.selectedProfileId)
+            assertEquals(
+                first.id,
+                vm.state.value.queryContext
+                    ?.profileId,
+            )
+            assertTrue(
+                vm.state.value.error
+                    .orEmpty()
+                    .contains(first.name),
+            )
+            assertNull(vm.state.value.pendingPasswordPrompt)
+            assertNull(vm.state.value.authRetryAction)
+            vm.dispose()
+        }
+
     private suspend fun awaitCondition(
         timeoutMs: Long = 3_000L,
         predicate: () -> Boolean,
@@ -373,7 +487,7 @@ private class FakeExecutionService(
     ) -> List<DatabaseSchema> = { _, _, _ ->
         emptyList()
     },
-    private val onExecute: (DatabaseConnectionProfile, DatabaseCredential, String, Int) -> DatabaseQueryResult =
+    private val onExecute: suspend (DatabaseConnectionProfile, DatabaseCredential, String, Int) -> DatabaseQueryResult =
         { _, _, _, _ ->
             DatabaseQueryResult(emptyList(), emptyList(), 0L, 1L, false, emptyList())
         },
