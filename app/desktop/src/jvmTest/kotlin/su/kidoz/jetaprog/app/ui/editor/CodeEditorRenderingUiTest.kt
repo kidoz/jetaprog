@@ -72,6 +72,38 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun localEditsKeepTheirCaretAndExternalReplacementsAdoptTheRequestedSelection() =
+        runComposeUiTest {
+            val state =
+                mutableStateOf(
+                    EditorState(activeDocumentUri = DocumentUri.file("/w/input.kt"), content = "ab"),
+                )
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        state = state.value,
+                        onContentChange = { state.value = state.value.copy(content = it) },
+                    )
+                }
+            }
+
+            val field = onNode(hasSetTextAction())
+            field.performTextInput("1")
+            field.performTextInput("2")
+            assertEquals("12ab", displayedEditorText().text)
+            runOnIdle {
+                state.value =
+                    state.value.copy(
+                        content = "xy",
+                        cursor = Cursor(position = TextPosition(0, 1), anchor = TextPosition(0, 2)),
+                    )
+            }
+            assertEquals("xy", displayedEditorText().text)
+            field.performTextInput("3")
+            assertEquals("x3", displayedEditorText().text)
+        }
+
+    @Test
     fun rapidTabChangesRestoreTheLastDocumentsTextStyleAndSelection() =
         runComposeUiTest {
             val large =

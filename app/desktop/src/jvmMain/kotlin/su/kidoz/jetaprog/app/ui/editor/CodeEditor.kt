@@ -235,8 +235,14 @@ public fun CodeEditor(
         }
 
     // Track the text field value - keyed by document URI to reset when switching files
-    var textFieldValue by remember(state.activeDocumentUri) {
-        mutableStateOf(TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor)))
+    val field = remember(state.activeDocumentUri) { mutableStateOf(TextFieldValue()) }
+    // Adopt external edits before computing the projection. A model echo of a local edit
+    // must keep the field's selection and any in-progress input method composition.
+    var textFieldValue by remember(field, state.content) {
+        if (field.value.text != state.content) {
+            field.value = TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor))
+        }
+        field
     }
 
     val documentKey = state.activeDocumentUri?.value.orEmpty()
@@ -300,9 +306,6 @@ public fun CodeEditor(
                 }
         }
 
-    // Track last known content to detect external changes (file reload, undo from outside, etc.)
-    var lastKnownContent by remember(state.activeDocumentUri) { mutableStateOf(state.content) }
-
     val reportSelection: (String, TextRange, TextRange) -> Unit = { text, previous, current ->
         // The field can report a fresh edit before the new buffer has been composed.
         fun position(offset: Int): TextPosition =
@@ -332,7 +335,6 @@ public fun CodeEditor(
             expandFolds(hidden)
             return@edit
         }
-        lastKnownContent = result.text
         val previousSelection = textFieldValue.selection
         textFieldValue =
             TextFieldValue(
@@ -344,24 +346,6 @@ public fun CodeEditor(
     }
 
     val commentPrefix = remember(state.languageId) { CommentSyntax.lineCommentPrefix(state.languageId) }
-
-    // Handle external content changes (not from user typing): undo/redo, Format Document,
-    // an applied quick fix, a file reloaded from disk.
-    //
-    // Keyed on the content itself. Observing it through snapshotFlow did not work: the
-    // effect captures one immutable EditorState, and reading a field of it records no
-    // snapshot read, so the flow emitted once and never fired again.
-    LaunchedEffect(state.activeDocumentUri, state.content) {
-        val newContent = state.content
-        if (newContent != lastKnownContent && newContent != textFieldValue.text) {
-            // Follow the cursor and selection requested by the view model. Offsets are
-            // resolved against the new content, so shortened documents cannot leave an
-            // invalid Compose selection behind.
-            textFieldValue =
-                TextFieldValue(text = newContent, selection = selectionOfCursor(newContent, state.cursor))
-        }
-        lastKnownContent = newContent
-    }
 
     // The viewport belongs to the scroll state, which is recreated for every document: a
     // freshly opened file has none until its first layout. That state also bounds the end of
@@ -986,8 +970,6 @@ public fun CodeEditor(
                                 // and deleting it again could leave the new text equal to the
                                 // stale state.content and the deletion was never propagated.
                                 if (processed.text != oldText) {
-                                    // Update lastKnownContent to prevent LaunchedEffect from resetting cursor
-                                    lastKnownContent = processed.text
                                     onContentChange(processed.text)
 
                                     // Check for trigger characters to auto-trigger completion
