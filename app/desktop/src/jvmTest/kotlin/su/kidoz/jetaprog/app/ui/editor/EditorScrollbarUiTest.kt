@@ -216,6 +216,32 @@ class EditorScrollbarUiTest {
         }
 
     @Test
+    fun wheelStillMovesTheDocumentAfterReturningToLargeTabs() =
+        runComposeUiTest {
+            val files =
+                List(4) { tab ->
+                    EditorState(
+                        activeDocumentUri = DocumentUri.file("/w/large$tab.txt"),
+                        content = "line in file $tab\n".repeat(12_000),
+                    )
+                }
+            val state = mutableStateOf(files.first())
+            showEditor { state.value }
+            val field = onNode(hasSetTextAction())
+            repeat(8) { pass ->
+                runOnIdle { state.value = files[pass % files.size] }
+                onRoot().performMouseInput { moveTo(Offset(300f, 150f)) }
+                waitForIdle()
+                onRoot().performMouseInput { repeat(24) { scroll(3f) } }
+                waitForIdle()
+                assertTrue(field.scrollOffset() > 0f, "wheel did not advance on pass $pass")
+                onRoot().performMouseInput { repeat(24) { scroll(-3f) } }
+                waitForIdle()
+                assertEquals(0f, field.scrollOffset(), absoluteTolerance = 1f)
+            }
+        }
+
+    @Test
     fun shortDocumentIsDrawnFromTheTopAndNeverScrolls() =
         runComposeUiTest {
             showEditor { EditorState(content = "one\ntwo\nthree") }
@@ -264,6 +290,30 @@ class EditorScrollbarUiTest {
             }
         }
     }
+
+    @Test
+    fun deferredRowsPreviewTheSourceAndRenderWhenTheScrollbarJumps() =
+        runComposeUiTest {
+            val source = (1..12_000).joinToString("\n") { "line number $it" }
+            val state = EditorState(content = source, diagnostics = listOf(issue(8_000, DiagnosticSeverity.ERROR)))
+            showEditor { state }
+            onRoot().saveUiArtifacts("large-file-opening")
+            val field = onNode(hasSetTextAction())
+            assertEquals(0f, field.scrollOffset())
+            val bar = onNodeWithContentDescription("Editor scrollbar")
+            bar.performMouseInput { moveTo(Offset(10f, 200f)) }
+            mainClock.advanceTimeBy(500)
+            waitForIdle()
+            onNodeWithText("Issue at line 8001").assertIsDisplayed()
+            onNodeWithText("8001  line number 8001", substring = true).assertIsDisplayed()
+            onNodeWithContentDescription("Code preview").saveUiArtifacts("large-file-preview")
+            assertEquals(0f, field.scrollOffset())
+            bar.performMouseInput { click(Offset(10f, 200f)) }
+            waitForIdle()
+            assertEquals(4 + 8_000.5f * 21 - 150, field.scrollOffset(), absoluteTolerance = 1f)
+            onRoot().saveUiArtifacts("large-file-jump")
+            assertEquals(source.indexOf("line number 8001"), displayedEditorText().text.indexOf("line number 8001"))
+        }
 
     @Test
     fun hoveringAMarkPreviewsTheCodeAndClickingJumpsToTheMarkedRow() =

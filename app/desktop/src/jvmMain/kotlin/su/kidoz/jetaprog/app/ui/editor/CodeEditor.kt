@@ -67,8 +67,6 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
-import androidx.compose.ui.semantics.editableText
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -93,6 +91,7 @@ import su.kidoz.jetaprog.app.ui.debug.debugPreview
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
@@ -489,18 +488,24 @@ public fun CodeEditor(
         } else {
             syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
         }
+    // Keep source offsets through the selection and at least one page past the caret.
+    val requiredRows =
+        if (textStyle.fontFamily == JetaProgFonts.codeFont && documentLines.text.length >= LARGE_DOCUMENT_CHARS) {
+            requiredEditorRows(syntaxRows, documentLines.lineOfOffset(textFieldValue.selection.max))
+        } else {
+            null
+        }
     val paragraphs =
-        remember(projection, settings.wordWrap, settings.showWhitespace) {
+        remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows) {
             if (settings.wordWrap || settings.showWhitespace || projection.folds.isNotEmpty()) {
                 null
             } else {
-                editorParagraphs(documentLines)
+                editorParagraphs(documentLines, requiredRows)
             }
         }
-    val transformation =
+    val highlighted =
         remember(
             projection,
-            paragraphs,
             syntaxRange,
             state.tokens,
             tokenStyles,
@@ -511,26 +516,28 @@ public fun CodeEditor(
             settings.showWhitespace,
             usageMatches,
         ) {
-            val highlighted =
-                buildHighlightedText(
-                    projection.source,
-                    syntaxRange,
-                    state.tokens,
-                    tokenStyles,
-                    palette,
-                    state.findReplaceState.matches,
-                    state.findReplaceState.currentMatchIndex,
-                    diagnosticSpans,
-                    settings.showWhitespace,
-                    usageMatches,
-                )
+            buildHighlightedText(
+                projection.source,
+                syntaxRange,
+                state.tokens,
+                tokenStyles,
+                palette,
+                state.findReplaceState.matches,
+                state.findReplaceState.currentMatchIndex,
+                diagnosticSpans,
+                settings.showWhitespace,
+                usageMatches,
+            )
+        }
+    val transformation =
+        remember(projection, paragraphs, highlighted, settings.showWhitespace) {
             if (paragraphs == null && projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() &&
                 !settings.showWhitespace
             ) {
                 VisualTransformation.None
             } else {
                 val displayText = paragraphs?.highlight(highlighted.spanStyles) ?: projection.project(highlighted)
-                val displayed = TransformedText(displayText, projection)
+                val displayed = TransformedText(displayText, paragraphs?.viewport ?: projection)
                 VisualTransformation { input ->
                     // IME changes can reach the field before the next composition.
                     if (input.text == projection.source) displayed else VisualTransformation.None.filter(input)
@@ -948,6 +955,15 @@ public fun CodeEditor(
                             version = state.documentVersion,
                         ),
                     ) {
+                        val sourceSemantics =
+                            editorSourceSemantics(
+                                paragraphs,
+                                documentLines,
+                                highlighted,
+                                textLayout,
+                                field,
+                                reportSelection,
+                            )
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = change@{ newValue ->
@@ -1014,14 +1030,7 @@ public fun CodeEditor(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
-                                    .then(
-                                        if (paragraphs == null) {
-                                            Modifier
-                                        } else {
-                                            // Assistive technology must read the source line breaks.
-                                            Modifier.semantics { editableText = textFieldValue.annotatedString }
-                                        },
-                                    )
+                                    .then(sourceSemantics)
                                     // hasFocus, not isFocused: the scroll modifiers below carry a
                                     // focus target of their own, so the field is a descendant here.
                                     .onFocusChanged { textFieldFocused = it.hasFocus }
@@ -1386,6 +1395,7 @@ public fun CodeEditor(
                     layout = textLayout,
                     lines = documentLines,
                     projection = projection,
+                    deferred = paragraphs?.viewport != null,
                     diagnostics = state.diagnostics,
                     changes = state.lineChangeMarkers,
                     matches = state.findReplaceState.matches,

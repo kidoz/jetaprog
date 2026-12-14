@@ -75,6 +75,7 @@ private fun scrollbarMarks(
     layout: TextLayoutResult,
     lines: EditorLineIndex,
     projection: FoldProjection,
+    deferred: Boolean,
     diagnostics: List<Diagnostic>,
     changes: Map<Int, LineChangeMarker>,
     matches: List<FindMatch>,
@@ -82,7 +83,13 @@ private fun scrollbarMarks(
 ): List<Mark> {
     // Use the field's measured rows so both wrapped lines and collapsed imports map to the thumb.
     fun row(offset: Int): Int =
-        layout.getLineForOffset(projection.originalToTransformed(offset).coerceIn(0, layout.layoutInput.text.length))
+        if (deferred) {
+            lines.lineOfOffset(offset)
+        } else {
+            layout.getLineForOffset(
+                projection.originalToTransformed(offset).coerceIn(0, layout.layoutInput.text.length),
+            )
+        }
 
     return buildList {
         for ((line, change) in changes) {
@@ -174,6 +181,7 @@ internal fun EditorScrollbar(
     layout: State<TextLayoutResult?>,
     lines: EditorLineIndex,
     projection: FoldProjection,
+    deferred: Boolean,
     diagnostics: List<Diagnostic>,
     changes: Map<Int, LineChangeMarker>,
     matches: List<FindMatch>,
@@ -182,10 +190,23 @@ internal fun EditorScrollbar(
     val style = LocalScrollbarStyle.current
     val minimum = with(LocalDensity.current) { style.minimalHeight.toPx() }
     val markHeight = with(LocalDensity.current) { Dimensions.editorScrollbarMarkHeight.dp.toPx() }
-    val measured = layout.value
+    // A tab change may reach composition before the field reports its new line count.
+    val measured = layout.value?.takeIf { !deferred || it.lineCount == lines.lineCount }
     val marks =
-        remember(measured, projection, diagnostics, changes, matches, palette) {
-            measured?.let { scrollbarMarks(it, lines, projection, diagnostics, changes, matches, palette) }.orEmpty()
+        remember(measured, projection, deferred, diagnostics, changes, matches, palette) {
+            measured
+                ?.let {
+                    scrollbarMarks(
+                        it,
+                        lines,
+                        projection,
+                        deferred,
+                        diagnostics,
+                        changes,
+                        matches,
+                        palette,
+                    )
+                }.orEmpty()
         }
     val padding = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
     val track =
@@ -285,7 +306,7 @@ internal fun EditorScrollbar(
         if (pointer != null && !dragging && measured != null && scroll.viewportSize > 0) {
             val widthPx = with(LocalDensity.current) { width.roundToPx() }
             track.target(pointer, widthPx)?.let { target ->
-                ScrollbarPreview(measured, lines, projection, target, pointer.y.roundToInt())
+                ScrollbarPreview(measured, lines, projection, deferred, target, pointer.y.roundToInt())
             }
         }
     }
@@ -296,6 +317,7 @@ private fun ScrollbarPreview(
     layout: TextLayoutResult,
     lines: EditorLineIndex,
     projection: FoldProjection,
+    deferred: Boolean,
     target: Target,
     y: Int,
 ) {
@@ -325,12 +347,12 @@ private fun ScrollbarPreview(
             val first = (target.row - PREVIEW_CONTEXT).coerceAtLeast(0)
             val last = (target.row + PREVIEW_CONTEXT).coerceAtMost(layout.lineCount - 1)
             for (row in first..last) {
-                val start = layout.getLineStart(row)
-                val end = layout.getLineEnd(row, visibleEnd = true).coerceAtMost(start + PREVIEW_COLUMNS)
+                val start = if (deferred) lines.start(row) else layout.getLineStart(row)
+                val rowEnd = if (deferred) lines.end(row) else layout.getLineEnd(row, visibleEnd = true)
+                val end = rowEnd.coerceAtMost(start + PREVIEW_COLUMNS)
                 val number = lines.lineOfOffset(projection.transformedToOriginal(start)) + 1
                 val code =
-                    layout.layoutInput.text.text
-                        .substring(start, end)
+                    (if (deferred) lines.text else layout.layoutInput.text.text).substring(start, end)
                 Text(
                     "${number.toString().padStart(4)}  $code",
                     color = if (row == target.row) palette.textPrimary else palette.textSecondary,

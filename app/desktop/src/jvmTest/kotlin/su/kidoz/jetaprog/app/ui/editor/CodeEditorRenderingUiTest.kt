@@ -157,6 +157,57 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun navigatingBeyondTheOpeningRowsKeepsColumnsSelectionsAndTheFinalLineEditable() =
+        runComposeUiTest {
+            val text = "val target = 42\n".repeat(12_000) + "last"
+            val start = text.indexOf("val", text.length / 2)
+            val state = mutableStateOf(EditorState(content = text))
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        state = state.value,
+                        onContentChange = { state.value = state.value.copy(content = it) },
+                    )
+                }
+            }
+
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val first = editorLayout()
+            assertEquals(text.length, first.layoutInput.text.length)
+            assertTrue(first.getBoundingBox(start).top > first.getBoundingBox(0).top)
+            assertEquals(
+                "last",
+                first.layoutInput.text.text
+                    .takeLast(4),
+            )
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 5, false) }
+            val middle = editorLayout()
+            assertEquals(first.size, middle.size)
+            assertEquals(
+                "val target = 42",
+                middle.layoutInput.text.text
+                    .substring(start, start + 15),
+            )
+            field.performKeyInput { pressKey(Key.DirectionDown) }
+            assertEquals(
+                TextRange(start + 21),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true) }
+            assertEquals(first.size, editorLayout().size)
+            field.performTextInput("!")
+            runOnIdle { assertEquals(text + "!", state.value.content) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+            waitForIdle()
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -first.size.height.toFloat()) }
+            assertEquals(text.length + 1, displayedEditorText().length)
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 10, 4, false) }
+            field.performTextInput("X")
+            runOnIdle { assertEquals(text.replaceRange(4, start + 10, "X") + "!", state.value.content) }
+        }
+
+    @Test
     fun localEditsKeepTheirCaretAndExternalReplacementsAdoptTheRequestedSelection() =
         runComposeUiTest {
             val state =

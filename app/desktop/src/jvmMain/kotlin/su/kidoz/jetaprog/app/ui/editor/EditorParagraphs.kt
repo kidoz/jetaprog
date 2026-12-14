@@ -8,6 +8,8 @@ import androidx.compose.ui.unit.sp
 internal const val LARGE_DOCUMENT_CHARS = 64 * 1024
 internal const val PARAGRAPH_CACHE_FACTOR = 4
 private const val PARAGRAPH_LINES = 2048
+private const val FIRST_SECTION = 256
+private const val OPENING_LINES = FIRST_SECTION * 2
 private const val MAX_PARAGRAPH_CHARS = 128 * 1024
 private const val MAX_PARAGRAPHS = 64
 
@@ -16,9 +18,20 @@ internal class EditorParagraphs(
     private val text: String,
     private val ranges: List<AnnotatedString.Range<ParagraphStyle>>,
     private val separators: List<AnnotatedString.Range<SpanStyle>>,
+    val viewport: EditorViewport?,
 ) {
     fun highlight(spans: List<AnnotatedString.Range<SpanStyle>>): AnnotatedString =
-        AnnotatedString(text, spanStyles = spans + separators, paragraphStyles = ranges)
+        AnnotatedString(text, spanStyles = (viewport?.mapSpans(spans) ?: spans) + separators, paragraphStyles = ranges)
+}
+
+/** Update layout only as the viewport or selection approaches a paragraph boundary. */
+internal fun requiredEditorRows(
+    syntaxRows: IntRange,
+    caretRow: Int,
+): Int {
+    val required = maxOf(syntaxRows.last, caretRow + syntaxRows.count()) + 1
+    if (required <= OPENING_LINES) return OPENING_LINES
+    return ((required - 1) / PARAGRAPH_LINES + 1) * PARAGRAPH_LINES
 }
 
 /**
@@ -26,7 +39,10 @@ internal class EditorParagraphs(
  * empty row. A space at zero font size occupies its UTF-16 slot so hit testing, selections
  * and syntax offsets still address the source. Never feed this copy back into the field.
  */
-internal fun editorParagraphs(lines: EditorLineIndex): EditorParagraphs? {
+internal fun editorParagraphs(
+    lines: EditorLineIndex,
+    requiredRows: Int? = null,
+): EditorParagraphs? {
     val text = lines.text
     if (text.length < LARGE_DOCUMENT_CHARS || lines.lineCount <= PARAGRAPH_LINES ||
         lines.lineCount > MAX_PARAGRAPHS * PARAGRAPH_LINES || '\r' in text
@@ -34,23 +50,50 @@ internal fun editorParagraphs(lines: EditorLineIndex): EditorParagraphs? {
         return null
     }
 
-    // The resolver lives for more versions only when an ordinary edit reshapes at most
-    // a quarter of the buffer. Also cap the absolute size for unusually long lines.
-    val limit = minOf(MAX_PARAGRAPH_CHARS, text.length / PARAGRAPH_CACHE_FACTOR)
+    val defer = requiredRows != null && text.all { it == '\n' || it in ' '..'~' }
+    val sections = paragraphBoundaries(lines, defer) ?: return null
+    val firstDeferred =
+        if (defer) {
+            sections.firstOrNull {
+                it >= requiredRows && it + PARAGRAPH_LINES < lines.lineCount
+            }
+        } else {
+            null
+        }
+    val viewport = firstDeferred?.let { EditorViewport(lines, it) }
+    val display = viewport?.display() ?: text.toCharArray()
     val ranges = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
     val separators = mutableListOf<AnnotatedString.Range<SpanStyle>>()
     var start = 0
-    for (row in PARAGRAPH_LINES until lines.lineCount step PARAGRAPH_LINES) {
+    for (row in sections) {
         val end = lines.start(row)
-        // Leave blank rows, trailing whitespace and a final newline to the normal layout.
-        if (end == text.length || text[end - 2].isWhitespace()) continue
-        if (end - start > limit) return null
+        display[end - 1] = ' '
         ranges.add(AnnotatedString.Range(ParagraphStyle(), start, end))
         separators.add(AnnotatedString.Range(SpanStyle(fontSize = 0.sp), end - 1, end))
+        if (row == firstDeferred) break
         start = end
     }
-    if (ranges.isEmpty() || text.length - start > limit) return null
-    val display = text.toCharArray()
-    for (separator in separators) display[separator.start] = ' '
-    return EditorParagraphs(display.concatToString(), ranges, separators)
+    return EditorParagraphs(display.concatToString(), ranges, separators, viewport)
+}
+
+/** The smaller opening sections let us start editing before measuring the rest of the file. */
+private fun paragraphBoundaries(
+    lines: EditorLineIndex,
+    splitOpening: Boolean,
+): List<Int>? {
+    val text = lines.text
+    // Keep the original cap on the size of each section, including ones we may need later.
+    val limit = minOf(MAX_PARAGRAPH_CHARS, text.length / PARAGRAPH_CACHE_FACTOR)
+    val blocks = PARAGRAPH_LINES until lines.lineCount step PARAGRAPH_LINES
+    val rows = if (splitOpening) listOf(FIRST_SECTION, OPENING_LINES) + blocks else blocks
+    val sections = mutableListOf<Int>()
+    var start = 0
+    for (row in rows) {
+        val end = lines.start(row)
+        if (end == text.length || text[end - 2].isWhitespace()) continue
+        if (end - start > limit) return null
+        sections.add(row)
+        start = end
+    }
+    return sections.takeIf { it.isNotEmpty() && text.length - start <= limit }
 }
