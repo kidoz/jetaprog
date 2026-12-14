@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -200,6 +201,28 @@ class EditorViewModelSessionTest {
             assertEquals("edited A", restored.content)
             assertTrue(restored.activeTab?.isDirty == true)
             viewModel.dispose()
+        }
+
+    @Test
+    fun closingTheLastDocumentDropsHighlightingEvenWhenSemanticResultsArriveLate() =
+        runTest {
+            // Let the token collector resume only after the document has closed.
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val viewModel = EditorViewModel(fileSystem, settingsService)
+            try {
+                for (close in listOf(EditorIntent.CloseTab(0), EditorIntent.CloseAllTabs())) {
+                    val opened = viewModel.perform(EditorIntent.OpenFile("/project/A.kt"))
+                    assertTrue(opened.tokens.isNotEmpty())
+                    viewModel.perform(close)
+                    viewModel.perform(EditorIntent.ApplySemanticTokens(listOf(0, 4, 4, 0, 0), listOf("function")))
+                    advanceUntilIdle()
+                    val state = viewModel.state.value
+                    assertTrue(state.tabs.isEmpty())
+                    assertTrue(state.tokens.isEmpty())
+                }
+            } finally {
+                viewModel.dispose()
+            }
         }
 
     @Test

@@ -1269,7 +1269,7 @@ public class EditorViewModel(
             }
 
         if (newTabs.isEmpty()) {
-            dismissCompletion()
+            clearLastDocumentContext()
             updateState {
                 copy(
                     tabs = emptyList(),
@@ -1327,7 +1327,7 @@ public class EditorViewModel(
         lspDiagnostics.clear()
         lintDiagnostics.clear()
         diagnosticRows.clear()
-        dismissCompletion()
+        clearLastDocumentContext()
         updateState {
             copy(
                 tabs = emptyList(),
@@ -1402,6 +1402,12 @@ public class EditorViewModel(
     private fun resetDocumentContext() {
         dismissCompletion()
         layeredHighlighter.clearSemanticTokens()
+    }
+
+    private fun clearLastDocumentContext() {
+        resetDocumentContext()
+        // The highlighter outlives the tab. A late semantic result must not merge with its old tokens.
+        layeredHighlighter.setBaseTokens(TokenList(emptyList()))
     }
 
     private fun activateTab(
@@ -1884,6 +1890,7 @@ public class EditorViewModel(
         data: List<Int>,
         tokenTypes: List<String>,
     ) {
+        if (currentState.activeDocumentUri == null) return
         layeredHighlighter.applySemanticTokens(data, tokenTypes)
     }
 
