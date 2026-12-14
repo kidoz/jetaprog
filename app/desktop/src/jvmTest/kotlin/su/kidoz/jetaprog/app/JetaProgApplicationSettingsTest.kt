@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -22,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Stored settings must be in effect before the first frame is drawn: the theme picks the
@@ -82,6 +84,27 @@ class JetaProgApplicationSettingsTest {
             } finally {
                 app.shutdown()
                 root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun closingAProjectReleasesItsHandlersEvenIfTheServerNeverStarted() =
+        runTest {
+            val app = JetaProgApplication(settingsStorage = InMemorySettingsStorage())
+            try {
+                val server = app.mcpServer
+                registerIdeTools(server, app.fileSystem, currentSession = { null })
+                assertTrue(server.tools.list().isNotEmpty())
+                assertTrue(server.resources.list().isNotEmpty())
+                assertTrue(server.prompts.list().isNotEmpty())
+
+                app.closeProject()
+
+                assertTrue(server.tools.list().isEmpty())
+                assertTrue(server.resources.list().isEmpty())
+                assertTrue(server.prompts.list().isEmpty())
+            } finally {
+                app.shutdown()
             }
         }
 

@@ -328,7 +328,14 @@ public class JetaProgApplication(
 
     private suspend fun stopMcp() {
         withContext(Dispatchers.IO) {
-            mcpServer.stop()
+            // The project owns these handlers even when startup fails before the transport binds.
+            // Stop accepting requests before releasing the callbacks that capture the session.
+            with(mcpServer) {
+                stop()
+                tools.list().forEach { tools.unregister(it.name) }
+                resources.list().forEach { resources.unregister(it.uri) }
+                prompts.list().forEach { prompts.unregister(it.name) }
+            }
             clientConfig?.let { file ->
                 if (!file.delete() && file.exists()) {
                     notificationCenter.warning(
