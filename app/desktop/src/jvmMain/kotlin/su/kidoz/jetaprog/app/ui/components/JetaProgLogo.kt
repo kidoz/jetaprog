@@ -35,6 +35,6 @@ public fun rememberJetaProgIcon(): Painter =
         BitmapPainter(
             org.jetbrains.skia.Image
                 .makeFromEncoded(bytes)
-                .toComposeImageBitmap(),
+                .use { it.toComposeImageBitmap() },
         )
     }
