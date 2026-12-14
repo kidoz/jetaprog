@@ -24,8 +24,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -63,6 +71,17 @@ internal fun AgentAttentionSection(
     val approval = attention.approval
     var expanded by remember(approval?.id) { mutableStateOf(false) }
     val showingRequest = requestExpanded ?: expanded
+    val trigger = remember { FocusRequester() }
+    val choices = remember { FocusRequester() }
+
+    fun setExpanded(show: Boolean) {
+        expanded = show
+        onRequestExpandedChange?.invoke(show)
+    }
+    if (showingRequest && approval != null) {
+        // Opening a request must never focus an action that grants permission.
+        LaunchedEffect(approval.id) { trigger.requestFocus() }
+    }
     val colors = LocalIntelliJColors.current
     val statusText =
         when {
@@ -87,7 +106,14 @@ internal fun AgentAttentionSection(
     Column(
         modifier
             .fillMaxWidth()
-            .background(if (needsUser) colors.warning.copy(alpha = 0.06f) else colors.toolCardBackground),
+            .onPreviewKeyEvent { event ->
+                if (!showingRequest || approval == null || event.key != Key.Escape) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    trigger.requestFocus()
+                    setExpanded(false)
+                }
+                true
+            }.background(if (needsUser) colors.warning.copy(alpha = 0.06f) else colors.toolCardBackground),
         verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
     ) {
         FlowRow(
@@ -124,10 +150,11 @@ internal fun AgentAttentionSection(
                     AttentionButton(
                         if (showingRequest) "Hide request" else "Review request",
                         expanded = showingRequest,
-                        onClick = {
-                            expanded = !showingRequest
-                            onRequestExpandedChange?.invoke(expanded)
-                        },
+                        modifier =
+                            Modifier.focusRequester(trigger).focusProperties {
+                                if (showingRequest && approval.choices.isNotEmpty()) next = choices
+                            },
+                        onClick = { setExpanded(!showingRequest) },
                     )
                 }
                 if (attention.execution == AgentExecution.RUNNING && stopState != AgentStopState.STOPPING) {
@@ -139,14 +166,21 @@ internal fun AgentAttentionSection(
             }
         }
         if (approval != null && !showingRequest) {
-            Text(
-                text = approval.preview,
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = approval.preview,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRequestExpandedChange != null) KeyHint("F6")
+            }
         }
         if (attention.execution == AgentExecution.INTERRUPTED) {
             Text(
@@ -207,7 +241,9 @@ internal fun AgentAttentionSection(
                         ).verticalScroll(rememberScrollState())
                         .padding(horizontal = Spacing.sm.dp),
                 ) {
-                    ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
+                    ApprovalCard(approval, Modifier.focusRequester(choices)) {
+                        dispatch(AgentIntent.SelectApproval(approval.id, it))
+                    }
                 }
             }
         }
@@ -248,6 +284,7 @@ private const val SECONDS_PER_MINUTE: Long = 60
 private fun AttentionButton(
     text: String,
     expanded: Boolean? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -255,7 +292,7 @@ private fun AttentionButton(
         text,
         onClick,
         modifier =
-            Modifier
+            modifier
                 .onFocusChanged { focused = it.hasFocus }
                 .semantics {
                     role = Role.Button

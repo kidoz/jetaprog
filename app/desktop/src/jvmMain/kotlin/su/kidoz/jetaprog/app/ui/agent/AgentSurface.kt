@@ -255,13 +255,27 @@ internal fun AgentSurfaceContent(
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
     val promptFocus = remember { FocusRequester() }
-    val checks = agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
+    val checks =
+        remember(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits) {
+            agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
+        }
     val workspace = state.workspacePath.ifBlank { "Workspace unavailable" }
-    val files = reviewFiles(state.turns, state.reviewCounts, state.reviewConflicts)
     val reviewing = state.reviewVisible
     val workspaceReview = reviewing && state.reviewScope == ReviewScope.WORKSPACE
-    val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
-    var expandedPanel by remember(state.activeRecordId, attention.approval?.id) { mutableStateOf<TaskPanel?>(null) }
+    val attention =
+        remember(state.turns, state.isStreaming, state.error, state.interrupted) {
+            agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
+        }
+    var expandedPanel by remember(state.workspacePath, state.activeRecordId, attention.approval?.id) {
+        mutableStateOf<TaskPanel?>(null)
+    }
+    var returnToPrompt by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
+    LaunchedEffect(expandedPanel, returnToPrompt) {
+        if (returnToPrompt && expandedPanel != TaskPanel.APPROVAL) {
+            returnToPrompt = false
+            promptFocus.requestFocus()
+        }
+    }
     var confirmFullAccess by remember { mutableStateOf(false) }
     var annotationSeq by remember(state.activeRecordId) { mutableStateOf(0L) }
     var pendingAnnotation by remember(state.activeRecordId) { mutableStateOf<ReviewAnnotationTarget?>(null) }
@@ -296,7 +310,20 @@ internal fun AgentSurfaceContent(
         val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
         var compactPanel by remember(compact) { mutableStateOf(false) }
         val panelVisible = if (compact) compactPanel else state.taskPanelVisible
-        Column(modifier = Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+        val reviewShortcut =
+            Modifier.onPreviewKeyEvent { event ->
+                if (attention.approval == null || event.key != Key.F6 || event.isShiftPressed ||
+                    event.isCtrlPressed || event.isMetaPressed || event.isAltPressed
+                ) {
+                    return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyUp) {
+                    returnToPrompt = true
+                    expandedPanel = if (expandedPanel == TaskPanel.APPROVAL) null else TaskPanel.APPROVAL
+                }
+                true
+            }
+        Column(modifier = reviewShortcut.fillMaxSize().background(LocalIntelliJColors.current.background)) {
             // A project that is no Git repository shows the strip only once a worktree is open.
             if (
                 switcher != null &&

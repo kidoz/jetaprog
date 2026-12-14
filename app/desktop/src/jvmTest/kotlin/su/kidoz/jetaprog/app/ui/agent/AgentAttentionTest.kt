@@ -33,6 +33,17 @@ class AgentAttentionTest {
     }
 
     @Test
+    fun firstPendingRequestWinsAcrossTurnsAndDuplicateFileEditsCountOnce() {
+        val next = approval.copy(id = "next")
+        val history =
+            turns(approval.copy(id = "done", resolved = true), diff) +
+                Turn.Agent("running", "", listOf(approval, next, diff.copy(id = "second")))
+        val attention = agentAttention(history, true, null)
+        assertEquals(approval, attention.approval)
+        assertEquals(1, attention.pendingFiles)
+    }
+
+    @Test
     fun settledOrHistoricalApprovalsCannotRequestPermissionAgain() {
         assertNull(agentAttention(turns(approval.copy(resolved = true)), true, null).approval)
         assertNull(agentAttention(turns(approval), false, null).approval)

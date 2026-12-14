@@ -32,7 +32,18 @@ internal fun agentAttention(
     interrupted: Boolean = false,
 ): AgentAttention {
     val failure = error?.takeIf { it.isNotBlank() }
-    val blocks = turns.filterIsInstance<Turn.Agent>().flatMap { it.blocks }
+    var approval: Block.Approval? = null
+    val pending = mutableSetOf<String>()
+    for (turn in turns) {
+        if (turn !is Turn.Agent) continue
+        for (index in turn.blocks.indices) {
+            val block = turn.blocks[index]
+            if (isStreaming && approval == null && block is Block.Approval && !block.resolved) approval = block
+            if (block is Block.Diff && block.decision == DiffDecision.PROPOSED) {
+                pending.add(block.absolutePath.ifBlank { block.fileName })
+            }
+        }
+    }
     return AgentAttention(
         execution =
             when {
@@ -41,20 +52,8 @@ internal fun agentAttention(
                 interrupted -> AgentExecution.INTERRUPTED
                 else -> AgentExecution.IDLE
             },
-        approval =
-            if (isStreaming) {
-                blocks.filterIsInstance<Block.Approval>().firstOrNull {
-                    !it.resolved
-                }
-            } else {
-                null
-            },
-        pendingFiles =
-            blocks
-                .filterIsInstance<Block.Diff>()
-                .filter { it.decision == DiffDecision.PROPOSED }
-                .distinctBy { it.absolutePath.ifBlank { it.fileName } }
-                .size,
+        approval = approval,
+        pendingFiles = pending.size,
         failure = failure,
     )
 }

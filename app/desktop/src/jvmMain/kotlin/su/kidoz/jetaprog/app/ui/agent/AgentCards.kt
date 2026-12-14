@@ -554,6 +554,7 @@ private fun DecisionPill(decision: DiffDecision) {
 @Composable
 internal fun ApprovalCard(
     block: Block.Approval,
+    choicesModifier: Modifier = Modifier,
     onSelect: (optionId: String) -> Unit,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
@@ -635,7 +636,7 @@ internal fun ApprovalCard(
         }
         if (!block.resolved && block.choices.isNotEmpty()) {
             FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+                modifier = choicesModifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
