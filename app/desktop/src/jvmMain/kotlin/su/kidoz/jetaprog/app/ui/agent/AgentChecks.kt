@@ -40,49 +40,61 @@ internal fun agentChecks(
     isStreaming: Boolean,
     hasUnsavedEdits: Boolean = false,
 ): List<AgentCheck> =
-    turns.filterIsInstance<Turn.Agent>().flatMap { turn ->
-        turn.blocks.filterIsInstance<Block.Tool>().filter { it.kind == "execute" }.map { tool ->
-            val status =
-                when {
-                    tool.status == ToolStatus.RUNNING && isStreaming && turn === turns.lastOrNull() -> {
-                        CheckStatus.RUNNING
-                    }
+    buildList {
+        for (turn in turns) {
+            if (turn !is Turn.Agent) continue
+            for (tool in turn.blocks) {
+                if (tool !is Block.Tool || tool.kind != "execute") continue
+                val status =
+                    when {
+                        tool.status == ToolStatus.RUNNING && isStreaming && turn === turns.lastOrNull() -> {
+                            CheckStatus.RUNNING
+                        }
 
-                    tool.checkRevision == null -> {
-                        CheckStatus.UNVERIFIED
-                    }
+                        tool.checkRevision == null -> {
+                            CheckStatus.UNVERIFIED
+                        }
 
-                    hasUnsavedEdits || tool.checkRevision != workspaceRevision -> {
-                        CheckStatus.STALE
-                    }
+                        hasUnsavedEdits || tool.checkRevision != workspaceRevision -> {
+                            CheckStatus.STALE
+                        }
 
-                    tool.status == ToolStatus.FAILED -> {
-                        CheckStatus.FAILED
-                    }
+                        tool.status == ToolStatus.FAILED -> {
+                            CheckStatus.FAILED
+                        }
 
-                    tool.status != ToolStatus.OK || tool.exitCode == null -> {
-                        CheckStatus.UNVERIFIED
-                    }
+                        tool.status != ToolStatus.OK || tool.exitCode == null -> {
+                            CheckStatus.UNVERIFIED
+                        }
 
-                    tool.exitCode != 0 -> {
-                        CheckStatus.FAILED
-                    }
+                        tool.exitCode != 0 -> {
+                            CheckStatus.FAILED
+                        }
 
-                    else -> {
-                        CheckStatus.PASSED
+                        else -> {
+                            CheckStatus.PASSED
+                        }
                     }
-                }
-            AgentCheck(tool, status, turn.id)
+                add(AgentCheck(tool, status, turn.id))
+            }
         }
     }
+
+private val checkPriority =
+    listOf(CheckStatus.RUNNING, CheckStatus.FAILED, CheckStatus.STALE, CheckStatus.UNVERIFIED, CheckStatus.PASSED)
 
 /** Compact overview; failures and uncertain evidence take precedence over a successful command. */
 internal fun checkSummary(checks: List<AgentCheck>): String {
     if (checks.isEmpty()) return "Not run"
-    val priority =
-        listOf(CheckStatus.RUNNING, CheckStatus.FAILED, CheckStatus.STALE, CheckStatus.UNVERIFIED, CheckStatus.PASSED)
-    val latest = checks.groupBy { it.tool.command ?: "${it.turnId}:${it.tool.id}" }.values.map { it.last() }
-    return priority.first { status -> latest.any { it.status == status } }.label
+    // The most recent attempt supersedes earlier runs of the same command.
+    val seen = HashSet<String>()
+    var highest = checkPriority.lastIndex
+    for (check in checks.asReversed()) {
+        val key = check.tool.command ?: "${check.turnId}:${check.tool.id}"
+        if (seen.add(key)) highest = minOf(highest, checkPriority.indexOf(check.status))
+        if (highest == 0) break
+    }
+    return checkPriority[highest].label
 }
 
 /** Explanation displayed with the original command output. */

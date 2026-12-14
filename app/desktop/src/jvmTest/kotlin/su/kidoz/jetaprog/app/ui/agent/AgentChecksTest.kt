@@ -65,6 +65,17 @@ class AgentChecksTest {
         assertEquals(false, isCheckInput("/project", "/project-other/src/Main.kt"))
     }
 
+    @Test
+    fun summaryUsesLatestAttemptsAndKeepsUnrelatedFailures() {
+        val failed = check(command(exitCode = 1).copy(command = "build"))
+        val passed = check(command().copy(command = "build"))
+        val other = check(command(exitCode = 1).copy(command = "test"))
+        assertEquals("Passed", checkSummary(listOf(failed, passed)))
+        assertEquals("Failed", checkSummary(listOf(failed, other, passed)))
+        assertEquals("Failed", checkSummary(listOf(passed, failed)))
+        assertEquals("Running", checkSummary(listOf(other, passed.copy(status = CheckStatus.RUNNING))))
+    }
+
     private fun check(
         tool: Block.Tool,
         revision: Long = 0,

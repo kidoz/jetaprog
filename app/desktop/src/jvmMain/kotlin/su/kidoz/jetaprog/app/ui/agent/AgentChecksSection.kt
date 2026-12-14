@@ -137,7 +137,7 @@ internal fun AgentChecksSection(
                     modifier = Modifier.weight(1f),
                 )
                 StatusChip(
-                    text = checkSummary(checks),
+                    text = remember(checks) { checkSummary(checks) },
                     tone = checkStatusTone(checks),
                 )
             }
