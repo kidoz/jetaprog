@@ -1,15 +1,22 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -28,10 +35,13 @@ import kotlin.test.assertTrue
 
 /** Inspect the actual field layout, including visual transformations, independently of the source buffer. */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.displayedEditorText(): AnnotatedString {
+internal fun ComposeUiTest.displayedEditorText(): AnnotatedString = editorLayout().layoutInput.text
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.editorLayout(): TextLayoutResult {
     val layouts = mutableListOf<TextLayoutResult>()
     onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-    return layouts.single().layoutInput.text
+    return layouts.single()
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -53,22 +63,97 @@ class CodeEditorRenderingUiTest {
             var edited = ""
             setContent { JetaProgTheme { CodeEditor(state = state.value, onContentChange = { edited = it }) } }
 
-            fun layout(): TextLayoutResult {
-                val layouts = mutableListOf<TextLayoutResult>()
-                onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                return layouts.single()
-            }
-
-            val first = layout()
+            val first = editorLayout()
             runOnIdle { state.value = file.copy(documentVersion = 2, content = content + "a") }
-            assertSame(first.layoutInput.fontFamilyResolver, layout().layoutInput.fontFamilyResolver)
+            assertSame(first.layoutInput.fontFamilyResolver, editorLayout().layoutInput.fontFamilyResolver)
             runOnIdle { state.value = file.copy(documentVersion = 16, content = content + "ab") }
-            val next = layout()
+            val next = editorLayout()
             assertNotSame(first.layoutInput.fontFamilyResolver, next.layoutInput.fontFamilyResolver)
             assertEquals(first.getBoundingBox(5), next.getBoundingBox(5))
             assertEquals(first.layoutInput.text.spanStyles, next.layoutInput.text.spanStyles)
             onNode(hasSetTextAction()).performTextInput("answer")
             runOnIdle { assertEquals(content.replaceFirst("target", "answer") + "ab", edited) }
+        }
+
+    @Test
+    fun paragraphBoundariesPreserveSourceRowsClicksAndKeyboardEdits() =
+        runComposeUiTest {
+            val line = "val target = 42\n"
+            val content = line.repeat(12_000)
+            val state =
+                mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/input.kt"), content = content))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    CodeEditor(
+                        state = state.value,
+                        onContentChange = { state.value = state.value.copy(content = it) },
+                    )
+                }
+            }
+
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val layout = editorLayout()
+            assertEquals(12_001, layout.lineCount)
+            assertEquals(content, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val breaks =
+                layout.layoutInput.text.paragraphStyles
+                    .map { it.end }
+                    .filter { it < content.length }
+            assertTrue(breaks.size >= 2)
+            for (next in breaks) {
+                val row = next / line.length - 1
+                assertEquals(next, layout.getLineStart(row + 1))
+                assertEquals(next - 1, layout.getLineEnd(row, visibleEnd = true))
+                assertEquals(row, layout.getLineForOffset(next - 1))
+                assertEquals(row + 1, layout.getLineForOffset(next))
+                val middle = (layout.getLineTop(row) + layout.getLineBottom(row)) / 2
+                assertEquals(next - 1, layout.getOffsetForPosition(Offset(layout.size.width + 10f, middle)))
+            }
+            val next = breaks.first()
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 1, next - 1, true) }
+            field.performKeyInput { pressKey(Key.DirectionRight) }
+            assertEquals(TextRange(next), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            field.performKeyInput { pressKey(Key.Backspace) }
+            val joined = content.removeRange(next - 1, next)
+            runOnIdle { assertEquals(joined, state.value.content) }
+            field.performTextInput("\n")
+            runOnIdle { assertEquals(content, state.value.content) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 2, next + 1, true) }
+            field.performTextInput("X")
+            runOnIdle { assertEquals(content.replaceRange(next - 2, next + 1, "X"), state.value.content) }
+        }
+
+    @Test
+    fun largeTabsReuseBoundedLayoutsUntilRotationAndRespectDisplaySettings() =
+        runComposeUiTest {
+            val file =
+                EditorState(activeDocumentUri = DocumentUri.file("/w/input.kt"), content = "val x = 1\n".repeat(12_000))
+            val state = mutableStateOf(file)
+            val settings = mutableStateOf(EditorSettings.DEFAULT)
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = state.value, settings = settings.value, onContentChange = {})
+                }
+            }
+
+            val first = editorLayout().layoutInput
+            assertTrue(first.text.paragraphStyles.isNotEmpty())
+            val second = file.copy(activeDocumentUri = DocumentUri.file("/w/other.kt"), content = file.content + "end")
+            runOnIdle { state.value = second }
+            val switched = editorLayout().layoutInput
+            assertSame(first.fontFamilyResolver, switched.fontFamilyResolver)
+            assertEquals(
+                second.content,
+                onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            runOnIdle { state.value = second.copy(documentVersion = 64) }
+            assertNotSame(first.fontFamilyResolver, editorLayout().layoutInput.fontFamilyResolver)
+
+            runOnIdle { settings.value = EditorSettings.DEFAULT.copy(wordWrap = true) }
+            assertEquals(second.content, displayedEditorText().text)
+            runOnIdle { settings.value = EditorSettings.DEFAULT.copy(showWhitespace = true) }
+            assertTrue(displayedEditorText().paragraphStyles.isEmpty())
         }
 
     @Test

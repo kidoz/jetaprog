@@ -67,6 +67,8 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -487,9 +489,18 @@ public fun CodeEditor(
         } else {
             syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
         }
+    val paragraphs =
+        remember(projection, settings.wordWrap, settings.showWhitespace) {
+            if (settings.wordWrap || settings.showWhitespace || projection.folds.isNotEmpty()) {
+                null
+            } else {
+                editorParagraphs(documentLines)
+            }
+        }
     val transformation =
         remember(
             projection,
+            paragraphs,
             syntaxRange,
             state.tokens,
             tokenStyles,
@@ -513,10 +524,13 @@ public fun CodeEditor(
                     settings.showWhitespace,
                     usageMatches,
                 )
-            if (projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() && !settings.showWhitespace) {
+            if (paragraphs == null && projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() &&
+                !settings.showWhitespace
+            ) {
                 VisualTransformation.None
             } else {
-                val displayed = TransformedText(projection.project(highlighted), projection)
+                val displayText = paragraphs?.highlight(highlighted.spanStyles) ?: projection.project(highlighted)
+                val displayed = TransformedText(displayText, projection)
                 VisualTransformation { input ->
                     // IME changes can reach the field before the next composition.
                     if (input.text == projection.source) displayed else VisualTransformation.None.filter(input)
@@ -928,7 +942,11 @@ public fun CodeEditor(
                         textContextMenu,
                         bringIntoViewSpec,
                         editorSelectionColors,
-                        editorFontResolver(documentKey, textFieldValue.text.length, state.documentVersion),
+                        editorFontResolver(
+                            documentKey = if (paragraphs == null) documentKey else null,
+                            length = textFieldValue.text.length,
+                            version = state.documentVersion,
+                        ),
                     ) {
                         BasicTextField(
                             value = textFieldValue,
@@ -996,6 +1014,14 @@ public fun CodeEditor(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
+                                    .then(
+                                        if (paragraphs == null) {
+                                            Modifier
+                                        } else {
+                                            // Assistive technology must read the source line breaks.
+                                            Modifier.semantics { editableText = textFieldValue.annotatedString }
+                                        },
+                                    )
                                     // hasFocus, not isFocused: the scroll modifiers below carry a
                                     // focus target of their own, so the field is a descendant here.
                                     .onFocusChanged { textFieldFocused = it.hasFocus }
@@ -1386,21 +1412,23 @@ public data class EditorDebugInfo(
     val onToggleBreakpoint: (Int) -> Unit,
 )
 
-private const val LARGE_DOCUMENT_CHARS = 64 * 1024
 private const val LARGE_DOCUMENT_VERSIONS = 16
 
 /**
  * Skia keeps shaped paragraphs in the font resolver's native cache. Keep large buffers out
- * of the window-wide cache and let old layouts go on a tab switch or after a batch of edits.
+ * of the window-wide cache. Only bounded paragraphs share a resolver across tabs (null key).
+ * Both paths release old layouts after a batch of edits.
  */
 @Composable
 private fun editorFontResolver(
-    documentKey: String,
+    documentKey: String?,
     length: Int,
     version: Int,
 ): FontFamily.Resolver {
     if (length < LARGE_DOCUMENT_CHARS) return LocalFontFamilyResolver.current
-    return remember(documentKey, version / LARGE_DOCUMENT_VERSIONS) { createFontFamilyResolver() }
+    val factor = if (documentKey == null) PARAGRAPH_CACHE_FACTOR else 1
+    val batchSize = LARGE_DOCUMENT_VERSIONS * factor
+    return remember(documentKey, version / batchSize) { createFontFamilyResolver() }
 }
 
 /**
