@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,7 +69,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -381,7 +382,10 @@ internal fun AgentSurfaceContent(
                             AgentReviewPanel(
                                 state = state,
                                 dispatch = dispatch,
-                                files = files,
+                                files =
+                                    remember(state.turns, state.reviewCounts, state.reviewConflicts) {
+                                        reviewFiles(state.turns, state.reviewCounts, state.reviewConflicts)
+                                    },
                                 checks = checks,
                                 pendingAnnotation = pendingAnnotation,
                                 modifier = if (workspaceReview) Modifier.weight(1f) else Modifier,
@@ -930,12 +934,12 @@ private fun ConversationList(
     val saved = state.taskNavigation.tasks[state.activeRecordId]?.view ?: AgentConversationView()
     val listState =
         remember(state.workspacePath, state.activeRecordId) {
-            val anchor =
-                state.turns.indexOfFirst { it.id == saved.turnId }.takeIf { it >= 0 }
-                    ?: saved.index.coerceIn(0, state.turns.lastIndex.coerceAtLeast(0))
-            LazyListState(anchor, saved.offset.coerceAtLeast(0))
+            LazyListState(saved.anchorIn(state.turns), if (saved.followOutput) 0 else saved.offset.coerceAtLeast(0))
         }
     val turns by rememberUpdatedState(state.turns)
+    val navigation = rememberCoroutineScope()
+    val transcriptFocus = remember { FocusRequester() }
+    var reading by remember { mutableStateOf(false) }
     var followOutput by remember(listState) { mutableStateOf(saved.followOutput) }
     var autoScrolling by remember(listState) { mutableStateOf(false) }
     LaunchedEffect(listState) {
@@ -953,44 +957,82 @@ private fun ConversationList(
         }.collect { (ready, scroll, view) ->
             if (ready) {
                 val (scrolling, atLatest) = scroll
-                if (atLatest) {
-                    followOutput = true
-                } else if (scrolling) {
-                    followOutput = false
-                }
+                // Temporary Markdown placeholders and resizes are not requests to resume following.
+                if (scrolling) followOutput = atLatest
                 state.activeRecordId?.let { id ->
                     dispatch(AgentIntent.SaveConversationView(id, view.copy(followOutput = followOutput)))
                 }
             }
         }
     }
-    val viewportHeight by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.height } }
-    LaunchedEffect(listState, state.turns, followOutput, viewportHeight) {
-        if (followOutput && state.turns.isNotEmpty()) {
-            autoScrolling = true
-            try {
-                listState.scrollToItem(state.turns.lastIndex, Int.MAX_VALUE)
-            } finally {
-                autoScrolling = false
+    // Markdown can finish layout after the last text chunk. Follow the measured end, not the chunk count.
+    LaunchedEffect(listState, followOutput) {
+        if (!followOutput) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.canScrollForward && !listState.isScrollInProgress) {
+                listState.layoutInfo.totalItemsCount - 1
+            } else {
+                null
+            }
+        }.collect { last ->
+            if (last != null && last >= 0 && followOutput) {
+                autoScrolling = true
+                try {
+                    listState.scrollToItem(last, Int.MAX_VALUE)
+                } finally {
+                    autoScrolling = false
+                }
             }
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxWidth < Dimensions.agentTranscriptCompactWidth.dp
+        val showFooter = !followOutput && maxHeight >= Dimensions.agentIntroMinHeight.dp
+        val jump = {
+            followOutput = true
+            transcriptFocus.requestFocus()
+            Unit
+        }
         LazyColumn(
             state = listState,
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .then(
-                        if (!followOutput) {
-                            Modifier.padding(
-                                end = (Dimensions.toolbarIcon + Spacing.xs).dp,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ).semantics {
+                    .then(if (showFooter) Modifier.padding(bottom = Dimensions.panelHeaderHeight.dp) else Modifier)
+                    .focusRequester(transcriptFocus)
+                    .onFocusChanged { reading = it.isFocused }
+                    .focusOutline()
+                    .onPreviewKeyEvent { event ->
+                        if (!reading || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.MoveHome -> {
+                                navigation.launch {
+                                    followOutput = false
+                                    listState.scrollToItem(0)
+                                }
+                            }
+
+                            Key.MoveEnd -> {
+                                followOutput = true
+                            }
+
+                            Key.PageUp, Key.PageDown -> {
+                                val direction = if (event.key == Key.PageUp) -1 else 1
+                                navigation.launch {
+                                    followOutput = false
+                                    val page = listState.layoutInfo.viewportSize.height
+                                    listState.scrollBy(direction * page.toFloat())
+                                    if (!listState.canScrollForward) followOutput = true
+                                }
+                            }
+
+                            else -> {
+                                return@onPreviewKeyEvent false
+                            }
+                        }
+                        true
+                    }.focusable()
+                    .semantics {
                         contentDescription = "Conversation"
                         stateDescription = if (followOutput) "Following output" else "Scroll paused"
                     },
@@ -1014,10 +1056,57 @@ private fun ConversationList(
                 }
             }
         }
-        if (!followOutput) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(bottom = Spacing.sm.dp)) {
-                IconActionButton(Icons.Default.ArrowDownward, "Jump to latest", { followOutput = true })
+        if (showFooter) {
+            ReadingFooter(compact, reading, jump, Modifier.align(Alignment.BottomCenter))
+        } else if (!followOutput) {
+            Box(Modifier.align(Alignment.BottomEnd).background(LocalIntelliJColors.current.surface)) {
+                IconActionButton(Icons.Default.ArrowDownward, "Jump to latest", jump)
             }
+        }
+    }
+}
+
+@Composable
+private fun ReadingFooter(
+    compact: Boolean,
+    reading: Boolean,
+    jump: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = LocalIntelliJColors.current
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(Dimensions.panelHeaderHeight.dp)
+                .background(colors.toolCardBackground)
+                .padding(horizontal = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (compact) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Text("Scroll paused", color = colors.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+        }
+        Row(
+            modifier =
+                Modifier
+                    .focusOutline()
+                    .semantics { contentDescription = "Jump to latest" }
+                    .clickable(role = Role.Button, onClick = jump)
+                    .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                    .padding(horizontal = Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Icon(
+                Icons.Default.ArrowDownward,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
+            Text("Jump to latest", color = colors.textPrimary, fontSize = 12.sp)
+            if (reading && !compact) KeyHint("End")
         }
     }
 }
@@ -1761,13 +1850,16 @@ private fun AgentComposer(
     val queueing = state.isStreaming || state.queuedPrompts.isNotEmpty()
     var focused by remember { mutableStateOf(false) }
     var historyCursor by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(-1) }
-    val userHistory =
-        remember(state.turns) {
-            state.turns
+    // Output chunks replace the last turn frequently. Read history only on a recall gesture.
+    val userHistory by remember(state.turns) {
+        val turns = state.turns
+        lazy {
+            turns
                 .filterIsInstance<Turn.User>()
                 .map { it.text }
                 .asReversed()
         }
+    }
     val mention = mentionQuery(input)
     val suggestions =
         remember(input, state.commands, state.mentionFiles, state.editorAvailability) {
@@ -1923,10 +2015,10 @@ private fun AgentComposer(
                                         true
                                     }
 
-                                    !menuOpen && userHistory.isNotEmpty() &&
-                                        event.key == Key.DirectionUp &&
+                                    !menuOpen && event.key == Key.DirectionUp &&
                                         (input.isEmpty() || historyCursor >= 0) &&
-                                        !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed -> {
+                                        !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed &&
+                                        userHistory.isNotEmpty() -> {
                                         if (event.type == KeyEventType.KeyDown) {
                                             val next = (historyCursor + 1).coerceAtMost(userHistory.lastIndex)
                                             historyCursor = next
@@ -1941,7 +2033,7 @@ private fun AgentComposer(
                                         if (event.type == KeyEventType.KeyDown) {
                                             val next = historyCursor - 1
                                             historyCursor = next
-                                            val text = if (next < 0) "" else userHistory[next]
+                                            val text = userHistory.getOrNull(next).orEmpty()
                                             dispatch(AgentIntent.SetComposerInput(text))
                                         }
                                         true
