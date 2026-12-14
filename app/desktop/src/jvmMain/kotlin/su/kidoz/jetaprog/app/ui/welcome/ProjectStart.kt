@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.welcome
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,13 +48,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
-import su.kidoz.jetaprog.app.ui.components.SessionSkeleton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -140,44 +144,120 @@ internal fun FirstProjectPane(
 @Composable
 internal fun ProjectOpeningPane(
     attempt: ProjectOpening,
+    accentIndex: Int?,
     onIntent: (WelcomeIntent) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val name = File(attempt.path).name.ifEmpty { attempt.path }
-    Column(
+    val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
+    Box(
         Modifier
             .fillMaxSize()
-            .background(
-                colors.background,
-            ).verticalScroll(rememberScrollState())
-            .padding(Spacing.xl.dp),
-        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            .background(colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(Spacing.lg.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            if (attempt.failure == null) "Opening $name…" else "Could not open $name",
-            color = colors.textPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        SelectionContainer { Text(attempt.path, color = colors.textSecondary, fontSize = 13.sp) }
-        if (attempt.failure == null) {
-            SessionSkeleton()
-        } else {
-            SelectionContainer { Text(attempt.failure, color = colors.error, fontSize = 13.sp) }
-            val retry = remember { FocusRequester() }
-            LaunchedEffect(retry) { retry.requestFocus() }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        Column(
+            Modifier
+                .widthIn(max = Dimensions.dialogMinWidth.dp)
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.surface)
+                .border(Dimensions.dividerThickness.dp, colors.border, shape)
+                .padding(Spacing.lg.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
             ) {
-                IntelliJButton("Retry", {
-                    onIntent(WelcomeIntent.Open(attempt.path))
-                }, Modifier.focusRequester(retry), style = ButtonStyle.PRIMARY)
-                IntelliJButton("Open another folder", { onIntent(WelcomeIntent.OpenProject) })
-                IntelliJButton("Back to projects", { onIntent(WelcomeIntent.OpeningChanged(null)) })
+                if (accentIndex != null) {
+                    ProjectTile(name, accentIndex)
+                } else {
+                    Icon(
+                        Icons.Filled.FolderOpen,
+                        null,
+                        Modifier.size(Dimensions.brandIconSize.dp),
+                        tint = colors.iconFolder,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp)) {
+                    Text(
+                        if (attempt.failure == null) "Opening $name…" else "Could not open $name",
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    SelectionContainer {
+                        Text(
+                            attempt.path,
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = if (attempt.failure == null) 2 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (attempt.failure == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(Dimensions.activeRule.dp),
+                    color = colors.accent,
+                    trackColor = colors.surfaceContainer,
+                )
+                // Keep short opens quiet. Only the detail label waits, never the editor.
+                var showDetail by remember(attempt.path) { mutableStateOf(false) }
+                LaunchedEffect(attempt.path) {
+                    delay(OPENING_DETAIL_DELAY_MS)
+                    showDetail = true
+                }
+                Text(
+                    if (showDetail) attempt.stage.description() else "Preparing project…",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            } else {
+                ProjectOpeningFailure(attempt.path, attempt.failure, onIntent)
             }
         }
+    }
+}
+
+private const val OPENING_DETAIL_DELAY_MS = 350L
+
+private fun ProjectOpeningStage.description(): String =
+    when (this) {
+        ProjectOpeningStage.CHECKING_FOLDER -> "Checking project folder…"
+        ProjectOpeningStage.PREPARING_PROJECT -> "Preparing project…"
+        ProjectOpeningStage.RESTORING_SESSIONS -> "Restoring agent sessions…"
+        ProjectOpeningStage.LOADING_PLUGINS -> "Loading project plugins…"
+        ProjectOpeningStage.RESTORING_WORKSPACE -> "Restoring workspace…"
+        ProjectOpeningStage.FINISHING -> "Connecting project services…"
+    }
+
+@Composable
+private fun ProjectOpeningFailure(
+    path: String,
+    failure: String,
+    onIntent: (WelcomeIntent) -> Unit,
+) {
+    SelectionContainer { Text(failure, color = LocalIntelliJColors.current.error, fontSize = 13.sp) }
+    val retry = remember { FocusRequester() }
+    LaunchedEffect(retry) { retry.requestFocus() }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        IntelliJButton("Retry", {
+            onIntent(WelcomeIntent.Open(path))
+        }, Modifier.focusRequester(retry), style = ButtonStyle.PRIMARY)
+        IntelliJButton("Open another folder", { onIntent(WelcomeIntent.OpenProject) })
+        IntelliJButton("Back to projects", { onIntent(WelcomeIntent.OpeningChanged(null)) })
     }
 }
 

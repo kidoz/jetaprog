@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.ui.dialogs.filepicker.FilePickerViewModel
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeViewModel
 import su.kidoz.jetaprog.app.viewmodel.CloneRepositoryViewModel
@@ -271,43 +272,42 @@ public class JetaProgApplication(
     }
 
     private suspend fun startProject(projectPath: String) {
+        suspend fun report(stage: ProjectOpeningStage) {
+            welcomeViewModel.perform(WelcomeIntent.OpeningChanged(ProjectOpening(projectPath, stage = stage)))
+        }
+
+        report(ProjectOpeningStage.PREPARING_PROJECT)
         stopSession()
         val server = newProjectMcpServer()
         mcpServer = server
         var starting: ProjectSession? = null
         try {
-            settingsService.initialize(projectPath)
-            val newSession =
-                ProjectSession(
-                    projectPath = projectPath,
-                    fileSystem = fileSystem,
-                    processExecutor = processExecutor,
-                    settingsService = settingsService,
-                    lintEngine = lintEngine,
-                    lintProviderRegistry = lintProviderRegistry,
-                    languageServerManager = languageServerManager,
-                    databaseProfileStore = databaseProfileStore,
-                    databaseCredentialStore = databaseCredentialStore,
-                    notificationCenter = notificationCenter,
-                    pluginDialogRequests = pluginDialogRequests,
-                    keymapManager = keymapManager,
-                    ideMcpEndpoint = {
-                        server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
-                    },
-                    approveGradle = {
-                        gradleApprovals.confirm(
-                            title = "Allow Gradle for this project?",
-                            message =
-                                "Gradle can run code from $projectPath on your computer. " +
-                                    "Allow builds and sync for this session only if you trust this project. " +
-                                    "Deny to continue editing without Gradle.",
-                        )
-                    },
-                )
-            starting = newSession
-            initializeSession(server, newSession)
+            // Only a fully published session can serve requests, even if the server binds first.
+            registerProjectTools(server) { _session.value?.takeIf { it === starting } }
+            supervisorScope {
+                val startup = async(Dispatchers.IO) { server.start() }
+                settingsService.initialize(projectPath)
+                val newSession =
+                    withContext(Dispatchers.Default) {
+                        // Retain ownership for cleanup even if cancellation wins the dispatch back to Main.
+                        createProjectSession(projectPath, server).also { starting = it }
+                    }
+                newSession.initialize(::report)
+                report(ProjectOpeningStage.FINISHING)
+                try {
+                    startup.await()
+                    server.endpoint?.let { endpoint ->
+                        clientConfig = writeProjectMcpConfig(projectPath, endpoint, requireNotNull(server.authToken))
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
+                }
+                _session.value = newSession
+            }
+            // The editor can render while the recent-project list is persisted.
             recordRecentProject(projectPath)
-            _session.value = newSession
         } finally {
             if (_session.value == null) {
                 withContext(NonCancellable) {
@@ -390,38 +390,53 @@ public class JetaProgApplication(
         }
     }
 
-    private suspend fun initializeSession(
+    private fun createProjectSession(
+        projectPath: String,
         server: EmbeddedMcpServer,
-        session: ProjectSession,
+    ): ProjectSession =
+        ProjectSession(
+            projectPath = projectPath,
+            fileSystem = fileSystem,
+            processExecutor = processExecutor,
+            settingsService = settingsService,
+            lintEngine = lintEngine,
+            lintProviderRegistry = lintProviderRegistry,
+            languageServerManager = languageServerManager,
+            databaseProfileStore = databaseProfileStore,
+            databaseCredentialStore = databaseCredentialStore,
+            notificationCenter = notificationCenter,
+            pluginDialogRequests = pluginDialogRequests,
+            keymapManager = keymapManager,
+            ideMcpEndpoint = {
+                server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
+            },
+            approveGradle = {
+                gradleApprovals.confirm(
+                    title = "Allow Gradle for this project?",
+                    message =
+                        "Gradle can run code from $projectPath on your computer. " +
+                            "Allow builds and sync for this session only if you trust this project. " +
+                            "Deny to continue editing without Gradle.",
+                )
+            },
+        )
+
+    private fun registerProjectTools(
+        server: EmbeddedMcpServer,
+        currentSession: () -> ProjectSession?,
     ) {
         registerIdeTools(
             server = server,
             fileSystem = fileSystem,
-            currentSession = { _session.value?.takeIf { it === session } },
+            currentSession = currentSession,
             onDestructiveTool = { message ->
                 notificationCenter.info(title = "MCP agent action", message = message)
             },
             approve = { action, description ->
-                _session.value === session &&
-                    approveMcpAction(session, action, description) &&
-                    _session.value === session
+                val session = currentSession()
+                session != null && approveMcpAction(session, action, description) && currentSession() === session
             },
         )
-        // The server can bind while plugins load. Tools only see the published session,
-        // and the client configuration is written after both initializations succeed.
-        supervisorScope {
-            val startup = async(Dispatchers.IO) { server.start() }
-            session.initialize()
-            try {
-                startup.await()
-                val endpoint = server.endpoint ?: return@supervisorScope
-                clientConfig = writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
-            }
-        }
     }
 
     private suspend fun approveMcpAction(

@@ -73,6 +73,9 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningPane
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -151,6 +154,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                 JetaProgLogo()
                 JetaProgLogo(modifier = Modifier.size(Dimensions.activityBarWidth.dp))
             }
+        }
+
+        GallerySection("Welcome · Opening a project") {
+            ProjectOpeningSample()
         }
 
         GallerySection("Agent · Questions and review feedback") {
@@ -675,4 +682,15 @@ internal fun DiagnosticListSample() {
         diagnostics,
         modifier = Modifier.size(Dimensions.toolWindowMaxWidth.dp, Dimensions.toolWindowDefaultBottomHeight.dp),
     )
+}
+
+@Composable
+internal fun ProjectOpeningSample() {
+    Box(Modifier.size(Dimensions.dialogNewProjectWidth.dp, Dimensions.welcomeActionMenuHeight.dp)) {
+        ProjectOpeningPane(
+            attempt = ProjectOpening(MAIN_CHECKOUT_PATH, stage = ProjectOpeningStage.RESTORING_WORKSPACE),
+            accentIndex = 0,
+            onIntent = {},
+        )
+    }
 }

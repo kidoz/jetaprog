@@ -333,7 +333,13 @@ private fun windowTitle(app: JetaProgApplication): String {
     val session by app.session.collectAsState()
     val currentSession = session
     return if (currentSession == null) {
-        "JetaProg — Welcome"
+        val welcome by app.welcomeViewModel.state.collectAsState()
+        val opening = welcome.opening
+        if (opening != null && opening.failure == null) {
+            "Opening ${File(opening.path).name.ifEmpty { opening.path }}…"
+        } else {
+            "JetaProg — Welcome"
+        }
     } else {
         sessionTitle(currentSession)
     }

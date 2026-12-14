@@ -22,11 +22,33 @@ public data class RecentProject(
     val accentIndex: Int,
 )
 
+/** The operation currently holding up the editor handoff. */
+public enum class ProjectOpeningStage {
+    /** Check the requested directory before replacing a session. */
+    CHECKING_FOLDER,
+
+    /** Load settings and construct project services. */
+    PREPARING_PROJECT,
+
+    /** Recover saved checkouts and conversations. */
+    RESTORING_SESSIONS,
+
+    /** Detect workspace features and activate bundled plugins. */
+    LOADING_PLUGINS,
+
+    /** Reopen the previous layout, tabs and cursor positions. */
+    RESTORING_WORKSPACE,
+
+    /** Finish connecting the project services before publishing the session. */
+    FINISHING,
+}
+
 /** A project being opened, or a failed attempt that can be retried. */
 @Immutable
 public data class ProjectOpening(
     val path: String,
     val failure: String? = null,
+    val stage: ProjectOpeningStage = ProjectOpeningStage.CHECKING_FOLDER,
 )
 
 /**

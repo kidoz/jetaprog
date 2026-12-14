@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.newproject.NewProjectIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.app.ui.welcome.RecentProject
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeContent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
@@ -169,6 +170,44 @@ class OnboardingUiTest {
             onNodeWithText("Open").performClick()
             runOnIdle { assertEquals(listOf<WelcomeIntent>(WelcomeIntent.OpenProject), intents) }
         }
+
+    @Test
+    fun projectOpeningShowsTheLatestStageWithoutFlashingEveryStep() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                val path = if (dark) projects.first().path else "/projects/workspaces/clients/desktop/atlas"
+                val attempt = ProjectOpening(path, stage = ProjectOpeningStage.LOADING_PLUGINS)
+                val state = mutableStateOf(WelcomeState(recents = projects, opening = attempt))
+                setContent {
+                    Box(Modifier.size(640.dp, 360.dp)) {
+                        JetaProgTheme(darkTheme = dark, uiScale = if (dark) 1f else 2f) {
+                            WelcomeContent(state.value, SettingsState(), 0L, {}, {}, {})
+                        }
+                    }
+                }
+                mainClock.advanceTimeBy(80)
+                onNodeWithText("Opening atlas…").assertIsDisplayed()
+                onNodeWithText(path).assertIsDisplayed()
+                onNodeWithText("Preparing project…").assertIsDisplayed()
+                onNodeWithText("Loading project plugins…").assertDoesNotExist()
+                mainClock.advanceTimeBy(500)
+                onNodeWithText("Loading project plugins…").assertIsDisplayed()
+                runOnIdle {
+                    val restoring = attempt.copy(stage = ProjectOpeningStage.RESTORING_WORKSPACE)
+                    state.value = state.value.copy(opening = restoring)
+                }
+                mainClock.advanceTimeBy(48)
+                onNodeWithText("Restoring workspace…").assertIsDisplayed()
+                onNodeWithText("Loading project plugins…").assertDoesNotExist()
+                onRoot().saveUiArtifacts("hub-restoring-$dark")
+                mainClock.autoAdvance = true
+                runOnIdle { state.value = WelcomeState(recents = projects) }
+                onNodeWithText("Opening atlas…").assertDoesNotExist()
+                onNodeWithText("atlas").assertIsDisplayed()
+            }
+        }
+    }
 
     @Test
     fun failedOpenCanRetryBrowseOrReturn() =

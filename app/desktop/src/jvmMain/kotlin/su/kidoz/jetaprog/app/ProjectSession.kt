@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.adapter.EditorServiceBridge
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentCheckoutStore
@@ -71,6 +72,7 @@ import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
 import su.kidoz.jetaprog.app.ui.navigation.handleNavigationKeyEvent
+import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.app.viewmodel.AgentAttentionTracker
 import su.kidoz.jetaprog.app.viewmodel.AgentSessionHost
 import su.kidoz.jetaprog.app.viewmodel.AgentSessionViewModel
@@ -785,8 +787,18 @@ public class ProjectSession(
      * Initializes all project-scoped services.
      * Registers bundled plugins, activates eager ones, and starts listening for activation triggers.
      */
-    public suspend fun initialize() {
+    public suspend fun initialize(): Unit = initialize {}
+
+    internal suspend fun initialize(report: suspend (ProjectOpeningStage) -> Unit) {
+        report(ProjectOpeningStage.RESTORING_SESSIONS)
         agentSessionHost.restore()
+        report(ProjectOpeningStage.LOADING_PLUGINS)
+        withContext(Dispatchers.Default) { initializeProjectServices() }
+        report(ProjectOpeningStage.RESTORING_WORKSPACE)
+        restoreWorkspaceState()
+    }
+
+    private suspend fun initializeProjectServices() {
         // Register the embedded Kotlin language server, backed by the shared
         // symbol index. Navigation prefers LSP answers, so features migrate to
         // the server automatically as it gains capabilities.
@@ -886,9 +898,6 @@ public class ProjectSession(
                     editorService.setVisibleEditors(editor?.let(::listOf).orEmpty())
                 }
         }
-
-        // Restore the previous editing session (open tabs, active tab, cursor)
-        restoreWorkspaceState()
     }
 
     /**

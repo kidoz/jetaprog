@@ -401,3 +401,10 @@ private fun ToolWindowHeaderPreview() {
 private fun DiagnosticListPreview() {
     JetaProgTheme { DiagnosticListSample() }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun ProjectOpeningPreview() {
+    JetaProgTheme { ProjectOpeningSample() }
+}

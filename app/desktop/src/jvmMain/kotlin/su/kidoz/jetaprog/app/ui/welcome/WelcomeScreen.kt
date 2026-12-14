@@ -148,7 +148,9 @@ internal fun WelcomeContent(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         if (state.opening != null) {
-            ProjectOpeningPane(state.opening, onIntent)
+            val attempt = state.opening
+            val recent = state.recents.firstOrNull { it.path == attempt.path }
+            ProjectOpeningPane(attempt, recent?.accentIndex, onIntent)
             return@BoxWithConstraints
         }
         val compact = maxWidth < Dimensions.welcomeRailBreakpoint.dp || maxHeight < Dimensions.welcomeRailMinHeight.dp
@@ -612,22 +614,7 @@ private fun RecentRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(Dimensions.inputHeight.dp)
-                    .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
-                    .background(welcomeTileAccent(index = project.accentIndex)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = project.name.take(1).uppercase(),
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = JetaProgFonts.jetBrainsMono,
-            )
-        }
+        ProjectTile(project.name, project.accentIndex)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = project.name,
@@ -727,6 +714,29 @@ private fun pluralize(
 ): String {
     val suffix = if (value == 1L) "" else "s"
     return "$value $unit$suffix ago"
+}
+
+@Composable
+internal fun ProjectTile(
+    name: String,
+    accentIndex: Int,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(Dimensions.inputHeight.dp)
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
+                .background(welcomeTileAccent(index = accentIndex)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.take(1).uppercase(),
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = JetaProgFonts.jetBrainsMono,
+        )
+    }
 }
 
 /**
