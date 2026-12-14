@@ -14,9 +14,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -205,6 +207,50 @@ class CodeEditorRenderingUiTest {
             field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 10, 4, false) }
             field.performTextInput("X")
             runOnIdle { assertEquals(text.replaceRange(4, start + 10, "X") + "!", state.value.content) }
+        }
+
+    @Test
+    fun deepArrowKeysRetainThePreferredColumnAcrossShortAndEmptyRows() =
+        runComposeUiTest {
+            val prefix = "val target = 42\n".repeat(10_999)
+            val text = prefix + "abcdefghijk\nab\n\nabcdefghijk\n" + "val target = 42\n".repeat(1_000)
+            val state = mutableStateOf(EditorState(content = text))
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = state.value, onContentChange = { state.value = state.value.copy(content = it) })
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val first = prefix.length + 8
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true) }
+
+            fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            for (relative in listOf(14, 15, 24)) {
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                assertEquals(TextRange(prefix.length + relative), selection())
+            }
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { repeat(3) { pressKey(Key.DirectionUp) } } }
+            assertEquals(TextRange(prefix.length + 24, first), selection())
+            field.performTextInput("!")
+            runOnIdle { assertEquals(text.replaceRange(first, prefix.length + 24, "!"), state.value.content) }
+        }
+
+    @Test
+    fun wordNavigationAtDocumentEndStaysInTheSourceBuffer() =
+        runComposeUiTest {
+            val text = "val target = 42\n".repeat(12_000)
+            setContent { JetaProgTheme { CodeEditor(state = EditorState(content = text), onContentChange = {}) } }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true) }
+            field.performKeyInput {
+                withKeyDown(if (DefaultKeymap.isMac) Key.AltLeft else Key.CtrlLeft) { pressKey(Key.DirectionRight) }
+            }
+            assertEquals(
+                TextRange(text.length),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
         }
 
     @Test

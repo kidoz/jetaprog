@@ -9,6 +9,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,13 +21,18 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -291,6 +297,62 @@ class CodeEditorScrollUiTest {
             // Too close to the start to have a viewport third above it: the scroll stops at the top.
             jumpTo(2)
             assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun distantJumpsKeepTheTargetVisibleAndClicksEditTheDisplayedSourceRow() =
+        runComposeUiTest {
+            val text = (1..12_000).joinToString("\n") { "val row$it = $it" }
+            val lines = EditorLineIndex(text)
+            val state = mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/rows.kt"), content = text))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            waitForIdle()
+            val extent = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+            for (row in listOf(10_999, 512, 8_192, 1_023, 10_999)) {
+                runOnIdle { state.syncCaretTo(row, CaretScroll.Center) }
+                waitForIdle()
+                assertEquals(offsetForJumpTo(row), field.scrollOffset(), absoluteTolerance = 1f)
+                assertEquals(
+                    extent,
+                    field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue(),
+                )
+                assertEquals(
+                    lines.start(row),
+                    field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange].end,
+                )
+                onNodeWithText((row + 1).toString()).assertIsDisplayed()
+            }
+            onRoot().saveUiArtifacts("large-file-destination")
+            field.performMouseInput { click(Offset(right - 40f, 114f)) }
+            val end = lines.end(10_999)
+            assertEquals(end, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange].end)
+            field.performTextInput("!")
+            assertEquals(
+                text.substring(0, end) + "!" + text.substring(end),
+                field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            onRoot().saveUiArtifacts("large-file-edited")
+        }
+
+    @Test
+    fun arrowKeysRevealEachNewPageInADeferredFile() =
+        runComposeUiTest {
+            val text = "val target = 42\n".repeat(12_000)
+            val state = mutableStateOf(EditorState(content = text))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            runOnIdle { state.syncCaretTo(8178, CaretScroll.Center) }
+            waitForIdle()
+            repeat(22) {
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                waitForIdle()
+            }
+            assertEquals(8200 * 16, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange].end)
+            assertTrue(field.scrollOffset() > offsetForJumpTo(8178))
+            onNodeWithText("8201").assertIsDisplayed()
         }
 
     @Test

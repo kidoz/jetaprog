@@ -18,48 +18,78 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 
 /**
- * Keep complete rows through the viewport and caret. A newline reserves each deferred row.
- * Retain the widest row to keep horizontal scrolling stable and the final row for document end.
+ * Keep the opening rows, visible pages and both ends of a selection in source order.
+ * Each intervening row still owns its newline, so scrolling never changes the line grid.
+ * Preserve the widest row for horizontal scrolling and the last row for document end.
  * Only suitable for unwrapped, printable ASCII in the bundled monospaced font.
  */
 internal class EditorViewport(
     private val lines: EditorLineIndex,
     private val first: Int,
+    windows: List<IntRange> = emptyList(),
 ) : OffsetMapping {
-    private val start = lines.start(first)
+    private val prefix = lines.start(first)
     private val last = lines.lineCount - 1
-    private val widest = (0..last).maxBy { lines.end(it) - lines.start(it) }
-    private val width = if (widest in first until last) lines.end(widest) - lines.start(widest) else 0
-    private val wideStart = start + widest - first
-    private val lastStart = start + last - first + width
+    private val starts = IntArray(lines.lineCount - first)
+    private val length: Int
+
+    init {
+        val widest = (0..last).maxBy { lines.end(it) - lines.start(it) }
+        // Preserve the words just beyond each page. Word navigation may cross a long
+        // run of blank lines before the next layout can reveal the destination.
+        val retained = BooleanArray(lines.lineCount)
+        for (window in windows) {
+            val from = window.first.coerceIn(0, last)
+            val to = window.last.coerceIn(from, last)
+            retained.fill(true, from, to + 1)
+            (from - 1 downTo first).firstOrNull(::hasWord)?.let { retained[it] = true }
+            (maxOf(first, to + 1)..last).firstOrNull(::hasWord)?.let { retained[it] = true }
+        }
+        var offset = prefix
+        for (row in first..last) {
+            starts[row - first] = offset
+            if (row == widest || row == last || retained[row]) {
+                offset += lines.end(row) - lines.start(row)
+            }
+            if (row < last) offset++
+        }
+        length = offset
+    }
+
+    private fun hasWord(row: Int): Boolean =
+        (lines.start(row) until lines.end(row)).any { !lines.text[it].isWhitespace() }
+
+    private fun end(index: Int): Int = if (index == starts.lastIndex) length else starts[index + 1] - 1
 
     fun display(): CharArray {
-        val text = lines.text
-        val result = CharArray(lastStart + text.length - lines.start(last)) { '\n' }
-        text.toCharArray(result, 0, 0, start)
-        if (width > 0) text.toCharArray(result, wideStart, lines.start(widest), lines.end(widest))
-        text.toCharArray(result, lastStart, lines.start(last))
+        val result = CharArray(length) { '\n' }
+        lines.text.toCharArray(result, 0, 0, prefix)
+        for (i in starts.indices) {
+            val count = end(i) - starts[i]
+            if (count == 0) continue
+            val start = lines.start(first + i)
+            lines.text.toCharArray(result, starts[i], start, start + count)
+        }
         return result
     }
 
     override fun originalToTransformed(offset: Int): Int {
-        if (offset < start) return offset
+        if (offset < prefix) return offset
         val row = lines.lineOfOffset(offset)
-        val column = if (row == widest || row == last) offset - lines.start(row) else 0
-        return start + row - first + column + if (row > widest) width else 0
+        val index = row - first
+        return minOf(starts[index] + (offset - lines.start(row)), end(index))
     }
 
-    override fun transformedToOriginal(offset: Int): Int =
-        when {
-            offset < start -> offset
-            offset >= lastStart -> lines.start(last) + offset - lastStart
-            width > 0 && offset in wideStart..wideStart + width -> lines.start(widest) + offset - wideStart
-            else -> lines.start(first + offset - start - if (offset > wideStart) width else 0)
-        }
+    override fun transformedToOriginal(offset: Int): Int {
+        if (offset < prefix) return offset
+        val found = starts.binarySearch(offset)
+        val index = if (found >= 0) found else -found - 2
+        return lines.start(first + index) + (offset - starts[index])
+    }
 
     fun mapSpans(spans: List<AnnotatedString.Range<SpanStyle>>): List<AnnotatedString.Range<SpanStyle>> =
         spans.mapNotNull { span ->
-            if (span.end <= start) return@mapNotNull span
+            if (span.end <= prefix) return@mapNotNull span
             val from = originalToTransformed(span.start)
             val to = originalToTransformed(span.end)
             if (from < to) AnnotatedString.Range(span.item, from, to) else null
@@ -85,7 +115,10 @@ internal fun editorSourceSemantics(
     val measurer = rememberTextMeasurer(cacheSize = 1)
     val source =
         remember(lines, highlighted) {
-            lazy { editorParagraphs(lines, lines.lineCount)?.highlight(highlighted.spanStyles) ?: highlighted }
+            lazy {
+                editorParagraphs(lines, listOf(0 until lines.lineCount))?.highlight(highlighted.spanStyles)
+                    ?: highlighted
+            }
         }
     return Modifier.semantics {
         editableText = field.value.annotatedString

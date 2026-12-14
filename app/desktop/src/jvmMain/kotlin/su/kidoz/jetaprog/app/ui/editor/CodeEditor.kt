@@ -118,6 +118,7 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxColor
 import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.TokenStyle
 import su.kidoz.jetaprog.settings.model.EditorSettings
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -356,15 +357,20 @@ public fun CodeEditor(
     val scrollToLine: suspend (Int, CaretScroll) -> Unit = { line, scroll ->
         val viewportHeight = awaitViewport()
         val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
-        verticalScrollState.animateScrollTo(
+        val destination =
             caretScrollOffset(
                 scroll = scroll,
                 lineTop = revealedLine(line) * lineHeight,
                 lineHeight = lineHeight,
                 viewportTop = verticalScrollState.value,
                 viewportHeight = viewportHeight,
-            ),
-        )
+            )
+        // A distant jump has no overlapping rows. Avoid laying out every intervening page.
+        if (abs(destination - verticalScrollState.value) > viewportHeight) {
+            verticalScrollState.scrollTo(destination)
+        } else {
+            verticalScrollState.animateScrollTo(destination)
+        }
     }
 
     /** Whether [line] lies wholly inside the viewport. */
@@ -488,10 +494,14 @@ public fun CodeEditor(
         } else {
             syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
         }
-    // Keep source offsets through the selection and at least one page past the caret.
+    // Keep the viewport, caret and selection anchor independently addressable.
     val requiredRows =
         if (textStyle.fontFamily == JetaProgFonts.codeFont && documentLines.text.length >= LARGE_DOCUMENT_CHARS) {
-            requiredEditorRows(syntaxRows, documentLines.lineOfOffset(textFieldValue.selection.max))
+            requiredEditorRows(
+                syntaxRows,
+                documentLines.lineOfOffset(textFieldValue.selection.end),
+                documentLines.lineOfOffset(textFieldValue.selection.start),
+            )
         } else {
             null
         }
@@ -503,6 +513,37 @@ public fun CodeEditor(
                 editorParagraphs(documentLines, requiredRows)
             }
         }
+    val viewportNavigation =
+        if (paragraphs?.viewport != null) {
+            remember(documentLines) { EditorViewportNavigation(documentLines) }
+        } else {
+            null
+        }
+    val selectFromKeyboard: (TextRange) -> Unit = { selection ->
+        val old = textFieldValue
+        if (old.selection != selection) {
+            textFieldValue = old.copy(selection = selection, composition = null)
+            reportSelection(old.text, old.selection, selection)
+            // We consumed the key before BasicTextField could scroll the caret into view.
+            val position = documentLines.position(selection.end)
+            val top = verticalScrollState.value
+            val target =
+                caretScrollOffset(
+                    CaretScroll.Keep,
+                    (position.line * lineHeightPxF).roundToInt(),
+                    lineHeightPxF.roundToInt(),
+                    top,
+                    verticalScrollState.viewportSize,
+                )
+            if (target != top) verticalScrollState.dispatchRawDelta((target - top).toFloat())
+            val x = editorPaddingStartPx + position.column * charWidthPx - horizontalScrollState.value
+            val right = horizontalScrollState.viewportSize - charWidthPx
+            when {
+                x < editorPaddingStartPx -> horizontalScrollState.dispatchRawDelta(x - editorPaddingStartPx)
+                x > right -> horizontalScrollState.dispatchRawDelta(x - right)
+            }
+        }
+    }
     val highlighted =
         remember(
             projection,
@@ -1246,6 +1287,15 @@ public fun CodeEditor(
                                                         false
                                                     }
                                                 }
+                                            }
+
+                                            viewportNavigation?.handle(
+                                                keyEvent,
+                                                textFieldValue.selection,
+                                                select = selectFromKeyboard,
+                                                edit = applyEdit,
+                                            ) == true -> {
+                                                true
                                             }
 
                                             // Run action (e.g. execute SQL statement at caret/selection): Cmd/Ctrl+Enter

@@ -42,6 +42,37 @@ class EditorViewportTest {
     }
 
     @Test
+    fun farApartAnchorViewportAndCaretKeepIndependentSourceOffsets() {
+        val text = (0 until 12_000).joinToString("\n") { "row number $it" }
+        val lines = EditorLineIndex(text)
+        val windows = requiredEditorRows(6_050..6_241, caretRow = 10_999, anchorRow = 2_500)
+        val viewport = assertNotNull(editorParagraphs(lines, windows)?.viewport)
+        val display = EditorLineIndex(viewport.display().concatToString())
+        assertEquals(lines.lineCount, display.lineCount)
+        assertTrue(display.text.length < text.length / 3)
+        for (row in listOf(2_500, 6_050, 6_144, 6_241, 10_999, 11_999)) {
+            val offset = lines.start(row) + 3
+            val mapped = viewport.originalToTransformed(offset)
+            assertEquals(display.start(row) + 3, mapped)
+            assertEquals(offset, viewport.transformedToOriginal(mapped))
+        }
+        for (row in listOf(1_500, 4_000, 9_000)) {
+            assertEquals(display.start(row), display.end(row))
+        }
+        for (offset in 0..display.text.length) {
+            assertEquals(offset, viewport.originalToTransformed(viewport.transformedToOriginal(offset)))
+        }
+    }
+
+    @Test
+    fun wordMotionCanReachAcrossAnEntirePageOfBlankLines() {
+        val lines = EditorLineIndex("opening\\nprevious\\n" + "\\n".repeat(900) + "next\\nend")
+        val viewport = EditorViewport(lines, 1, listOf(400..600))
+        val displayed = viewport.display().concatToString()
+        assertTrue("previous" in displayed && "next" in displayed)
+    }
+
+    @Test
     fun spansAcrossDeferredRowsStayWithinTheLayout() {
         val lines = EditorLineIndex("a\nb\nlongest line\nxyz\n")
         val viewport = EditorViewport(lines, 1)
@@ -72,9 +103,17 @@ class EditorViewportTest {
         }
         for (row in listOf(0, 512, 2048, 8200, 11999)) {
             val page = requiredEditorRows(0..127, row)
-            val layout = assertNotNull(editorParagraphs(lines, page))
-            val through = lines.start((row + 128).coerceAtMost(12_000))
-            assertEquals(through, layout.viewport?.originalToTransformed(through) ?: through)
+            val viewport = assertNotNull(editorParagraphs(lines, page)?.viewport)
+            val display = viewport.display().concatToString()
+            assertTrue(display.length < text.length / 2)
+            for (visible in (row - 128).coerceAtLeast(0)..(row + 128).coerceAtMost(11_999)) {
+                val start = lines.start(visible)
+                val end = lines.end(visible)
+                val from = viewport.originalToTransformed(start)
+                val to = viewport.originalToTransformed(end)
+                assertEquals(text.substring(start, end), display.substring(from, to))
+                assertEquals(end, viewport.transformedToOriginal(to))
+            }
         }
     }
 }

@@ -24,14 +24,27 @@ internal class EditorParagraphs(
         AnnotatedString(text, spanStyles = (viewport?.mapSpans(spans) ?: spans) + separators, paragraphStyles = ranges)
 }
 
-/** Update layout only as the viewport or selection approaches a paragraph boundary. */
+// Round outwards so a short scroll or moving by a line reuses the same layout.
 internal fun requiredEditorRows(
     syntaxRows: IntRange,
     caretRow: Int,
-): Int {
-    val required = maxOf(syntaxRows.last, caretRow + syntaxRows.count()) + 1
-    if (required <= OPENING_LINES) return OPENING_LINES
-    return ((required - 1) / PARAGRAPH_LINES + 1) * PARAGRAPH_LINES
+    anchorRow: Int = caretRow,
+): List<IntRange> {
+    fun pages(
+        start: Int,
+        end: Int,
+    ): IntRange {
+        val first = start.coerceAtLeast(0) / FIRST_SECTION
+        val last = end / FIRST_SECTION
+        return first * FIRST_SECTION until (last + 1) * FIRST_SECTION
+    }
+
+    val margin = syntaxRows.count()
+    return buildList {
+        add(pages(syntaxRows.first, syntaxRows.last))
+        add(pages(caretRow - margin, caretRow + margin))
+        if (anchorRow != caretRow) add(pages(anchorRow - margin, anchorRow + margin))
+    }
 }
 
 /**
@@ -41,7 +54,7 @@ internal fun requiredEditorRows(
  */
 internal fun editorParagraphs(
     lines: EditorLineIndex,
-    requiredRows: Int? = null,
+    requiredRows: List<IntRange>? = null,
 ): EditorParagraphs? {
     val text = lines.text
     if (text.length < LARGE_DOCUMENT_CHARS || lines.lineCount <= PARAGRAPH_LINES ||
@@ -53,14 +66,14 @@ internal fun editorParagraphs(
     val defer = requiredRows != null && text.all { it == '\n' || it in ' '..'~' }
     val sections = paragraphBoundaries(lines, defer) ?: return null
     val firstDeferred =
-        if (defer) {
+        if (defer && requiredRows.none { it.first == 0 && it.last >= lines.lineCount - 1 }) {
             sections.firstOrNull {
-                it >= requiredRows && it + PARAGRAPH_LINES < lines.lineCount
+                it >= OPENING_LINES && it + PARAGRAPH_LINES < lines.lineCount
             }
         } else {
             null
         }
-    val viewport = firstDeferred?.let { EditorViewport(lines, it) }
+    val viewport = firstDeferred?.let { EditorViewport(lines, it, requiredRows.orEmpty()) }
     val display = viewport?.display() ?: text.toCharArray()
     val ranges = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
     val separators = mutableListOf<AnnotatedString.Range<SpanStyle>>()
