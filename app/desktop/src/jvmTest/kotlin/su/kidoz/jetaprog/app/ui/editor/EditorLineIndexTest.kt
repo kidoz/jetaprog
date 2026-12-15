@@ -30,6 +30,27 @@ class EditorLineIndexTest {
         assertEquals(prefix.length + 3, initial.start(6001))
     }
 
+    @Test
+    fun shapingGroupsSurviveChangingPrefixesWinnersAndSuffixes() {
+        val prefix = "val x = 1\r\n".repeat(7000)
+        val suffix = " 東京 🧭 e\u0301"
+        val tail = "\r\nlonger$suffix\r\nmore Москва\r\nother 北京\r\n"
+        val cache = EditorLineIndexCache()
+        val original = cache.index(prefix + "a" + suffix + tail, prefix.length)
+        val snapshot = original.viewportWidths?.clone()
+        val changes = listOf("λ", "longer", "longest", "longestλ", "x", "δ", "\t", "abc")
+        for (value in changes) {
+            val text = prefix + value + suffix + tail
+            val index = cache.index(text, prefix.length + value.length)
+            assertSameIndex(EditorLineIndex(text), index)
+        }
+        for (ending in listOf(" 東京", " 北京", " e\u0301", " اختبار", " 🚀", "")) {
+            val text = prefix + "abc" + ending + tail
+            assertSameIndex(EditorLineIndex(text), cache.index(text, prefix.length + 3 + ending.length))
+        }
+        assertEquals(snapshot, original.viewportWidths)
+    }
+
     private fun assertSameIndex(
         expected: EditorLineIndex,
         actual: EditorLineIndex,

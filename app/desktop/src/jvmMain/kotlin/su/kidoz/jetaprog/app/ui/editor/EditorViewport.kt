@@ -196,30 +196,70 @@ internal class EditorWidthRows(
     private val widest: Int,
     private val shaped: Int,
 ) {
-    // A changed fallback-font suffix or a shrinking maximum can uncover a different
-    // width candidate anywhere in the file. Rebuild lazily in those cases.
     fun updated(
         before: EditorLineIndex,
         after: EditorLineIndex,
         row: Int,
     ): EditorWidthRows? {
-        if (shaped > after.text.length / PARAGRAPH_CACHE_FACTOR ||
-            !before.fixedWidth(row) || !after.fixedWidth(row)
+        val suffix = before.shapedLength(row)
+        if (suffix != after.shapedLength(row)) return null
+        if (suffix > 0 &&
+            !before.text.regionMatches(before.end(row) - suffix, after.text, after.end(row) - suffix, suffix)
         ) {
             return null
         }
+        val delta = after.text.length - before.text.length
+        val nextShaped = if (suffix == 0) shaped else shaped + delta
+        if (nextShaped > after.text.length / PARAGRAPH_CACHE_FACTOR) return null
+
+        // Shrinking a winner may uncover an omitted row. Growing a winner or
+        // shortening a non-winner cannot change which row represents the group.
+        if (rows[row] && delta < 0) return null
+        if (rows[row] || delta <= 0) return withShapedLength(nextShaped)
+
+        val winner = if (suffix == 0) widest else representative(before, row, suffix) ?: return null
         val cells = after.end(row) - after.start(row)
-        val maximum = before.end(widest) - before.start(widest)
-        if (row == widest) return if (cells >= maximum) this else null
-        if (cells < maximum || (cells == maximum && row > widest)) return this
+        val maximum = before.end(winner) - before.start(winner)
+        if (cells < maximum || (cells == maximum && row > winner)) return withShapedLength(nextShaped)
         val next = rows.clone() as BitSet
-        next.clear(widest)
+        next.clear(winner)
         next.set(row)
-        return EditorWidthRows(next, row, shaped)
+        return EditorWidthRows(next, if (suffix == 0) row else widest, nextShaped)
     }
 
-    private fun EditorLineIndex.fixedWidth(row: Int): Boolean =
-        (start(row) until end(row)).all { text[it].singleCell() }
+    private fun withShapedLength(length: Int): EditorWidthRows =
+        if (length == shaped) this else EditorWidthRows(rows, widest, length)
+
+    // Scan only retained representatives, without keeping a second copy of their text.
+    private fun representative(
+        lines: EditorLineIndex,
+        edited: Int,
+        length: Int,
+    ): Int? {
+        val start = lines.end(edited) - length
+        var row = rows.nextSetBit(0)
+        while (row >= 0) {
+            if (row != widest && lines.shapedLength(row) == length &&
+                lines.text.regionMatches(start, lines.text, lines.end(row) - length, length)
+            ) {
+                return row
+            }
+            row = rows.nextSetBit(row + 1)
+        }
+        return null
+    }
+
+    // Include the last space before the first fallback character, just as editorWidthRows does.
+    private fun EditorLineIndex.shapedLength(row: Int): Int {
+        val end = end(row)
+        var suffix = start(row)
+        for (i in suffix until end) {
+            val ch = text[i]
+            if (!ch.singleCell()) return end - suffix
+            if (ch == ' ') suffix = i
+        }
+        return 0
+    }
 }
 
 /**
@@ -238,18 +278,19 @@ internal fun editorWidthRows(lines: EditorLineIndex): EditorWidthRows? {
         val start = lines.start(row)
         val end = lines.end(row)
         var suffix = start
+        var needsShaping = false
         for (i in start until end) {
             val ch = lines.text[i]
-            if (!keep[row] && ch == ' ') suffix = i
+            if (ch == ' ' && !needsShaping) suffix = i
             if (ch.singleCell()) continue
             if (ch.isISOControl() || ch == '\u2028' || ch == '\u2029' ||
                 Character.getDirectionality(lines.text.codePointAt(i)) in bidiDirections
             ) {
                 return null
             }
-            keep[row] = true
+            needsShaping = true
         }
-        if (keep[row]) {
+        if (needsShaping) {
             shaped += end - start
             if (shaped > lines.text.length / PARAGRAPH_CACHE_FACTOR) return null
             val key = lines.text.substring(suffix, end)
@@ -257,8 +298,7 @@ internal fun editorWidthRows(lines: EditorLineIndex): EditorWidthRows? {
             if (previous == null || end - start > lines.end(previous) - lines.start(previous)) {
                 if (previous != null) keep[previous] = false
                 suffixes[key] = row
-            } else {
-                keep[row] = false
+                keep[row] = true
             }
         } else if (end - start > cells) {
             cells = end - start
