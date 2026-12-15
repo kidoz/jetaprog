@@ -24,7 +24,11 @@ internal class EditorLineIndex(
     previous: EditorLineIndex? = null,
     caret: Int = 0,
 ) {
+    // A run of typing moves all later lines by the same amount. Keep one shift
+    // alongside the immutable offsets, without retaining previous document text.
     private val starts: IntArray
+    private val shiftedFrom: Int
+    private val shift: Int
     val lineCount: Int get() = starts.size
 
     // The gutter follows String.lines(), while editor positions advance only on LF.
@@ -40,8 +44,21 @@ internal class EditorLineIndex(
         val row = previous?.editedRow(text, caret)
         if (previous != null && row != null) {
             val delta = text.length - previous.text.length
-            starts = previous.starts.copyOf()
-            for (i in row + 1 until starts.size) starts[i] += delta
+            if (delta == 0 || row == previous.starts.lastIndex) {
+                starts = previous.starts
+                shiftedFrom = previous.shiftedFrom
+                shift = previous.shift
+            } else {
+                shiftedFrom = row + 1
+                if (previous.shift == 0 || shiftedFrom == previous.shiftedFrom) {
+                    starts = previous.starts
+                    shift = previous.shift + delta
+                } else {
+                    // Materialize the old shift once when editing moves to a different line.
+                    starts = IntArray(previous.lineCount) { previous.start(it) }
+                    shift = delta
+                }
+            }
             displayLineCount = previous.displayLineCount
             lineEnding = previous.lineEnding
             val reused =
@@ -74,6 +91,8 @@ internal class EditorLineIndex(
                     paired == newlines -> "CRLF"
                     else -> "Mixed"
                 }
+            shiftedFrom = newlines + 1
+            shift = 0
             starts = IntArray(newlines + 1)
             for (line in 1 until starts.size) {
                 starts[line] = text.indexOf('\n', starts[line - 1]) + 1
@@ -105,31 +124,41 @@ internal class EditorLineIndex(
         return row
     }
 
-    fun start(line: Int): Int = starts.getOrElse(line) { text.length }
+    fun start(line: Int): Int {
+        if (line !in starts.indices) return text.length
+        return if (line >= shiftedFrom) starts[line] + shift else starts[line]
+    }
 
     fun lineOfOffset(offset: Int): Int {
-        val found = starts.binarySearch(offset.coerceIn(0, text.length))
+        val target = offset.coerceIn(0, text.length)
+        val found =
+            when {
+                shift == 0 -> starts.binarySearch(target)
+                target < start(shiftedFrom) -> starts.binarySearch(target, 0, shiftedFrom)
+                else -> starts.binarySearch(target - shift, shiftedFrom)
+            }
         return if (found >= 0) found else -found - 2
     }
 
     fun end(line: Int): Int {
         if (line == starts.lastIndex) return text.length
-        val newline = starts[line + 1] - 1
-        return if (newline > starts[line] && text[newline - 1] == '\r') newline - 1 else newline
+        val newline = start(line + 1) - 1
+        return if (newline > start(line) && text[newline - 1] == '\r') newline - 1 else newline
     }
 
     fun offset(position: TextPosition): Int {
         if (displayLineCount != lineCount) return positionToOffset(text, position)
         val line = position.line.coerceAtLeast(0)
         if (line >= lineCount) return text.length
-        val first = starts[line]
+        val first = start(line)
         return first + position.column.coerceIn(0, end(line) - first)
     }
 
     fun position(offset: Int): TextPosition {
         if (displayLineCount != lineCount) return offsetToPosition(text, offset)
         val line = lineOfOffset(offset)
-        return TextPosition(line, offset.coerceIn(starts[line], end(line)) - starts[line])
+        val first = start(line)
+        return TextPosition(line, offset.coerceIn(first, end(line)) - first)
     }
 }
 

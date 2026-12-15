@@ -32,6 +32,49 @@ class EditorLineIndexTest {
     }
 
     @Test
+    fun repeatedEditsRebaseOffsetsAcrossRowsWithoutChangingPriorSnapshots() {
+        val cache = EditorLineIndexCache()
+        val rows = MutableList(7001) { "entry $it =" }
+        rows[2] = ""
+        rows[7000] = ""
+        val snapshots = mutableListOf<EditorLineIndex>()
+        val original = cache.index(rows.joinToString("\r\n"))
+        snapshots.add(original)
+        for ((line, replacement) in listOf(
+            0 to "a",
+            0 to "aλ東京",
+            0 to "aλ東京🧭",
+            1 to "v",
+            2 to "new",
+            2 to "old",
+            7000 to "last",
+            6999 to "",
+            6999 to "reset",
+            6999 to "entry 6999 =",
+            7000 to "",
+            0 to "",
+        )) {
+            val at = snapshots.last().start(line)
+            rows[line] = replacement
+            val index = cache.index(rows.joinToString("\r\n"), at + replacement.length)
+            snapshots.add(index)
+        }
+        for (index in snapshots) {
+            val rebuilt = EditorLineIndex(index.text)
+            assertSameIndex(rebuilt, index)
+            for (line in rows.indices) {
+                val start = rebuilt.start(line)
+                val end = rebuilt.end(line)
+                assertEquals(line, index.lineOfOffset(start))
+                assertEquals(line, index.lineOfOffset(end))
+                assertEquals(maxOf(0, line - 1), index.lineOfOffset(start - 1))
+                assertEquals(TextPosition(line, end - start), index.position(end))
+                assertEquals(end, index.offset(TextPosition(line, Int.MAX_VALUE)))
+            }
+        }
+    }
+
+    @Test
     fun statusTracksDelimiterChangesAndUndoEvenWithAnUnrelatedCaret() {
         val prefix = "λ東京🧭".repeat(15_000)
         val cache = EditorLineIndexCache()
