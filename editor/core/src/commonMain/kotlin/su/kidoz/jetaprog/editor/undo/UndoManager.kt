@@ -95,6 +95,11 @@ public class UndoManager(
         return snapshot
     }
 
+    /** End the current typing group at a save boundary without dropping undo or redo history. */
+    public fun finishCoalescing() {
+        lastRecordTimeMs = NO_RECORD_TIME
+    }
+
     /**
      * Clear both stacks.
      */

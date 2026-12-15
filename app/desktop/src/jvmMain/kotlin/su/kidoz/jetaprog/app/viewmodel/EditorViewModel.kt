@@ -144,9 +144,14 @@ public class EditorViewModel(
         val lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
         val version: Int = 1,
         val diskContent: String = content,
+        val saveFailed: Boolean = false,
         val linkTarget: Path? = null,
         val lintOnFirstActivation: Boolean = false,
-    )
+    ) {
+        // After a failed save the disk snapshot may be stale. Keep the warning
+        // until a successful save or explicit reload establishes a new baseline.
+        fun isDirty(text: String): Boolean = saveFailed || text != diskContent
+    }
 
     /**
      * The result set exactly as the provider returned it.
@@ -851,6 +856,7 @@ public class EditorViewModel(
             previous.copy(
                 content = content,
                 diskContent = content,
+                saveFailed = false,
                 languageId = languageId,
                 version = previous.version + 1,
                 linkTarget = target,
@@ -1060,14 +1066,16 @@ public class EditorViewModel(
                 if (currentDiskContent != diskContent) throw ExternalFileChangeException()
                 fileSystem.writeText(destination, contentToSave).getOrThrow()
             }
-            documentSessions.computeIfPresent(uri.value) { _, session -> session.copy(diskContent = contentToSave) }
+            documentSessions.computeIfPresent(uri.value) { _, session ->
+                session.copy(diskContent = contentToSave, saveFailed = false)
+            }
+            undoManagers[uri.value]?.finishCoalescing()
 
             updateState {
                 val updatedTabs =
                     tabs.map { tab ->
-                        val sessionContent = documentSessions[tab.uri.value]?.content
-                        if (tab.uri == uri && sessionContent == contentToSave) {
-                            tab.copy(isDirty = false)
+                        if (tab.uri == uri) {
+                            tab.copy(isDirty = documentSessions[uri.value]?.content != contentToSave)
                         } else {
                             tab
                         }
@@ -1121,6 +1129,7 @@ public class EditorViewModel(
         uri: DocumentUri,
         error: Exception,
     ) {
+        documentSessions.computeIfPresent(uri.value) { _, session -> session.copy(saveFailed = true) }
         updateState {
             copy(
                 isSaving = false,
@@ -1187,11 +1196,15 @@ public class EditorViewModel(
                 oldSession.copy(
                     content = contentToSave,
                     diskContent = contentToSave,
+                    saveFailed = false,
                     languageId = languageId,
                     version = 1,
                     linkTarget = null,
                 )
-            undoManagers.remove(sourceUri.value)?.let { undoManagers[uri.value] = it }
+            undoManagers.remove(sourceUri.value)?.let {
+                it.finishCoalescing()
+                undoManagers[uri.value] = it
+            }
             documentTokens.remove(sourceUri.value)
             clearDiagnostics(sourceUri)
             syncDocumentClosed(sourceUri, sourceLanguageId)
@@ -1521,13 +1534,15 @@ public class EditorViewModel(
                 documentKey = currentState.activeDocumentUri?.value,
             )
 
-        // Mark file-backed tabs as dirty; in-memory virtual consoles do not prompt to save on close.
+        val active = currentState.activeTab
+        val session = active?.let { documentSessions[it.uri.value] }
+        val dirty = active != null && active.uri.value.startsWith("file://") && session?.isDirty(content) != false
         val updatedTabs =
-            currentState.tabs.mapIndexed { index, tab ->
-                if (index == currentState.activeTabIndex && !tab.isDirty && tab.uri.toPath() != null) {
-                    tab.copy(isDirty = true)
-                } else {
-                    tab
+            if (active == null || active.isDirty == dirty) {
+                currentState.tabs
+            } else {
+                currentState.tabs.map { tab ->
+                    if (tab.uri == active.uri) tab.copy(isDirty = dirty) else tab
                 }
             }
 
@@ -2249,7 +2264,7 @@ public class EditorViewModel(
             copy(
                 tabs =
                     tabs.map { tab ->
-                        if (tab.uri == change.uri) tab.copy(isDirty = true) else tab
+                        if (tab.uri == change.uri) tab.copy(isDirty = session.isDirty(change.updatedContent)) else tab
                     },
             )
         }

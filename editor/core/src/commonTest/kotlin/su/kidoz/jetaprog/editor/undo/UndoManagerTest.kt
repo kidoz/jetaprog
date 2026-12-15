@@ -11,6 +11,20 @@ class UndoManagerTest {
     private fun snapshot(content: String) = EditSnapshot(content, TextPosition.Zero)
 
     @Test
+    fun savingEndsTheTypingGroupAndPreservesBothStacks() {
+        val manager = UndoManager()
+        manager.recordBeforeEdit(snapshot("start"), nowMs = 1)
+        manager.finishCoalescing()
+        manager.recordBeforeEdit(snapshot("saved"), nowMs = 2)
+        manager.recordBeforeEdit(snapshot("more"), nowMs = 3)
+        assertEquals("saved", manager.undo(snapshot("end"))?.content)
+        manager.finishCoalescing()
+        assertEquals("end", manager.redo(snapshot("saved"))?.content)
+        assertEquals("saved", manager.undo(snapshot("end"))?.content)
+        assertEquals("start", manager.undo(snapshot("saved"))?.content)
+    }
+
+    @Test
     fun undoOnEmptyStackReturnsNull() {
         val manager = UndoManager()
         assertNull(manager.undo(snapshot("current")))

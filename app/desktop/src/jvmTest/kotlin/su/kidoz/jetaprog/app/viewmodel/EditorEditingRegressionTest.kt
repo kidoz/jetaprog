@@ -62,6 +62,43 @@ class EditorEditingRegressionTest {
     }
 
     @Test
+    fun undoAndRedoTrackTheSavedTextAcrossRapidEditsAndTabSwitches() =
+        testEditor { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("first\n"))
+            vm.perform(EditorIntent.Save)
+            vm.perform(EditorIntent.UpdateContent("second\n"))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.SwitchTab(0))
+
+            val saved = vm.perform(EditorIntent.Undo)
+            assertEquals("first\n", saved.content)
+            assertFalse(saved.tabs.first().isDirty)
+            assertEquals(true, vm.perform(EditorIntent.Undo).activeTab?.isDirty)
+            assertEquals(false, vm.perform(EditorIntent.Redo).activeTab?.isDirty)
+            assertEquals(true, vm.perform(EditorIntent.Redo).activeTab?.isDirty)
+            vm.perform(EditorIntent.Undo)
+            val closed = vm.perform(EditorIntent.CloseTab(0))
+            assertEquals("b.kt", closed.tabs.single().name)
+            assertEquals("first\n", disk["/a.kt"])
+        }
+
+    @Test
+    fun saveAsKeepsTheNewFileAsTheUndoBoundary() =
+        testEditor { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("copy\n"))
+            vm.perform(EditorIntent.SaveAs("/copy.kt"))
+            vm.perform(EditorIntent.UpdateContent("new\n"))
+            val saved = vm.perform(EditorIntent.Undo)
+            assertEquals(disk["/copy.kt"], saved.content)
+            assertEquals(false, saved.activeTab?.isDirty)
+            assertEquals(true, vm.perform(EditorIntent.Undo).activeTab?.isDirty)
+            assertEquals(false, vm.perform(EditorIntent.Redo).activeTab?.isDirty)
+            assertEquals("cat cat", disk["/a.kt"])
+        }
+
+    @Test
     fun openingFileRefreshesReplacementMatches() =
         testEditor { vm, _ ->
             vm.perform(EditorIntent.OpenFile("/a.kt"))
@@ -97,6 +134,12 @@ class EditorEditingRegressionTest {
             assertEquals("edited A\n", vm.state.value.content)
             vm.perform(EditorIntent.Undo)
             assertEquals("edited A  ", vm.state.value.content)
+            assertEquals(
+                true,
+                vm.state.value.activeTab
+                    ?.isDirty,
+            )
+            assertEquals(false, vm.perform(EditorIntent.Redo).activeTab?.isDirty)
         }
 
     @Test

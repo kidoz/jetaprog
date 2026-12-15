@@ -52,6 +52,42 @@ class EditorSaveConflictTest {
     }
 
     @Test
+    fun matchingTextClearsDirtyStateWithoutAnotherWrite() =
+        runTest {
+            editor.perform(EditorIntent.OpenFile("/project/a.txt"))
+            editor.perform(EditorIntent.UpdateContent("Original\n"))
+            assertTrue(
+                editor.state.value.activeTab
+                    ?.isDirty == true,
+            )
+            val restored = editor.perform(EditorIntent.UpdateContent(disk.toCharArray().concatToString()))
+            assertFalse(restored.tabs.single().isDirty)
+            editor.perform(EditorIntent.SaveAll)
+            coVerify(exactly = 0) { fileSystem.writeText(any(), any(), any()) }
+        }
+
+    @Test
+    fun undoAfterConflictKeepsWarningUntilReload() =
+        runTest {
+            editor.perform(EditorIntent.OpenFile("/project/a.txt"))
+            editor.perform(EditorIntent.UpdateContent("my work\n"))
+            disk = "external\n"
+            editor.perform(EditorIntent.Save)
+            val original = editor.perform(EditorIntent.Undo)
+            assertEquals("original\n", original.content)
+            assertTrue(original.tabs.single().isDirty)
+            editor.perform(EditorIntent.ReloadFile("/project/a.txt", discardChanges = true))
+            editor.perform(EditorIntent.UpdateContent("other\n"))
+            assertFalse(
+                editor
+                    .perform(EditorIntent.Undo)
+                    .tabs
+                    .single()
+                    .isDirty,
+            )
+        }
+
+    @Test
     fun staleCleanBufferCannotOverwriteExternalChange() =
         runTest {
             editor.perform(EditorIntent.OpenFile("/project/a.txt"))
