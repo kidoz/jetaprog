@@ -3791,10 +3791,8 @@ public class EditorViewModel(
         trigger: LintTrigger,
     ) {
         val service = lintService ?: return
-        val path = uri.toPath() ?: return
         val configuration = service.getConfiguration()
-
-        if (!configuration.enabled || configuration.isExcluded(path)) return
+        if (!configuration.enabled) return
         val triggerEnabled =
             when (trigger) {
                 LintTrigger.OPEN -> true
@@ -3802,6 +3800,8 @@ public class EditorViewModel(
                 LintTrigger.SAVE -> configuration.lintOnSave
             }
         if (!triggerEnabled) return
+        val path = uri.toPath() ?: return
+        if (configuration.isExcluded(path)) return
 
         lintJobs.remove(uri)?.cancel()
         val job =

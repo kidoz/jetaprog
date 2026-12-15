@@ -4,6 +4,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -143,6 +144,24 @@ class EditorViewModelLintTest {
             assertEquals("syntax error", diagnostics.single().message)
             assertEquals(DiagnosticSeverity.ERROR, diagnostics.single().severity)
             viewModel.dispose()
+        }
+
+    @Test
+    fun typingSkipsExclusionChecksWhenLintOnTypeIsDisabled() =
+        runTest {
+            val configuration = mockk<LintConfiguration>()
+            every { configuration.enabled } returns true
+            every { configuration.lintOnType } returns false
+            every { configuration.isExcluded(any()) } returns true
+            every { lintService.getConfiguration() } returns configuration
+            val model = editorViewModel()
+            try {
+                model.perform(EditorIntent.OpenFile("/p/A.kt"))
+                model.perform(EditorIntent.UpdateContent("fun edited() {}"))
+                verify(exactly = 1) { configuration.isExcluded(any()) }
+            } finally {
+                model.dispose()
+            }
         }
 
     @Test
