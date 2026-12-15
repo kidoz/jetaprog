@@ -2,9 +2,12 @@ package su.kidoz.jetaprog.mcp.server.transport
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.serverConfig
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
@@ -12,9 +15,11 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
+import java.net.BindException
 import java.util.ArrayDeque
 import java.util.UUID
 
@@ -71,8 +76,8 @@ public class HttpMcpTransport(
 
     override suspend fun start(handler: suspend (JsonObject) -> JsonObject?) {
         if (server != null) return
-        server =
-            embeddedServer(CIO, host = host, port = port) {
+        val candidate =
+            createServer {
                 routing {
                     get("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
                     post("/mcp") {
@@ -109,7 +114,33 @@ public class HttpMcpTransport(
                         }
                     }
                 }
-            }.also { it.start(wait = false) }
+            }
+        try {
+            candidate.start(wait = false)
+            server = candidate
+        } catch (failure: Exception) {
+            candidate.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
+            throw failure
+        }
+    }
+
+    private fun createServer(routes: suspend Application.() -> Unit): EmbeddedServer<*, *> {
+        val config =
+            serverConfig {
+                // CIO also rethrows the bind failure in its independent server job.
+                // start() already delivers that failure to the project opener.
+                parentCoroutineContext =
+                    CoroutineExceptionHandler { _, failure ->
+                        if (failure !is BindException) environment.log.error("MCP server failed", failure)
+                    }
+                module(routes)
+            }
+        return embeddedServer(CIO, config) {
+            connector {
+                this.host = this@HttpMcpTransport.host
+                this.port = this@HttpMcpTransport.port
+            }
+        }
     }
 
     override suspend fun stop() {

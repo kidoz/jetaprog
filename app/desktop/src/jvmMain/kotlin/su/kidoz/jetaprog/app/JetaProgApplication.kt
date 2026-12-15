@@ -7,6 +7,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +63,7 @@ import su.kidoz.jetaprog.settings.storage.SettingsStorage
 import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.io.File
 import java.io.IOException
+import java.net.BindException
 import java.util.UUID
 
 /**
@@ -299,10 +302,19 @@ public class JetaProgApplication(
                     server.endpoint?.let { endpoint ->
                         clientConfig = writeProjectMcpConfig(projectPath, endpoint, requireNotNull(server.authToken))
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
                 } catch (failure: Exception) {
-                    notificationCenter.warning(title = "MCP integration unavailable", message = failure.message)
+                    // CIO can cancel its own startup job when another application owns the port.
+                    // Only cancellation of the project opening itself should prevent publication.
+                    currentCoroutineContext().ensureActive()
+                    val reason = generateSequence<Throwable>(failure) { it.cause }.last()
+                    val message =
+                        if (reason is BindException) {
+                            val port = McpServerConfig().transports.sse.port
+                            "Local port $port is busy. To use MCP, free the port and reopen the project."
+                        } else {
+                            reason.message
+                        }
+                    notificationCenter.warning(title = "MCP integration unavailable", message = message)
                 }
                 _session.value = newSession
             }

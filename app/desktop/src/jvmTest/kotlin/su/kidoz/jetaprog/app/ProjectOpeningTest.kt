@@ -8,14 +8,58 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
+import su.kidoz.jetaprog.mcp.server.McpServerConfig
+import java.net.BindException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ProjectOpeningTest {
+    @Test
+    fun occupiedMcpPortLeavesTheProjectUsableWithoutPublishingAnEndpoint() =
+        runBlocking {
+            val port = McpServerConfig().transports.sse.port
+            val listener =
+                try {
+                    ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))
+                } catch (_: BindException) {
+                    // Another local service already supplies the conflict.
+                    null
+                }
+            listener.use {
+                val root = Files.createTempDirectory("jetaprog-busy-port").toRealPath().toFile()
+                val app = JetaProgApplication()
+                try {
+                    app.openProject(root.path)
+                    assertNotNull(app.session.value)
+                    assertNull(app.welcomeViewModel.state.value.opening)
+                    assertFalse(app.mcpServer.running)
+                    assertNull(app.mcpServer.endpoint)
+                    assertTrue(
+                        app.notificationCenter.notifications.value.any {
+                            it.title == "MCP integration unavailable" && it.message?.contains(port.toString()) == true
+                        },
+                    )
+                    app.closeProject()
+                    assertNull(app.session.value)
+                    assertTrue(
+                        app.mcpServer.tools
+                            .list()
+                            .isEmpty(),
+                    )
+                } finally {
+                    app.shutdown()
+                    root.deleteRecursively()
+                }
+            }
+        }
+
     @Test
     fun restoresTheWorkspaceBeforePublishingTheProject() =
         runBlocking {
