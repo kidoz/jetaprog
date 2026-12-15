@@ -79,6 +79,19 @@ class AgentContextInspectorUiTest {
         }
 
     @Test
+    fun javaContextMatchesTheOutgoingPreview() =
+        runComposeUiTest {
+            val levels = "Java 8, preview off"
+            show(sample.copy(javaContextPreview = levels, composerAttachments = emptyList()))
+            onNodeWithText("Show Java language levels").performScrollTo().performClick()
+            onNodeWithContentDescription("Preview: Java language levels").performScrollTo().assertTextEquals(levels)
+            onNodeWithText("Show outgoing text").performScrollTo().performClick()
+            onNodeWithContentDescription("Preview: outgoing text").performScrollTo().assertTextEquals(
+                "Project instructions (AGENTS.md):\nUse project conventions.\n\nContext:\n$levels\n\nExplain the selection",
+            )
+        }
+
+    @Test
     fun refreshAndCloseDispatchWithoutSending() =
         runComposeUiTest {
             val intents = show(sample)

@@ -39,6 +39,7 @@ import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
+import su.kidoz.jetaprog.app.build.java.agentContext
 import su.kidoz.jetaprog.app.build.java.isJavaBuildFile
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
@@ -664,6 +665,10 @@ public class ProjectSession(
     internal val javaLevels = javaLevelIndex.levels
     private var javaRefresh: Job? = null
 
+    /** Shared Java compatibility context for ACP turns and MCP project queries. */
+    internal fun javaAgentContext(files: List<String>): String? =
+        javaLevels.value.agentContext(files, settingsService.getCurrentSettings().languages.javaLevels)
+
     /**
      * Read-only build model (dependencies, classpath) exposed to plugins for
      * framework detection and metadata lookup.
@@ -698,6 +703,7 @@ public class ProjectSession(
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, projectPath),
             ideMcpEndpoint = ideMcpEndpoint,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
+            javaContext = ::javaAgentContext,
             mentionSearch = agentFileSearch(navigationService),
             openInIdeDiff = { absolutePath ->
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
@@ -1294,13 +1300,16 @@ public class ProjectSession(
      * The second agent session. Its working directory is the linked checkout, and it does not
      * receive the main project's editor context or IDE tools.
      */
-    private fun worktreeAgent(tree: AgentWorktree): AgentSessionViewModel =
-        AgentSessionViewModel(
+    private fun worktreeAgent(tree: AgentWorktree): AgentSessionViewModel {
+        // A linked checkout can have different compiler settings. Never run its build or reuse the main model.
+        val levels = JavaLevelIndex(tree.path)
+        return AgentSessionViewModel(
             projectPath = tree.path,
             fileSystem = fileSystem,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, tree.path),
             ideMcpEndpoint = { null },
             editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },
+            javaContext = { files -> levels.levels.value.agentContext(files, emptyMap()) },
             mentionSearch =
                 agentFileSearch(
                     DefaultNavigationService(lspClient = null, fileSystem = fileSystem, workspacePath = tree.path),
@@ -1323,7 +1332,9 @@ public class ProjectSession(
             agent.observeEditorAvailability(editorViewModel.state)
             val watchJob =
                 sessionScope.launch {
+                    levels.refresh()
                     fileSystem.watch(tree.path, recursive = true).collect { event ->
+                        if (!event.isDirectory && isJavaBuildFile(event.path)) levels.refresh()
                         if (!event.isDirectory && isCheckInput(tree.path, event.path)) {
                             agent.invalidateCheckEvidence()
                         }
@@ -1331,6 +1342,7 @@ public class ProjectSession(
                 }
             worktreeWatchers.put(tree.path, watchJob)?.cancel()
         }
+    }
 
     /** Opens a project-contained file from the agent surface, jumping to a one-based [line] when present. */
     private fun openAgentFileLocation(

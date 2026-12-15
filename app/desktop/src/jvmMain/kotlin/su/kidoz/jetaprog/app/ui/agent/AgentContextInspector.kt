@@ -142,6 +142,10 @@ internal fun AgentContextInspectorContent(
                         ContextImageAttachment(image, dispatch)
                     }
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
+                    state.javaContextPreview?.let {
+                        ExpandableContextText(it, "Java language levels")
+                        HorizontalDivider(color = LocalIntelliJColors.current.divider)
+                    }
                     InstructionDetails(state.instructionPreview)
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
                     ContextText("Conversation", heading = true)
@@ -305,7 +309,7 @@ private fun OutgoingTextPreview(state: AgentUiState) {
             val outgoing =
                 promptWithInstructions(
                     state.instructionPreview.text,
-                    promptWithContext(prompt, state.composerAttachments),
+                    promptWithContext(prompt, state.composerAttachments, state.javaContextPreview),
                 )
             ExpandableContextText(outgoing, "outgoing text")
         }

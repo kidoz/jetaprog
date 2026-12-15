@@ -370,11 +370,13 @@ internal fun withoutMentionToken(input: String): String {
 internal fun promptWithContext(
     prompt: String,
     attachments: List<ComposerAttachment>,
+    javaContext: String? = null,
 ): String {
-    if (attachments.isEmpty()) return prompt
+    if (attachments.isEmpty() && javaContext == null) return prompt
     val preamble =
         buildString {
             append("Context:\n")
+            javaContext?.let { appendLine(it).appendLine() }
             attachments.forEach { attachment ->
                 val excerpt = attachment.excerpt
                 if (excerpt == null) {
@@ -792,6 +794,8 @@ public data class AgentUiState(
     val contextVisible: Boolean = false,
     /** Latest checkout-local instruction snapshot for inspection. */
     val instructionPreview: ProjectInstructionPreview = ProjectInstructionPreview(),
+    /** Checkout-local Java compatibility metadata for the outgoing text preview. */
+    val javaContextPreview: String? = null,
     /** Per-checkout task organization and unsent drafts, independent of transcript saves. */
     val taskNavigation: AgentNavigationState = AgentNavigationState(),
     /** Id of the open conversation, when one has been claimed. */

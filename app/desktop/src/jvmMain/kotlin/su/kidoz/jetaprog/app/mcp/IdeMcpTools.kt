@@ -125,12 +125,20 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "project_info",
-            description = "Get information about the currently open project (path, name, branch).",
-            inputSchema = objectSchema(required = emptyList()),
-        ) {
+            description = "Get the project name, path, branch and Java levels, optionally for a specific source file.",
+            inputSchema = objectSchema("path" to "Optional project-relative Java file path", required = emptyList()),
+        ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
+            val path =
+                try {
+                    args.string("path")?.takeIf { it.isNotBlank() }?.let(::resolve)
+                } catch (error: WorkspacePathException) {
+                    return@Tool ToolResult.Error(error.message ?: "Invalid project path")
+                }
             val branch = session.gitViewModel.state.value.branch ?: "(no branch)"
-            text("name: ${File(session.projectPath).name}\npath: ${session.projectPath}\nbranch: $branch")
+            val project = "name: ${File(session.projectPath).name}\npath: ${session.projectPath}\nbranch: $branch"
+            val levels = session.javaAgentContext(listOfNotNull(path))
+            text(listOfNotNull(project, levels).joinToString("\n"))
         },
     )
 
@@ -328,7 +336,7 @@ public fun registerIdeTools(
         Resource(
             uri = "jetaprog://project/context",
             name = "JetaProg project context",
-            description = "Live project, editor, diagnostics, build, and test context.",
+            description = "Live project, editor, Java language levels, diagnostics, build, and test context.",
             mimeType = "text/plain",
         ) {
             val session =
@@ -341,6 +349,8 @@ public fun registerIdeTools(
                     appendLine("project: ${session.projectPath}")
                     appendLine("branch: ${session.gitViewModel.state.value.branch ?: "(detached)"}")
                     appendLine("open files: ${editor.tabs.joinToString { it.name }}")
+                    val activeJava = editorFilePath(session)?.takeIf { languageOf(it) == "java" }
+                    session.javaAgentContext(listOfNotNull(activeJava))?.let { appendLine(it) }
                     appendLine("problems: ${editor.workspaceDiagnostics.size}")
                     appendLine("build running: ${gradle.isRunning}")
                     gradle.lastBuildResult?.let { appendLine("last build succeeded: ${it.success}") }

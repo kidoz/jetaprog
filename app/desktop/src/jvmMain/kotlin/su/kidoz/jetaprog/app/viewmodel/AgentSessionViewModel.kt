@@ -266,6 +266,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param remembersAgentChoice When true, the selected agent is saved as the project default.
  * @param workspaceReviewSource Read-only Git inspection for this checkout; null reports unavailable.
  * @param terminalRunner Manages ACP terminal commands; defaults to a JVM process runner.
+ * @param javaContext Resolves Java levels for checkout-local attachment paths, or the project when empty.
  */
 public class AgentSessionViewModel(
     private val projectPath: String,
@@ -292,6 +293,7 @@ public class AgentSessionViewModel(
     private val remembersAgentChoice: Boolean = true,
     private val workspaceReviewSource: AgentWorkspaceReviewSource? = null,
     terminalRunner: AgentTerminalRunner? = null,
+    private val javaContext: (List<String>) -> String? = { null },
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1437,16 +1439,21 @@ public class AgentSessionViewModel(
         val text = prompt.trim()
         if (text.isEmpty() && images.isEmpty()) return false
         val instructions = readProjectInstructions()
+        val javaLevels = javaContextFor(attachments)
         val claim =
-            claimTurn(text, attachments, images, clearComposer, instructions != null, queuedId, expectedQueueVersion)
+            claimTurn(
+                text,
+                attachments,
+                images,
+                clearComposer,
+                includeInstructions = instructions != null,
+                includeJavaLevels = javaLevels != null,
+                queuedId = queuedId,
+                expectedQueueVersion = expectedQueueVersion,
+            )
                 ?: return false
         try {
-            val body =
-                wirePrompt ?: if (text.isNotEmpty() || attachments.isNotEmpty()) {
-                    promptWithContext(text, attachments)
-                } else {
-                    ""
-                }
+            val body = promptWithContext(wirePrompt ?: text, attachments, javaLevels)
             val wireText = promptWithInstructions(instructions, body)
             val result =
                 if (images.isEmpty()) {
@@ -1515,6 +1522,12 @@ public class AgentSessionViewModel(
      */
     private suspend fun readProjectInstructions(): String? = loadProjectInstructions(fileSystem, projectPath).text
 
+    private fun javaContextFor(attachments: List<ComposerAttachment>): String? {
+        val files = attachments.mapNotNull { resolvedPath(it.path) }
+        if (attachments.isNotEmpty() && files.isEmpty()) return null
+        return javaContext(files)
+    }
+
     private fun refreshContextPreview() {
         client?.metrics?.let { metrics ->
             _state.update {
@@ -1527,11 +1540,16 @@ public class AgentSessionViewModel(
         }
         val generation = ++contextGeneration
         contextReadJob?.cancel()
-        _state.update { it.copy(instructionPreview = it.instructionPreview.copy(loading = true)) }
+        _state.update {
+            it.copy(instructionPreview = it.instructionPreview.copy(loading = true), javaContextPreview = null)
+        }
         contextReadJob =
             scope.launch {
                 val preview = loadProjectInstructions(fileSystem, projectPath)
-                if (generation == contextGeneration) _state.update { it.copy(instructionPreview = preview) }
+                if (generation == contextGeneration) {
+                    val levels = javaContextFor(_state.value.composerAttachments)
+                    _state.update { it.copy(instructionPreview = preview, javaContextPreview = levels) }
+                }
             }
     }
 
@@ -1547,6 +1565,7 @@ public class AgentSessionViewModel(
         images: List<ComposerImageAttachment> = emptyList(),
         clearComposer: Boolean,
         includeInstructions: Boolean = false,
+        includeJavaLevels: Boolean = false,
         queuedId: String? = null,
         expectedQueueVersion: Long = 0,
     ): TurnClaim? {
@@ -1573,7 +1592,10 @@ public class AgentSessionViewModel(
             val context =
                 attachments.map(::chipLabel) +
                     images.map { it.label } +
-                    listOfNotNull(instructionChip(attachments, includeInstructions))
+                    listOfNotNull(
+                        instructionChip(attachments, includeInstructions),
+                        "Java levels".takeIf { includeJavaLevels },
+                    )
             _state.update {
                 it.copy(
                     activeRecordId = activeId,
@@ -2805,6 +2827,7 @@ public class AgentSessionViewModel(
                     st.composerAttachments.filterNot { it.path == path && (it.excerpt != null) == selection },
             )
         }
+        if (_state.value.contextVisible) refreshContextPreview()
         rememberDraft()
     }
 

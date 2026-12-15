@@ -970,9 +970,41 @@ class AgentComposerQueueTest {
             assertEquals("Project instructions (AGENTS.md):\nAfter inspection\n\nExplain this", agent.prompts.single())
         }
 
+    @Test
+    fun javaContextIsPreviewedAndResolvedAgainForQueuedAttachments() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = true)
+            var version = 8
+            val vm =
+                viewModel(agent, javaContext = { paths ->
+                    if (paths == listOf("/proj/src/App.java")) "Java $version" else null
+                })
+            vm.dispatch(AgentIntent.Send("First"))
+            runCurrent()
+            vm.dispatch(AgentIntent.SetComposerInput("Edit this"))
+            vm.dispatch(AgentIntent.AttachMention("src/App.java", "App.java"))
+            vm.dispatch(AgentIntent.ShowContext)
+            runCurrent()
+            assertEquals("Java 8", vm.state.value.javaContextPreview)
+            vm.dispatch(AgentIntent.HideContext)
+            vm.dispatch(AgentIntent.Send("Edit this"))
+            runCurrent()
+            version = 17
+            agent.release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("Context:\nJava 17\n\nFile: src/App.java\n\nEdit this", agent.prompts.last())
+            val turn =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .last()
+            assertEquals(listOf("App.java", "Java levels"), turn.context)
+            assertEquals("Edit this", turn.text)
+        }
+
     private fun viewModel(
         agent: HeldPromptTransport,
         projectPath: String = "/proj",
+        javaContext: (List<String>) -> String? = { null },
         search: suspend (String) -> List<MentionMatch> = { emptyList() },
     ): AgentSessionViewModel =
         AgentSessionViewModel(
@@ -981,5 +1013,6 @@ class AgentComposerQueueTest {
             transportFactory = { agent },
             editorContext = { EditorSnippet(label = "Reader.kt", path = "src/Reader.kt", selection = "val x = 1") },
             mentionSearch = search,
+            javaContext = javaContext,
         ).also { viewModels += it }
 }
