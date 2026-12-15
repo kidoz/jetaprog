@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -85,7 +86,7 @@ public fun LineNumbers(
     val gutterWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
 
     val rowPixels = with(LocalDensity.current) { grid.lineHeight.roundToPx().coerceAtLeast(1) }
-    val rowHeight = with(LocalDensity.current) { rowPixels.toDp() }
+    val wraps = (visibleSourceLines as? WrappedGutter)?.metrics
 
     Row(
         modifier =
@@ -94,8 +95,14 @@ public fun LineNumbers(
                 .background(LocalIntelliJColors.current.gutterBackground)
                 .scrollable(scrollState, Orientation.Vertical, reverseDirection = true),
     ) {
-        GutterViewport(scrollState, rowPixels, visibleSourceLines.size, Modifier.weight(1f)) { index ->
+        GutterViewport(scrollState, rowPixels, visibleSourceLines.size, wraps, Modifier.weight(1f)) { index ->
+            val pixels = if (wraps == null) rowPixels else wraps.top(index + 1) - wraps.top(index)
+            val rowHeight = with(LocalDensity.current) { pixels.toDp() }
             val lineNumber = visibleSourceLines[index] + 1
+            if (lineNumber == 0) {
+                Spacer(Modifier.height(rowHeight))
+                return@GutterViewport
+            }
             val isCurrentLine = lineNumber == currentLine
             val foldRegion = foldRegions.find { it.startLine == lineNumber }
             val background = if (isCurrentLine) LocalIntelliJColors.current.editorCaretRow else Color.Transparent
@@ -213,7 +220,7 @@ public fun LineNumbers(
 private const val GUTTER_BATCH_ROWS = 4
 
 /**
- * Place a window of fixed-height rows directly from the editor scroll position. A partial
+ * Place a window of gutter rows directly from the editor scroll position. A partial
  * row scroll only changes placement. Refresh the gutter in small batches as rows enter.
  */
 @Composable
@@ -221,14 +228,16 @@ private fun GutterViewport(
     scroll: ScrollState,
     rowPixels: Int,
     count: Int,
+    wraps: WrappedRows?,
     modifier: Modifier,
     row: @Composable (Int) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxHeight().clipToBounds()) {
         val top = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
-        val first by remember(scroll, rowPixels, top) {
+        val first by remember(scroll, rowPixels, top, wraps) {
             derivedStateOf {
-                val rowIndex = (scroll.value - top).coerceAtLeast(0) / rowPixels
+                val y = (scroll.value - top).coerceAtLeast(0)
+                val rowIndex = wraps?.rowAt(y) ?: (y / rowPixels)
                 rowIndex / GUTTER_BATCH_ROWS * GUTTER_BATCH_ROWS
             }
         }
@@ -238,7 +247,7 @@ private fun GutterViewport(
         Column(
             Modifier
                 .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                .offset { IntOffset(0, top + start * rowPixels - scroll.value) },
+                .offset { IntOffset(0, top + (wraps?.top(start) ?: (start * rowPixels)) - scroll.value) },
         ) {
             for (index in start until minOf(start + capacity, count)) {
                 key(index) { row(index) }

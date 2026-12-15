@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
@@ -9,8 +11,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -21,18 +28,22 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.syntax.Token
 import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
+import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -160,6 +171,12 @@ class CodeEditorRenderingUiTest {
 
             runOnIdle { settings.value = EditorSettings.DEFAULT.copy(wordWrap = true) }
             assertEquals(second.content, displayedEditorText().text)
+            runOnIdle { settings.value = EditorSettings.DEFAULT.copy(wordWrap = true, showWhitespace = true) }
+            assertEquals(second.content.replace(' ', '·'), displayedEditorText().text)
+            assertEquals(
+                second.content,
+                onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
             runOnIdle { settings.value = EditorSettings.DEFAULT.copy(showWhitespace = true) }
             assertTrue(displayedEditorText().paragraphStyles.isEmpty())
         }
@@ -498,6 +515,146 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun wrappedGapsMatchTheFullLayoutAcrossScalesAndSectionBoundaries() =
+        runComposeUiTest {
+            val text =
+                (0 until 2600).joinToString("\r\n", postfix = "\r\n") { row ->
+                    if (row % 64 == 63) "" else "café\t東京 🧭 " + "words to wrap ".repeat(row % 7)
+                }
+            val index = EditorLineIndex(text)
+            val required = requiredEditorRows(1990..2040, 2048, 320)
+            setContent {
+                JetaProgTheme {
+                    for (scale in listOf(1f, 1.25f, 2f)) {
+                        val density = Density(scale)
+                        CompositionLocalProvider(LocalDensity provides density) {
+                            val style = editorTextStyle()
+                            val height = with(density) { style.lineHeight.roundToPx().toSp() }
+                            val measurer = rememberTextMeasurer()
+                            val bounds = Constraints(maxWidth = (320 * scale).toInt())
+
+                            fun layout(paragraphs: EditorParagraphs) =
+                                measurer.measure(paragraphs.highlight(emptyList()), style, constraints = bounds)
+                            val full = layout(assertNotNull(editorParagraphs(index, measureWrap = true)))
+                            val rows = WrappedRows.measure(index, full)
+                            val paragraphs = assertNotNull(editorParagraphs(index, required, height, wraps = rows))
+                            val viewport = assertNotNull(paragraphs.viewport)
+                            val compact = layout(paragraphs)
+                            assertTrue(compact.lineCount < full.lineCount / 2)
+                            assertEquals(full.size.height, compact.size.height, "height at $scale")
+                            for (line in listOf(0, 319, 320, 1990, 2019, 2047, 2048, 2600)) {
+                                val offset = index.start(line)
+                                val display = viewport.originalToTransformed(offset)
+                                assertEquals(offset, viewport.transformedToOriginal(display))
+                                assertEquals(
+                                    full.getCursorRect(offset).top,
+                                    compact.getCursorRect(display).top,
+                                    absoluteTolerance = 0.5f,
+                                    message = "line $line at $scale",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun wrappedRowsPreserveDeepSelectionsThroughTypingAndResizing() =
+        runComposeUiTest {
+            val text =
+                (1..3000).joinToString("\r\n", postfix = "\r\n") { line ->
+                    "val message$line = \"" + "the quick brown fox jumps over the lazy dog ".repeat(5) + "again\""
+                }
+            val first = EditorLineIndex(text).start(2399) + 130
+            val state =
+                mutableStateOf(
+                    EditorState(
+                        content = text,
+                        cursor = Cursor(TextPosition(2399, 130)),
+                        caretSyncVersion = 1L,
+                        caretSyncScroll = CaretScroll.Center,
+                        tokens = KotlinLexer().tokenize(text),
+                    ),
+                )
+            var requested: TextPosition? = null
+            val width = mutableStateOf(1f)
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    CodeEditor(
+                        state = state.value,
+                        modifier = Modifier.fillMaxWidth(width.value),
+                        onGoToDefinition = { requested = it },
+                        settings = EditorSettings(wordWrap = true),
+                        onContentChange = { state.value = state.value.copy(content = it) },
+                    )
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val full = editorLayout()
+            val height = axis.maxValue()
+
+            fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            assertEquals(TextRange(first), selection())
+            val visibleHeight = field.fetchSemanticsNode().boundsInWindow.height
+            assertTrue(full.getCursorRect(first).top - axis.value() in 0f..visibleHeight)
+            onNodeWithText("2400").assertIsDisplayed()
+            onNodeWithText("2401").assertIsDisplayed()
+            val hit = full.getBoundingBox(first).center - Offset(0f, axis.value())
+            field.performKeyInput {
+                withKeyDown(Key.CtrlLeft) {
+                    field.performMouseInput { click(hit) }
+                }
+            }
+            runOnIdle { assertEquals(TextPosition(2399, 130), requested) }
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionDown) } }
+            val range = selection()
+            assertEquals(first, range.start)
+            assertEquals(full.getLineForOffset(first) + 1, full.getLineForOffset(range.end))
+            for (theme in listOf("dark", "light")) {
+                runOnIdle { dark.value = theme == "dark" }
+                assertEquals(range, selection())
+                onRoot().saveUiArtifacts("wrap-$theme")
+            }
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionUp) } }
+            assertEquals(TextRange(first), selection())
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.PageDown) } }
+            val page = selection()
+            assertEquals(first, page.start)
+            assertTrue(full.getCursorRect(page.end).top - axis.value() in 0f..visibleHeight)
+            assertTrue(full.getLineForOffset(page.end) > full.getLineForOffset(first) + 1)
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.PageUp) } }
+            assertEquals(TextRange(first), selection())
+            val extra = "extra words ".repeat(24)
+            field.performTextInput(extra)
+            runOnIdle {
+                assertTrue(text.replaceRange(first, first, extra) == state.value.content)
+                assertTrue(axis.maxValue() > height)
+            }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first + extra.length, true) }
+            field.performTextInput("x")
+            runOnIdle {
+                assertTrue(text.replaceRange(first, first, "x") == state.value.content)
+                assertEquals(height, axis.maxValue())
+                width.value = 0.65f
+            }
+            val narrow = editorLayout()
+            assertTrue(narrow.lineCount > full.lineCount)
+            assertEquals(narrow.size.height - full.size.height, (axis.maxValue() - height).toInt())
+            assertEquals(TextRange(first + 1), selection())
+            onNodeWithText("2400").assertIsDisplayed()
+            val paste = "\r\nnext line\r\n"
+            field.performTextInput(paste)
+            val after = first + 1 + paste.length
+            assertEquals(TextRange(after), selection())
+            runOnIdle { assertTrue(state.value.content == text.replaceRange(first, first, "x$paste")) }
+            assertTrue(editorLayout().getCursorRect(after).top - axis.value() in 0f..visibleHeight)
+        }
+
+    @Test
     fun wrappingAndBareReturnsKeepStylesOutsideTheEstimatedViewport() =
         runComposeUiTest {
             val text = "val a = 1\n".repeat(500)
@@ -535,9 +692,66 @@ class CodeEditorRenderingUiTest {
                     )
                 }
             }
+            val field = onNode(hasSetTextAction())
+            assertEquals(state.content, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             assertEquals("val·x→=·1", displayedEditorText().text)
-            onNode(hasSetTextAction()).performTextInput("a")
+            field.performTextInput("a")
             runOnIdle { assertEquals("val x\ta= 1", edited) }
+        }
+
+    @Test
+    fun togglingMarkersAfterAJumpPreservesSourceScrollAndSelection() =
+        runComposeUiTest {
+            val text =
+                (1..12_000).joinToString("\r\n") { line ->
+                    when (line % 5) {
+                        4 -> "fun format$line(name: String): String {"
+                        0 -> if (line == 9000) "\tval label = \"café 東京 🧭\"  " else "\tval label = \"item $line\""
+                        1 -> "\treturn label + name"
+                        2 -> "}"
+                        else -> ""
+                    }
+                }
+            val start = EditorLineIndex(text).start(8999)
+            val state =
+                EditorState(
+                    content = text,
+                    cursor = Cursor(TextPosition(8999, 5)),
+                    caretSyncVersion = 1L,
+                    caretSyncScroll = CaretScroll.Center,
+                    tokens = KotlinLexer().tokenize(text),
+                )
+            val settings = mutableStateOf(EditorSettings.DEFAULT)
+            val dark = mutableStateOf(true)
+            var edited = ""
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    CodeEditor(state = state, settings = settings.value, onContentChange = { edited = it })
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 10, true) }
+            val selection = TextRange(start + 5, start + 10)
+            val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val top = axis.value()
+            assertTrue(top > 0f)
+            for (theme in listOf("dark", "light")) {
+                runOnIdle { dark.value = theme == "dark" }
+                for (show in listOf(false, true)) {
+                    runOnIdle { settings.value = settings.value.copy(showWhitespace = show) }
+                    val config = field.fetchSemanticsNode().config
+                    assertEquals(text, config[SemanticsProperties.EditableText].text)
+                    assertEquals(selection, config[SemanticsProperties.TextSelectionRange])
+                    assertTrue(config[SemanticsProperties.Focused])
+                    assertEquals(top, axis.value())
+                    val mode = if (show) "visible" else "hidden"
+                    onRoot().saveUiArtifacts("whitespace-$theme-$mode")
+                }
+            }
+            assertEquals("→val·label", displayedEditorText().text.substring(start, start + 10))
+            field.performTextInput("title")
+            runOnIdle { assertEquals(text.replaceRange(selection.start, selection.end, "title"), edited) }
         }
 
     @Test

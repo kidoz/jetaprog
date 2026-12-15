@@ -14,7 +14,7 @@ private const val OPENING_LINES = FIRST_SECTION * 2
 private const val MAX_PARAGRAPH_CHARS = 128 * 1024
 private const val MAX_PARAGRAPHS = 64
 
-/** Display-only layout for unwrapped buffers. Skia can reuse unchanged paragraphs after an edit or scroll. */
+/** Display-only layout for large buffers. Skia can reuse unchanged paragraphs after an edit or scroll. */
 internal class EditorParagraphs(
     private val text: String,
     private val ranges: List<AnnotatedString.Range<ParagraphStyle>>,
@@ -50,6 +50,10 @@ internal fun requiredEditorRows(
     }
 }
 
+internal fun EditorLineIndex.supportsParagraphs(): Boolean =
+    text.length >= LARGE_DOCUMENT_CHARS && lineCount > PARAGRAPH_LINES &&
+        lineCount <= MAX_PARAGRAPHS * PARAGRAPH_LINES && displayLineCount == lineCount
+
 /**
  * Compose starts a new row at each paragraph boundary. Keeping the LF there would add an
  * empty row. A space at zero font size occupies its UTF-16 slot so hit testing, selections
@@ -59,37 +63,60 @@ internal fun editorParagraphs(
     lines: EditorLineIndex,
     requiredRows: List<IntRange>? = null,
     lineHeight: TextUnit? = null,
+    showWhitespace: Boolean = false,
+    wraps: WrappedRows? = null,
+    measureWrap: Boolean = false,
 ): EditorParagraphs? {
     val text = lines.text
-    if (text.length < LARGE_DOCUMENT_CHARS || lines.lineCount <= PARAGRAPH_LINES ||
-        lines.lineCount > MAX_PARAGRAPHS * PARAGRAPH_LINES || lines.displayLineCount != lines.lineCount
-    ) {
-        return null
-    }
+    if (!lines.supportsParagraphs()) return null
 
-    val defer = requiredRows != null && lines.viewportWidths != null
-    val sections = paragraphBoundaries(lines, defer) ?: return null
+    val defer = requiredRows != null && (wraps != null || lines.viewportWidths != null)
+    val sections =
+        when {
+            wraps != null -> {
+                emptyList()
+            }
+
+            // Bound accumulated glyph-position rounding in a very long Skia paragraph.
+            measureWrap -> {
+                (OPENING_LINES until lines.lineCount - 1 step OPENING_LINES).filter {
+                    lines.end(it - 1) > lines.start(it - 1)
+                }
+            }
+
+            else -> {
+                paragraphBoundaries(lines, defer) ?: return null
+            }
+        }
     val firstDeferred =
-        if (defer && requiredRows.none { it.first == 0 && it.last >= lines.lineCount - 1 }) {
+        if (wraps != null) {
+            0
+        } else if (defer && requiredRows.none { it.first == 0 && it.last >= lines.lineCount - 1 }) {
             sections.firstOrNull {
                 it >= OPENING_LINES && it + PARAGRAPH_LINES < lines.lineCount
             }
         } else {
             null
         }
-    val viewport = firstDeferred?.let { EditorViewport(lines, it, requiredRows.orEmpty(), lineHeight != null) }
+    val viewport =
+        firstDeferred?.let {
+            EditorViewport(lines, it, requiredRows.orEmpty(), lineHeight != null, wraps)
+        }
     // Without an offset mapping (including full accessibility measurement), preserve CRLF verbatim.
-    if (viewport == null && '\r' in text) return null
+    if (!measureWrap && viewport == null && '\r' in text) return null
     val display = viewport?.display() ?: text.toCharArray()
+    // Mark only source characters. Paragraph separators and gap spacers below must stay invisible.
+    if (showWhitespace) display.markWhitespace()
     val ranges = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
     val separators = mutableListOf<AnnotatedString.Range<SpanStyle>>()
     var start = 0
     for (row in sections) {
         val sourceEnd = lines.start(row)
         val end = viewport?.originalToTransformed(sourceEnd) ?: sourceEnd
-        display[end - 1] = ' '
+        val separator = if (measureWrap) lines.end(row - 1) else end - 1
+        display.fill(' ', separator, end)
         ranges.add(AnnotatedString.Range(ParagraphStyle(), start, end))
-        separators.add(AnnotatedString.Range(SpanStyle(fontSize = 0.sp), end - 1, end))
+        separators.add(AnnotatedString.Range(SpanStyle(fontSize = 0.sp), separator, end))
         start = end
         if (row == firstDeferred) break
     }
@@ -98,11 +125,28 @@ internal fun editorParagraphs(
             display[gap - 1] = ' '
             display[gap] = ' '
             ranges.add(AnnotatedString.Range(ParagraphStyle(), start, gap))
-            ranges.add(AnnotatedString.Range(ParagraphStyle(lineHeight = lineHeight * count), gap, gap + 1))
+            val height = wraps?.spacer(count, lineHeight) ?: (lineHeight * count)
+            ranges.add(AnnotatedString.Range(ParagraphStyle(lineHeight = height), gap, gap + 1))
             start = gap + 1
         }
     }
     return EditorParagraphs(display.concatToString(), ranges, separators, viewport)
+}
+
+/** Full display for wrapped or folded text and on-demand accessibility measurements. */
+internal fun AnnotatedString.withVisibleWhitespace(): AnnotatedString {
+    val display = text.toCharArray()
+    display.markWhitespace()
+    return AnnotatedString(display.concatToString(), spanStyles = spanStyles)
+}
+
+private fun CharArray.markWhitespace() {
+    for (index in indices) {
+        when (this[index]) {
+            ' ' -> this[index] = '·'
+            '\t' -> this[index] = '→'
+        }
+    }
 }
 
 /** The smaller opening sections let us start editing before measuring the rest of the file. */

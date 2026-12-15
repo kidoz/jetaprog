@@ -75,7 +75,7 @@ private fun scrollbarMarks(
     layout: TextLayoutResult,
     lines: EditorLineIndex,
     projection: FoldProjection,
-    deferred: Boolean,
+    viewport: EditorViewport?,
     diagnostics: List<Diagnostic>,
     changes: Map<Int, LineChangeMarker>,
     matches: List<FindMatch>,
@@ -83,8 +83,8 @@ private fun scrollbarMarks(
 ): List<Mark> {
     // Use the field's measured rows so both wrapped lines and collapsed imports map to the thumb.
     fun row(offset: Int): Int =
-        if (deferred) {
-            lines.lineOfOffset(offset)
+        if (viewport != null) {
+            viewport.wraps?.row(offset) ?: lines.lineOfOffset(offset)
         } else {
             layout.getLineForOffset(
                 projection.originalToTransformed(offset).coerceIn(0, layout.layoutInput.text.length),
@@ -131,12 +131,14 @@ private class Track(
     private val markHeight: Float,
     private val padding: Int,
     private val rows: Int?,
+    private val wraps: WrappedRows?,
     scroll: ScrollState,
 ) {
     private val scale = scroll.viewportSize / (scroll.maxValue.toFloat() + scroll.viewportSize).coerceAtLeast(1f)
 
     fun center(row: Int): Float {
         val text = layout ?: return 0f
+        if (wraps != null) return padding + (wraps.top(row) + wraps.top(row + 1)) / 2f
         if (rows != null) return padding + (row + 0.5f) * text.size.height / rows
         return padding + (text.getLineTop(row) + text.getLineBottom(row)) / 2
     }
@@ -156,7 +158,9 @@ private class Track(
         val lane = (position.x * Lane.entries.size / width.coerceAtLeast(1)).toInt()
         val mark = marks.lastOrNull { it.lane.ordinal == lane && position.y in top(it)..bottom(it) }
         val row =
-            if (rows != null) {
+            if (wraps != null) {
+                wraps.rowAt(y.toInt())
+            } else if (rows != null) {
                 (y * rows / text.size.height).toInt().coerceIn(0, rows - 1)
             } else {
                 text.getLineForVerticalPosition(y.coerceAtLeast(0f))
@@ -193,22 +197,24 @@ internal fun EditorScrollbar(
     changes: Map<Int, LineChangeMarker>,
     matches: List<FindMatch>,
 ) {
-    val deferred = viewport != null
     val palette = LocalIntelliJColors.current
     val style = LocalScrollbarStyle.current
     val minimum = with(LocalDensity.current) { style.minimalHeight.toPx() }
     val markHeight = with(LocalDensity.current) { Dimensions.editorScrollbarMarkHeight.dp.toPx() }
     // A tab change may reach composition before the field reports its new line count.
-    val measured = layout.value?.takeIf { viewport == null || it.lineCount == viewport.displayLineCount }
+    val measured =
+        layout.value?.takeIf {
+            viewport == null || viewport.wraps != null || it.lineCount == viewport.displayLineCount
+        }
     val marks =
-        remember(measured, projection, deferred, diagnostics, changes, matches, palette) {
+        remember(measured, projection, viewport, diagnostics, changes, matches, palette) {
             measured
                 ?.let {
                     scrollbarMarks(
                         it,
                         lines,
                         projection,
-                        deferred,
+                        viewport,
                         diagnostics,
                         changes,
                         matches,
@@ -217,10 +223,19 @@ internal fun EditorScrollbar(
                 }.orEmpty()
         }
     val padding = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
-    val sourceRows = if (deferred) lines.lineCount else null
+    val sourceRows = viewport?.let { it.wraps?.size ?: lines.lineCount }
     val track =
-        remember(measured, marks, markHeight, padding, sourceRows, scroll.maxValue, scroll.viewportSize) {
-            Track(measured, marks, markHeight, padding, sourceRows, scroll)
+        remember(
+            measured,
+            marks,
+            markHeight,
+            padding,
+            sourceRows,
+            viewport?.wraps,
+            scroll.maxValue,
+            scroll.viewportSize,
+        ) {
+            Track(measured, marks, markHeight, padding, sourceRows, viewport?.wraps, scroll)
         }
     val currentTrack by rememberUpdatedState(track)
     var hover by remember(scroll) { mutableStateOf<Offset?>(null) }
@@ -315,7 +330,7 @@ internal fun EditorScrollbar(
         if (pointer != null && !dragging && measured != null && scroll.viewportSize > 0) {
             val widthPx = with(LocalDensity.current) { width.roundToPx() }
             track.target(pointer, widthPx)?.let { target ->
-                ScrollbarPreview(measured, lines, projection, deferred, target, pointer.y.roundToInt())
+                ScrollbarPreview(measured, lines, projection, viewport, target, pointer.y.roundToInt())
             }
         }
     }
@@ -326,7 +341,7 @@ private fun ScrollbarPreview(
     layout: TextLayoutResult,
     lines: EditorLineIndex,
     projection: FoldProjection,
-    deferred: Boolean,
+    viewport: EditorViewport?,
     target: Target,
     y: Int,
 ) {
@@ -354,15 +369,23 @@ private fun ScrollbarPreview(
                 Text(message, color = target.mark.color, fontSize = 12.sp, maxLines = 2)
             }
             val first = (target.row - PREVIEW_CONTEXT).coerceAtLeast(0)
-            val last =
-                (target.row + PREVIEW_CONTEXT).coerceAtMost((if (deferred) lines.lineCount else layout.lineCount) - 1)
+            val wraps = viewport?.wraps
+            val count = wraps?.size ?: if (viewport != null) lines.lineCount else layout.lineCount
+            val content = if (viewport != null) lines.text else layout.layoutInput.text.text
+            val last = (target.row + PREVIEW_CONTEXT).coerceAtMost(count - 1)
             for (row in first..last) {
-                val start = if (deferred) lines.start(row) else layout.getLineStart(row)
-                val rowEnd = if (deferred) lines.end(row) else layout.getLineEnd(row, visibleEnd = true)
-                val end = rowEnd.coerceAtMost(start + PREVIEW_COLUMNS)
+                val start = wraps?.start(row) ?: if (viewport != null) lines.start(row) else layout.getLineStart(row)
+                val rowEnd =
+                    when {
+                        wraps != null -> minOf(lines.end(lines.lineOfOffset(start)), wraps.end(row))
+                        viewport != null -> lines.end(row)
+                        else -> layout.getLineEnd(row, visibleEnd = true)
+                    }
+                // During reflow the previous row map may briefly outlive the edited line.
+                if (start !in 0..content.length) continue
+                val end = rowEnd.coerceIn(start, minOf(content.length, start + PREVIEW_COLUMNS))
                 val number = lines.lineOfOffset(projection.transformedToOriginal(start)) + 1
-                val code =
-                    (if (deferred) lines.text else layout.layoutInput.text.text).substring(start, end)
+                val code = content.substring(start, end)
                 Text(
                     "${number.toString().padStart(4)}  $code",
                     color = if (row == target.row) palette.textPrimary else palette.textSecondary,

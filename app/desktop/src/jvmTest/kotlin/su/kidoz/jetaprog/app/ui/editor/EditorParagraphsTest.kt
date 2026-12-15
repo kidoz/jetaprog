@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -28,6 +29,27 @@ class EditorParagraphsTest {
             val offset = lines.start(row) + 8
             assertEquals(offset, viewport.transformedToOriginal(viewport.originalToTransformed(offset)))
         }
+    }
+
+    @Test
+    fun visibleWhitespaceMarksRetainedTextWithoutPaintingGapSpacers() {
+        val content = "val x = 1\r\n".repeat(8999) + " \tcafé 東京 🧭  \r\n" + "val x = 2\r\n".repeat(3000)
+        val lines = EditorLineIndex(content)
+        val rows = requiredEditorRows(8950..9060, 8999)
+        val pages = assertNotNull(editorParagraphs(lines, rows, 21.sp, showWhitespace = true))
+        val view = assertNotNull(pages.viewport)
+        val start = lines.start(8999)
+        val style = SpanStyle(fontWeight = FontWeight.Bold)
+        val text = pages.highlight(listOf(AnnotatedString.Range(style, start + 2, start + 6)))
+        val from = view.originalToTransformed(start)
+        val to = view.originalToTransformed(lines.end(8999))
+        assertTrue(text.length < content.length / 10)
+        assertEquals("·→café·東京·🧭··", text.text.substring(from, to))
+        assertEquals(AnnotatedString.Range(style, from + 2, from + 6), text.spanStyles.first())
+        for (i in from..to) assertEquals(start + i - from, view.transformedToOriginal(i))
+        assertTrue(view.gaps.isNotEmpty())
+        for (gap in view.gaps.keys) assertEquals("  ", text.text.substring(gap - 1, gap + 1))
+        for (span in text.spanStyles.drop(1)) assertEquals(' ', text.text[span.start])
     }
 
     @Test

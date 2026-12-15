@@ -193,8 +193,9 @@ public fun CodeEditor(
             viewports.editors[uri]?.takeIf { viewports.lastCaretSync == state.caretSyncVersion }
         }
     val verticalScrollState = remember(viewports, uri) { ScrollState(saved?.y ?: 0) }
-    val horizontalScrollState = remember(viewports, uri) { ScrollState(saved?.x ?: 0) }
-    DisposableEffect(viewports, uri) {
+    val horizontalScrollState =
+        remember(viewports, uri, settings.wordWrap) { ScrollState(if (settings.wordWrap) 0 else saved?.x ?: 0) }
+    DisposableEffect(viewports, uri, horizontalScrollState) {
         onDispose {
             if (uri != null) {
                 viewports.editors[uri] =
@@ -351,18 +352,51 @@ public fun CodeEditor(
 
     val commentPrefix = remember(state.languageId) { CommentSyntax.lineCommentPrefix(state.languageId) }
 
+    val textLayout = remember(uri, settings.wordWrap) { mutableStateOf<TextLayoutResult?>(null) }
+    val wrapped = settings.wordWrap && documentLines.lineCount == documentLines.displayLineCount
+    val wrapEligible =
+        wrapped && documentLines.supportsParagraphs() && projection.folds.isEmpty() &&
+            textStyle.fontFamily == JetaProgFonts.codeFont
+    var measuredWraps by remember(uri, wrapEligible, textStyle, density, settings.showWhitespace) {
+        mutableStateOf<WrappedRows?>(null)
+    }
+    val previousWraps = measuredWraps
+    val editedLine =
+        remember(previousWraps, documentLines) {
+            val previous = previousWraps?.lines
+            if (previous === documentLines) {
+                null
+            } else {
+                previous?.editedRow(documentLines.text, textFieldValue.selection.end)
+            }
+        }
+    val wraps = previousWraps?.takeIf { it.lines === documentLines || editedLine != null }
+    val rowHeight = with(density) { textStyle.lineHeight.roundToPx() }
+    val positionTop: (TextPosition) -> Int = { position ->
+        val layout = if (wrapped) textLayout.value else null
+        val measured = measuredWraps
+        if (measured != null && measured.lines === documentLines) {
+            measured.top(measured.row(documentLines.offset(position)))
+        } else if (layout != null && layout.layoutInput.text.length == projection.text.length) {
+            val offset = projection.originalToTransformed(documentLines.offset(position))
+            layout.getCursorRect(offset).top.roundToInt()
+        } else {
+            revealedLine(position.line) * rowHeight
+        }
+    }
+
     // The viewport belongs to the scroll state, which is recreated for every document: a
     // freshly opened file has none until its first layout. That state also bounds the end of
     // the document, as it is the one that knows the document's current height.
     val awaitViewport: suspend () -> Int = { snapshotFlow { verticalScrollState.viewportSize }.first { it > 0 } }
 
-    val scrollToLine: suspend (Int, CaretScroll) -> Unit = { line, scroll ->
+    val scrollToPosition: suspend (TextPosition, CaretScroll) -> Unit = { position, scroll ->
         val viewportHeight = awaitViewport()
         val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
         val destination =
             caretScrollOffset(
                 scroll = scroll,
-                lineTop = revealedLine(line) * lineHeight,
+                lineTop = positionTop(position),
                 lineHeight = lineHeight,
                 viewportTop = verticalScrollState.value,
                 viewportHeight = viewportHeight,
@@ -375,10 +409,9 @@ public fun CodeEditor(
         }
     }
 
-    /** Whether [line] lies wholly inside the viewport. */
-    val lineOnScreen: (Int) -> Boolean = { line ->
+    val positionOnScreen: (TextPosition) -> Boolean = { position ->
         val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
-        val top = revealedLine(line) * lineHeight
+        val top = positionTop(position)
         val viewportTop = verticalScrollState.value
         top >= viewportTop && top + lineHeight <= viewportTop + verticalScrollState.viewportSize
     }
@@ -397,7 +430,7 @@ public fun CodeEditor(
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
-        scrollToLine(state.cursor.position.line, if (switched) CaretScroll.Center else state.caretSyncScroll)
+        scrollToPosition(state.cursor.position, if (switched) CaretScroll.Center else state.caretSyncScroll)
     }
 
     // Stepping between highlighted usages selects the one reached. The view model records the
@@ -435,8 +468,8 @@ public fun CodeEditor(
 
         // Whether the match shows can only be told once the document has a viewport.
         awaitViewport()
-        val matchLine = offsetToPosition(textFieldValue.text, match.start).line
-        if (!lineOnScreen(matchLine)) scrollToLine(matchLine, CaretScroll.Center)
+        val position = documentLines.position(match.start)
+        if (!positionOnScreen(position)) scrollToPosition(position, CaretScroll.Center)
     }
 
     LaunchedEffect(state.activeDocumentUri, debug?.executionLine) {
@@ -461,8 +494,6 @@ public fun CodeEditor(
             }
         }
 
-    val textLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
-
     // Give the field one layout for painting, hit testing, selection and the caret.
     // Syntax, whitespace and overlays only change the presentation of the source.
     val tokenStyles =
@@ -476,16 +507,18 @@ public fun CodeEditor(
     // the float value, so multiplying a pre-rounded height under-shoots by the lost
     // fraction every line and the overlays drift a full row over a screenful on
     // fractional density scales (e.g. 125%).
-    val lineHeightPxF = with(density) { textStyle.lineHeight.toPx() }
+    val lineHeightPxF = if (wrapped) rowHeight.toFloat() else with(density) { textStyle.lineHeight.toPx() }
+    val gapHeight = if (wrapped) with(density) { rowHeight.toSp() } else textStyle.lineHeight
     val editorPaddingStartPx = with(density) { Spacing.sm.dp.roundToPx() }
     val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
 
     // Move the highlight window in pages so small scrolls reuse the existing text layout.
     val largeFile = documentLines.text.length >= LARGE_DOCUMENT_CHARS
-    val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx, largeFile) {
+    val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx, largeFile, wraps) {
         derivedStateOf {
+            val top = verticalScrollState.value - editorPaddingTopPx
             syntaxRowsForViewport(
-                verticalScrollState.value - editorPaddingTopPx,
+                wraps?.let { it.rowAt(top) * rowHeight } ?: top,
                 verticalScrollState.viewportSize,
                 lineHeightPxF,
                 largeFile,
@@ -493,18 +526,21 @@ public fun CodeEditor(
         }
     }
     val edit = remember(field, textFieldValue) { Any() }
+    val wrappedLayout = if (wrapped) textLayout.value else null
+    val sourceRows = wraps?.sourceLines(syntaxRows) ?: syntaxRows
     val syntaxRange =
-        if (settings.wordWrap || documentLines.lineCount != documentLines.displayLineCount) {
-            projection.source.indices
-        } else {
-            syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
+        when {
+            documentLines.lineCount != documentLines.displayLineCount -> projection.source.indices
+            !wrapped -> syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
+            !wrapEligible -> projection.source.indices
+            else -> syntaxOffsets(documentLines, projection.visibleSourceLines, sourceRows)
         }
     // Keep the viewport, caret and selection anchor independently addressable.
     val viewportLines = verticalScrollState.viewportSize / lineHeightPxF
     val requiredRows =
         if (textStyle.fontFamily == JetaProgFonts.codeFont && largeFile) {
             requiredEditorRows(
-                syntaxRows,
+                sourceRows,
                 documentLines.lineOfOffset(textFieldValue.selection.end),
                 documentLines.lineOfOffset(textFieldValue.selection.start),
                 pageLines = ceil(viewportLines).toInt() + 1,
@@ -513,21 +549,37 @@ public fun CodeEditor(
             null
         }
     val paragraphs =
-        remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows, textStyle.lineHeight) {
-            if (settings.wordWrap || settings.showWhitespace || projection.folds.isNotEmpty()) {
+        remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows, gapHeight, wraps) {
+            if (wrapEligible && wraps == null) {
+                editorParagraphs(documentLines, showWhitespace = settings.showWhitespace, measureWrap = true)
+            } else if ((settings.wordWrap && wraps == null) || projection.folds.isNotEmpty()) {
                 null
             } else {
-                editorParagraphs(documentLines, requiredRows, textStyle.lineHeight)
+                editorParagraphs(
+                    documentLines,
+                    requiredRows,
+                    gapHeight,
+                    settings.showWhitespace,
+                    wraps,
+                )
             }
         }
     val viewport = paragraphs?.viewport
     val viewportNavigation = remember(documentLines) { EditorViewportNavigation(documentLines) }
     val caretX: (TextPosition) -> Float = { position ->
         val layout = textLayout.value
-        if (viewport != null && layout != null && layout.layoutInput.text.length == viewport.length) {
-            layout.getCursorRect(viewport.originalToTransformed(documentLines.offset(position))).left
-        } else {
-            position.column * charWidthPx
+        when {
+            wrapped && layout != null && layout.layoutInput.text.length == projection.text.length -> {
+                layout.getCursorRect(projection.originalToTransformed(documentLines.offset(position))).left
+            }
+
+            viewport != null && layout != null && layout.layoutInput.text.length == viewport.length -> {
+                layout.getCursorRect(viewport.originalToTransformed(documentLines.offset(position))).left
+            }
+
+            else -> {
+                position.column * charWidthPx
+            }
         }
     }
     val selectFromKeyboard: (TextRange) -> Unit = { selection ->
@@ -541,7 +593,7 @@ public fun CodeEditor(
             val target =
                 caretScrollOffset(
                     CaretScroll.Keep,
-                    (position.line * lineHeightPxF).roundToInt(),
+                    positionTop(position),
                     lineHeightPxF.roundToInt(),
                     top,
                     verticalScrollState.viewportSize,
@@ -550,6 +602,7 @@ public fun CodeEditor(
             val x = editorPaddingStartPx + caretX(position) - horizontalScrollState.value
             val right = horizontalScrollState.viewportSize - charWidthPx
             when {
+                wrapped -> Unit
                 x < editorPaddingStartPx -> horizontalScrollState.dispatchRawDelta(x - editorPaddingStartPx)
                 x > right -> horizontalScrollState.dispatchRawDelta(x - right)
             }
@@ -566,7 +619,6 @@ public fun CodeEditor(
             state.findReplaceState.matches,
             state.findReplaceState.currentMatchIndex,
             diagnosticSpans,
-            settings.showWhitespace,
             usageMatches,
         ) {
             buildHighlightedText(
@@ -578,7 +630,6 @@ public fun CodeEditor(
                 state.findReplaceState.matches,
                 state.findReplaceState.currentMatchIndex,
                 diagnosticSpans,
-                settings.showWhitespace,
                 usageMatches,
             )
         }
@@ -589,7 +640,13 @@ public fun CodeEditor(
             ) {
                 VisualTransformation.None
             } else {
-                val displayText = paragraphs?.highlight(highlighted.spanStyles) ?: projection.project(highlighted)
+                val displayText =
+                    if (paragraphs != null) {
+                        paragraphs.highlight(highlighted.spanStyles)
+                    } else {
+                        val source = if (settings.showWhitespace) highlighted.withVisibleWhitespace() else highlighted
+                        projection.project(source)
+                    }
                 val displayed = TransformedText(displayText, paragraphs?.viewport ?: projection)
                 VisualTransformation { input ->
                     // IME changes can reach the field before the next composition.
@@ -617,17 +674,19 @@ public fun CodeEditor(
     // scroll offsets must be subtracted or the popup stays pinned to the document rather
     // than the viewport and sails off screen as soon as the file is scrolled.
     val anchorPopup: (TextPosition, Boolean) -> IntOffset = { position, below ->
-        val row = projection.visualLine(position.line) + if (below) 1 else 0
+        val top = positionTop(position) + if (below) lineHeightPxF.roundToInt() else 0
         IntOffset(
             x =
                 editorPaddingStartPx + caretX(position).roundToInt() -
                     horizontalScrollState.value,
-            y = editorPaddingTopPx + (row * lineHeightPxF).roundToInt() - verticalScrollState.value,
+            y = editorPaddingTopPx + top - verticalScrollState.value,
         )
     }
 
     // Read by the content area's pointer handling, which outlives recompositions.
-    val wordWrapEnabled by rememberUpdatedState(settings.wordWrap)
+    val wordWrapEnabled = settings.wordWrap
+    val liveLines by rememberUpdatedState(documentLines)
+    val liveViewport by rememberUpdatedState(viewport)
     val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
 
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
@@ -658,7 +717,12 @@ public fun CodeEditor(
                         executionLine = debug?.executionLine,
                         onToggleBreakpoint = { line -> debug?.onToggleBreakpoint?.invoke(line) },
                         lineChangeMarkers = state.lineChangeMarkers,
-                        visibleSourceLines = projection.visibleSourceLines,
+                        visibleSourceLines =
+                            if (wrappedLayout == null) {
+                                projection.visibleSourceLines
+                            } else {
+                                wrappedGutterLines(wrappedLayout, projection, documentLines, wraps)
+                            },
                         foldRegions =
                             dependencyFolds.map { fold ->
                                 FoldRegion(
@@ -686,10 +750,30 @@ public fun CodeEditor(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .pointerInput(state.activeDocumentUri, charWidthPx, lineHeightPxF) {
+                            .pointerInput(uri, charWidthPx, lineHeightPxF, wordWrapEnabled) {
                                 // Track the mouse to request hover info for the symbol under it
                                 var lastHoverPosition: TextPosition? = null
                                 var swallowRelease = false
+
+                                fun pointerSource(pointer: Offset): TextPosition? {
+                                    val scrollY = verticalScrollState.value - editorPaddingTopPx
+                                    val scrollX = horizontalScrollState.value - editorPaddingStartPx
+                                    if (!wordWrapEnabled) {
+                                        return pointerTextPosition(
+                                            pointer,
+                                            liveProjection.visualLines,
+                                            scrollY,
+                                            scrollX,
+                                            lineHeightPxF,
+                                            charWidthPx,
+                                        )?.let(liveProjection::sourcePosition)
+                                    }
+                                    val layout = textLayout.value ?: return null
+                                    val point = Offset(pointer.x + scrollX, pointer.y + scrollY)
+                                    val offset = layout.characterAt(point) ?: return null
+                                    val mapping = liveViewport ?: liveProjection
+                                    return liveLines.position(mapping.transformedToOriginal(offset))
+                                }
 
                                 // The horizontal scrollbar overlays the bottom of the text field.
                                 fun overScrollbar(pointer: Offset): Boolean =
@@ -722,18 +806,8 @@ public fun CodeEditor(
                                                 if (event.buttons.isPrimaryPressed) continue
                                                 val pointer =
                                                     event.changes.firstOrNull()?.position ?: continue
-                                                val position =
-                                                    pointerTextPosition(
-                                                        pointer = pointer,
-                                                        lines = liveProjection.visualLines,
-                                                        scrollY = verticalScrollState.value - editorPaddingTopPx,
-                                                        scrollX = horizontalScrollState.value - editorPaddingStartPx,
-                                                        lineHeightPx = lineHeightPxF,
-                                                        charWidthPx = charWidthPx,
-                                                    )
                                                 val sourcePosition =
-                                                    position
-                                                        ?.let(liveProjection::sourcePosition)
+                                                    pointerSource(pointer)
                                                         ?.takeUnless { pos ->
                                                             liveProjection.folds.any {
                                                                 it.startLine ==
@@ -772,7 +846,12 @@ public fun CodeEditor(
                                                         ) /
                                                             lineHeightPxF
                                                     ).toInt()
-                                                val sourceLine = liveProjection.visibleSourceLines.getOrNull(visualLine)
+                                                val sourceLine =
+                                                    if (wordWrapEnabled) {
+                                                        pointerSource(pointer)?.line
+                                                    } else {
+                                                        liveProjection.visibleSourceLines.getOrNull(visualLine)
+                                                    }
                                                 val folded =
                                                     liveProjection.folds.firstOrNull {
                                                         it.startLine ==
@@ -786,18 +865,10 @@ public fun CodeEditor(
                                                     continue
                                                 }
                                                 if (!modifiers.isCtrlPressed && !modifiers.isMetaPressed) continue
-                                                val position =
-                                                    pointerTextPosition(
-                                                        pointer = pointer,
-                                                        lines = liveProjection.visualLines,
-                                                        scrollY = verticalScrollState.value - editorPaddingTopPx,
-                                                        scrollX = horizontalScrollState.value - editorPaddingStartPx,
-                                                        lineHeightPx = lineHeightPxF,
-                                                        charWidthPx = charWidthPx,
-                                                    ) ?: continue
+                                                val position = pointerSource(pointer) ?: continue
                                                 event.changes.forEach { it.consume() }
                                                 swallowRelease = true
-                                                onGoToDefinition?.invoke(liveProjection.sourcePosition(position))
+                                                onGoToDefinition?.invoke(position)
                                             }
                                         }
                                     }
@@ -823,17 +894,14 @@ public fun CodeEditor(
 
                     // Current line highlight (behind the text layer)
                     if (settings.highlightCurrentLine && textFieldValue.selection.collapsed) {
-                        val caretLine =
-                            projection.visualLine(
-                                documentLines.position(textFieldValue.selection.start).line,
-                            )
+                        val caret = documentLines.position(textFieldValue.selection.start)
                         Box(
                             modifier =
                                 Modifier
                                     .offset {
                                         IntOffset(
                                             0,
-                                            editorPaddingTopPx + (caretLine * lineHeightPxF).roundToInt() -
+                                            editorPaddingTopPx + positionTop(caret) -
                                                 verticalScrollState.value,
                                         )
                                     }.fillMaxWidth()
@@ -851,7 +919,7 @@ public fun CodeEditor(
                                         IntOffset(
                                             0,
                                             editorPaddingTopPx +
-                                                (projection.visualLine(execLine - 1) * lineHeightPxF).roundToInt() -
+                                                positionTop(TextPosition(execLine - 1, 0)) -
                                                 verticalScrollState.value,
                                         )
                                     }.fillMaxWidth()
@@ -908,14 +976,9 @@ public fun CodeEditor(
                                         .offset {
                                             IntOffset(
                                                 editorPaddingStartPx +
-                                                    (position.column * charWidthPx).roundToInt() -
+                                                    caretX(position).roundToInt() -
                                                     horizontalScrollState.value,
-                                                editorPaddingTopPx +
-                                                    (
-                                                        projection.visualLine(
-                                                            position.line,
-                                                        ) * lineHeightPxF
-                                                    ).roundToInt() -
+                                                editorPaddingTopPx + positionTop(position) -
                                                     verticalScrollState.value,
                                             )
                                         }.size(width = charWidthDp, height = lineHeightDp)
@@ -1013,6 +1076,7 @@ public fun CodeEditor(
                                 paragraphs,
                                 documentLines,
                                 highlighted,
+                                settings.showWhitespace,
                                 textLayout,
                                 field,
                                 reportSelection,
@@ -1081,7 +1145,17 @@ public fun CodeEditor(
                             },
                             textStyle = textStyle.copy(color = effectiveSyntaxTheme.defaultForeground.toComposeColor()),
                             visualTransformation = transformation,
-                            onTextLayout = { textLayout.value = it },
+                            onTextLayout = { layout ->
+                                textLayout.value = layout
+                                if (wrapEligible) {
+                                    measuredWraps =
+                                        if (wraps != null && viewport != null) {
+                                            wraps.reflow(layout, viewport, documentLines, editedLine)
+                                        } else {
+                                            WrappedRows.measure(documentLines, layout)
+                                        }
+                                }
+                            },
                             cursorBrush = SolidColor(effectiveSyntaxTheme.cursor.toComposeColor()),
                             modifier =
                                 Modifier
@@ -1445,10 +1519,12 @@ public fun CodeEditor(
                     }
 
                     // Horizontal scrollbar
-                    HorizontalScrollbar(
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                        adapter = rememberScrollbarAdapter(horizontalScrollState),
-                    )
+                    if (!settings.wordWrap) {
+                        HorizontalScrollbar(
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                            adapter = rememberScrollbarAdapter(horizontalScrollState),
+                        )
+                    }
 
                     // Read scroll offsets only for popups currently anchored to the viewport.
                     if (state.completionState.isVisible) {
@@ -1732,6 +1808,14 @@ private data class DiagnosticSpan(
     val severity: DiagnosticSeverity,
 )
 
+// A hit reports the nearest insertion point, which may be after the glyph under the pointer.
+private fun TextLayoutResult.characterAt(point: Offset): Int? {
+    val hit = getOffsetForPosition(point)
+    if (hit < layoutInput.text.length && getBoundingBox(hit).contains(point)) return hit
+    if (hit > 0 && getBoundingBox(hit - 1).contains(point)) return hit - 1
+    return null
+}
+
 /**
  * Map a pointer location to the text position under it, or null when the pointer
  * is not over a character.
@@ -1795,7 +1879,6 @@ private fun buildHighlightedText(
     findMatches: List<FindMatch>,
     currentMatchIndex: Int,
     diagnostics: List<DiagnosticSpan>,
-    showWhitespace: Boolean,
     usages: List<FindMatch>,
 ): AnnotatedString {
     val spans =
@@ -1833,21 +1916,8 @@ private fun buildHighlightedText(
             }
             for (usage in usages) span(SpanStyle(background = palette.accentMuted), usage.start, usage.end)
         }
-    return AnnotatedString(if (showWhitespace) visualizeWhitespace(text) else text, spanStyles = spans)
+    return AnnotatedString(text, spanStyles = spans)
 }
-
-private fun visualizeWhitespace(text: String): String =
-    buildString(text.length) {
-        text.forEach { character ->
-            append(
-                when (character) {
-                    ' ' -> '·'
-                    '\t' -> '→'
-                    else -> character
-                },
-            )
-        }
-    }
 
 /**
  * Convert SyntaxColor to Compose Color.

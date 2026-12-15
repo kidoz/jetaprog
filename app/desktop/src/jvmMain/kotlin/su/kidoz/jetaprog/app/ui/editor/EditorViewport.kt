@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setSelection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.OffsetMapping
@@ -37,6 +38,7 @@ internal class EditorViewport(
     first: Int,
     windows: List<IntRange> = emptyList(),
     compact: Boolean = false,
+    val wraps: WrappedRows? = null,
 ) : OffsetMapping {
     private val last = lines.lineCount - 1
     private val starts: IntArray
@@ -49,7 +51,8 @@ internal class EditorViewport(
     init {
         // Preserve the words just beyond each page. Word navigation may cross a long
         // run of blank lines before the next layout can reveal the destination.
-        val retained = requireNotNull(lines.viewportWidths).clone() as BitSet
+        val retained = if (wraps == null) requireNotNull(lines.viewportWidths).clone() as BitSet else BitSet()
+        retained[0] = true
         for (window in windows) {
             val from = window.first.coerceIn(0, last)
             val to = window.last.coerceIn(from, last)
@@ -62,6 +65,11 @@ internal class EditorViewport(
         // Build both directions of the mapping only for the rows that reach Compose.
         // BitSet skips whole words of hidden rows without visiting every line on scroll.
         val runs = if (compact) hiddenRuns(retained) else emptyList()
+        // Short gaps still need their text because each source line can occupy several rows.
+        if (wraps != null) {
+            retained.set(0, lines.lineCount)
+            for (gap in runs) retained.clear(gap.first, gap.last + 1)
+        }
         displayLineCount = lines.lineCount - runs.sumOf { it.last - it.first - 1 }
         starts = IntArray(displayLineCount)
         sourceRows = IntArray(displayLineCount)
@@ -75,7 +83,12 @@ internal class EditorViewport(
             val gap = runs.getOrNull(run)
             if (gap != null && row == gap.first + 1) {
                 // One blank ends the previous paragraph. The rest share this slot.
-                gapHeights[offset] = gap.last - gap.first
+                gapHeights[offset] =
+                    if (wraps == null) {
+                        gap.last - gap.first
+                    } else {
+                        wraps.height(gap.first, gap.last + 1)
+                    }
                 row = gap.last
                 run++
             }
@@ -151,32 +164,44 @@ internal fun editorSourceSemantics(
     paragraphs: EditorParagraphs?,
     lines: EditorLineIndex,
     highlighted: AnnotatedString,
+    showWhitespace: Boolean,
     layout: State<TextLayoutResult?>,
     field: MutableState<TextFieldValue>,
     reportSelection: (String, TextRange, TextRange) -> Unit,
 ): Modifier {
-    if (paragraphs == null) return Modifier
-    if (paragraphs.viewport == null) return Modifier.semantics { editableText = field.value.annotatedString }
+    if (paragraphs == null && !showWhitespace) return Modifier
+    if (paragraphs?.viewport == null) return Modifier.semantics { editableText = field.value.annotatedString }
+    val wrapped = paragraphs.viewport.wraps != null
     val measurer = rememberTextMeasurer(cacheSize = 1)
     val source =
-        remember(lines, highlighted) {
+        remember(lines, highlighted, showWhitespace, wrapped) {
             lazy {
+                if (showWhitespace) return@lazy highlighted.withVisibleWhitespace()
+                if (wrapped) return@lazy highlighted
                 editorParagraphs(lines, listOf(0 until lines.lineCount))?.highlight(highlighted.spanStyles)
                     ?: highlighted
+            }
+        }
+    val geometry =
+        remember(lines, highlighted, showWhitespace, wrapped) {
+            lazy {
+                if (!wrapped) return@lazy source.value
+                editorParagraphs(lines, showWhitespace = showWhitespace, measureWrap = true)
+                    ?.highlight(highlighted.spanStyles) ?: source.value
             }
         }
     return Modifier.semantics {
         editableText = field.value.annotatedString
         getTextLayoutResult { results ->
             val input = layout.value?.layoutInput ?: return@getTextLayoutResult false
-            results.add(
+            val measured =
                 measurer.measure(
-                    source.value,
+                    geometry.value,
                     style = input.style,
                     constraints = input.constraints,
-                    softWrap = false,
-                ),
-            )
+                    softWrap = wrapped,
+                )
+            results.add(if (wrapped) measured.withSource(source.value) else measured)
         }
         setSelection { start, end, _ ->
             val value = field.value
@@ -322,3 +347,24 @@ private val bidiDirections =
         Character.DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE,
         Character.DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE,
     )
+
+// The section boundaries replace line separators in-place. Expose the original characters
+// at those offsets to accessibility while keeping the same paragraph geometry as the field.
+private fun TextLayoutResult.withSource(source: AnnotatedString): TextLayoutResult =
+    with(layoutInput) {
+        this@withSource.copy(
+            layoutInput =
+                TextLayoutInput(
+                    source,
+                    style,
+                    placeholders,
+                    maxLines,
+                    softWrap,
+                    overflow,
+                    density,
+                    layoutDirection,
+                    fontFamilyResolver,
+                    constraints,
+                ),
+        )
+    }
