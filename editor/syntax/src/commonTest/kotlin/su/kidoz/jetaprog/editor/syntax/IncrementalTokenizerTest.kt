@@ -1,8 +1,11 @@
 package su.kidoz.jetaprog.editor.syntax
 
 import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class IncrementalTokenizerTest {
     private val lexer = KotlinLexer()
@@ -25,6 +28,70 @@ class IncrementalTokenizerTest {
             }
         }
         """.trimIndent()
+
+    @Test
+    fun indexedTokensKeepOldOffsetsAcrossBlankLinesAndReset() {
+        val tokenizer = IncrementalTokenizer(lexer)
+        val suffix = "\n\nval b = 2\n\n\nval c = 3\n\n"
+        val original = tokenizer.tokenize(suffix)
+        val saved = original.toList()
+        for (prefix in listOf("val a = 1", "\nval longer = 123", "\n\n", "")) {
+            val text = prefix + suffix
+            val actual = tokenizer.tokenize(text)
+            val expected = IncrementalTokenizer(lexer).tokenize(text).toList()
+            assertTrue(actual.isOrdered)
+            assertEquals(expected, actual.toList())
+            assertEquals(expected, actual.indices.map { actual[it] })
+            assertEquals(expected.takeLast(2), actual.subList(actual.size - 2, actual.size))
+            assertEquals(expected.reversed(), actual.asReversed().toList())
+            assertFailsWith<IndexOutOfBoundsException> { actual[-1] }
+            assertFailsWith<IndexOutOfBoundsException> { actual[actual.size] }
+        }
+        val empty = tokenizer.tokenize("\n\n")
+        assertTrue(empty.isEmpty())
+        assertFailsWith<NoSuchElementException> { empty.iterator().next() }
+        tokenizer.reset()
+        assertEquals(saved, original.toList())
+    }
+
+    @Test
+    fun mixedEditsAgreeWithFreshLineTokenization() {
+        val tokenizer = IncrementalTokenizer(lexer)
+        val random = Random(42)
+        val fragments = listOf("", "/*", "*/", "a", " + 1", "\n", "\r\n", "λ", "\nval b = 3\n")
+        var text = sample
+        repeat(200) { edit ->
+            val start = random.nextInt(text.length + 1)
+            val end = minOf(text.length, start + random.nextInt(5))
+            text = text.replaceRange(start, end, fragments.random(random))
+            val fresh = IncrementalTokenizer(lexer).tokenize(text)
+            val actual = tokenizer.tokenize(text)
+            assertEquals(fresh.toList(), actual.indices.map { actual[it] }, "Edit $edit")
+            assertEquals(fresh.isOrdered, actual.isOrdered)
+        }
+    }
+
+    @Test
+    fun overlappingLexerOutputPreservesPaintOrderAfterRebasing() {
+        val layered =
+            object : Lexer by lexer {
+                override fun tokenizeLine(
+                    text: String,
+                    lineNumber: Int,
+                    startOffset: Int,
+                    state: LexerState,
+                ): Pair<List<Token>, LexerState> {
+                    val (tokens, next) = lexer.tokenizeLine(text, lineNumber, startOffset, state)
+                    return tokens + tokens to next
+                }
+            }
+        val tokenizer = IncrementalTokenizer(layered)
+        tokenizer.tokenize("x\ny")
+        val edited = tokenizer.tokenize("\n\nlonger\ny")
+        assertTrue(!edited.isOrdered)
+        assertEquals(listOf(2, 2, 9, 9), edited.map { it.start })
+        assertEquals(listOf(2, 2, 3, 3), edited.map { it.line })
+    }
 
     @Test
     fun initialTokenizationMatchesFullLexing() {

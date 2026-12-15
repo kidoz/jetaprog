@@ -31,6 +31,10 @@ public data class Token(
 public class TokenList(
     private val tokens: List<Token>,
 ) : List<Token> by tokens {
+    /** Whether offsets are nonnegative, ordered and non-overlapping for range searches. */
+    public val isOrdered: Boolean
+        get() = if (tokens is IndexedTokens) tokens.ordered else tokens.orderedWithin(0, Int.MAX_VALUE)
+
     /**
      * Finds the token at the given offset.
      * Returns null if no token contains the offset.
@@ -49,4 +53,16 @@ public class TokenList(
         startOffset: Int,
         endOffset: Int,
     ): List<Token> = tokens.filter { it.start < endOffset && it.end > startOffset }
+}
+
+internal fun List<Token>.orderedWithin(
+    start: Int,
+    end: Int,
+): Boolean {
+    var previous = start
+    for (token in this) {
+        if (token.start < previous || token.end < token.start || token.end > end) return false
+        previous = token.end
+    }
+    return true
 }

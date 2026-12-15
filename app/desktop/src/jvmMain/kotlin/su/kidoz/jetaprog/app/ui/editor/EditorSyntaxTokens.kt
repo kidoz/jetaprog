@@ -8,15 +8,7 @@ internal class EditorSyntaxTokens(
     private val tokens: TokenList,
 ) {
     // Layered or stale tokens may overlap or arrive out of order. Preserve their paint order.
-    private val ordered =
-        run {
-            var previousEnd = 0
-            for (token in tokens) {
-                if (token.start < previousEnd || token.end < token.start) return@run false
-                previousEnd = token.end
-            }
-            true
-        }
+    private val ordered = tokens.isOrdered
 
     fun intersecting(range: IntRange): List<Token> {
         if (range.isEmpty()) return emptyList()
