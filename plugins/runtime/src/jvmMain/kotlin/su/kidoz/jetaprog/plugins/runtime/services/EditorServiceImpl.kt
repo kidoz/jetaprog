@@ -97,6 +97,11 @@ public class EditorServiceImpl(
         documentChangeHandlers.forEach { it(event) }
     }
 
+    /** Build the full change event only when at least one plugin will receive it. */
+    public suspend fun notifyDocumentChanged(createEvent: () -> TextDocumentChangeEvent) {
+        if (documentChangeHandlers.isNotEmpty()) notifyDocumentChanged(createEvent())
+    }
+
     /**
      * Notifies handlers about document open.
      * Called by the editor infrastructure.

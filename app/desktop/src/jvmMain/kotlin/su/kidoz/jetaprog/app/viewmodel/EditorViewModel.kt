@@ -3668,19 +3668,13 @@ public class EditorViewModel(
             } else {
                 registry?.notifyDocumentChanged(uriValue, languageId.value, content)
             }
-            pluginDocument(uri, languageId, content).let { document ->
-                pluginEditorService?.notifyDocumentChanged(
-                    TextDocumentChangeEvent(
-                        document = document,
-                        contentChanges =
-                            listOf(
-                                TextDocumentContentChange(
-                                    range = TextRange(TextPosition.Zero, offsetToPosition(content, content.length)),
-                                    text = content,
-                                ),
-                            ),
-                    ),
-                )
+            pluginEditorService?.notifyDocumentChanged {
+                val change =
+                    TextDocumentContentChange(
+                        range = TextRange(TextPosition.Zero, offsetToPosition(content, content.length)),
+                        text = content,
+                    )
+                TextDocumentChangeEvent(pluginDocument(uri, languageId, content), listOf(change))
             }
         }
     }

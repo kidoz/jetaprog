@@ -11,8 +11,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
+import su.kidoz.jetaprog.plugins.runtime.services.EditorServiceImpl
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
@@ -21,6 +24,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 /**
  * Navigation asks the editor for the text it currently holds, so results line up with
@@ -45,6 +49,45 @@ class EditorViewModelLiveContentTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun changeEventsAreBuiltOnlyForSubscribedPluginsAndSharedAcrossHandlers() =
+        runTest {
+            val service = EditorServiceImpl({ _, _ -> error("unused") }, { _, _ -> error("unused") })
+            service.notifyDocumentChanged { error("No subscribers") }
+            val model =
+                EditorViewModel(
+                    fileSystem = fileSystem,
+                    settingsService = settingsService,
+                    pluginEditorService = service,
+                )
+            try {
+                model.perform(EditorIntent.OpenFile("/w/A.kt"))
+                val events = mutableListOf<TextDocumentChangeEvent>()
+                val first = service.onDidChangeTextDocument { events.add(it) }
+                val second = service.onDidChangeTextDocument { events.add(it) }
+                val content = "val a = 1\r\nλ"
+                model.perform(EditorIntent.UpdateContent(content))
+                assertEquals(2, events.size)
+                assertSame(events.first(), events.last())
+                val event = events.first()
+                assertEquals(content, event.document.getText())
+                assertEquals(content, event.contentChanges.single().text)
+                assertEquals(
+                    TextPosition(1, 1),
+                    event.contentChanges
+                        .single()
+                        .range.end,
+                )
+                first.dispose()
+                model.perform(EditorIntent.UpdateContent("changed again"))
+                assertEquals(3, events.size)
+                second.dispose()
+                service.notifyDocumentChanged { error("Disposed subscribers") }
+            } finally {
+                model.dispose()
+            }
+        }
 
     @Test
     fun unsavedEditsAreVisibleForActiveAndBackgroundTabs() =
