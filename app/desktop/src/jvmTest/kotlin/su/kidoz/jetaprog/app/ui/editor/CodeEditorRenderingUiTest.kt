@@ -671,17 +671,95 @@ class CodeEditorRenderingUiTest {
                 assertEquals(height, axis.maxValue())
                 width.value = 0.65f
             }
+            mainClock.advanceTimeBy(500)
             val narrow = editorLayout()
             assertTrue(narrow.lineCount > full.lineCount)
-            assertEquals(narrow.size.height - full.size.height, (axis.maxValue() - height).toInt())
+            val expectedHeight = height + narrow.size.height - full.size.height
+            waitUntil(timeoutMillis = 5000) { axis.maxValue() == expectedHeight }
             assertEquals(TextRange(first + 1), selection())
             onNodeWithText("2400").assertIsDisplayed()
+            // A width change followed by input must invalidate the pending measurement.
+            runOnIdle { width.value = 0.8f }
+            waitForIdle()
+            field.performTextInput("ab")
+            runOnIdle { width.value = 0.55f }
+            mainClock.advanceTimeBy(500)
+            val finalLayout = editorLayout()
+            val finalHeight = height + finalLayout.size.height - full.size.height
+            waitUntil(timeoutMillis = 5000) { axis.maxValue() == finalHeight }
+            assertEquals(TextRange(first + 3), selection())
+            assertTrue(finalLayout.getCursorRect(first + 3).top - axis.value() in 0f..visibleHeight)
             val paste = "\r\nnext line\r\n"
             field.performTextInput(paste)
-            val after = first + 1 + paste.length
+            val after = first + 3 + paste.length
             assertEquals(TextRange(after), selection())
-            runOnIdle { assertTrue(state.value.content == text.replaceRange(first, first, "x$paste")) }
+            runOnIdle { assertTrue(state.value.content == text.replaceRange(first, first, "xab$paste")) }
             assertTrue(editorLayout().getCursorRect(after).top - axis.value() in 0f..visibleHeight)
+        }
+
+    @Test
+    fun resizingKeepsTheSelectionInViewAndRespectsManualScrolling() =
+        runComposeUiTest {
+            val text =
+                (1..2500).joinToString("\r\n") { line ->
+                    "val title$line = \"" + "editor window width ".repeat(10) + "\""
+                }
+            val index = EditorLineIndex(text)
+            val caret = index.start(1999) + 77
+            val file =
+                EditorState(
+                    content = text,
+                    cursor = Cursor(TextPosition(1999, 77)),
+                    caretSyncVersion = 1L,
+                    caretSyncScroll = CaretScroll.Center,
+                    tokens = KotlinLexer().tokenize(text),
+                )
+            val width = mutableStateOf(1f)
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        state = file,
+                        settings = EditorSettings(wordWrap = true),
+                        modifier = Modifier.fillMaxWidth(width.value),
+                        onContentChange = {},
+                    )
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val original = editorLayout()
+            val y = original.getCursorRect(caret).top - axis.value()
+            val range = TextRange(caret - 30, caret)
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(range.start, range.end, true) }
+            onRoot().saveUiArtifacts("resize-wide")
+            val fullHeight = axis.maxValue()
+            for (size in listOf(0.9f, 0.8f, 0.7f, 0.6f)) {
+                runOnIdle { width.value = size }
+                onNodeWithText("2000").assertIsDisplayed()
+                assertEquals(range, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            }
+            mainClock.advanceTimeBy(500)
+            val narrow = editorLayout()
+            val expected = fullHeight + narrow.size.height - original.size.height
+            waitUntil(timeoutMillis = 5000) { axis.maxValue() == expected }
+            assertEquals(y, narrow.getCursorRect(caret).top - axis.value(), absoluteTolerance = 1f)
+            onNodeWithText("2000").assertIsDisplayed()
+            onRoot().saveUiArtifacts("resize-narrow")
+
+            // A user reading another page should stay there even while the caret has focus.
+            val away = index.start(1249)
+            val target = narrow.getCursorRect(away).top
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, target - axis.value()) }
+            mainClock.advanceTimeBy(1000)
+            onNodeWithText("1250").assertIsDisplayed()
+            runOnIdle { width.value = 1f }
+            mainClock.advanceTimeBy(500)
+            waitForIdle()
+            waitUntil(timeoutMillis = 5000) { axis.maxValue() == fullHeight }
+            onNodeWithText("1250").assertIsDisplayed()
+            assertEquals(range, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            assertTrue(field.fetchSemanticsNode().config[SemanticsProperties.Focused])
         }
 
     @Test

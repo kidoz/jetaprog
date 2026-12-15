@@ -86,7 +86,7 @@ public fun LineNumbers(
     val gutterWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
 
     val rowPixels = with(LocalDensity.current) { grid.lineHeight.roundToPx().coerceAtLeast(1) }
-    val wraps = (visibleSourceLines as? WrappedGutter)?.metrics
+    val wraps = (visibleSourceLines as? WrappedGutter)?.grid
 
     Row(
         modifier =
@@ -228,7 +228,7 @@ private fun GutterViewport(
     scroll: ScrollState,
     rowPixels: Int,
     count: Int,
-    wraps: WrappedRows?,
+    wraps: WrapGrid?,
     modifier: Modifier,
     row: @Composable (Int) -> Unit,
 ) {

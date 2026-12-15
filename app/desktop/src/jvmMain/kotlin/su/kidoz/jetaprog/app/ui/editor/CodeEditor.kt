@@ -83,6 +83,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
@@ -366,6 +367,7 @@ public fun CodeEditor(
     var measuredWraps by remember(uri, wrapEligible, textStyle, density, settings.showWhitespace) {
         mutableStateOf<WrappedRows?>(null)
     }
+    val wrapAnchor = remember(uri, wrapEligible, textStyle, density, settings.showWhitespace) { WrapAnchor() }
     val previousWraps = measuredWraps
     val editedLine =
         remember(previousWraps, documentLines) {
@@ -377,6 +379,10 @@ public fun CodeEditor(
             }
         }
     val wraps = previousWraps?.takeIf { it.lines === documentLines || editedLine != null }
+    val resizeModifier =
+        remember(wrapAnchor, verticalScrollState) {
+            if (wrapEligible) wrapAnchor.modifier(verticalScrollState) else Modifier
+        }
     val rowHeight = with(density) { textStyle.lineHeight.roundToPx() }
     val positionTop: (TextPosition) -> Int = { position ->
         val layout = if (wrapped) textLayout.value else null
@@ -639,6 +645,15 @@ public fun CodeEditor(
                 usageMatches,
             )
         }
+    if (wraps?.provisional == true && wraps.lines === documentLines) {
+        LaunchedEffect(wraps) {
+            delay(WRAP_SETTLE_MS)
+            val input = textLayout.value?.layoutInput ?: return@LaunchedEffect
+            if (input.constraints.maxWidth != wraps.width || measuredWraps !== wraps) return@LaunchedEffect
+            val settled = wraps.settled(input, highlighted, settings.showWhitespace)
+            if (measuredWraps === wraps) measuredWraps = settled
+        }
+    }
     val transformation =
         remember(projection, paragraphs, highlighted, settings.showWhitespace) {
             if (paragraphs == null && projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() &&
@@ -1154,12 +1169,19 @@ public fun CodeEditor(
                             onTextLayout = { layout ->
                                 textLayout.value = layout
                                 if (wrapEligible) {
-                                    measuredWraps =
+                                    val next =
                                         if (wraps != null && viewport != null) {
                                             wraps.reflow(layout, viewport, documentLines, editedLine)
                                         } else {
                                             WrappedRows.measure(documentLines, layout)
                                         }
+                                    measuredWraps = next
+                                    wrapAnchor.measured(
+                                        next,
+                                        textFieldValue.selection.end,
+                                        verticalScrollState,
+                                        editorPaddingTopPx,
+                                    )
                                 }
                             },
                             cursorBrush = SolidColor(effectiveSyntaxTheme.cursor.toComposeColor()),
@@ -1170,6 +1192,7 @@ public fun CodeEditor(
                                     // hasFocus, not isFocused: the scroll modifiers below carry a
                                     // focus target of their own, so the field is a descendant here.
                                     .onFocusChanged { textFieldFocused = it.hasFocus }
+                                    .then(resizeModifier)
                                     .verticalScroll(verticalScrollState)
                                     .let { scrollModifier ->
                                         if (settings.wordWrap) {
@@ -1745,6 +1768,9 @@ internal fun inlineDebugHints(
         }
     }
 }
+
+/** Quiet interval before recalculating the offscreen wrap positions. */
+private const val WRAP_SETTLE_MS = 140L
 
 /** Frames to keep caret reveals muted after the text field gains focus. */
 private const val FOCUS_REVEAL_GRACE_FRAMES = 2
