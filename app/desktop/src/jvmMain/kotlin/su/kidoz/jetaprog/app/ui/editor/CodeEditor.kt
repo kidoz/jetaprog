@@ -248,7 +248,8 @@ public fun CodeEditor(
 
     val documentKey = state.activeDocumentUri?.value.orEmpty()
     val expandedByDocument = remember { mutableStateMapOf<String, Set<String>>() }
-    val documentLines = remember(textFieldValue.text) { EditorLineIndex(textFieldValue.text) }
+    val lineCache = remember(field) { EditorLineIndexCache() }
+    val documentLines = lineCache.index(textFieldValue.text, textFieldValue.selection.end)
     val dependencyFolds =
         remember(textFieldValue.text, state.languageId, settings.collapseImportsByDefault) {
             if (settings.collapseImportsByDefault) {
@@ -308,12 +309,9 @@ public fun CodeEditor(
         }
 
     val reportSelection: (String, TextRange, TextRange) -> Unit = { text, previous, current ->
-        // The field can report a fresh edit before the new buffer has been composed.
-        fun position(offset: Int): TextPosition =
-            if (text === documentLines.text) documentLines.position(offset) else offsetToPosition(text, offset)
-
-        val anchor = position(current.start)
-        val active = if (current.collapsed) anchor else position(current.end)
+        val lines = lineCache.index(text, current.end)
+        val anchor = lines.position(current.start)
+        val active = if (current.collapsed) anchor else lines.position(current.end)
         val range =
             su.kidoz.jetaprog.common.text.TextRange(
                 minOf(anchor, active),

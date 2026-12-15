@@ -10,6 +10,40 @@ import kotlin.test.assertTrue
 
 class EditorLineIndexTest {
     @Test
+    fun editedIndexesMatchRebuildingAcrossWidthAndLineEndingChanges() {
+        val cache = EditorLineIndexCache()
+        val prefix = "key = test\r\n".repeat(6000)
+        val suffix = "\r\nend = 123456789\r\nfallback 東京\r\n"
+        val initial = cache.index(prefix + "a" + suffix, 0)
+        val before = initial.viewportWidths?.clone()
+        val changes = listOf("abcdefghijklmno", "abcdefghijklmnop", "x", "end = 123456789", "字", "\t", "\r", "\na", "")
+        for (middle in changes) {
+            val text = prefix + middle + suffix
+            val edited = cache.index(text, prefix.length + middle.length)
+            assertTrue(cache.index(text, 0) === edited)
+            assertSameIndex(EditorLineIndex(text), edited)
+        }
+        // An external revision can move the text far from the reported caret.
+        val external = "longest row in document\n" + prefix + suffix
+        assertSameIndex(EditorLineIndex(external), cache.index(external, external.length))
+        assertEquals(before, initial.viewportWidths)
+        assertEquals(prefix.length + 3, initial.start(6001))
+    }
+
+    private fun assertSameIndex(
+        expected: EditorLineIndex,
+        actual: EditorLineIndex,
+    ) {
+        assertEquals(expected.lineCount, actual.lineCount)
+        assertEquals(expected.displayLineCount, actual.displayLineCount)
+        assertEquals(expected.viewportWidths, actual.viewportWidths)
+        for (line in 0 until expected.lineCount) {
+            assertEquals(expected.start(line), actual.start(line))
+            assertEquals(expected.end(line), actual.end(line))
+        }
+    }
+
+    @Test
     fun indexedPositionsAgreeWithCursorConversionsAtLineBoundaries() {
         for (text in listOf("", "a", "\n\n", "a\r\nb\t🚀\n", "a\rb\r\nc\n\r", "abc\n\t\nxyz")) {
             val index = EditorLineIndex(text)

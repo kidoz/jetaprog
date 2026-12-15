@@ -4,9 +4,25 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import java.util.BitSet
 import kotlin.math.ceil
 
+/** Share the latest index between input callbacks and the following composition. */
+internal class EditorLineIndexCache {
+    private var latest: EditorLineIndex? = null
+
+    fun index(
+        text: String,
+        caret: Int,
+    ): EditorLineIndex {
+        val previous = latest
+        if (previous != null && previous.text === text) return previous
+        return EditorLineIndex(text, previous, caret).also { latest = it }
+    }
+}
+
 /** Line starts shared by editor features for the lifetime of one immutable buffer. */
 internal class EditorLineIndex(
     val text: String,
+    previous: EditorLineIndex? = null,
+    caret: Int = 0,
 ) {
     private val starts: IntArray
     val lineCount: Int get() = starts.size
@@ -14,25 +30,68 @@ internal class EditorLineIndex(
     // The gutter follows String.lines(), while editor positions advance only on LF.
     val displayLineCount: Int
 
+    private val widths: Lazy<EditorWidthRows?>
+    val viewportWidths: BitSet? get() = widths.value?.rows
+
     init {
-        var count = 1
-        var bareReturns = 0
-        for (i in text.indices) {
-            when (text[i]) {
-                '\n' -> count++
-                '\r' -> if (text.getOrNull(i + 1) != '\n') bareReturns++
+        val row = previous?.editedRow(text, caret)
+        if (previous != null && row != null) {
+            val delta = text.length - previous.text.length
+            starts = previous.starts.copyOf()
+            for (i in row + 1 until starts.size) starts[i] += delta
+            displayLineCount = previous.displayLineCount
+            val reused =
+                if (previous.widths.isInitialized()) {
+                    previous.widths.value?.updated(
+                        previous,
+                        this,
+                        row,
+                    )
+                } else {
+                    null
+                }
+            widths = reused?.let { lazyOf(it) } ?: lazy { editorWidthRows(this) }
+        } else {
+            var count = 1
+            var bareReturns = 0
+            for (i in text.indices) {
+                when (text[i]) {
+                    '\n' -> count++
+                    '\r' -> if (text.getOrNull(i + 1) != '\n') bareReturns++
+                }
             }
-        }
-        displayLineCount = count + bareReturns
-        starts = IntArray(count)
-        var line = 1
-        for (i in text.indices) {
-            if (text[i] == '\n') starts[line++] = i + 1
+            displayLineCount = count + bareReturns
+            starts = IntArray(count)
+            var line = 1
+            for (i in text.indices) {
+                if (text[i] == '\n') starts[line++] = i + 1
+            }
+            widths = lazy { editorWidthRows(this) }
         }
     }
 
-    // Width candidates are invariant across scrolls and selection changes.
-    val viewportWidths: BitSet? by lazy { editorWidthRows(this) }
+    // The caret is only a hint. Verify both sides, including the original line ending,
+    // before sharing layout information across paste, undo or an external update.
+    private fun editedRow(
+        next: String,
+        caret: Int,
+    ): Int? {
+        if (text.length < LARGE_DOCUMENT_CHARS || displayLineCount != lineCount) return null
+        val delta = next.length - text.length
+        val row = lineOfOffset(caret - delta)
+        val from = start(row)
+        val oldEnd = end(row)
+        val newEnd = oldEnd + delta
+        if (newEnd < from || !text.regionMatches(0, next, 0, from) ||
+            !text.regionMatches(oldEnd, next, newEnd, text.length - oldEnd)
+        ) {
+            return null
+        }
+        for (i in from until newEnd) {
+            if (next[i] == '\n' || next[i] == '\r') return null
+        }
+        return row
+    }
 
     fun start(line: Int): Int = starts.getOrElse(line) { text.length }
 

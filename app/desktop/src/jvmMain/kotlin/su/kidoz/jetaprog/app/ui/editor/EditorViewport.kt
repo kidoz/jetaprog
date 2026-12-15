@@ -190,13 +190,45 @@ internal fun editorSourceSemantics(
     }
 }
 
+/** Immutable width candidates for one document revision. */
+internal class EditorWidthRows(
+    val rows: BitSet,
+    private val widest: Int,
+    private val shaped: Int,
+) {
+    // A changed fallback-font suffix or a shrinking maximum can uncover a different
+    // width candidate anywhere in the file. Rebuild lazily in those cases.
+    fun updated(
+        before: EditorLineIndex,
+        after: EditorLineIndex,
+        row: Int,
+    ): EditorWidthRows? {
+        if (shaped > after.text.length / PARAGRAPH_CACHE_FACTOR ||
+            !before.fixedWidth(row) || !after.fixedWidth(row)
+        ) {
+            return null
+        }
+        val cells = after.end(row) - after.start(row)
+        val maximum = before.end(widest) - before.start(widest)
+        if (row == widest) return if (cells >= maximum) this else null
+        if (cells < maximum || (cells == maximum && row > widest)) return this
+        val next = rows.clone() as BitSet
+        next.clear(widest)
+        next.set(row)
+        return EditorWidthRows(next, row, shaped)
+    }
+
+    private fun EditorLineIndex.fixedWidth(row: Int): Boolean =
+        (start(row) until end(row)).all { text[it].singleCell() }
+}
+
 /**
  * Compose replaces tabs with spaces. Latin, Greek and Cyrillic letters in these ranges
  * have the same advance as a space in each bundled JetBrains Mono face. For rows with
  * identical shaped text after a space, only the longest fixed-width prefix can win.
  * Keep distinct suffixes intact so fallback fonts and combining marks retain their width.
  */
-internal fun editorWidthRows(lines: EditorLineIndex): BitSet? {
+internal fun editorWidthRows(lines: EditorLineIndex): EditorWidthRows? {
     val keep = BitSet(lines.lineCount)
     var widest = 0
     var cells = -1
@@ -235,7 +267,7 @@ internal fun editorWidthRows(lines: EditorLineIndex): BitSet? {
     }
     if (cells < 0) return null
     keep[widest] = true
-    return keep
+    return EditorWidthRows(keep, widest, shaped)
 }
 
 private fun Char.singleCell(): Boolean =
