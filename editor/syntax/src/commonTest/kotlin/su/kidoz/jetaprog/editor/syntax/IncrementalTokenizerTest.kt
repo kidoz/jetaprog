@@ -55,6 +55,36 @@ class IncrementalTokenizerTest {
     }
 
     @Test
+    fun blockBoundariesSurviveEmptyBlocksAndPropagatedLexerState() {
+        val tokenizer = IncrementalTokenizer(lexer)
+        val rows = MutableList(1025) { "" }
+        for (row in listOf(0, 254, 255, 512, 767, 768, 1024)) rows[row] = "val x = $row"
+        val first = tokenizer.tokenize(rows.joinToString("\n"))
+        val snapshot = first.toList()
+        for ((row, replacement) in listOf(
+            0 to "val longer = 123 + 4",
+            255 to "/*",
+            768 to "*/ val b = 2",
+            255 to "",
+            768 to "",
+            256 to "val text = \"東京\"",
+            512 to "",
+            1024 to "// last",
+        )) {
+            rows[row] = replacement
+            val text = rows.joinToString("\n")
+            val fresh = IncrementalTokenizer(lexer).tokenize(text)
+            val actual = tokenizer.tokenize(text)
+            assertEquals(fresh.toList(), actual.toList())
+            assertEquals(fresh.toList(), actual.indices.map { actual[it] })
+            assertEquals(fresh.isOrdered, actual.isOrdered)
+        }
+        tokenizer.reset()
+        assertEquals(snapshot, first.toList())
+        assertEquals(snapshot, first.indices.map { first[it] })
+    }
+
+    @Test
     fun mixedEditsAgreeWithFreshLineTokenization() {
         val tokenizer = IncrementalTokenizer(lexer)
         val random = Random(42)

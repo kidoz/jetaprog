@@ -8,7 +8,7 @@ package su.kidoz.jetaprog.editor.syntax
  * lines whose entry [LexerState] changed (e.g. after opening a block
  * comment) — are re-lexed; the rest is reused from the cache. This turns the
  * per-keystroke cost from O(document) lexing into O(changed region) lexing
- * plus an O(lines) index. Shifted coordinates are resolved on access.
+ * plus a compact index over blocks of lines. Shifted coordinates are resolved on access.
  *
  * Instances are not thread-safe; use one per document from a single thread.
  */
@@ -30,7 +30,7 @@ public class IncrementalTokenizer(
     }
 
     private var source = ""
-    private var index = IndexedTokens(emptyList())
+    private var index = IndexedTokens.from(emptyList())
     private val cache: List<CachedLine> get() = index.lines
 
     /**
@@ -38,8 +38,7 @@ public class IncrementalTokenizer(
      */
     public fun tokenize(content: String): TokenList {
         if (cache.isNotEmpty() && source == content) return TokenList(index)
-        val lines = updateSingleLine(content) ?: updateCache(splitLines(content))
-        index = IndexedTokens(lines)
+        index = updateSingleLine(content) ?: IndexedTokens.from(updateCache(splitLines(content)))
         source = content
         return TokenList(index)
     }
@@ -49,7 +48,7 @@ public class IncrementalTokenizer(
      */
     public fun reset() {
         source = ""
-        index = IndexedTokens(emptyList())
+        index = IndexedTokens.from(emptyList())
     }
 
     // Find the last unchanged line boundary. Compare disjoint slices of the
@@ -65,7 +64,7 @@ public class IncrementalTokenizer(
         return low
     }
 
-    private fun updateSingleLine(content: String): List<CachedLine>? {
+    private fun updateSingleLine(content: String): IndexedTokens? {
         if (cache.isEmpty()) return null
         val row = changedLine(content)
         val from = index.start(row)
@@ -75,18 +74,18 @@ public class IncrementalTokenizer(
         val replacement = content.substring(from, nextEnd)
         if ('\n' in replacement) return null
 
-        val result = cache.toMutableList()
+        val changed = mutableListOf<CachedLine>()
         var state = cache.getOrNull(row - 1)?.endState ?: LexerState.Initial
         var start = from
         for (i in row until cache.size) {
             val text = if (i == row) replacement else cache[i].text
             val (tokens, next) = lexer.tokenizeLine(text, i, start, state)
-            result[i] = CachedLine(text, start, tokens, next)
+            changed.add(CachedLine(text, start, tokens, next))
             if (next == cache[i].endState) break
             state = next
             start += text.length + 1
         }
-        return result
+        return index.replace(row, changed)
     }
 
     private fun updateCache(newLines: List<String>): List<CachedLine> {
@@ -155,70 +154,5 @@ public class IncrementalTokenizer(
             if (newline == -1) return lines
             start = newline + 1
         }
-    }
-}
-
-/**
- * A snapshot of immutable cached lines. Never link to an earlier index or the tokenizer.
- * The cumulative token counts include empty lines, so use the first end strictly past
- * the requested token. Iteration over a full document walks the lines directly.
- */
-internal class IndexedTokens(
-    val lines: List<IncrementalTokenizer.CachedLine>,
-) : AbstractList<Token>() {
-    private val ends = IntArray(lines.size)
-    private val shifts = IntArray(lines.size)
-    val ordered: Boolean
-    override val size: Int get() = ends.lastOrNull() ?: 0
-
-    init {
-        var offset = 0
-        var count = 0
-        var sorted = true
-        lines.forEachIndexed { index, line ->
-            sorted = sorted && line.ordered
-            shifts[index] = offset - line.start
-            offset += line.text.length + 1
-            count += line.tokens.size
-            ends[index] = count
-        }
-        ordered = sorted
-    }
-
-    fun start(row: Int): Int = lines[row].start + shifts[row]
-
-    override fun get(index: Int): Token {
-        if (index !in indices) throw IndexOutOfBoundsException("Token $index outside 0 until $size")
-        var low = 0
-        var high = ends.lastIndex
-        while (low < high) {
-            val mid = (low + high) ushr 1
-            if (ends[mid] <= index) low = mid + 1 else high = mid
-        }
-        return token(low, index)
-    }
-
-    override fun iterator(): Iterator<Token> =
-        object : Iterator<Token> {
-            private var row = 0
-            private var index = 0
-
-            override fun hasNext(): Boolean = index < size
-
-            override fun next(): Token {
-                if (!hasNext()) throw NoSuchElementException()
-                while (ends[row] <= index) row++
-                return token(row, index++)
-            }
-        }
-
-    private fun token(
-        row: Int,
-        index: Int,
-    ): Token {
-        val start = if (row == 0) 0 else ends[row - 1]
-        val token = lines[row].tokens[index - start]
-        val shift = shifts[row]
-        return if (shift == 0 && token.line == row) token else token.copy(start = token.start + shift, line = row)
     }
 }
