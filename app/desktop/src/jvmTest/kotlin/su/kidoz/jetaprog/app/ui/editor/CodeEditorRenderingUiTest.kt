@@ -459,6 +459,36 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun aDelayedModelEchoCannotUndoNewerTyping() =
+        runComposeUiTest {
+            val model = mutableStateOf(EditorState(content = "title"))
+            val updates = mutableListOf<String>()
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = model.value, onContentChange = { updates.add(it) })
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            field.performTextInput("a")
+            field.performTextInput("b")
+            field.performTextInput("c")
+            assertEquals("abctitle", displayedEditorText().text)
+            // The state flow can skip one of the emitted states and still trail the field.
+            runOnIdle { model.value = model.value.copy(content = updates[1], documentVersion = 3) }
+            assertEquals("abctitle", displayedEditorText().text)
+            field.performTextInput("d")
+            assertEquals("abcdtitle", updates.last())
+            runOnIdle { model.value = model.value.copy(content = updates.last(), documentVersion = 5) }
+            assertEquals(TextRange(4), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            field.performTextInput("e")
+            field.performTextInput("f")
+            // If undo overtakes a model echo, it can reuse an earlier String object.
+            runOnIdle { model.value = model.value.copy(content = updates[4], documentVersion = 8) }
+            assertEquals("abcdetitle", displayedEditorText().text)
+        }
+
+    @Test
     fun rapidTabChangesRestoreTheLastDocumentsTextStyleAndSelection() =
         runComposeUiTest {
             val large =

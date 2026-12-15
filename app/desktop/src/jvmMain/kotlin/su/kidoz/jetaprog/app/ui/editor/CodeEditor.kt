@@ -118,6 +118,7 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxColor
 import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.TokenStyle
 import su.kidoz.jetaprog.settings.model.EditorSettings
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -245,8 +246,13 @@ public fun CodeEditor(
     val field = remember(state.activeDocumentUri) { mutableStateOf(TextFieldValue()) }
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
-    var textFieldValue by remember(field, state.content) {
-        if (field.value.text != state.content) {
+    val pendingEdits = remember(field) { PendingEditorEdits() }
+    val sendContent: (String) -> Unit = { content ->
+        pendingEdits.sent(content)
+        onContentChange(content)
+    }
+    var textFieldValue by remember(field, state.content, state.documentVersion) {
+        if (!pendingEdits.isIntermediate(state) && field.value.text != state.content) {
             field.value = TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor))
         }
         field
@@ -347,7 +353,7 @@ public fun CodeEditor(
                 selection = TextRange(result.selectionStart, result.selectionEnd),
             )
         reportSelection(result.text, previousSelection, textFieldValue.selection)
-        onContentChange(result.text)
+        sendContent(result.text)
     }
 
     val commentPrefix = remember(state.languageId) { CommentSyntax.lineCommentPrefix(state.languageId) }
@@ -1124,7 +1130,7 @@ public fun CodeEditor(
                                 // and deleting it again could leave the new text equal to the
                                 // stale state.content and the deletion was never propagated.
                                 if (processed.text != oldText) {
-                                    onContentChange(processed.text)
+                                    sendContent(processed.text)
 
                                     // Check for trigger characters to auto-trigger completion
                                     if (typedChar != null) {
@@ -1954,4 +1960,34 @@ private fun selectionOfCursor(
     val active = offsetOfPosition(content, cursor.position)
     val anchor = cursor.anchor?.let { offsetOfPosition(content, it) } ?: active
     return TextRange(anchor, active)
+}
+
+/**
+ * UpdateContent returns the same String through the model. A burst can get several
+ * edits ahead of the state flow, which may also skip intermediate values. Match by
+ * identity so equal text from an external replacement is still a new document edit.
+ * Never keep earlier large buffers alive just to identify their acknowledgements.
+ */
+private class PendingEditorEdits {
+    private val pending = ArrayDeque<WeakReference<String>>()
+    private var latestVersion = 0
+
+    fun sent(content: String) {
+        while (pending.isNotEmpty() && pending.first().get() == null) pending.removeFirst()
+        pending.addLast(WeakReference(content))
+        latestVersion++
+    }
+
+    fun isIntermediate(state: EditorState): Boolean {
+        // Undo can reuse an earlier String even when the last local version was
+        // conflated away. At or beyond that version the model is authoritative.
+        if (state.documentVersion < latestVersion) {
+            while (pending.isNotEmpty()) {
+                if (pending.removeFirst().get() === state.content && pending.isNotEmpty()) return true
+            }
+        }
+        pending.clear()
+        latestVersion = state.documentVersion
+        return false
+    }
 }
