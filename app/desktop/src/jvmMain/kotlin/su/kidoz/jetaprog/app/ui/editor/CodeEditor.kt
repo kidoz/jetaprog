@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,6 +120,9 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.TokenStyle
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** The active editor and the status bar share one index for the current buffer. */
+internal val LocalEditorLineCache = staticCompositionLocalOf<EditorLineIndexCache?> { null }
 
 /**
  * Code editor composable with syntax highlighting support.
@@ -248,7 +252,7 @@ public fun CodeEditor(
 
     val documentKey = state.activeDocumentUri?.value.orEmpty()
     val expandedByDocument = remember { mutableStateMapOf<String, Set<String>>() }
-    val lineCache = remember(field) { EditorLineIndexCache() }
+    val lineCache = LocalEditorLineCache.current ?: remember(field) { EditorLineIndexCache() }
     val documentLines = lineCache.index(textFieldValue.text, textFieldValue.selection.end)
     val dependencyFolds =
         remember(textFieldValue.text, state.languageId, settings.collapseImportsByDefault) {

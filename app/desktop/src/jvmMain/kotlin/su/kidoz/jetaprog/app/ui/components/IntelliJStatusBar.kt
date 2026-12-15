@@ -333,34 +333,3 @@ public data class BuildStatus(
     val success: Boolean,
     val message: String = "",
 )
-
-/** Report actual delimiters. A one-line document has no established separator. */
-internal fun documentLineEnding(text: String): String? {
-    if ('\r' !in text) return "LF".takeIf { '\n' in text }
-    var found: String? = null
-    var index = 0
-    while (index < text.length) {
-        val next =
-            when (text[index++]) {
-                '\r' -> {
-                    if (text.getOrNull(index) == '\n') {
-                        index++
-                        "CRLF"
-                    } else {
-                        "CR"
-                    }
-                }
-
-                '\n' -> {
-                    "LF"
-                }
-
-                else -> {
-                    continue
-                }
-            }
-        if (found != null && found != next) return "Mixed"
-        found = next
-    }
-    return found
-}

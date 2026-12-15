@@ -21,11 +21,11 @@ import su.kidoz.jetaprog.app.ui.agent.AgentSurfaceContent
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.distinctTabNames
-import su.kidoz.jetaprog.app.ui.components.documentLineEnding
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsDialog
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.dialogs.settings.firstSettingMatch
+import su.kidoz.jetaprog.app.ui.editor.EditorLineIndex
 import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationId
@@ -46,12 +46,12 @@ import kotlin.test.assertTrue
 class DesktopWorkflowTest {
     @Test
     fun onlyClaimsASeparatorWhenPresent() {
-        assertNull(documentLineEnding("single line"))
-        assertEquals("LF", documentLineEnding("a\nb\n"))
-        assertEquals("CRLF", documentLineEnding("a\r\nb\r\n"))
-        assertEquals("CR", documentLineEnding("a\r"))
-        assertEquals("Mixed", documentLineEnding("a\nb\r\n"))
-        assertEquals("Mixed", documentLineEnding("a\r\nb\r"))
+        assertNull(EditorLineIndex("single line").lineEnding)
+        assertEquals("LF", EditorLineIndex("a\nb\n").lineEnding)
+        assertEquals("CRLF", EditorLineIndex("a\r\nb\r\n").lineEnding)
+        assertEquals("CR", EditorLineIndex("a\r").lineEnding)
+        assertEquals("Mixed", EditorLineIndex("a\nb\r\n").lineEnding)
+        assertEquals("Mixed", EditorLineIndex("a\r\nb\r").lineEnding)
     }
 
     @Test

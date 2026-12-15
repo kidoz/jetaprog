@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.South
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -110,7 +111,6 @@ import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
 import su.kidoz.jetaprog.app.ui.components.ResizableSidebar
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
-import su.kidoz.jetaprog.app.ui.components.documentLineEnding
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
@@ -143,7 +143,9 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.editor.CodeEditor
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
+import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
+import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
@@ -612,6 +614,8 @@ private fun MainScreenContent(
     val showingEditor =
         selectedActivityItem != ActivityBarItem.VCS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
+
+    val lineCache = remember(showingEditor, editorState.activeDocumentUri) { EditorLineIndexCache() }
 
     val dismissBottomPanel: () -> Unit = {
         closeBottomPanel()
@@ -1715,8 +1719,7 @@ private fun MainScreenContent(
                             )
                         }
 
-                        // Editor content
-                        Box(modifier = Modifier.weight(1f)) {
+                        EditorContentBox(lineCache, Modifier.weight(1f)) {
                             @Suppress("NAME_SHADOWING")
                             val activeTab = editorState.activeTab
                             if (activeTab != null) {
@@ -2077,7 +2080,7 @@ private fun MainScreenContent(
                 gitBranch = gitState.branch,
                 lineEnding =
                     if (showingEditor && editorState.activeTab != null) {
-                        remember(editorState.content) { documentLineEnding(editorState.content) }
+                        remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
                     } else {
                         null
                     },
@@ -2282,6 +2285,17 @@ private fun MainScreenContent(
             center = notificationCenter,
             modifier = Modifier.padding(bottom = Dimensions.statusBarHeight.dp),
         )
+    }
+}
+
+@Composable
+private fun EditorContentBox(
+    lineCache: EditorLineIndexCache,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalEditorLineCache provides lineCache) {
+        Box(modifier) { content() }
     }
 }
 

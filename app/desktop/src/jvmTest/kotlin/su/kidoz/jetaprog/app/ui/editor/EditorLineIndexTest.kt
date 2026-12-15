@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class EditorLineIndexTest {
@@ -28,6 +29,31 @@ class EditorLineIndexTest {
         assertSameIndex(EditorLineIndex(external), cache.index(external, external.length))
         assertEquals(before, initial.viewportWidths)
         assertEquals(prefix.length + 3, initial.start(6001))
+    }
+
+    @Test
+    fun statusTracksDelimiterChangesAndUndoEvenWithAnUnrelatedCaret() {
+        val prefix = "λ東京🧭".repeat(15_000)
+        val cache = EditorLineIndexCache()
+        val cases =
+            listOf(
+                "" to null,
+                "\n" to "LF",
+                "\r\n" to "CRLF",
+                "\r\r\n" to "Mixed",
+                "\r" to "CR",
+                "\r\n\r\n" to "CRLF",
+                "\nλ\r\n" to "Mixed",
+                "\r\nλ\n" to "Mixed",
+                "\rλ\r" to "CR",
+            )
+        for ((suffix, expected) in cases + cases.asReversed()) {
+            val text = prefix + suffix
+            val index = cache.index(text, 0)
+            assertEquals(expected, index.lineEnding)
+            assertEquals(text.lines().size, index.displayLineCount)
+            assertSame(index, cache.index(text, text.length))
+        }
     }
 
     @Test
@@ -55,6 +81,7 @@ class EditorLineIndexTest {
         expected: EditorLineIndex,
         actual: EditorLineIndex,
     ) {
+        assertEquals(expected.lineEnding, actual.lineEnding)
         assertEquals(expected.lineCount, actual.lineCount)
         assertEquals(expected.displayLineCount, actual.displayLineCount)
         assertEquals(expected.viewportWidths, actual.viewportWidths)
