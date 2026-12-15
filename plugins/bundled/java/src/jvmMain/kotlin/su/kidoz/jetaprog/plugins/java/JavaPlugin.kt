@@ -72,6 +72,8 @@ public class JavaPlugin(
         context.subscriptions.add(
             context.languages.registerCompletionProvider(selector, JavaLevelCompletions(context.build)),
         )
+        // The native level can differ from the server (per-module overrides and passive build hints).
+        context.subscriptions.add(context.lint.registerProvider(JavaLevelLintProvider(context.build)))
         val formatter =
             ExternalStdioFormatter(
                 languageId = LanguageId.JAVA,
@@ -103,7 +105,6 @@ public class JavaPlugin(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            context.subscriptions.add(context.lint.registerProvider(JavaLevelLintProvider(context.build)))
             logger.warn { "Eclipse JDT Language Server is unavailable: ${error.message}" }
         }
     }

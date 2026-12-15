@@ -208,6 +208,7 @@ import su.kidoz.jetaprog.editor.state.NotificationType
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.EditorSettings
+import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.vcs.GitChangeType
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -830,6 +831,12 @@ private fun MainScreenContent(
     LaunchedEffect(session) {
         session.editorViewModel.effects.collect { effect ->
             when (effect) {
+                is EditorEffect.SuggestJavaLevel -> {
+                    app.settingsViewModel.perform(SettingsIntent.ShowJavaLevels)
+                    val level = JavaLevelOverride(effect.version, effect.preview)
+                    app.settingsViewModel.perform(SettingsIntent.SetJavaLevel(effect.module, level))
+                }
+
                 is EditorEffect.ShowError -> {
                     notificationCenter.error(title = "Editor", message = effect.message)
                 }

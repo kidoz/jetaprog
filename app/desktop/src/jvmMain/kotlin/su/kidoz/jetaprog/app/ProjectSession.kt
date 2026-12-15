@@ -110,7 +110,6 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.document.DocumentUri
-import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.SearchScope
@@ -605,6 +604,7 @@ public class ProjectSession(
             activationEvents = activationEventService,
             lintService = lintService,
             quickFixProvider = kotlinQuickFixService,
+            javaLevel = { path -> buildModelService.languageLevel(path, "java") },
             autoImportProvider = kotlinQuickFixService,
             pluginEditorService = editorService,
             workspacePath = projectPath,
@@ -895,7 +895,7 @@ public class ProjectSession(
             combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
                 levels to choices
             }.distinctUntilChanged().collect {
-                if (editorViewModel.state.value.languageId == LanguageId.JAVA) editorViewModel.relintActiveDocument()
+                editorViewModel.refreshJavaInspections()
             }
         }
         sessionScope.launch { loadGradleModel() }

@@ -103,6 +103,32 @@ class EditorViewModelLintTest {
         }
 
     @Test
+    fun levelChangesRefreshBackgroundJavaProblemsAndLeaveOtherLanguagesAlone() =
+        runTest {
+            every { lintService.getConfiguration() } returns LintConfiguration()
+            coEvery { lintService.lintFile(any(), "java", any()) } returns listOf(lintResult("Requires Java 16"))
+            coEvery { lintService.lintFile(any(), "kotlin", any()) } returns listOf(lintResult("Unresolved name"))
+            val editor = editorViewModel()
+            try {
+                editor.perform(EditorIntent.OpenFile("/p/Point.java"))
+                editor.perform(EditorIntent.OpenFile("/p/Main.kt"))
+                editor.state.first { it.workspaceDiagnostics.size == 2 }
+                coEvery { lintService.lintFile(any(), "java", any()) } returns emptyList()
+                editor.refreshJavaInspections()
+                val updated = editor.state.first { it.workspaceDiagnostics.size == 1 }
+                assertEquals(
+                    "Unresolved name",
+                    updated.workspaceDiagnostics
+                        .single()
+                        .diagnostic.message,
+                )
+                coVerify(exactly = 1) { lintService.lintFile(any(), "kotlin", any()) }
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
     fun closingATabCancelsItsInFlightLint() =
         runTest {
             val started = CompletableDeferred<Unit>()

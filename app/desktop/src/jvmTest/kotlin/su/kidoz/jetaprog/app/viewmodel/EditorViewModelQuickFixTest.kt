@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
@@ -25,6 +26,7 @@ import su.kidoz.jetaprog.lsp.protocol.TextDocumentEdit
 import su.kidoz.jetaprog.lsp.protocol.VersionedTextDocumentIdentifier
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeAction
+import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
@@ -75,6 +77,67 @@ class EditorViewModelQuickFixTest {
         viewModel.state.first { it.tabs.isNotEmpty() }
         return viewModel
     }
+
+    @Test
+    fun javaLevelFixesUseLiveSourceAndUndoAsOneEdit() =
+        runTest {
+            val path = "/project/lib/src/Test.java"
+            val level = LanguageLevel("8", false, "Gradle", "lib", "main")
+            val settings = AllSettings.DEFAULT.let { it.copy(editor = it.editor.copy(autoSave = false)) }
+            every { settingsService.getCurrentSettings() } returns settings
+            every { settingsService.settings } returns MutableStateFlow(settings)
+            val editor = EditorViewModel(fileSystem, settingsService, javaLevel = { if (it == path) level else null })
+            editor.perform(EditorIntent.OpenFile(path))
+            val source = "class A { void f() { var x = 1; } }"
+            editor.perform(EditorIntent.UpdateContent(source))
+            editor.perform(EditorIntent.MoveCursor(TextPosition(0, source.indexOf("var") + 1)))
+            val menu = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+            assertTrue(menu.isVisible)
+            assertEquals("Replace var with int", menu.fixes.first().title)
+            assertEquals(2, menu.fixes.size)
+            val edited = editor.perform(EditorIntent.ApplyQuickFix(0))
+            assertEquals(source.replace("var", "int"), edited.content)
+            assertFalse(edited.quickFixState.isVisible)
+            assertEquals(source, editor.perform(EditorIntent.Undo).content)
+            editor.perform(EditorIntent.RequestQuickFixes)
+            val changed = editor.perform(EditorIntent.UpdateContent("// $source"))
+            assertFalse(changed.quickFixState.isVisible)
+            assertEquals("// $source", editor.perform(EditorIntent.ApplyQuickFix(0)).content)
+            editor.dispose()
+        }
+
+    @Test
+    fun recordOffersEditorLevelAndOnlyApplicablePreviewWithoutChangingSource() =
+        runTest {
+            val code = "public record Point(int x) {}"
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success(code)
+            var level = LanguageLevel("8", false, "Gradle", "lib", "test")
+            val editor = EditorViewModel(fileSystem, settingsService, javaLevel = { level })
+            editor.perform(EditorIntent.OpenFile("/project/lib/src/test/Point.java"))
+            editor.perform(EditorIntent.MoveCursor(TextPosition(0, code.indexOf("record"))))
+            val menu = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+            assertTrue(
+                menu.fixes
+                    .single()
+                    .title
+                    .contains("Java 16"),
+            )
+            assertEquals(code, editor.perform(EditorIntent.ApplyQuickFix(0)).content)
+
+            fun suggestion(
+                version: Int,
+                preview: Boolean = false,
+            ) = EditorEffect.SuggestJavaLevel("lib", version, preview)
+            assertEquals(suggestion(16), editor.effects.first { it is EditorEffect.SuggestJavaLevel })
+            level = level.copy(version = "15")
+            val preview = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+            assertTrue(preview.fixes[1].title.contains("Java 15 preview"))
+            editor.perform(EditorIntent.ApplyQuickFix(1))
+            assertEquals(suggestion(15, true), editor.effects.first { it is EditorEffect.SuggestJavaLevel })
+            level = level.copy(preview = true)
+            assertFalse(editor.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+            editor.dispose()
+        }
 
     @Test
     fun codeActionsAppearAsQuickFixes() =

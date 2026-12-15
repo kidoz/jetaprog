@@ -78,11 +78,13 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.LanguageDiagnostic
+import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import su.kidoz.jetaprog.plugins.api.services.LintService
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpContext
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentContentChange
+import su.kidoz.jetaprog.plugins.java.unsupportedJavaFeatures
 import su.kidoz.jetaprog.plugins.kotlin.KotlinFormatter
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventService
 import su.kidoz.jetaprog.plugins.runtime.services.EditorServiceImpl
@@ -113,6 +115,7 @@ private val logger = KotlinLogging.logger {}
  * @param activationEvents Service for firing activation triggers when documents open.
  * @param lintService Service running registered lint rules to produce editor diagnostics.
  * @param quickFixProvider Supplies quick fixes for the caret position (Alt+Enter).
+ * @param javaLevel Resolves the effective language level for Java quick fixes.
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
  * @param workspacePath Root used to constrain file changes requested by language servers.
@@ -131,6 +134,7 @@ public class EditorViewModel(
     private val pluginEditorService: EditorServiceImpl? = null,
     private val workspacePath: String? = null,
     completionStatistics: CompletionStatistics? = null,
+    private val javaLevel: (String) -> LanguageLevel? = { null },
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
     private val completionUsage = completionStatistics ?: CompletionStatistics()
     private val completionController = CompletionController(statistics = completionUsage)
@@ -180,6 +184,13 @@ public class EditorViewModel(
 
     // Read by navigation from a background thread (see openDocumentContent).
     private val documentSessions = ConcurrentHashMap<String, DocumentSession>()
+
+    private data class JavaAction(
+        val fix: QuickFix,
+        val suggestion: EditorEffect.SuggestJavaLevel? = null,
+    )
+
+    private var pendingJavaActions = emptyList<JavaAction>()
     private var pendingWorkspaceQuickFixes = emptyList<Pair<QuickFix, LanguageWorkspaceEdit>>()
 
     /**
@@ -1550,6 +1561,7 @@ public class EditorViewModel(
             copy(
                 content = content,
                 documentVersion = documentVersion + 1,
+                quickFixState = QuickFixState(),
                 completionState =
                     if (completionState.isLoading) {
                         completionState.copy(isLoading = false, isVisible = false)
@@ -2088,11 +2100,16 @@ public class EditorViewModel(
     private suspend fun requestQuickFixes() {
         val path = currentState.activeTab?.uri?.toPath() ?: return
         val position = currentState.cursor.position
+        val level = if (currentState.languageId == LanguageId.JAVA) javaLevel(path) else null
+        val actions = level?.let { javaActions(path, position, it) }.orEmpty()
         val fixes =
-            quickFixProvider?.quickFixes(path, currentState.content, position).orEmpty() +
+            actions.map { it.fix } +
+                quickFixProvider?.quickFixes(path, currentState.content, position).orEmpty() +
                 languageCodeActions(position)
-
+        if (level != null && level != javaLevel(path)) return
+        pendingJavaActions = actions
         if (fixes.isEmpty()) {
+            updateState { copy(quickFixState = QuickFixState()) }
             emitEffect(EditorEffect.ShowNotification("No quick fixes here", NotificationType.INFO))
             return
         }
@@ -2106,6 +2123,38 @@ public class EditorViewModel(
                         position = position,
                     ),
             )
+        }
+    }
+
+    private suspend fun javaActions(
+        path: String,
+        position: TextPosition,
+        level: LanguageLevel,
+    ): List<JavaAction> {
+        val source = currentState.content
+        val issue =
+            withContext(Dispatchers.Default) {
+                val offset = positionToOffset(source, position)
+                unsupportedJavaFeatures(source, level, File(path).name == "module-info.java")
+                    .firstOrNull { offset in it.range.startOffset..it.range.endOffset }
+            } ?: return emptyList()
+        val version = level.version.toInt()
+        return buildList {
+            issue.fix?.let { add(JavaAction(it)) }
+            add(
+                JavaAction(
+                    QuickFix("Set module editor level to Java ${issue.feature.since}…", emptyList()),
+                    EditorEffect.SuggestJavaLevel(level.module, issue.feature.since),
+                ),
+            )
+            if (issue.feature.available(version, true)) {
+                add(
+                    JavaAction(
+                        QuickFix("Enable Java $version preview in editor…", emptyList()),
+                        EditorEffect.SuggestJavaLevel(level.module, version, preview = true),
+                    ),
+                )
+            }
         }
     }
 
@@ -2330,6 +2379,16 @@ public class EditorViewModel(
      */
     private suspend fun applyQuickFix(index: Int) {
         val fix = currentState.quickFixState.fixes.getOrNull(index) ?: return
+        val action = pendingJavaActions.firstOrNull { it.fix === fix }
+        if (action != null) {
+            updateState { copy(quickFixState = QuickFixState()) }
+            if (action.suggestion != null) {
+                emitEffect(action.suggestion)
+            } else {
+                updateContent(applyReplacements(currentState.content, fix.edits), coalesceUndo = false)
+            }
+            return
+        }
         val workspaceEdit = pendingWorkspaceQuickFixes.firstOrNull { (candidate) -> candidate === fix }?.second
         if (workspaceEdit != null) {
             applyWorkspaceEdit(fix.title, workspaceEdit.toLspWorkspaceEdit())
@@ -3787,9 +3846,18 @@ public class EditorViewModel(
      * Both sources always run; a diagnostic reported identically by both (same range,
      * severity, and message) is shown once.
      */
-    private fun mergedDiagnostics(uri: String): List<Diagnostic> =
-        (lspDiagnostics[uri]?.values?.flatten().orEmpty() + lintDiagnostics[uri].orEmpty())
-            .distinctBy { Triple(it.range, it.severity, it.message) }
+    private fun mergedDiagnostics(uri: String): List<Diagnostic> {
+        val server = lspDiagnostics[uri]?.values?.flatten().orEmpty()
+        val lint =
+            lintDiagnostics[uri].orEmpty().filterNot { issue ->
+                issue.code == "java/language-level" &&
+                    server.any {
+                        it.severity == DiagnosticSeverity.ERROR && it.range.overlaps(issue.range) &&
+                            it.message.contains("source level", ignoreCase = true)
+                    }
+            }
+        return (server + lint).distinctBy { Triple(it.range, it.severity, it.message) }
+    }
 
     private fun diagnosticsFor(uri: DocumentUri): List<Diagnostic> = mergedDiagnostics(uri.value)
 
@@ -3848,6 +3916,20 @@ public class EditorViewModel(
     internal fun relintActiveDocument() {
         val uri = currentState.activeDocumentUri ?: return
         scheduleLint(uri, currentState.languageId, currentState.content, LintTrigger.OPEN)
+    }
+
+    /** Level changes also affect previously visited tabs and their entries in Problems. */
+    internal fun refreshJavaInspections() {
+        if (currentState.languageId == LanguageId.JAVA && pendingJavaActions.isNotEmpty()) {
+            pendingJavaActions = emptyList()
+            updateState { copy(quickFixState = QuickFixState()) }
+        }
+        for (tab in currentState.tabs) {
+            val session = documentSessions[tab.uri.value] ?: continue
+            if (session.languageId == LanguageId.JAVA && !session.lintOnFirstActivation) {
+                scheduleLint(tab.uri, session.languageId, session.content, LintTrigger.OPEN)
+            }
+        }
     }
 
     private fun clearDiagnostics(uri: DocumentUri) {

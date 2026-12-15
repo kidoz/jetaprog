@@ -7,6 +7,13 @@ import su.kidoz.jetaprog.common.text.TextPosition
  * Side effects emitted by the editor.
  */
 public sealed interface EditorEffect : Effect {
+    /** Open workspace settings with an unsaved module-level Java suggestion. */
+    public data class SuggestJavaLevel(
+        val module: String,
+        val version: Int,
+        val preview: Boolean = false,
+    ) : EditorEffect
+
     /**
      * Show a notification message.
      */

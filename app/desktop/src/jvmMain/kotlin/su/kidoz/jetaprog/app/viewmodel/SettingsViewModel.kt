@@ -578,7 +578,8 @@ public class SettingsViewModel(
      */
     private suspend fun loadScopeSettings(scope: su.kidoz.jetaprog.settings.SettingsScope) {
         val raw = settingsService.getRawSettings(scope) ?: AllSettings.DEFAULT
-        dispatch(SettingsIntent.LoadSettings(raw))
+        // Finish the load before a subsequent intent can edit the newly selected scope.
+        handleLoadSettings(raw)
     }
 
     private fun generateServerId(name: String): String {

@@ -32,10 +32,10 @@ class JavaLevelTest {
             }
             """.trimIndent()
         val findings = unsupportedJavaFeatures(code, level)
-        assertEquals(listOf(JavaFeature.LAMBDAS, JavaFeature.ANONYMOUS_DIAMOND), findings.map { it.second })
+        assertEquals(listOf(JavaFeature.LAMBDAS, JavaFeature.ANONYMOUS_DIAMOND), findings.map { it.feature })
         assertTrue(unsupportedJavaFeatures(code, level.copy(version = "9")).isEmpty())
-        assertEquals(JavaFeature.MODULES, unsupportedJavaFeatures("module demo {}", level, true).single().second)
-        assertEquals(JavaFeature.RECORDS, unsupportedJavaFeatures("record R() {}", level).single().second)
+        assertEquals(JavaFeature.MODULES, unsupportedJavaFeatures("module demo {}", level, true).single().feature)
+        assertEquals(JavaFeature.RECORDS, unsupportedJavaFeatures("record R() {}", level).single().feature)
     }
 
     @Test
