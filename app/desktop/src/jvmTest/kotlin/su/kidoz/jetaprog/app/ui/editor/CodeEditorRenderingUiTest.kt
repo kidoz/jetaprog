@@ -1,8 +1,10 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -18,8 +20,11 @@ import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -31,6 +36,7 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -207,6 +213,129 @@ class CodeEditorRenderingUiTest {
             field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 10, 4, false) }
             field.performTextInput("X")
             runOnIdle { assertEquals(text.replaceRange(4, start + 10, "X") + "!", state.value.content) }
+        }
+
+    @Test
+    fun fullGeometryAndDeferredEditsAgreeOnTabsEmojiAndWindowsLineOffsets() =
+        runComposeUiTest {
+            val text = "a\tλéя\r\n".repeat(10_999) + "東京🧭\r\n" + "a\tλéя\r\n".repeat(1_000)
+            val index = EditorLineIndex(text)
+            val state = mutableStateOf(EditorState(content = text))
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = state.value, onContentChange = { state.value = state.value.copy(content = it) })
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val layout = editorLayout()
+            assertEquals(text, layout.layoutInput.text.text)
+            assertEquals(index.lineCount, layout.lineCount)
+            val cell = layout.getCursorRect(1).left
+            for (column in 2..5) {
+                assertEquals(column * cell, layout.getCursorRect(column).left, absoluteTolerance = 0.1f)
+            }
+            for (row in listOf(255, 511, 10_999)) {
+                val end = index.end(row)
+                assertEquals(end, layout.getLineEnd(row, visibleEnd = true))
+                assertEquals(end + 2, layout.getLineStart(row + 1))
+                field.performSemanticsAction(SemanticsActions.SetSelection) { it(end, end, true) }
+                field.performKeyInput { pressKey(Key.DirectionRight) }
+                assertEquals(
+                    TextRange(end + 2),
+                    field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+                )
+            }
+            val emoji = text.indexOf("🧭")
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(emoji, emoji, true) }
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionRight) } }
+            assertEquals(
+                TextRange(emoji, emoji + 2),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            field.performTextInput("λ")
+            runOnIdle { assertEquals(text.replace("🧭", "λ"), state.value.content) }
+        }
+
+    @Test
+    fun compactParagraphsPreserveRowGeometryAtFractionalAndRetinaScales() =
+        runComposeUiTest {
+            val text =
+                (0 until 12_000).joinToString("\r\n", postfix = "\r\n") { row ->
+                    when (row) {
+                        500 -> "short 東京"
+                        5000 -> "x".repeat(80) + " 東京"
+                        9000 -> "another 東京"
+                        else -> "val café\t= 42"
+                    }
+                }
+            val index = EditorLineIndex(text)
+            val rows = requiredEditorRows(4000..4063, 10_999, 3000)
+            val scales = listOf(1f, 1.25f, 2f)
+            val layouts = mutableMapOf<Float, Pair<EditorViewport, TextLayoutResult>>()
+            val references = mutableMapOf<Float, TextLayoutResult>()
+            val widest = 5000
+            val wideText = AnnotatedString(text.substring(index.start(widest), index.end(widest)))
+            val isolated = mutableMapOf<Float, TextLayoutResult>()
+            setContent {
+                JetaProgTheme {
+                    for (scale in scales) {
+                        CompositionLocalProvider(LocalDensity provides Density(scale)) {
+                            val style = editorTextStyle()
+                            val paragraphs = assertNotNull(editorParagraphs(index, rows, style.lineHeight))
+                            val layout =
+                                rememberTextMeasurer().measure(
+                                    paragraphs.highlight(emptyList()),
+                                    style,
+                                    softWrap = false,
+                                )
+                            val measurer = rememberTextMeasurer()
+                            // Raw CRLF can add width beyond the last glyph. Compare that line
+                            // in isolation for width and the entire source for vertical geometry.
+                            isolated[scale] = measurer.measure(wideText, style, softWrap = false)
+                            references[scale] = measurer.measure(AnnotatedString(text), style, softWrap = false)
+                            layouts[scale] = assertNotNull(paragraphs.viewport) to layout
+                        }
+                    }
+                }
+            }
+            runOnIdle {
+                for ((scale, height) in scales.zip(listOf(21, 26, 42))) {
+                    val (viewport, layout) = layouts.getValue(scale)
+                    val reference = references.getValue(scale)
+                    val line = isolated.getValue(scale)
+                    val end = viewport.originalToTransformed(index.end(widest))
+                    assertEquals(line.size.width, layout.size.width)
+                    assertEquals(line.getCursorRect(wideText.length).left, layout.getCursorRect(end).left)
+                    val right = Offset(layout.size.width + 10f, (widest + 0.5f) * height)
+                    assertEquals(index.end(widest), viewport.transformedToOriginal(layout.getOffsetForPosition(right)))
+                    assertEquals(reference.size.height, layout.size.height)
+                    assertTrue(layout.lineCount < 1000)
+                    assertEquals(viewport.displayLineCount, layout.lineCount)
+                    assertEquals(index.lineCount * height, layout.size.height)
+                    for (row in listOf(0, 31, 63, 3000, 4000, 4063, 5000, 10_999, 12_000)) {
+                        val start = viewport.originalToTransformed(index.start(row))
+                        val visual = layout.getLineForOffset(start)
+                        assertEquals(
+                            reference.getLineTop(row),
+                            layout.getLineTop(visual),
+                            absoluteTolerance = 0.5f,
+                            message = "row $row at $scale",
+                        )
+                        assertEquals(
+                            reference.getLineBottom(row),
+                            layout.getLineBottom(visual),
+                            absoluteTolerance = 0.5f,
+                            message = "row $row at $scale",
+                        )
+                        val point = Offset(0f, (row + 0.5f) * height)
+                        assertEquals(
+                            index.start(row),
+                            viewport.transformedToOriginal(layout.getOffsetForPosition(point)),
+                        )
+                    }
+                }
+            }
         }
 
     @Test

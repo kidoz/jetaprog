@@ -16,80 +16,125 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import java.util.BitSet
+
+private const val MIN_GAP_ROWS = 64
+
+// Each gap costs two paragraphs. Bound their overhead even in scattered selections.
+private const val MAX_GAPS = 24
+
+// Keep spacer heights within the precision of the paragraph engine on very tall documents.
+private const val MAX_GAP_ROWS = 8192
 
 /**
  * Keep the opening rows, visible pages and both ends of a selection in source order.
- * Each intervening row still owns its newline, so scrolling never changes the line grid.
- * Preserve the widest row for horizontal scrolling and the last row for document end.
- * Only suitable for unwrapped, printable ASCII in the bundled monospaced font.
+ * Offscreen runs may share one tall blank paragraph. Its height preserves the source
+ * grid while the field keeps the original text. The widest row and document end stay
+ * addressable. Visible CRLF pairs map to one LF, with clicks landing before CR.
  */
 internal class EditorViewport(
     private val lines: EditorLineIndex,
-    private val first: Int,
+    first: Int,
     windows: List<IntRange> = emptyList(),
+    compact: Boolean = false,
 ) : OffsetMapping {
-    private val prefix = lines.start(first)
     private val last = lines.lineCount - 1
-    private val starts = IntArray(lines.lineCount - first)
-    private val length: Int
+    private val starts: IntArray
+    private val sourceRows: IntArray
+    val length: Int
+    private val gapHeights = mutableMapOf<Int, Int>()
+    val gaps: Map<Int, Int> get() = gapHeights
+    val displayLineCount: Int
 
     init {
-        val widest = (0..last).maxBy { lines.end(it) - lines.start(it) }
         // Preserve the words just beyond each page. Word navigation may cross a long
         // run of blank lines before the next layout can reveal the destination.
-        val retained = BooleanArray(lines.lineCount)
+        val retained = requireNotNull(lines.viewportWidths).clone() as BitSet
         for (window in windows) {
             val from = window.first.coerceIn(0, last)
             val to = window.last.coerceIn(from, last)
-            retained.fill(true, from, to + 1)
+            retained.set(from, to + 1)
             (from - 1 downTo first).firstOrNull(::hasWord)?.let { retained[it] = true }
             (maxOf(first, to + 1)..last).firstOrNull(::hasWord)?.let { retained[it] = true }
         }
-        var offset = prefix
-        for (row in first..last) {
-            starts[row - first] = offset
-            if (row == widest || row == last || retained[row]) {
-                offset += lines.end(row) - lines.start(row)
+        retained.set(0, first)
+        retained[last] = true
+        // Build both directions of the mapping only for the rows that reach Compose.
+        // BitSet skips whole words of hidden rows without visiting every line on scroll.
+        val runs = if (compact) hiddenRuns(retained) else emptyList()
+        displayLineCount = lines.lineCount - runs.sumOf { it.last - it.first - 1 }
+        starts = IntArray(displayLineCount)
+        sourceRows = IntArray(displayLineCount)
+        var row = 0
+        var offset = 0
+        var run = 0
+        for (index in starts.indices) {
+            sourceRows[index] = row
+            starts[index] = offset
+            if (retained[row]) offset += lines.end(row) - lines.start(row)
+            val gap = runs.getOrNull(run)
+            if (gap != null && row == gap.first + 1) {
+                // One blank ends the previous paragraph. The rest share this slot.
+                gapHeights[offset] = gap.last - gap.first
+                row = gap.last
+                run++
             }
             if (row < last) offset++
+            row++
         }
         length = offset
     }
 
+    private fun hiddenRuns(retained: BitSet): List<IntRange> =
+        buildList {
+            var row = retained.nextClearBit(0)
+            while (row < last && size < MAX_GAPS) {
+                val next = retained.nextSetBit(row)
+                // Preserve a real LF before the final row, which can be empty.
+                val end = minOf(next, last - 1)
+                while (end - row >= MIN_GAP_ROWS && size < MAX_GAPS) {
+                    val limit = minOf(end, row + MAX_GAP_ROWS)
+                    add(row until limit)
+                    row = limit
+                }
+                row = retained.nextClearBit(next)
+            }
+        }
+
     private fun hasWord(row: Int): Boolean =
         (lines.start(row) until lines.end(row)).any { !lines.text[it].isWhitespace() }
 
-    private fun end(index: Int): Int = if (index == starts.lastIndex) length else starts[index + 1] - 1
+    private fun end(index: Int): Int {
+        if (index == starts.lastIndex) return length
+        return starts[index + 1] - 1
+    }
 
     fun display(): CharArray {
         val result = CharArray(length) { '\n' }
-        lines.text.toCharArray(result, 0, 0, prefix)
         for (i in starts.indices) {
             val count = end(i) - starts[i]
             if (count == 0) continue
-            val start = lines.start(first + i)
+            val start = lines.start(sourceRows[i])
             lines.text.toCharArray(result, starts[i], start, start + count)
         }
         return result
     }
 
     override fun originalToTransformed(offset: Int): Int {
-        if (offset < prefix) return offset
         val row = lines.lineOfOffset(offset)
-        val index = row - first
+        val index = sourceRows.binarySearch(row)
+        if (index < 0) return starts[-index - 2]
         return minOf(starts[index] + (offset - lines.start(row)), end(index))
     }
 
     override fun transformedToOriginal(offset: Int): Int {
-        if (offset < prefix) return offset
         val found = starts.binarySearch(offset)
         val index = if (found >= 0) found else -found - 2
-        return lines.start(first + index) + (offset - starts[index])
+        return lines.start(sourceRows[index]) + (offset - starts[index])
     }
 
     fun mapSpans(spans: List<AnnotatedString.Range<SpanStyle>>): List<AnnotatedString.Range<SpanStyle>> =
         spans.mapNotNull { span ->
-            if (span.end <= prefix) return@mapNotNull span
             val from = originalToTransformed(span.start)
             val to = originalToTransformed(span.end)
             if (from < to) AnnotatedString.Range(span.item, from, to) else null
@@ -144,3 +189,64 @@ internal fun editorSourceSemantics(
         }
     }
 }
+
+/**
+ * Compose replaces tabs with spaces. Latin, Greek and Cyrillic letters in these ranges
+ * have the same advance as a space in each bundled JetBrains Mono face. For rows with
+ * identical shaped text after a space, only the longest fixed-width prefix can win.
+ * Keep distinct suffixes intact so fallback fonts and combining marks retain their width.
+ */
+internal fun editorWidthRows(lines: EditorLineIndex): BitSet? {
+    val keep = BitSet(lines.lineCount)
+    var widest = 0
+    var cells = -1
+    var shaped = 0
+    val suffixes = mutableMapOf<String, Int>()
+    for (row in 0 until lines.lineCount) {
+        val start = lines.start(row)
+        val end = lines.end(row)
+        var suffix = start
+        for (i in start until end) {
+            val ch = lines.text[i]
+            if (!keep[row] && ch == ' ') suffix = i
+            if (ch.singleCell()) continue
+            if (ch.isISOControl() || ch == '\u2028' || ch == '\u2029' ||
+                Character.getDirectionality(lines.text.codePointAt(i)) in bidiDirections
+            ) {
+                return null
+            }
+            keep[row] = true
+        }
+        if (keep[row]) {
+            shaped += end - start
+            if (shaped > lines.text.length / PARAGRAPH_CACHE_FACTOR) return null
+            val key = lines.text.substring(suffix, end)
+            val previous = suffixes[key]
+            if (previous == null || end - start > lines.end(previous) - lines.start(previous)) {
+                if (previous != null) keep[previous] = false
+                suffixes[key] = row
+            } else {
+                keep[row] = false
+            }
+        } else if (end - start > cells) {
+            cells = end - start
+            widest = row
+        }
+    }
+    if (cells < 0) return null
+    keep[widest] = true
+    return keep
+}
+
+private fun Char.singleCell(): Boolean =
+    this in ' '..'~' || this == '\t' || this in 'À'..'ı' || this in 'Α'..'Ρ' ||
+        this in 'Σ'..'ώ' || this in 'А'..'я' || this == 'Ё' || this == 'ё'
+
+private val bidiDirections =
+    setOf(
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING,
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE,
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE,
+    )

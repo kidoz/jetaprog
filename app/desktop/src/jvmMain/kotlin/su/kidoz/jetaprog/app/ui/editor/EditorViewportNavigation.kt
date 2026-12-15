@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.isAltPressed
@@ -7,24 +8,39 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.editor.editing.EditResult
 
 /**
  * Compose's vertical motion can return a display offset when it clamps to a short line.
- * Move by source columns on the unwrapped, fixed-width grid and retain the preferred
- * column across consecutive arrows, including Shift selections.
+ * Retain the preferred visual x across short lines and Shift selections. The layout
+ * measures fallback glyphs and clusters, which can span several UTF-16 offsets.
  */
 internal class EditorViewportNavigation(
     private val lines: EditorLineIndex,
 ) {
     private var previous: TextRange? = null
-    private var column = 0
+    private var preferredX = 0f
+
+    private fun offsetAt(
+        row: Int,
+        layout: TextLayoutResult,
+        viewport: EditorViewport,
+    ): Int {
+        val visual = layout.getLineForOffset(viewport.originalToTransformed(lines.start(row)))
+        if (preferredX >= layout.getLineRight(visual)) return lines.end(row)
+        val y = (layout.getLineTop(visual) + layout.getLineBottom(visual)) / 2
+        val hit = layout.getOffsetForPosition(Offset(preferredX, y))
+        return viewport.transformedToOriginal(hit).coerceIn(lines.start(row), lines.end(row))
+    }
 
     fun handle(
         event: KeyEvent,
         selection: TextRange,
+        viewport: EditorViewport,
+        layout: TextLayoutResult?,
         select: (TextRange) -> Unit,
         edit: (EditResult) -> Unit,
     ): Boolean {
@@ -32,12 +48,13 @@ internal class EditorViewportNavigation(
         val active = selection.end
         if (step != 0) {
             val row = lines.lineOfOffset(active)
-            if (previous != selection) column = active - lines.start(row)
+            if (layout == null || layout.layoutInput.text.length != viewport.length) return false
+            if (previous != selection) preferredX = layout.getCursorRect(viewport.originalToTransformed(active)).left
             val target =
                 when (val next = row + step) {
                     -1 -> 0
                     lines.lineCount -> lines.text.length
-                    else -> minOf(lines.start(next) + column, lines.end(next))
+                    else -> offsetAt(next, layout, viewport)
                 }
             val moved = if (event.isShiftPressed) TextRange(selection.start, target) else TextRange(target)
             previous = moved

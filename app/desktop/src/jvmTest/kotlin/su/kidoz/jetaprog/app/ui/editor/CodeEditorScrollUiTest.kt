@@ -29,6 +29,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
@@ -334,6 +336,108 @@ class CodeEditorScrollUiTest {
                 field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
             )
             onRoot().saveUiArtifacts("large-file-edited")
+        }
+
+    @Test
+    fun mixedWidthArrowsAndLineEndClicksPreserveWindowsLineBreaks() =
+        runComposeUiTest {
+            val row = 10_999
+            val line = "val café\t= 42 // тест λ\r\n"
+            val text =
+                line.repeat(row) +
+                    "ab\tcafé\r\nab\te\u0301xyz\r\n\r\nab\tcafé\r\n東京 🧭\r\n" +
+                    line.repeat(1_000)
+            val index = EditorLineIndex(text)
+            val state = mutableStateOf(EditorState(content = text))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            runOnIdle { state.syncCaretTo(row, CaretScroll.Center) }
+            waitForIdle()
+            assertEquals(offsetForJumpTo(row), field.scrollOffset(), absoluteTolerance = 1f)
+
+            fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            val start = index.start(row) + 4
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start, start, true) }
+            field.performKeyInput { pressKey(Key.DirectionDown) }
+            assertEquals(TextRange(index.start(row + 1) + 5), selection())
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { repeat(2) { pressKey(Key.DirectionDown) } } }
+            assertEquals(TextRange(index.start(row + 1) + 5, index.start(row + 3) + 4), selection())
+            onRoot().saveUiArtifacts("large-file-mixed")
+
+            field.performMouseInput { click(Offset(right - 40f, 114f)) }
+            val end = index.end(row)
+            assertEquals(TextRange(end), selection())
+            field.performKeyInput { pressKey(Key.DirectionRight) }
+            assertEquals(TextRange(end + 2), selection())
+            field.performKeyInput { pressKey(Key.Backspace) }
+            assertEquals(
+                text.removeRange(end, end + 2),
+                field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            onRoot().saveUiArtifacts("large-file-joined")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(text, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals(TextRange(end + 2), selection())
+        }
+
+    @Test
+    fun hundredThousandRowsKeepTheGutterAndClickTargetAlignedAcrossPageBoundaries() =
+        runComposeUiTest {
+            val text = (1..100_000).joinToString("\r\n") { "key$it\t= $it  # café λ тест" }
+            val index = EditorLineIndex(text)
+            val state = mutableStateOf(EditorState(content = text))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            waitForIdle()
+            val range = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val extent = range.maxValue()
+            for (row in listOf(89_998, 90_015, 90_016, 90_021, 90_018, 90_015, 99_980)) {
+                val top = row * 21f + 9f
+                val delta = top - field.scrollOffset()
+                field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+                waitForIdle()
+                assertEquals(top, field.scrollOffset(), absoluteTolerance = 1f)
+                assertEquals(extent, range.maxValue())
+                val number = onNodeWithText((row + 6).toString()).assertIsDisplayed()
+                assertEquals(100f, number.fetchSemanticsNode().boundsInRoot.top, absoluteTolerance = 1f)
+                field.performMouseInput { click(Offset(right - 25f, 110f)) }
+                assertEquals(
+                    TextRange(index.end(row + 5)),
+                    field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+                )
+                if (row == 90_016) onRoot().saveUiArtifacts("large-file-100k-scroll")
+            }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, extent) }
+            waitForIdle()
+            onNodeWithText("100000").assertIsDisplayed()
+            assertEquals(extent, field.scrollOffset())
+            onRoot().saveUiArtifacts("large-file-100k-end")
+            field.performMouseInput { click(Offset(right - 3f, 285f)) }
+            assertEquals(
+                TextRange(text.length),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            assertEquals(text, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        }
+
+    @Test
+    fun typingAfterScrollingAwayRevealsTheCaretAgain() =
+        runComposeUiTest {
+            val text = "val target = 42\n".repeat(12_000)
+            val state = mutableStateOf(EditorState(content = text))
+            showEditor(state)
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            waitForIdle()
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1000 * 21f) }
+            waitForIdle()
+            assertEquals(21_000f, field.scrollOffset(), absoluteTolerance = 1f)
+            field.performTextInput("A")
+            waitForIdle()
+            assertTrue(field.scrollOffset() < 21f, "caret still at offset " + field.scrollOffset())
+            assertEquals("A$text", field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         }
 
     @Test

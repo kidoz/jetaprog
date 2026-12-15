@@ -66,10 +66,81 @@ class EditorViewportTest {
 
     @Test
     fun wordMotionCanReachAcrossAnEntirePageOfBlankLines() {
-        val lines = EditorLineIndex("opening\\nprevious\\n" + "\\n".repeat(900) + "next\\nend")
+        val lines = EditorLineIndex("opening\nprevious\n" + "\n".repeat(900) + "next\nend")
         val viewport = EditorViewport(lines, 1, listOf(400..600))
         val displayed = viewport.display().concatToString()
         assertTrue("previous" in displayed && "next" in displayed)
+    }
+
+    @Test
+    fun mixedEndingsRetainWideRowsAndRoundTripVisibleCharacters() {
+        val text =
+            buildString {
+                repeat(12_000) {
+                    append(
+                        when (it) {
+                            4321 -> "東京🧭e\u0301"
+                            7000 -> "a".repeat(60)
+                            else -> "café\tλ тест"
+                        },
+                    )
+                    append(if (it % 3 == 0) "\n" else "\r\n")
+                }
+            }
+        val lines = EditorLineIndex(text)
+        val view = assertNotNull(editorParagraphs(lines, requiredEditorRows(0..127, 10_999))?.viewport)
+        val display = EditorLineIndex(view.display().concatToString())
+        assertEquals(lines.lineCount, display.lineCount)
+        assertTrue(display.text.length < text.length / 3)
+        assertTrue('\r' !in display.text)
+        for (row in listOf(0, 31, 63, 127, 4321, 7000, 10_999, 11_000)) {
+            val end = lines.end(row)
+            assertEquals(
+                text.substring(lines.start(row), end),
+                display.text.substring(display.start(row), display.end(row)),
+            )
+            for (offset in lines.start(row)..end) {
+                assertEquals(offset, view.transformedToOriginal(view.originalToTransformed(offset)))
+            }
+            assertEquals(display.end(row), view.originalToTransformed(lines.start(row + 1) - 1))
+        }
+        val dense = EditorLineIndex("🧭東京\ttext\n".repeat(12_000))
+        assertNull(editorParagraphs(dense, requiredEditorRows(0..127, 0))?.viewport)
+    }
+
+    @Test
+    fun compactGapsKeepOffsetsOrderedAndDistinctShapedSuffixesAvailable() {
+        val text =
+            (0 until 12_000).joinToString("\r\n", postfix = "\r\n") {
+                when (it) {
+                    600 -> "a 東京"
+                    1500 -> "longer 東京"
+                    4300 -> "x 🧭"
+                    else -> "name\t= $it"
+                }
+            }
+        val lines = EditorLineIndex(text)
+        val windows = requiredEditorRows(4000..4063, 10_999, 3000)
+        val viewport = EditorViewport(lines, 64, windows, compact = true)
+        val display = viewport.display().concatToString()
+        assertTrue(viewport.displayLineCount < 1000)
+        assertTrue("longer 東京" in display && "x 🧭" in display && "a 東京" !in display)
+        assertEquals(lines.lineCount, viewport.displayLineCount + viewport.gaps.values.sumOf { it - 1 })
+        assertEquals(text.length, viewport.transformedToOriginal(display.length))
+        var previous = 0
+        for (i in 0..text.length) {
+            val mapped = viewport.originalToTransformed(i)
+            assertTrue(mapped >= previous)
+            previous = mapped
+        }
+        for (i in 0..display.length) {
+            assertEquals(i, viewport.originalToTransformed(viewport.transformedToOriginal(i)))
+        }
+        for (row in listOf(0, 63, 1500, 3000, 4000, 4063, 4300, 10_999, 12_000)) {
+            for (i in lines.start(row)..lines.end(row)) {
+                assertEquals(i, viewport.transformedToOriginal(viewport.originalToTransformed(i)))
+            }
+        }
     }
 
     @Test
@@ -98,7 +169,7 @@ class EditorViewportTest {
         val first = assertNotNull(editorParagraphs(lines, rows)?.viewport)
         assertTrue(first.display().size < text.length / 2)
         assertNull(editorParagraphs(lines)?.viewport)
-        for (extra in listOf("\t", "λ", "🧭", "\r")) {
+        for (extra in listOf("\r", "\u2028", "\u2029", "שלום", "\u0000")) {
             assertNull(editorParagraphs(EditorLineIndex(text + extra), rows)?.viewport)
         }
         for (row in listOf(0, 512, 2048, 8200, 11999)) {

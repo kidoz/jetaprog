@@ -210,9 +210,11 @@ public fun LineNumbers(
     }
 }
 
+private const val GUTTER_BATCH_ROWS = 4
+
 /**
  * Place a window of fixed-height rows directly from the editor scroll position. A partial
- * row scroll only changes placement. Crossing a line boundary brings in the next row.
+ * row scroll only changes placement. Refresh the gutter in small batches as rows enter.
  */
 @Composable
 private fun GutterViewport(
@@ -225,10 +227,13 @@ private fun GutterViewport(
     BoxWithConstraints(modifier.fillMaxHeight().clipToBounds()) {
         val top = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
         val first by remember(scroll, rowPixels, top) {
-            derivedStateOf { (scroll.value - top).coerceAtLeast(0) / rowPixels }
+            derivedStateOf {
+                val rowIndex = (scroll.value - top).coerceAtLeast(0) / rowPixels
+                rowIndex / GUTTER_BATCH_ROWS * GUTTER_BATCH_ROWS
+            }
         }
         // Include both partially visible rows. The last row may extend past the clip.
-        val capacity = (constraints.maxHeight + rowPixels - 1) / rowPixels + 1
+        val capacity = (constraints.maxHeight + rowPixels - 1) / rowPixels + GUTTER_BATCH_ROWS
         val start = first
         Column(
             Modifier

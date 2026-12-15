@@ -6,6 +6,14 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.requireLayoutCoordinates
+import androidx.compose.ui.relocation.BringIntoViewModifierNode
+import androidx.compose.ui.relocation.bringIntoView
 
 /**
  * Bring-into-view policy for the code editor's scroll containers.
@@ -49,4 +57,46 @@ internal fun ProvideEditorBringIntoViewSpec(
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+/**
+ * Compose requests a caret reveal after every change of transformed text. Replacing
+ * an offscreen page can therefore undo a scroll when the editor has focus. Filter
+ * that request at its source so an earlier reveal for a real edit can still finish.
+ */
+internal data class EditorPage(
+    val edit: Any,
+    val rows: IntRange,
+) : ModifierNodeElement<EditorPageNode>() {
+    override fun create(): EditorPageNode = EditorPageNode(edit)
+
+    override fun update(node: EditorPageNode) {
+        node.update(edit)
+    }
+}
+
+internal class EditorPageNode(
+    private var edit: Any,
+) : Modifier.Node(),
+    BringIntoViewModifierNode {
+    private var pageOnly = false
+
+    override val shouldAutoInvalidate: Boolean = false
+
+    fun update(next: Any) {
+        pageOnly = edit === next
+        edit = next
+    }
+
+    override suspend fun bringIntoView(
+        childCoordinates: LayoutCoordinates,
+        boundsProvider: () -> Rect?,
+    ) {
+        if (pageOnly) return
+        bringIntoView {
+            if (!isAttached || !childCoordinates.isAttached) return@bringIntoView null
+            val origin = requireLayoutCoordinates().localPositionOf(childCoordinates, Offset.Zero)
+            boundsProvider()?.translate(origin)
+        }
+    }
 }

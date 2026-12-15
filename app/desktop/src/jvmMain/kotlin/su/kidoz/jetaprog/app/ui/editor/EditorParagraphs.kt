@@ -3,12 +3,13 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 internal const val LARGE_DOCUMENT_CHARS = 64 * 1024
 internal const val PARAGRAPH_CACHE_FACTOR = 4
 private const val PARAGRAPH_LINES = 2048
-private const val FIRST_SECTION = 256
+private const val FIRST_SECTION = 32
 private const val OPENING_LINES = FIRST_SECTION * 2
 private const val MAX_PARAGRAPH_CHARS = 128 * 1024
 private const val MAX_PARAGRAPHS = 64
@@ -55,15 +56,16 @@ internal fun requiredEditorRows(
 internal fun editorParagraphs(
     lines: EditorLineIndex,
     requiredRows: List<IntRange>? = null,
+    lineHeight: TextUnit? = null,
 ): EditorParagraphs? {
     val text = lines.text
     if (text.length < LARGE_DOCUMENT_CHARS || lines.lineCount <= PARAGRAPH_LINES ||
-        lines.lineCount > MAX_PARAGRAPHS * PARAGRAPH_LINES || '\r' in text
+        lines.lineCount > MAX_PARAGRAPHS * PARAGRAPH_LINES || lines.displayLineCount != lines.lineCount
     ) {
         return null
     }
 
-    val defer = requiredRows != null && text.all { it == '\n' || it in ' '..'~' }
+    val defer = requiredRows != null && lines.viewportWidths != null
     val sections = paragraphBoundaries(lines, defer) ?: return null
     val firstDeferred =
         if (defer && requiredRows.none { it.first == 0 && it.last >= lines.lineCount - 1 }) {
@@ -73,18 +75,30 @@ internal fun editorParagraphs(
         } else {
             null
         }
-    val viewport = firstDeferred?.let { EditorViewport(lines, it, requiredRows.orEmpty()) }
+    val viewport = firstDeferred?.let { EditorViewport(lines, it, requiredRows.orEmpty(), lineHeight != null) }
+    // Without an offset mapping (including full accessibility measurement), preserve CRLF verbatim.
+    if (viewport == null && '\r' in text) return null
     val display = viewport?.display() ?: text.toCharArray()
     val ranges = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
     val separators = mutableListOf<AnnotatedString.Range<SpanStyle>>()
     var start = 0
     for (row in sections) {
-        val end = lines.start(row)
+        val sourceEnd = lines.start(row)
+        val end = viewport?.originalToTransformed(sourceEnd) ?: sourceEnd
         display[end - 1] = ' '
         ranges.add(AnnotatedString.Range(ParagraphStyle(), start, end))
         separators.add(AnnotatedString.Range(SpanStyle(fontSize = 0.sp), end - 1, end))
-        if (row == firstDeferred) break
         start = end
+        if (row == firstDeferred) break
+    }
+    if (viewport != null && lineHeight != null) {
+        for ((gap, count) in viewport.gaps) {
+            display[gap - 1] = ' '
+            display[gap] = ' '
+            ranges.add(AnnotatedString.Range(ParagraphStyle(), start, gap))
+            ranges.add(AnnotatedString.Range(ParagraphStyle(lineHeight = lineHeight * count), gap, gap + 1))
+            start = gap + 1
+        }
     }
     return EditorParagraphs(display.concatToString(), ranges, separators, viewport)
 }
@@ -103,7 +117,8 @@ private fun paragraphBoundaries(
     var start = 0
     for (row in rows) {
         val end = lines.start(row)
-        if (end == text.length || text[end - 2].isWhitespace()) continue
+        val contentEnd = lines.end(row - 1)
+        if (end == text.length || contentEnd == lines.start(row - 1) || text[contentEnd - 1].isWhitespace()) continue
         if (end - start > limit) return null
         sections.add(row)
         start = end

@@ -1,6 +1,9 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.syntax.Token
+import su.kidoz.jetaprog.editor.syntax.TokenList
+import su.kidoz.jetaprog.editor.syntax.TokenType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -36,6 +39,32 @@ class EditorLineIndexTest {
         assertTrue(lines.start(100) !in offsets)
         assertEquals(lines.start(visible[rows.first]), offsets.first)
         assertEquals(lines.start(visible[rows.last + 1]), offsets.last + 1)
+    }
+
+    @Test
+    fun pageCoverageIsStableAsTheLowerEdgeCrossesRows() {
+        val top = 90_016 * 42
+        val first = syntaxRowsForViewport(top, 1166, 42f, largeFile = true)
+        for (dy in 0 until 32 * 42) {
+            val rows = syntaxRowsForViewport(top + dy, 1166, 42f, largeFile = true)
+            assertEquals(first, rows)
+            assertTrue((top + dy) / 42 in rows)
+            assertTrue((top + dy + 1165) / 42 in rows)
+        }
+    }
+
+    @Test
+    fun tokenWindowsMatchFullScanIncludingCrossingOverlappingAndReversedSpans() {
+        val tokens = List(100_000) { Token(TokenType.STRING, it * 8, 6, it) }
+        val nested = listOf(tokens.first(), Token(TokenType.NUMBER, 2, 1), tokens[1])
+        for (source in listOf(tokens, nested, nested.reversed(), emptyList())) {
+            val window = EditorSyntaxTokens(TokenList(source))
+            for (range in listOf(0..0, 2..3, 6..7, 5..10, 720_003..720_499, 799_999..800_999)) {
+                val expected = source.filter { it.end > range.first && it.start <= range.last }
+                assertEquals(expected, window.intersecting(range))
+            }
+            assertTrue(window.intersecting(IntRange.EMPTY).isEmpty())
+        }
     }
 
     @Test

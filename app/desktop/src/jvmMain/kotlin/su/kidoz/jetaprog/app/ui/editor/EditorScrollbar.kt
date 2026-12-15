@@ -130,12 +130,14 @@ private class Track(
     val marks: List<Mark>,
     private val markHeight: Float,
     private val padding: Int,
+    private val rows: Int?,
     scroll: ScrollState,
 ) {
     private val scale = scroll.viewportSize / (scroll.maxValue.toFloat() + scroll.viewportSize).coerceAtLeast(1f)
 
     fun center(row: Int): Float {
         val text = layout ?: return 0f
+        if (rows != null) return padding + (row + 0.5f) * text.size.height / rows
         return padding + (text.getLineTop(row) + text.getLineBottom(row)) / 2
     }
 
@@ -153,7 +155,12 @@ private class Track(
         if (y > text.getLineBottom(text.lineCount - 1)) return null
         val lane = (position.x * Lane.entries.size / width.coerceAtLeast(1)).toInt()
         val mark = marks.lastOrNull { it.lane.ordinal == lane && position.y in top(it)..bottom(it) }
-        val row = text.getLineForVerticalPosition(y.coerceAtLeast(0f))
+        val row =
+            if (rows != null) {
+                (y * rows / text.size.height).toInt().coerceIn(0, rows - 1)
+            } else {
+                text.getLineForVerticalPosition(y.coerceAtLeast(0f))
+            }
         return Target(if (mark == null) row else row.coerceIn(mark.first, mark.last), mark)
     }
 }
@@ -181,17 +188,18 @@ internal fun EditorScrollbar(
     layout: State<TextLayoutResult?>,
     lines: EditorLineIndex,
     projection: FoldProjection,
-    deferred: Boolean,
+    viewport: EditorViewport?,
     diagnostics: List<Diagnostic>,
     changes: Map<Int, LineChangeMarker>,
     matches: List<FindMatch>,
 ) {
+    val deferred = viewport != null
     val palette = LocalIntelliJColors.current
     val style = LocalScrollbarStyle.current
     val minimum = with(LocalDensity.current) { style.minimalHeight.toPx() }
     val markHeight = with(LocalDensity.current) { Dimensions.editorScrollbarMarkHeight.dp.toPx() }
     // A tab change may reach composition before the field reports its new line count.
-    val measured = layout.value?.takeIf { !deferred || it.lineCount == lines.lineCount }
+    val measured = layout.value?.takeIf { viewport == null || it.lineCount == viewport.displayLineCount }
     val marks =
         remember(measured, projection, deferred, diagnostics, changes, matches, palette) {
             measured
@@ -209,9 +217,10 @@ internal fun EditorScrollbar(
                 }.orEmpty()
         }
     val padding = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
+    val sourceRows = if (deferred) lines.lineCount else null
     val track =
-        remember(measured, marks, markHeight, padding, scroll.maxValue, scroll.viewportSize) {
-            Track(measured, marks, markHeight, padding, scroll)
+        remember(measured, marks, markHeight, padding, sourceRows, scroll.maxValue, scroll.viewportSize) {
+            Track(measured, marks, markHeight, padding, sourceRows, scroll)
         }
     val currentTrack by rememberUpdatedState(track)
     var hover by remember(scroll) { mutableStateOf<Offset?>(null) }
@@ -345,7 +354,8 @@ private fun ScrollbarPreview(
                 Text(message, color = target.mark.color, fontSize = 12.sp, maxLines = 2)
             }
             val first = (target.row - PREVIEW_CONTEXT).coerceAtLeast(0)
-            val last = (target.row + PREVIEW_CONTEXT).coerceAtMost(layout.lineCount - 1)
+            val last =
+                (target.row + PREVIEW_CONTEXT).coerceAtMost((if (deferred) lines.lineCount else layout.lineCount) - 1)
             for (row in first..last) {
                 val start = if (deferred) lines.start(row) else layout.getLineStart(row)
                 val rowEnd = if (deferred) lines.end(row) else layout.getLineEnd(row, visibleEnd = true)

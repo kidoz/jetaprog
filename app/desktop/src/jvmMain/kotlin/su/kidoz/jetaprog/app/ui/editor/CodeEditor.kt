@@ -110,7 +110,6 @@ import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.caretScrollOffset
-import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
@@ -479,15 +478,18 @@ public fun CodeEditor(
     val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
 
     // Move the highlight window in pages so small scrolls reuse the existing text layout.
-    val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx) {
+    val largeFile = documentLines.text.length >= LARGE_DOCUMENT_CHARS
+    val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx, largeFile) {
         derivedStateOf {
             syntaxRowsForViewport(
                 verticalScrollState.value - editorPaddingTopPx,
                 verticalScrollState.viewportSize,
                 lineHeightPxF,
+                largeFile,
             )
         }
     }
+    val edit = remember(field, textFieldValue) { Any() }
     val syntaxRange =
         if (settings.wordWrap || documentLines.lineCount != documentLines.displayLineCount) {
             projection.source.indices
@@ -496,7 +498,7 @@ public fun CodeEditor(
         }
     // Keep the viewport, caret and selection anchor independently addressable.
     val requiredRows =
-        if (textStyle.fontFamily == JetaProgFonts.codeFont && documentLines.text.length >= LARGE_DOCUMENT_CHARS) {
+        if (textStyle.fontFamily == JetaProgFonts.codeFont && largeFile) {
             requiredEditorRows(
                 syntaxRows,
                 documentLines.lineOfOffset(textFieldValue.selection.end),
@@ -506,19 +508,23 @@ public fun CodeEditor(
             null
         }
     val paragraphs =
-        remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows) {
+        remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows, textStyle.lineHeight) {
             if (settings.wordWrap || settings.showWhitespace || projection.folds.isNotEmpty()) {
                 null
             } else {
-                editorParagraphs(documentLines, requiredRows)
+                editorParagraphs(documentLines, requiredRows, textStyle.lineHeight)
             }
         }
-    val viewportNavigation =
-        if (paragraphs?.viewport != null) {
-            remember(documentLines) { EditorViewportNavigation(documentLines) }
+    val viewport = paragraphs?.viewport
+    val viewportNavigation = remember(documentLines) { EditorViewportNavigation(documentLines) }
+    val caretX: (TextPosition) -> Float = { position ->
+        val layout = textLayout.value
+        if (viewport != null && layout != null && layout.layoutInput.text.length == viewport.length) {
+            layout.getCursorRect(viewport.originalToTransformed(documentLines.offset(position))).left
         } else {
-            null
+            position.column * charWidthPx
         }
+    }
     val selectFromKeyboard: (TextRange) -> Unit = { selection ->
         val old = textFieldValue
         if (old.selection != selection) {
@@ -536,7 +542,7 @@ public fun CodeEditor(
                     verticalScrollState.viewportSize,
                 )
             if (target != top) verticalScrollState.dispatchRawDelta((target - top).toFloat())
-            val x = editorPaddingStartPx + position.column * charWidthPx - horizontalScrollState.value
+            val x = editorPaddingStartPx + caretX(position) - horizontalScrollState.value
             val right = horizontalScrollState.viewportSize - charWidthPx
             when {
                 x < editorPaddingStartPx -> horizontalScrollState.dispatchRawDelta(x - editorPaddingStartPx)
@@ -544,6 +550,7 @@ public fun CodeEditor(
             }
         }
     }
+    val syntaxTokens = remember(state.tokens) { EditorSyntaxTokens(state.tokens) }
     val highlighted =
         remember(
             projection,
@@ -560,7 +567,7 @@ public fun CodeEditor(
             buildHighlightedText(
                 projection.source,
                 syntaxRange,
-                state.tokens,
+                syntaxTokens,
                 tokenStyles,
                 palette,
                 state.findReplaceState.matches,
@@ -608,7 +615,7 @@ public fun CodeEditor(
         val row = projection.visualLine(position.line) + if (below) 1 else 0
         IntOffset(
             x =
-                editorPaddingStartPx + (position.column * charWidthPx).roundToInt() -
+                editorPaddingStartPx + caretX(position).roundToInt() -
                     horizontalScrollState.value,
             y = editorPaddingTopPx + (row * lineHeightPxF).roundToInt() - verticalScrollState.value,
         )
@@ -1083,6 +1090,7 @@ public fun CodeEditor(
                                             scrollModifier.horizontalScroll(horizontalScrollState)
                                         }
                                     }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
+                                    .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
                                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
@@ -1289,12 +1297,16 @@ public fun CodeEditor(
                                                 }
                                             }
 
-                                            viewportNavigation?.handle(
-                                                keyEvent,
-                                                textFieldValue.selection,
-                                                select = selectFromKeyboard,
-                                                edit = applyEdit,
-                                            ) == true -> {
+                                            viewport != null &&
+                                                viewportNavigation.handle(
+                                                    keyEvent,
+                                                    textFieldValue.selection,
+                                                    viewport,
+                                                    textLayout.value,
+                                                    select = selectFromKeyboard,
+                                                    edit = applyEdit,
+                                                )
+                                            -> {
                                                 true
                                             }
 
@@ -1305,6 +1317,26 @@ public fun CodeEditor(
                                                 !keyEvent.isShiftPressed &&
                                                 onRunAction != null -> {
                                                 onRunAction()
+                                                true
+                                            }
+
+                                            // Compose deletes one code point on Backspace. Never strand a bare CR.
+                                            keyEvent.key == Key.Backspace &&
+                                                !ctrlOrMeta &&
+                                                !keyEvent.isAltPressed &&
+                                                textFieldValue.composition == null &&
+                                                textFieldValue.selection.collapsed &&
+                                                textFieldValue.text.startsWith(
+                                                    "\r\n",
+                                                    textFieldValue.selection.end - 2,
+                                                ) -> {
+                                                val end = textFieldValue.selection.end
+                                                applyEdit(
+                                                    EditResult(
+                                                        textFieldValue.text.removeRange(end - 2, end),
+                                                        end - 2,
+                                                    ),
+                                                )
                                                 true
                                             }
 
@@ -1445,7 +1477,7 @@ public fun CodeEditor(
                     layout = textLayout,
                     lines = documentLines,
                     projection = projection,
-                    deferred = paragraphs?.viewport != null,
+                    viewport = viewport,
                     diagnostics = state.diagnostics,
                     changes = state.lineChangeMarkers,
                     matches = state.findReplaceState.matches,
@@ -1738,7 +1770,7 @@ private fun TextFieldValue.singleInsertionInto(previous: String): Char? {
 private fun buildHighlightedText(
     text: String,
     syntaxRange: IntRange,
-    tokens: TokenList,
+    tokens: EditorSyntaxTokens,
     styles: Map<TokenType, SpanStyle?>,
     palette: IntelliJPalette,
     findMatches: List<FindMatch>,
@@ -1759,8 +1791,7 @@ private fun buildHighlightedText(
                 if (from < to) add(AnnotatedString.Range(style, from, to))
             }
 
-            for (token in tokens) {
-                if (token.end <= syntaxRange.first || token.start > syntaxRange.last) continue
+            for (token in tokens.intersecting(syntaxRange)) {
                 val style = styles[token.type] ?: continue
                 span(style, maxOf(token.start, syntaxRange.first), minOf(token.end, syntaxRange.last + 1))
             }

@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import su.kidoz.jetaprog.common.text.TextPosition
+import java.util.BitSet
+import kotlin.math.ceil
 
 /** Line starts shared by editor features for the lifetime of one immutable buffer. */
 internal class EditorLineIndex(
@@ -28,6 +30,9 @@ internal class EditorLineIndex(
             if (text[i] == '\n') starts[line++] = i + 1
         }
     }
+
+    // Width candidates are invariant across scrolls and selection changes.
+    val viewportWidths: BitSet? by lazy { editorWidthRows(this) }
 
     fun start(line: Int): Int = starts.getOrElse(line) { text.length }
 
@@ -58,16 +63,21 @@ internal class EditorLineIndex(
 }
 
 private const val SYNTAX_PAGE_LINES = 64
+private const val LARGE_FILE_PAGE_LINES = 32
+private const val LARGE_FILE_MARGIN = 4
 
-/** Include a page above and below the visible pages for smooth incremental scrolling. */
+/** Cover every viewport in the page so only crossing its top boundary changes the text layout. */
 internal fun syntaxRowsForViewport(
     topPx: Int,
     heightPx: Int,
     lineHeightPx: Float,
+    largeFile: Boolean = false,
 ): IntRange {
-    val first = (topPx.coerceAtLeast(0) / lineHeightPx).toInt() / SYNTAX_PAGE_LINES
-    val last = ((topPx + heightPx).coerceAtLeast(0) / lineHeightPx).toInt() / SYNTAX_PAGE_LINES
-    return (first - 1).coerceAtLeast(0) * SYNTAX_PAGE_LINES until (last + 2) * SYNTAX_PAGE_LINES
+    val pageSize = if (largeFile) LARGE_FILE_PAGE_LINES else SYNTAX_PAGE_LINES
+    val margin = if (largeFile) LARGE_FILE_MARGIN else SYNTAX_PAGE_LINES
+    val pageStart = (topPx.coerceAtLeast(0) / lineHeightPx).toInt() / pageSize * pageSize
+    val visible = ceil(heightPx.coerceAtLeast(0) / lineHeightPx).toInt()
+    return (pageStart - margin).coerceAtLeast(0) until pageStart + pageSize + visible + margin
 }
 
 /** Translate unfolded display rows back to source offsets, including folds that cross a page boundary. */
