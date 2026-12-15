@@ -339,6 +339,33 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun pageKeysKeepTheColumnAcrossDistantWindows() =
+        runComposeUiTest {
+            val line = "val target = 42\r\n"
+            val text = line.repeat(12_000)
+            setContent { JetaProgTheme { CodeEditor(state = EditorState(content = text), onContentChange = {}) } }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val first = 8999 * line.length + 8
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true) }
+            var previous = first
+            for (key in listOf(Key.PageDown, Key.PageDown, Key.PageUp, Key.PageUp)) {
+                field.performKeyInput { pressKey(key) }
+                val next = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+                assertTrue(next.collapsed)
+                assertEquals(first % line.length, next.end % line.length)
+                assertTrue(if (key == Key.PageDown) next.end > previous else next.end < previous)
+                previous = next.end
+            }
+            assertEquals(first, previous)
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.PageUp) } }
+            val range = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            assertEquals(first, range.start)
+            assertTrue(range.end < first)
+            assertEquals(first % line.length, range.end % line.length)
+        }
+
+    @Test
     fun deepArrowKeysRetainThePreferredColumnAcrossShortAndEmptyRows() =
         runComposeUiTest {
             val prefix = "val target = 42\n".repeat(10_999)

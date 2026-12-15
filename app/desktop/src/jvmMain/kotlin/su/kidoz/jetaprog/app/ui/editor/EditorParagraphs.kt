@@ -30,6 +30,7 @@ internal fun requiredEditorRows(
     syntaxRows: IntRange,
     caretRow: Int,
     anchorRow: Int = caretRow,
+    pageLines: Int = syntaxRows.count(),
 ): List<IntRange> {
     fun pages(
         start: Int,
@@ -40,11 +41,12 @@ internal fun requiredEditorRows(
         return first * FIRST_SECTION until (last + 1) * FIRST_SECTION
     }
 
-    val margin = syntaxRows.count()
+    // The syntax range already covers every scroll position in its page. Only the
+    // endpoints need a screen of surrounding rows for Page Up and Page Down.
     return buildList {
-        add(pages(syntaxRows.first, syntaxRows.last))
-        add(pages(caretRow - margin, caretRow + margin))
-        if (anchorRow != caretRow) add(pages(anchorRow - margin, anchorRow + margin))
+        add(syntaxRows)
+        add(pages(caretRow - pageLines, caretRow + pageLines))
+        if (anchorRow != caretRow) add(pages(anchorRow - pageLines, anchorRow + pageLines))
     }
 }
 

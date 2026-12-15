@@ -7,9 +7,28 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class EditorParagraphsTest {
     private val line = "val target = 42\n"
+
+    @Test
+    fun deepEditsKeepOneScreenAroundEachEndpointWithoutDuplicatingSyntaxOverscan() {
+        val syntax = syntaxRowsForViewport(8992 * 42, 1166, 42f, largeFile = true)
+        val rows = requiredEditorRows(syntax, 8999, 3000, pageLines = 29)
+        assertEquals(syntax, rows.first())
+        for (center in listOf(8999, 3000)) {
+            for (row in center - 29..center + 29) assertTrue(rows.any { row in it })
+        }
+        val retained = rows.flatMap { it.toList() }.toSet()
+        assertEquals(192, retained.size)
+        val lines = EditorLineIndex(line.repeat(12_000))
+        val viewport = assertNotNull(editorParagraphs(lines, rows)?.viewport)
+        for (row in retained) {
+            val offset = lines.start(row) + 8
+            assertEquals(offset, viewport.transformedToOriginal(viewport.originalToTransformed(offset)))
+        }
+    }
 
     @Test
     fun shortMixedOrUnevenBuffersKeepTheOriginalLayout() {

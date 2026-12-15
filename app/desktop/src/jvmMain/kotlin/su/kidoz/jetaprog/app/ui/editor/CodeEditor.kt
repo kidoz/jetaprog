@@ -119,6 +119,7 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.TokenStyle
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** The active editor and the status bar share one index for the current buffer. */
@@ -499,12 +500,14 @@ public fun CodeEditor(
             syntaxOffsets(documentLines, projection.visibleSourceLines, syntaxRows)
         }
     // Keep the viewport, caret and selection anchor independently addressable.
+    val viewportLines = verticalScrollState.viewportSize / lineHeightPxF
     val requiredRows =
         if (textStyle.fontFamily == JetaProgFonts.codeFont && largeFile) {
             requiredEditorRows(
                 syntaxRows,
                 documentLines.lineOfOffset(textFieldValue.selection.end),
                 documentLines.lineOfOffset(textFieldValue.selection.start),
+                pageLines = ceil(viewportLines).toInt() + 1,
             )
         } else {
             null
@@ -1315,6 +1318,7 @@ public fun CodeEditor(
                                                     textFieldValue.selection,
                                                     viewport,
                                                     textLayout.value,
+                                                    pageLines = viewportLines.toInt().coerceAtLeast(1),
                                                     select = selectFromKeyboard,
                                                     edit = applyEdit,
                                                 )

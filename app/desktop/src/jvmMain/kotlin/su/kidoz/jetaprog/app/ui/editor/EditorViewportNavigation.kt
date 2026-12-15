@@ -41,19 +41,23 @@ internal class EditorViewportNavigation(
         selection: TextRange,
         viewport: EditorViewport,
         layout: TextLayoutResult?,
+        pageLines: Int,
         select: (TextRange) -> Unit,
         edit: (EditResult) -> Unit,
     ): Boolean {
-        val step = event.verticalStep()
+        // The outer scroll container owns the visible height. The inner field
+        // can be as tall as the whole file, so use the same page as the layout.
+        val step = event.verticalStep(pageLines)
         val active = selection.end
         if (step != 0) {
             val row = lines.lineOfOffset(active)
             if (layout == null || layout.layoutInput.text.length != viewport.length) return false
             if (previous != selection) preferredX = layout.getCursorRect(viewport.originalToTransformed(active)).left
+            val next = row + step
             val target =
-                when (val next = row + step) {
-                    -1 -> 0
-                    lines.lineCount -> lines.text.length
+                when {
+                    next < 0 -> 0
+                    next >= lines.lineCount -> lines.text.length
                     else -> offsetAt(next, layout, viewport)
                 }
             val moved = if (event.isShiftPressed) TextRange(selection.start, target) else TextRange(target)
@@ -81,7 +85,7 @@ internal class EditorViewportNavigation(
     }
 }
 
-private fun KeyEvent.verticalStep(): Int =
+private fun KeyEvent.verticalStep(pageLines: Int): Int =
     when {
         isAltPressed || isMetaPressed -> {
             0
@@ -94,6 +98,14 @@ private fun KeyEvent.verticalStep(): Int =
                 key == Key.N -> 1
                 else -> 0
             }
+        }
+
+        key == Key.PageUp -> {
+            -pageLines
+        }
+
+        key == Key.PageDown -> {
+            pageLines
         }
 
         key == Key.DirectionUp || key == Key.NumPadDirectionUp -> {
