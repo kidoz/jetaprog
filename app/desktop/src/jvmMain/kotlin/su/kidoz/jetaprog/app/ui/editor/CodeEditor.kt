@@ -1026,7 +1026,10 @@ public fun CodeEditor(
                                 val oldText = textFieldValue.text
                                 val oldSelection = textFieldValue.selection
 
-                                val typedChar = newValue.singleInsertionInto(oldText)
+                                // Let the input method replace or cancel its text without pairing delimiters
+                                // or triggering completion on intermediate candidates.
+                                val composing = newValue.isCompositionChangeFrom(textFieldValue)
+                                val typedChar = if (composing) null else newValue.singleInsertionInto(oldText)
 
                                 // Auto-close brackets/quotes or skip over an existing closer
                                 val processed =
@@ -1066,7 +1069,7 @@ public fun CodeEditor(
                                                 extractIdentifierPrefix(processed.text, processed.selection.end),
                                             ),
                                         )
-                                    } else if (processed.text.length < oldText.length) {
+                                    } else if (!composing && processed.text.length < oldText.length) {
                                         val prefix =
                                             extractIdentifierPrefix(processed.text, processed.selection.end)
                                         onCompletionFilterChange(prefix)
@@ -1095,6 +1098,13 @@ public fun CodeEditor(
                                     .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
                                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
+                                        // Leave candidate navigation, acceptance and cancellation to the input method.
+                                        if (textFieldValue.composition != null && !keyEvent.isCtrlPressed &&
+                                            !keyEvent.isMetaPressed
+                                        ) {
+                                            return@onPreviewKeyEvent false
+                                        }
 
                                         // Check for format shortcut: Ctrl+Alt+L (Windows/Linux) or Cmd+Option+L (macOS)
                                         val isFormatShortcut =
@@ -1326,7 +1336,6 @@ public fun CodeEditor(
                                             keyEvent.key == Key.Backspace &&
                                                 !ctrlOrMeta &&
                                                 !keyEvent.isAltPressed &&
-                                                textFieldValue.composition == null &&
                                                 textFieldValue.selection.collapsed &&
                                                 textFieldValue.text.startsWith(
                                                     "\r\n",
@@ -1757,6 +1766,10 @@ internal fun positionToOffset(
     while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
     return (index + position.column).coerceIn(index, lineEnd)
 }
+
+/** Include the final transition out of composition, even if it looks like a single typed character. */
+private fun TextFieldValue.isCompositionChangeFrom(previous: TextFieldValue): Boolean =
+    composition != null || previous.composition != null
 
 /** Recognize a single keystroke without copying the rest of a potentially large document. */
 private fun TextFieldValue.singleInsertionInto(previous: String): Char? {
