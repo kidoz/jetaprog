@@ -32,7 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -199,7 +201,11 @@ import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.editor.state.NotificationType
+import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
+import su.kidoz.jetaprog.settings.model.EditorSettings
+import su.kidoz.jetaprog.vcs.GitChangeType
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -490,6 +496,30 @@ internal data class WorkspaceBuild(
 
 internal fun GradleState.workspaceBuild(): WorkspaceBuild = WorkspaceBuild(project, isRunning, lastBuildResult, testRun)
 
+/** Only changes visible outside the editor and status bar should invalidate the workspace. */
+internal data class WorkspaceEditor(
+    val activeTabUri: DocumentUri?,
+    val activeTabIndex: Int,
+    val activeDocumentUri: DocumentUri?,
+    val languageId: LanguageId,
+    val caretSyncVersion: Long,
+    val cursorLine: Int,
+    val hasSelection: Boolean,
+    val workspaceDiagnostics: List<WorkspaceDiagnostic>,
+)
+
+internal fun EditorState.workspaceEditor(): WorkspaceEditor =
+    WorkspaceEditor(
+        activeTab?.uri,
+        activeTabIndex,
+        activeDocumentUri,
+        languageId,
+        caretSyncVersion,
+        cursor.position.line,
+        cursor.hasSelection,
+        workspaceDiagnostics,
+    )
+
 /**
  * Main screen content rendered when a project session is active.
  */
@@ -510,12 +540,14 @@ private fun MainScreenContent(
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
-    val editorState by session.editorViewModel.state.collectAsState()
+    val editor = session.editorViewModel.state.collectAsState()
+    val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
+    val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
     val editorSettings by session.editorViewModel.settings.collectAsState()
     val navigationState by session.navigationViewModel.state.collectAsState()
     // Visits are recorded by the editor, outside the navigation view model, so Back and
     // Forward availability is re-read whenever the shown document changes.
-    LaunchedEffect(editorState.activeDocumentUri, editorState.activeTabIndex, editorState.caretSyncVersion) {
+    LaunchedEffect(workspace.activeDocumentUri, workspace.activeTabIndex, workspace.caretSyncVersion) {
         session.navigationViewModel.processIntent(NavigationIntent.RefreshHistory)
     }
     // Ctrl/Cmd+Click in the editor: same path as the Go to Declaration shortcut.
@@ -539,8 +571,10 @@ private fun MainScreenContent(
     val findUsagesShortcut = app.keymapManager.getShortcut(NavigationActions.FIND_USAGES)?.toDisplayString()
     val terminalState by session.terminalViewModel.state.collectAsState()
     val viewports = rememberWorkspaceViewports()
-    LaunchedEffect(editorState.tabs) {
-        viewports.editors.keys.retainAll(editorState.tabs.map { it.uri }.toSet())
+    LaunchedEffect(editorTabs, viewports) {
+        snapshotFlow { editorTabs.value }.collect { tabs ->
+            viewports.editors.keys.retainAll(tabs.map { it.uri }.toSet())
+        }
     }
     val terminalIds = terminalState.tabs.map { it.id }
     LaunchedEffect(terminalIds) {
@@ -615,17 +649,17 @@ private fun MainScreenContent(
         selectedActivityItem != ActivityBarItem.VCS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
 
-    val lineCache = remember(showingEditor, editorState.activeDocumentUri) { EditorLineIndexCache() }
+    val lineCache = remember(showingEditor, workspace.activeDocumentUri) { EditorLineIndexCache() }
 
     val dismissBottomPanel: () -> Unit = {
         closeBottomPanel()
-        if (showingEditor && editorState.activeTab != null) {
+        if (showingEditor && workspace.activeTabUri != null) {
             editorFocusRequest++
         }
     }
 
     val onSelectedActivityItemChange: (ActivityBarItem?) -> Unit = { item ->
-        if (item == null && selectedActivityItem == ActivityBarItem.SEARCH && editorState.activeTab != null) {
+        if (item == null && selectedActivityItem == ActivityBarItem.SEARCH && workspace.activeTabUri != null) {
             editorFocusRequest++
         }
         if (panelOnly) closeBottomPanel()
@@ -943,7 +977,7 @@ private fun MainScreenContent(
     }
     val saveFileAs: () -> Unit = {
         val activeFile =
-            editorState.activeDocumentUri
+            workspace.activeDocumentUri
                 ?.value
                 ?.filePath()
                 ?.let(::File)
@@ -1081,7 +1115,7 @@ private fun MainScreenContent(
                 gradleState = gradleState,
                 session = session,
                 app = app,
-                editorState = editorState,
+                activeEditorIndex = workspace.activeTabIndex.takeIf { workspace.activeTabUri != null },
                 gitState = gitState,
                 selectedActivityItem = selectedActivityItem,
                 onSelectedActivityItemChange = onSelectedActivityItemChange,
@@ -1096,7 +1130,7 @@ private fun MainScreenContent(
                 onNewProject = {
                     wizardScope.launch {
                         app.newProjectViewModel.perform(NewProjectIntent.Show)
-                        if (showingEditor && editorState.activeTab != null) {
+                        if (showingEditor && workspace.activeTabUri != null) {
                             app.newProjectViewModel.state.first { !it.isVisible }
                             // The File menu that launched the wizard has closed. Return to the editing surface.
                             withFrameNanos { }
@@ -1361,7 +1395,7 @@ private fun MainScreenContent(
                                         )
                                     },
                                     dirtyOpenPaths =
-                                        editorState.tabs
+                                        editorTabs.value
                                             .filter { it.isDirty }
                                             .map { tab -> tab.uri.value.filePath() }
                                             .toSet(),
@@ -1446,7 +1480,7 @@ private fun MainScreenContent(
                                 }
                                 ProjectPanel(
                                     projectPath = currentProjectPath,
-                                    activePath = editorState.activeDocumentUri?.value?.filePath(),
+                                    activePath = workspace.activeDocumentUri?.value?.filePath(),
                                     // Keep focus in the tree only when it stays on screen.
                                     onFileOpen = { path ->
                                         session.editorViewModel.dispatch(
@@ -1555,47 +1589,29 @@ private fun MainScreenContent(
                             },
                         )
                     } else {
-                        // Editor tabs
-                        if (editorState.tabs.isNotEmpty()) {
-                            IntelliJEditorTabs(
-                                tabs = editorState.tabs,
-                                activeTabIndex = editorState.activeTabIndex,
-                                onTabClick = { index ->
-                                    session.editorViewModel.dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
-                                },
-                                onTabNavigate = { index ->
-                                    session.editorViewModel.dispatch(EditorIntent.SwitchTab(index))
-                                },
-                                onTabClose = { index ->
-                                    session.editorViewModel.dispatch(EditorIntent.CloseTab(index))
-                                },
-                                onTabCloseOthers = { index ->
-                                    session.editorViewModel.dispatch(EditorIntent.CloseOtherTabs(index))
-                                },
-                                onTabCloseAll = {
-                                    session.editorViewModel.dispatch(EditorIntent.CloseAllTabs())
-                                },
-                                onTabCopyPath = ::copyToClipboard,
-                                gitStatuses = gitStatuses,
-                                projectRoot = currentProjectPath,
-                            )
-                        }
+                        WorkspaceEditorTabs(
+                            editorTabs,
+                            workspace.activeTabIndex,
+                            session,
+                            gitStatuses,
+                            currentProjectPath,
+                        )
 
                         // Breadcrumbs navigation: file path plus the symbols containing the cursor
                         var breadcrumbPopupDirectory by remember { mutableStateOf<String?>(null) }
-                        val activeTab = editorState.activeTab
+                        val activeUri = workspace.activeTabUri
                         val isVirtualSqlConsole =
-                            activeTab?.uri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
+                            activeUri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
                         val isSqlTab =
-                            activeTab != null && isSqlDocument(activeTab.uri, editorState.languageId)
-                        if (activeTab != null && !isVirtualSqlConsole) {
+                            activeUri != null && isSqlDocument(activeUri, workspace.languageId)
+                        if (activeUri != null && !isVirtualSqlConsole) {
                             val projectName = currentProjectPath.substringAfterLast('/')
-                            val filePath = activeTab.uri.value.filePath()
+                            val filePath = activeUri.value.filePath()
                             val pathBreadcrumbs =
                                 remember(filePath, currentProjectPath) {
                                     createBreadcrumbsFromPath(currentProjectPath, projectName, filePath)
                                 }
-                            val cursorLine = editorState.cursor.position.line
+                            val cursorLine = workspace.cursorLine
                             var symbolBreadcrumbs by remember(filePath) {
                                 mutableStateOf<List<BreadcrumbSegment>>(emptyList())
                             }
@@ -1655,16 +1671,16 @@ private fun MainScreenContent(
                         }
 
                         val attachedSqlProfile =
-                            activeTab?.let { tab -> databaseState.profileForDocument(tab.uri.value) }
+                            activeUri?.let { tab -> databaseState.profileForDocument(tab.value) }
                         val sqlDialect =
                             attachedSqlProfile?.dialect
-                                ?: if (editorState.languageId == LanguageId.STARROCKS) {
+                                ?: if (workspace.languageId == LanguageId.STARROCKS) {
                                     DatabaseDialect.STARROCKS
                                 } else {
                                     DatabaseDialect.POSTGRESQL
                                 }
                         val runActiveSql: () -> Unit = {
-                            val extracted = extractEditorSqlStatement(editorState, sqlDialect)
+                            val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
                             if (extracted != null) {
                                 session.databaseViewModel.dispatch(
                                     DatabaseIntent.ExecuteSql(
@@ -1680,7 +1696,7 @@ private fun MainScreenContent(
                             }
                         }
                         val explainActiveSql: () -> Unit = {
-                            val extracted = extractEditorSqlStatement(editorState, sqlDialect)
+                            val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
                             if (extracted != null) {
                                 session.databaseViewModel.dispatch(
                                     DatabaseIntent.ExplainSql(
@@ -1691,14 +1707,14 @@ private fun MainScreenContent(
                             }
                         }
 
-                        if (activeTab != null && isSqlDocument(activeTab.uri, editorState.languageId)) {
+                        if (activeUri != null && isSqlDocument(activeUri, workspace.languageId)) {
                             DatabaseConsoleBar(
                                 databaseState = databaseState,
                                 attachedProfile = attachedSqlProfile,
-                                hasSelection = editorState.cursor.hasSelection,
+                                hasSelection = workspace.hasSelection,
                                 onSelectProfile = { profile ->
                                     session.databaseViewModel.dispatch(
-                                        DatabaseIntent.BindDocumentProfile(activeTab.uri.value, profile.id),
+                                        DatabaseIntent.BindDocumentProfile(activeUri.value, profile.id),
                                     )
                                     session.editorViewModel.dispatch(
                                         EditorIntent.SetActiveLanguage(languageIdForDialect(profile.dialect)),
@@ -1720,7 +1736,8 @@ private fun MainScreenContent(
                         }
 
                         EditorContentBox(lineCache, Modifier.weight(1f)) {
-                            @Suppress("NAME_SHADOWING")
+                            val editorState = editor.value
+
                             val activeTab = editorState.activeTab
                             if (activeTab != null) {
                                 val isMarkdown =
@@ -1920,7 +1937,7 @@ private fun MainScreenContent(
                     selectedTab = tab,
                     initialHeight = session.panelLayout.value.bottomPanelHeight,
                     onHeightChange = { height -> session.panelLayout.update { it.copy(bottomPanelHeight = height) } },
-                    problemsCount = editorState.workspaceDiagnostics.size,
+                    problemsCount = workspace.workspaceDiagnostics.size,
                     failedTestsCount = gradleState.testRun?.failedCount ?: 0,
                     onSelectTab = { newTab ->
                         when (newTab) {
@@ -2033,7 +2050,7 @@ private fun MainScreenContent(
 
                         BottomTab.PROBLEMS -> {
                             ProblemsContent(
-                                diagnostics = editorState.workspaceDiagnostics,
+                                diagnostics = workspace.workspaceDiagnostics,
                                 onOpenDiagnostic = { workspaceDiagnostic ->
                                     session.editorViewModel.dispatch(
                                         EditorIntent.NavigateTo(
@@ -2075,73 +2092,16 @@ private fun MainScreenContent(
                 }
             }
 
-            // Status bar
-            IntelliJStatusBar(
-                gitBranch = gitState.branch,
-                lineEnding =
-                    if (showingEditor && editorState.activeTab != null) {
-                        remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
-                    } else {
-                        null
-                    },
-                encodingInfo =
-                    if (showingEditor &&
-                        editorState.activeDocumentUri?.value?.startsWith("file:") == true
-                    ) {
-                        "UTF-8"
-                    } else {
-                        null
-                    },
-                isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
+            WorkspaceStatusBar(
+                editor = editor,
+                lineCache = lineCache,
+                showingEditor = showingEditor,
+                editorSettings = editorSettings.editor,
+                gitState = gitState,
+                gradleState = gradleState,
+                gradleSyncState = gradleSyncState,
                 onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
                 onBuildClick = openBuildTab,
-                errorCount =
-                    editorState.workspaceDiagnostics.count {
-                        it.diagnostic.severity == DiagnosticSeverity.ERROR
-                    },
-                warningCount =
-                    editorState.workspaceDiagnostics.count {
-                        it.diagnostic.severity == DiagnosticSeverity.WARNING
-                    },
-                lineInfo =
-                    if (showingEditor && editorState.activeTab != null) {
-                        "${editorState.currentLine}:${editorState.currentColumn}"
-                    } else {
-                        null
-                    },
-                indentInfo =
-                    if (showingEditor && editorState.activeTab != null) {
-                        if (editorSettings.editor.useTabs) {
-                            "Tab"
-                        } else {
-                            "${editorSettings.editor.tabSize} spaces"
-                        }
-                    } else {
-                        null
-                    },
-                languageInfo =
-                    if (showingEditor && editorState.activeTab != null) {
-                        editorState.languageId.displayName
-                    } else {
-                        null
-                    },
-                isBuilding = gradleState.isRunning,
-                buildStatus =
-                    gradleState.lastBuildResult?.let { result ->
-                        BuildStatus(
-                            success = result.success,
-                            message = if (result.success) "Build successful" else "Build failed",
-                        )
-                    },
-                gradleSyncStatus =
-                    when (val syncState = gradleSyncState) {
-                        GradleSyncState.Idle -> null
-                        GradleSyncState.Syncing -> "Syncing Gradle…"
-                        is GradleSyncState.Synchronized -> "${syncState.moduleCount} Gradle modules"
-                        is GradleSyncState.Failed -> "Gradle sync failed"
-                    },
-                isGradleSyncing = gradleSyncState == GradleSyncState.Syncing,
-                hasGradleSyncError = gradleSyncState is GradleSyncState.Failed,
                 onBranchClick = { onSelectedActivityItemChange(ActivityBarItem.VCS) },
             )
         }
@@ -2288,6 +2248,126 @@ private fun MainScreenContent(
     }
 }
 
+/** The first unsaved edit changes the tab indicator without rebuilding the workspace. */
+@Composable
+private fun WorkspaceEditorTabs(
+    editorTabs: State<List<EditorTab>>,
+    activeTabIndex: Int,
+    session: ProjectSession,
+    gitStatuses: Map<String, GitChangeType>,
+    currentProjectPath: String,
+) {
+    val tabs = editorTabs.value
+    if (tabs.isEmpty()) return
+    IntelliJEditorTabs(
+        tabs = tabs,
+        activeTabIndex = activeTabIndex,
+        onTabClick = { index ->
+            session.editorViewModel.dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
+        },
+        onTabNavigate = { index ->
+            session.editorViewModel.dispatch(EditorIntent.SwitchTab(index))
+        },
+        onTabClose = { index ->
+            session.editorViewModel.dispatch(EditorIntent.CloseTab(index))
+        },
+        onTabCloseOthers = { index ->
+            session.editorViewModel.dispatch(EditorIntent.CloseOtherTabs(index))
+        },
+        onTabCloseAll = {
+            session.editorViewModel.dispatch(EditorIntent.CloseAllTabs())
+        },
+        onTabCopyPath = ::copyToClipboard,
+        gitStatuses = gitStatuses,
+        projectRoot = currentProjectPath,
+    )
+}
+
+/** Read the live buffer and caret here so a column change only updates the status and editor. */
+@Composable
+private fun WorkspaceStatusBar(
+    editor: State<EditorState>,
+    lineCache: EditorLineIndexCache,
+    showingEditor: Boolean,
+    editorSettings: EditorSettings,
+    gitState: GitState,
+    gradleState: WorkspaceBuild,
+    gradleSyncState: GradleSyncState,
+    onProblemsClick: () -> Unit,
+    onBuildClick: () -> Unit,
+    onBranchClick: () -> Unit,
+) {
+    val editorState = editor.value
+    IntelliJStatusBar(
+        gitBranch = gitState.branch,
+        lineEnding =
+            if (showingEditor && editorState.activeTab != null) {
+                remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
+            } else {
+                null
+            },
+        encodingInfo =
+            if (showingEditor &&
+                editorState.activeDocumentUri?.value?.startsWith("file:") == true
+            ) {
+                "UTF-8"
+            } else {
+                null
+            },
+        isDirty = gitState.staged.isNotEmpty() || gitState.unstaged.isNotEmpty(),
+        onProblemsClick = onProblemsClick,
+        onBuildClick = onBuildClick,
+        errorCount =
+            editorState.workspaceDiagnostics.count {
+                it.diagnostic.severity == DiagnosticSeverity.ERROR
+            },
+        warningCount =
+            editorState.workspaceDiagnostics.count {
+                it.diagnostic.severity == DiagnosticSeverity.WARNING
+            },
+        lineInfo =
+            if (showingEditor && editorState.activeTab != null) {
+                "${editorState.currentLine}:${editorState.currentColumn}"
+            } else {
+                null
+            },
+        indentInfo =
+            if (showingEditor && editorState.activeTab != null) {
+                if (editorSettings.useTabs) {
+                    "Tab"
+                } else {
+                    "${editorSettings.tabSize} spaces"
+                }
+            } else {
+                null
+            },
+        languageInfo =
+            if (showingEditor && editorState.activeTab != null) {
+                editorState.languageId.displayName
+            } else {
+                null
+            },
+        isBuilding = gradleState.isRunning,
+        buildStatus =
+            gradleState.lastBuildResult?.let { result ->
+                BuildStatus(
+                    success = result.success,
+                    message = if (result.success) "Build successful" else "Build failed",
+                )
+            },
+        gradleSyncStatus =
+            when (val syncState = gradleSyncState) {
+                GradleSyncState.Idle -> null
+                GradleSyncState.Syncing -> "Syncing Gradle…"
+                is GradleSyncState.Synchronized -> "${syncState.moduleCount} Gradle modules"
+                is GradleSyncState.Failed -> "Gradle sync failed"
+            },
+        isGradleSyncing = gradleSyncState == GradleSyncState.Syncing,
+        hasGradleSyncError = gradleSyncState is GradleSyncState.Failed,
+        onBranchClick = onBranchClick,
+    )
+}
+
 @Composable
 private fun EditorContentBox(
     lineCache: EditorLineIndexCache,
@@ -2356,7 +2436,7 @@ private fun IntelliJMenuBar(
     gradleState: WorkspaceBuild,
     session: ProjectSession,
     app: JetaProgApplication,
-    editorState: EditorState,
+    activeEditorIndex: Int?,
     gitState: GitState,
     selectedActivityItem: ActivityBarItem?,
     onSelectedActivityItemChange: (ActivityBarItem?) -> Unit,
@@ -2617,8 +2697,10 @@ private fun IntelliJMenuBar(
                 listOf(
                     MenuEntry(
                         "Close Editor Tab",
-                        enabled = editorState.activeTab != null,
-                    ) { session.editorViewModel.dispatch(EditorIntent.CloseTab(editorState.activeTabIndex)) },
+                        enabled = activeEditorIndex != null,
+                    ) {
+                        activeEditorIndex?.let { session.editorViewModel.dispatch(EditorIntent.CloseTab(it)) }
+                    },
                     null,
                     MenuEntry("Close Project") { onCloseProject() },
                 ),

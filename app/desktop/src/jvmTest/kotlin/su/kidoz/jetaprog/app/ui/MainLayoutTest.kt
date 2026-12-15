@@ -15,6 +15,12 @@ import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.state.OutputLine
 import su.kidoz.jetaprog.build.gradle.state.OutputType
 import su.kidoz.jetaprog.build.gradle.test.GradleTestRun
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.cursor.Cursor
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.EditorTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -25,6 +31,26 @@ import kotlin.test.assertNull
  * main area back from the Git and Agent perspectives.
  */
 class MainLayoutTest {
+    @Test
+    fun workspaceIgnoresTypingAndDirtyFlagsButTracksNavigationAndSelection() {
+        val uri = DocumentUri.file("/workspace/a.kt")
+        val tab = EditorTab(uri, "a.kt", isDirty = true)
+        val editor = EditorState(tabs = listOf(tab), activeTabIndex = 0, activeDocumentUri = uri)
+        val workspace = editor.workspaceEditor()
+        val typed = editor.copy(content = "x", cursor = Cursor(TextPosition(0, 1)), documentVersion = 2)
+        assertEquals(workspace, typed.workspaceEditor())
+        assertEquals(uri, workspace.activeTabUri)
+        assertNotEquals(
+            workspace,
+            typed.copy(cursor = Cursor(TextPosition(0, 1), anchor = TextPosition(0, 0))).workspaceEditor(),
+        )
+        assertEquals(workspace, typed.copy(tabs = listOf(tab.copy(isDirty = false))).workspaceEditor())
+        assertNotEquals(workspace, typed.copy(cursor = Cursor(TextPosition(1, 0))).workspaceEditor())
+        assertNotEquals(workspace, typed.copy(languageId = LanguageId.STARROCKS).workspaceEditor())
+        assertNotEquals(workspace, typed.copy(caretSyncVersion = 1).workspaceEditor())
+        assertNull(typed.copy(activeTabIndex = -1).workspaceEditor().activeTabUri)
+    }
+
     @Test
     fun buildLogUpdatesLeaveWorkspaceControlsAloneButResultsAndAvailabilityPropagate() {
         val running = GradleState(project = GradleProject("/workspace"), isRunning = true)
