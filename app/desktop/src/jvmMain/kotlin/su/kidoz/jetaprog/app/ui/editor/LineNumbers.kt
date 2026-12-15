@@ -76,7 +76,7 @@ public fun LineNumbers(
     executionLine: Int? = null,
     onToggleBreakpoint: (Int) -> Unit = {},
     lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
-    visibleSourceLines: List<Int> = (0 until lineCount).toList(),
+    visibleSourceLines: List<Int> = UnfoldedLines(lineCount.coerceAtLeast(0)),
 ) {
     // Calculate width based on number of digits
     val digits = lineCount.toString().length.coerceAtLeast(3)

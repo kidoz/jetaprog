@@ -30,8 +30,12 @@ internal class FoldProjection(
     val text: String = if (segments.isEmpty()) source else project(AnnotatedString(source)).text
     val visualLines by lazy(LazyThreadSafetyMode.NONE) { text.lines() }
     val visibleSourceLines: List<Int> =
-        (0 until index.displayLineCount).filter { line ->
-            folds.none { line > it.startLine && line <= it.endLine }
+        if (folds.isEmpty()) {
+            UnfoldedLines(index.displayLineCount)
+        } else {
+            (0 until index.displayLineCount).filter { line ->
+                folds.none { line > it.startLine && line <= it.endLine }
+            }
         }
 
     fun project(annotated: AnnotatedString): AnnotatedString {
@@ -96,4 +100,20 @@ internal class FoldProjection(
             },
             visual.column,
         )
+}
+
+/** Identity mapping for the gutter. Only materialize the row numbers that are read. */
+internal class UnfoldedLines(
+    override val size: Int,
+) : AbstractList<Int>(),
+    RandomAccess {
+    override fun get(index: Int): Int {
+        if (index !in indices) throw IndexOutOfBoundsException("Line $index outside 0 until $size")
+        return index
+    }
+
+    // Compose compares successive projections even when only a single character changed.
+    override fun equals(other: Any?): Boolean = if (other is UnfoldedLines) size == other.size else super.equals(other)
+
+    override fun hashCode(): Int = super.hashCode()
 }

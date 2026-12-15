@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -12,6 +13,19 @@ class FoldProjectionTest {
     private val source = "package demo\n\nimport a.B\nimport c.D\n\nfun main() {}\n"
     private val folds = DependencyFolding.detect(source, LanguageId.KOTLIN)
     private val projection = FoldProjection(EditorLineIndex(source), folds)
+
+    @Test
+    fun unfoldedRowsStayAlignedThroughLargeEditsAndTrailingNewlines() {
+        val text = "a\r\n".repeat(100_000)
+        val before = FoldProjection(EditorLineIndex(text), emptyList())
+        val after = FoldProjection(EditorLineIndex("z$text"), emptyList())
+        assertEquals(before.visibleSourceLines, after.visibleSourceLines)
+        assertEquals(100_001, after.visibleSourceLines.size)
+        assertEquals(100_000, after.visibleSourceLines.last())
+        assertEquals(90_000, after.visualLine(90_000))
+        assertFailsWith<IndexOutOfBoundsException> { after.visibleSourceLines[-1] }
+        assertFailsWith<IndexOutOfBoundsException> { after.visibleSourceLines[100_001] }
+    }
 
     @Test
     fun projectionCompactsLinesAndRetainsUnfoldedSourceOffsets() {
