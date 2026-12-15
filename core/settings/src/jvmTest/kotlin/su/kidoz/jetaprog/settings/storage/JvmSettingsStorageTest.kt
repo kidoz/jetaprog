@@ -4,7 +4,9 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapSettings
+import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 import su.kidoz.jetaprog.settings.model.Theme
 import java.io.File
@@ -25,6 +27,7 @@ class JvmSettingsStorageTest {
                 val settings =
                     AllSettings.DEFAULT.copy(
                         appearance = AppearanceSettings(theme = Theme.LIGHT),
+                        languages = LanguagesSettings(javaLevels = mapOf("api" to JavaLevelOverride(17, true))),
                         keymap =
                             KeymapSettings(
                                 customShortcuts =

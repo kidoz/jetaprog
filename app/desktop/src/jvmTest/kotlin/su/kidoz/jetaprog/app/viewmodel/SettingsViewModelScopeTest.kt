@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.Theme
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -58,6 +59,27 @@ public class SettingsViewModelScopeTest {
             assertFalse(state.hasUnsavedChanges)
             // The form now shows the raw values of the WORKSPACE scope.
             assertEquals(Theme.SYSTEM, state.appearance.theme)
+        }
+
+    @Test
+    fun javaLevelChangesRespectApplyAndCancel() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(SettingsScope.WORKSPACE) } returns AllSettings.DEFAULT
+            coEvery { service.updateSettings(SettingsScope.WORKSPACE, any()) } returns Result.success(Unit)
+            val viewModel = SettingsViewModel(service)
+            viewModel.perform(SettingsIntent.ShowJavaLevels)
+            viewModel.state.first { !it.isLoading }
+            assertEquals("Java", viewModel.state.value.selectedSubItem)
+            val explicit = JavaLevelOverride(17, true)
+            viewModel.perform(SettingsIntent.SetJavaLevel("lib", explicit))
+            viewModel.perform(SettingsIntent.Apply)
+            assertEquals(explicit, viewModel.state.value.languages.javaLevels["lib"])
+            viewModel.perform(SettingsIntent.SetJavaLevel("lib", null))
+            assertNull(viewModel.state.value.effectiveSettings.languages.javaLevels["lib"])
+            viewModel.perform(SettingsIntent.Cancel)
+            assertEquals(explicit, viewModel.state.value.effectiveSettings.languages.javaLevels["lib"])
+            viewModel.dispose()
         }
 
     @Test

@@ -1,0 +1,37 @@
+// Runs only during the approved IdeaProject import. Do not execute any compilation tasks.
+gradle.projectsEvaluated { build ->
+    if (build.parent != null) return
+    def output = build.startParameter.projectProperties['jetaprogJavaLevels']
+    if (!output) return
+    def levels = []
+    build.rootProject.allprojects.each { project ->
+        def sets = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer)
+        def javaExtension = project.extensions.findByName('java')
+        sets?.each { sourceSet ->
+            try {
+                def task = project.tasks.findByName(sourceSet.compileJavaTaskName)
+                if (!(task instanceof org.gradle.api.tasks.compile.JavaCompile)) return
+                def options = task.options
+                def args = options.compilerArgs
+                def flag = { name ->
+                    def index = args.indexOf(name)
+                    index >= 0 ? args.getAt(index + 1) : args.find { it.startsWith(name + '=') }?.substring(name.length() + 1)
+                }
+                def release = options.hasProperty('release') ? options.release.orNull : null
+                levels << [
+                    project: project.path, name: sourceSet.name,
+                    roots: sourceSet.java.srcDirs.collect { it.absolutePath },
+                    release: (release ?: flag('--release'))?.toString(),
+                    source: flag('--source') ?: flag('-source') ?: task.sourceCompatibility,
+                    target: flag('--target') ?: flag('-target') ?: task.targetCompatibility,
+                    toolchain: javaExtension?.hasProperty('toolchain') ?
+                        javaExtension.toolchain.languageVersion.orNull?.toString() : null,
+                    preview: args.contains('--enable-preview')
+                ]
+            } catch (Exception problem) {
+                project.logger.info('Could not inspect Java source set ' + sourceSet.name, problem)
+            }
+        }
+    }
+    new File(output).setText(groovy.json.JsonOutput.toJson(levels), 'UTF-8')
+}

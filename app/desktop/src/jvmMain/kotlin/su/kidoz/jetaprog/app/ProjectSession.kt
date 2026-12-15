@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,8 @@ import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
+import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
+import su.kidoz.jetaprog.app.build.java.isJavaBuildFile
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
@@ -107,6 +110,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.SearchScope
@@ -646,7 +650,19 @@ public class ProjectSession(
     private var kotlinClasspathResolver: GradleClasspathResolver? = null
 
     /** Last successfully imported Gradle model; feeds the build model service. */
+    @Volatile
     private var gradleImportModel: GradleImportModel? = null
+
+    private val javaLevelIndex =
+        JavaLevelIndex(projectPath) {
+            projectDirectoryService
+                .loadModulesConfig()
+                .getOrNull()
+                ?.modules
+                .orEmpty()
+        }
+    internal val javaLevels = javaLevelIndex.levels
+    private var javaRefresh: Job? = null
 
     /**
      * Read-only build model (dependencies, classpath) exposed to plugins for
@@ -656,6 +672,9 @@ public class ProjectSession(
         WorkspaceBuildModelService(
             workspacePath = projectPath,
             gradleModelProvider = { gradleImportModel },
+            javaLevelProvider = { file ->
+                javaLevels.value.forFile(file)?.effective(settingsService.getCurrentSettings().languages.javaLevels)
+            },
         )
 
     /**
@@ -870,9 +889,16 @@ public class ProjectSession(
         // Fire startup finished event (activates plugins with onStartupFinished)
         activationEventService.fireStartupFinished()
 
-        // Resolve the Kotlin classpath from Gradle in the background so semantic
-        // analysis becomes available once import completes.
-        sessionScope.launch { loadKotlinClasspath() }
+        // File hints remain available while Gradle sync is pending or disabled.
+        sessionScope.launch { javaLevelIndex.refresh() }
+        sessionScope.launch(Dispatchers.Main) {
+            combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
+                levels to choices
+            }.distinctUntilChanged().collect {
+                if (editorViewModel.state.value.languageId == LanguageId.JAVA) editorViewModel.relintActiveDocument()
+            }
+        }
+        sessionScope.launch { loadGradleModel() }
 
         // Build the Kotlin symbol index in the background so Go to Class/Symbol,
         // file structure and declaration navigation work without a language server.
@@ -1053,6 +1079,15 @@ public class ProjectSession(
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
                 agentSessionViewModel.invalidateCheckEvidence()
             }
+            if (!event.isDirectory && isJavaBuildFile(event.path)) {
+                if (!event.path.endsWith("pom.xml")) javaLevelIndex.gradleChanged()
+                javaRefresh?.cancel()
+                javaRefresh =
+                    sessionScope.launch {
+                        delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
+                        javaLevelIndex.refresh()
+                    }
+            }
             reindexChangedFile(event)
         }
 
@@ -1227,14 +1262,16 @@ public class ProjectSession(
         )
     }
 
-    private suspend fun loadKotlinClasspath() {
+    private suspend fun loadGradleModel() {
         if (!gradleImportCoordinator.isGradleProject()) return
-        gradleImportCoordinator
-            .importModel()
-            .onSuccess { model ->
-                gradleImportModel = model
-                kotlinClasspathResolver = GradleClasspathResolver(projectPath, model)
-            }
+        val result =
+            gradleImportCoordinator
+                .importModel()
+                .onSuccess { model ->
+                    gradleImportModel = model
+                    kotlinClasspathResolver = GradleClasspathResolver(projectPath, model)
+                }
+        javaLevelIndex.imported(result)
     }
 
     /**
@@ -1242,7 +1279,7 @@ public class ProjectSession(
      * The previous successful model remains active if synchronization fails.
      */
     public fun syncGradleProject() {
-        sessionScope.launch { loadKotlinClasspath() }
+        sessionScope.launch { loadGradleModel() }
     }
 
     private fun agentFileSearch(service: NavigationService): suspend (String) -> List<MentionMatch> =

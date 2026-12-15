@@ -23,6 +23,12 @@ public data class BuildDependency(
  * configuration metadata out of jars on the classpath).
  */
 public interface BuildModelService {
+    /** Editor language level for an absolute file path, or null when unknown. */
+    public fun languageLevel(
+        filePath: String,
+        languageId: String,
+    ): LanguageLevel? = null
+
     /**
      * All known external dependencies across workspace modules.
      *
@@ -47,3 +53,21 @@ public interface BuildModelService {
      */
     public suspend fun classpathJars(): List<String>
 }
+
+/** A file's effective editor language level and the evidence behind it. */
+public data class LanguageLevel(
+    /** Normalized language version, for example "8" for Java 1.8. */
+    val version: String,
+    /** Whether release-specific preview features are enabled. */
+    val preview: Boolean,
+    /** Human-readable build setting or explicit editor override. */
+    val origin: String,
+    /** Workspace-relative module directory. */
+    val module: String,
+    /** Source set or compilation name. */
+    val sourceSet: String,
+    /** True for passive file hints and IDE model fallbacks. */
+    val estimated: Boolean = false,
+    /** True when a previously synced compilation needs a fresh import. */
+    val stale: Boolean = false,
+)

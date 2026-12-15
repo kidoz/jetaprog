@@ -155,8 +155,19 @@ public data class LanguagesSettings(
      * Language server configurations keyed by server ID.
      */
     val languageServers: Map<String, LanguageServerConfig> = emptyMap(),
+    /** Explicit workspace Java levels keyed by module directory, or "*" for the project. */
+    val javaLevels: Map<String, JavaLevelOverride> = emptyMap(),
 ) {
     public companion object {
         public val DEFAULT: LanguagesSettings = LanguagesSettings()
     }
 }
+
+/** An explicit Java editor choice. Absence means automatic build detection. */
+@Serializable
+public data class JavaLevelOverride(
+    /** Java feature release. */
+    val version: Int,
+    /** Enable previews specific to this release. */
+    val preview: Boolean = false,
+)

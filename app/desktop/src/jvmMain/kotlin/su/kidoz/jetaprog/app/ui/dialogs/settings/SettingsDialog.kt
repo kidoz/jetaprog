@@ -83,6 +83,7 @@ public fun SettingsDialog(
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
     effectiveShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcuts,
+    javaSettings: (@Composable () -> Unit)? = null,
 ) {
     if (!state.isVisible) return
     var pendingAction by remember { mutableStateOf<SettingsIntent?>(null) }
@@ -191,6 +192,7 @@ public fun SettingsDialog(
                                     state = state,
                                     onIntent = onIntent,
                                     panelShortcuts = effectiveShortcuts,
+                                    javaSettings = javaSettings,
                                     modifier =
                                         Modifier
                                             .weight(1f)
@@ -399,6 +401,7 @@ private fun SettingsPanel(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
     panelShortcuts: Map<String, KeyboardShortcut>,
+    javaSettings: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -423,11 +426,22 @@ private fun SettingsPanel(
             }
 
             SettingsCategory.LANGUAGES -> {
-                LanguagesPanel(
-                    settings = state.effectiveSettings.languages,
-                    selectedSubItem = state.selectedSubItem,
-                    onIntent = onIntent,
-                )
+                if (state.selectedSubItem == "Java") {
+                    if (javaSettings != null) {
+                        javaSettings()
+                    } else {
+                        Text(
+                            "Open a project to inspect Java levels.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                        )
+                    }
+                } else {
+                    LanguagesPanel(
+                        settings = state.effectiveSettings.languages,
+                        selectedSubItem = state.selectedSubItem,
+                        onIntent = onIntent,
+                    )
+                }
             }
 
             SettingsCategory.TOOLS -> {

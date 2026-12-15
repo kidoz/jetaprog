@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.java
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
@@ -68,6 +69,9 @@ public class JavaPlugin(
             ).also { context.subscriptions.add(it) }
 
         val selector = DocumentSelector(languages = listOf(LanguageId.JAVA))
+        context.subscriptions.add(
+            context.languages.registerCompletionProvider(selector, JavaLevelCompletions(context.build)),
+        )
         val formatter =
             ExternalStdioFormatter(
                 languageId = LanguageId.JAVA,
@@ -96,7 +100,10 @@ public class JavaPlugin(
                     ),
                 )
             logger.info { "Eclipse JDT Language Server started" }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
+            context.subscriptions.add(context.lint.registerProvider(JavaLevelLintProvider(context.build)))
             logger.warn { "Eclipse JDT Language Server is unavailable: ${error.message}" }
         }
     }

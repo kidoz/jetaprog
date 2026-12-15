@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.model.idea.IdeaContentRoot
@@ -14,6 +15,7 @@ import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import org.gradle.tooling.model.idea.IdeaSourceDirectory
 import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
 import java.io.File
+import kotlin.io.path.createTempDirectory
 
 private val logger = KotlinLogging.logger {}
 
@@ -44,7 +46,7 @@ public class GradleProjectImporter : GradleModelImporter {
             val cancellation = GradleConnector.newCancellationTokenSource()
             synchronized(cancellationLock) { activeCancellation = cancellation }
             try {
-                val rootDir = File(projectRoot)
+                val rootDir = File(projectRoot).canonicalFile
                 val connector =
                     GradleConnector
                         .newConnector()
@@ -56,8 +58,19 @@ public class GradleProjectImporter : GradleModelImporter {
                     // The packaged app runs on a runtime that cannot host a daemon, so an installed JDK is
                     // picked for it; in development the current JVM keeps hosting the daemon.
                     GradleDaemonJavaHome.resolve(rootDir)?.let { request.setJavaHome(it) }
-                    val ideaProject = request.get()
-                    Result.success(mapModel(ideaProject, rootDir))
+                    val temp = createTempDirectory("jetaprog-import").toFile()
+                    try {
+                        val script = File(temp, "java-levels.gradle")
+                        val output = File(temp, "levels.json")
+                        javaClass.getResourceAsStream("/jetaprog-java-levels.gradle")?.use { input ->
+                            script.outputStream().use { input.copyTo(it) }
+                            request.withArguments("--init-script", script.path, "-PjetaprogJavaLevels=${output.path}")
+                        }
+                        val ideaProject = request.get()
+                        Result.success(mapModel(ideaProject, rootDir, readCompilations(output)))
+                    } finally {
+                        temp.deleteRecursively()
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -75,13 +88,23 @@ public class GradleProjectImporter : GradleModelImporter {
         synchronized(cancellationLock) { activeCancellation }?.cancel()
     }
 
+    private fun readCompilations(output: File): List<GradleJavaCompilation> =
+        try {
+            if (output.isFile) Json.decodeFromString(output.readText()) else emptyList()
+        } catch (error: Exception) {
+            logger.info(error) { "Java compiler options unavailable" }
+            emptyList()
+        }
+
     private fun mapModel(
         ideaProject: IdeaProject,
         rootDir: File,
+        compilations: List<GradleJavaCompilation>,
     ): GradleImportModel {
+        val byProject = compilations.groupBy { it.project }
         val modules =
             ideaProject.modules
-                .mapNotNull { module -> mapModule(module, rootDir) }
+                .mapNotNull { module -> mapModule(module, rootDir, byProject[module.gradleProject.path].orEmpty()) }
                 .sortedBy { it.path }
 
         return GradleImportModel(
@@ -95,14 +118,10 @@ public class GradleProjectImporter : GradleModelImporter {
     private fun mapModule(
         module: IdeaModule,
         rootDir: File,
+        compilations: List<GradleJavaCompilation>,
     ): GradleModuleModel? {
-        val relativePath =
-            module.gradleProject.path
-                .trim(':')
-                .replace(':', '/')
-        if (relativePath.isEmpty()) return null // skip the root aggregator project
-
-        val moduleDir = File(rootDir, relativePath)
+        val moduleDir = module.gradleProject.projectDirectory
+        val relativePath = moduleDir.relativeToOrNull(rootDir)?.invariantSeparatorsPath?.ifEmpty { "." } ?: return null
         val sourceRoots = mutableListOf<String>()
         val testRoots = mutableListOf<String>()
         val resourceRoots = mutableListOf<String>()
@@ -110,6 +129,12 @@ public class GradleProjectImporter : GradleModelImporter {
 
         for (contentRoot in module.contentRoots) {
             collectRoots(contentRoot, moduleDir, sourceRoots, testRoots, resourceRoots, generatedRoots)
+        }
+
+        if (relativePath == "." && sourceRoots.isEmpty() && testRoots.isEmpty() && generatedRoots.isEmpty() &&
+            compilations.none { set -> set.roots.any { File(it).isDirectory } }
+        ) {
+            return null
         }
 
         val dependencies =
@@ -151,6 +176,8 @@ public class GradleProjectImporter : GradleModelImporter {
             moduleDependencies = dependencies,
             classpath = classpath,
             externalDependencies = externalDependencies,
+            languageLevel = module.javaLanguageSettings?.languageLevel?.majorVersion,
+            javaCompilations = compilations,
         )
     }
 

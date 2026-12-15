@@ -1,5 +1,6 @@
 plugins {
     id("jetaprog.multiplatform")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 kotlin {
@@ -9,6 +10,7 @@ kotlin {
                 api(projects.core.common)
                 api(projects.core.platform)
                 implementation(libs.coroutines.core)
+                implementation(libs.serialization.json)
             }
         }
         jvmMain {

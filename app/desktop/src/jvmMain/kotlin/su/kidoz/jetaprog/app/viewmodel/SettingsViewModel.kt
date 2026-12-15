@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.settings.SettingsCategory
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
@@ -21,6 +22,35 @@ public class SettingsViewModel(
             // Dialog visibility
             is SettingsIntent.Show -> {
                 handleShow()
+            }
+
+            SettingsIntent.ShowJavaLevels -> {
+                updateState {
+                    copy(
+                        isVisible = true,
+                        selectedCategory = SettingsCategory.LANGUAGES,
+                        selectedSubItem = "Java",
+                        searchQuery = "",
+                    )
+                }
+                handleSetScope(SettingsScope.WORKSPACE)
+            }
+
+            is SettingsIntent.SetJavaLevel -> {
+                if (currentState.activeScope == SettingsScope.WORKSPACE) {
+                    updateLanguages {
+                        val choice = intent.level
+                        val levels =
+                            if (choice ==
+                                null
+                            ) {
+                                javaLevels - intent.key
+                            } else {
+                                javaLevels + (intent.key to choice)
+                            }
+                        copy(javaLevels = levels)
+                    }
+                }
             }
 
             is SettingsIntent.Hide -> {

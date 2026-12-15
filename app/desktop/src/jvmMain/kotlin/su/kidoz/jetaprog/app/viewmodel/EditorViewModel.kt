@@ -3845,7 +3845,7 @@ public class EditorViewModel(
      *
      * Used when the available rules change under an already-open document.
      */
-    private fun relintActiveDocument() {
+    internal fun relintActiveDocument() {
         val uri = currentState.activeDocumentUri ?: return
         scheduleLint(uri, currentState.languageId, currentState.content, LintTrigger.OPEN)
     }

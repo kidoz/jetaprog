@@ -367,6 +367,7 @@ public class DefaultSettingsService(
             // Merge maps: user as base, workspace overrides same keys
             languages = user.languages + workspace.languages,
             languageServers = user.languageServers + workspace.languageServers,
+            javaLevels = workspace.javaLevels,
         )
 
     /**

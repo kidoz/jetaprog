@@ -143,6 +143,8 @@ import su.kidoz.jetaprog.app.ui.dialogs.rename.RenameDialog
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsDialog
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.JavaSettingsPanel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.javaLabel
 import su.kidoz.jetaprog.app.ui.editor.CodeEditor
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
@@ -204,6 +206,7 @@ import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.editor.state.NotificationType
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.vcs.GitChangeType
 import java.awt.Toolkit
@@ -544,6 +547,17 @@ private fun MainScreenContent(
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
     val editorSettings by session.editorViewModel.settings.collectAsState()
+    val javaLevels by session.javaLevels.collectAsState()
+    val javaScope =
+        remember(javaLevels, workspace.activeDocumentUri, workspace.languageId) {
+            if (workspace.languageId ==
+                LanguageId.JAVA
+            ) {
+                javaLevels.forFile(workspace.activeDocumentUri?.value?.filePath())
+            } else {
+                null
+            }
+        }
     val navigationState by session.navigationViewModel.state.collectAsState()
     // Visits are recorded by the editor, outside the navigation view model, so Back and
     // Forward availability is re-read whenever the shown document changes.
@@ -2094,6 +2108,8 @@ private fun MainScreenContent(
 
             WorkspaceStatusBar(
                 editor = editor,
+                javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
+                onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
                 lineCache = lineCache,
                 showingEditor = showingEditor,
                 editorSettings = editorSettings.editor,
@@ -2142,6 +2158,29 @@ private fun MainScreenContent(
         // Settings Dialog
         SettingsDialog(
             state = settingsState,
+            javaSettings = {
+                val editable = settingsState.activeScope == SettingsScope.WORKSPACE
+                JavaSettingsPanel(
+                    levels = javaLevels,
+                    active = javaScope,
+                    overrides =
+                        if (editable) {
+                            settingsState.effectiveSettings.languages.javaLevels
+                        } else {
+                            editorSettings.languages.javaLevels
+                        },
+                    editable = editable && !settingsState.isLoading,
+                    onIntent = app.settingsViewModel::dispatch,
+                    sync =
+                        if (gradleSyncState is GradleSyncState.Failed ||
+                            gradleSyncState is GradleSyncState.Synchronized
+                        ) {
+                            session::syncGradleProject
+                        } else {
+                            null
+                        },
+                )
+            },
             onIntent = { intent -> app.settingsViewModel.dispatch(intent) },
             effectiveShortcuts = app.keymapManager.getAllShortcuts(),
         )
@@ -2286,6 +2325,8 @@ private fun WorkspaceEditorTabs(
 /** Read the live buffer and caret here so a column change only updates the status and editor. */
 @Composable
 private fun WorkspaceStatusBar(
+    javaLabel: String?,
+    onJavaClick: () -> Unit,
     editor: State<EditorState>,
     lineCache: EditorLineIndexCache,
     showingEditor: Boolean,
@@ -2343,10 +2384,11 @@ private fun WorkspaceStatusBar(
             },
         languageInfo =
             if (showingEditor && editorState.activeTab != null) {
-                editorState.languageId.displayName
+                javaLabel ?: editorState.languageId.displayName
             } else {
                 null
             },
+        onLanguageClick = if (editorState.languageId == LanguageId.JAVA) onJavaClick else null,
         isBuilding = gradleState.isRunning,
         buildStatus =
             gradleState.lastBuildResult?.let { result ->

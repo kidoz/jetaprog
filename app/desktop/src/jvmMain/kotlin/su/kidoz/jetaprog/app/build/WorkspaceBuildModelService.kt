@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.build.dotnet.ProjectFileParser
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.plugins.api.services.BuildDependency
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
+import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import java.io.File
 import java.io.IOException
 
@@ -19,8 +20,14 @@ import java.io.IOException
  */
 public class WorkspaceBuildModelService(
     private val workspacePath: String,
+    private val javaLevelProvider: (String) -> LanguageLevel? = { null },
     private val gradleModelProvider: () -> GradleImportModel?,
 ) : BuildModelService {
+    override fun languageLevel(
+        filePath: String,
+        languageId: String,
+    ): LanguageLevel? = if (languageId == "java") javaLevelProvider(filePath) else null
+
     override suspend fun dependencies(): List<BuildDependency> =
         withContext(Dispatchers.IO) {
             gradleDependencies() + nugetDependencies()

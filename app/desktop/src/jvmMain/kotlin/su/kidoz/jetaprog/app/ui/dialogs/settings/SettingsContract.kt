@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.CompletionProviderPreference
 import su.kidoz.jetaprog.settings.model.EditorSettings
+import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
@@ -120,6 +121,15 @@ public data class EditingMcpServer(
 public sealed interface SettingsIntent : Intent {
     // Dialog visibility
     public data object Show : SettingsIntent
+
+    /** Open Java language levels for the current workspace from the status bar. */
+    public data object ShowJavaLevels : SettingsIntent
+
+    /** Replace a workspace Java level, or restore automatic detection with null. */
+    public data class SetJavaLevel(
+        val key: String,
+        val level: JavaLevelOverride?,
+    ) : SettingsIntent
 
     public data object Hide : SettingsIntent
 

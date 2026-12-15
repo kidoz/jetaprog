@@ -30,7 +30,11 @@ public class GradleClasspathResolver(
             .asSequence()
             .filter { module ->
                 val modulePath = module.path.normalizedPath().trim('/')
-                relativePath == modulePath || relativePath.startsWith("$modulePath/")
+                if (modulePath == ".") {
+                    (module.sourceRoots + module.testRoots).any { relativePath.startsWith("$it/") }
+                } else {
+                    relativePath == modulePath || relativePath.startsWith("$modulePath/")
+                }
             }.maxByOrNull { it.path.length }
     }
 
