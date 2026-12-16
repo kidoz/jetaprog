@@ -383,9 +383,25 @@ public fun CodeEditor(
     }
 
     val applyEdit: (EditResult) -> Unit = { applyResult(it, onContentChange) }
+
+    fun revealBeforeDeletion(key: Key): Boolean {
+        val range = textFieldValue.selection
+        val hidden =
+            when {
+                !range.collapsed -> liveProjection.hiddenInRange(range.min, range.max)
+                key == Key.X -> return false
+                key == Key.Backspace -> liveProjection.hiddenInRange(range.end - 1, range.end)
+                else -> liveProjection.hiddenInRange(range.end, range.end + 1)
+            }
+        expandFolds(hidden)
+        return hidden.isNotEmpty()
+    }
+
     val clipboard = LocalClipboard.current
     val clipboardCommand: (Key) -> Unit = { key ->
         keys.enqueue(paste = key == Key.V) {
+            // Resolve Cut after queued navigation, before writing even a single clipboard entry.
+            if (key == Key.X && revealBeforeDeletion(key)) return@enqueue
             clipboard.editSelection(key, { textFieldValue }) { applyResult(it, onClipboardChange) }
         }
     }
@@ -1219,6 +1235,28 @@ public fun CodeEditor(
                                 }
                             }
                         }
+
+                        fun handleDeletion(
+                            event: KeyEvent,
+                            stale: Boolean,
+                        ): Boolean {
+                            val key = event.key
+                            val backward = key == Key.Backspace
+                            if (!backward && key != Key.Delete && key != Key.NumPadDelete) return false
+                            val modified = event.isCtrlPressed || event.isMetaPressed || event.isAltPressed
+                            val crlf = if (backward) textFieldValue.afterCrLf() else textFieldValue.beforeCrLf()
+                            if (modified || (!stale && !crlf)) return revealBeforeDeletion(key)
+
+                            // The field's processor may still point at the caret before the last move.
+                            keys.edit {
+                                if (!revealBeforeDeletion(key)) {
+                                    val value = textFieldValue
+                                    changeValue(if (backward) value.backspace() else value.deleteForward())
+                                }
+                            }
+                            return true
+                        }
+
                         // Preview edits such as smart Enter change the local value immediately.
                         // Compose's keyboard processor still holds its own value until recomposition.
                         val composedValue = textFieldValue
@@ -1522,6 +1560,10 @@ public fun CodeEditor(
                                                 true
                                             }
 
+                                            handleDeletion(keyEvent, stale) -> {
+                                                true
+                                            }
+
                                             viewport != null &&
                                                 viewportNavigation.handle(
                                                     keyEvent,
@@ -1543,14 +1585,6 @@ public fun CodeEditor(
                                                 !keyEvent.isShiftPressed &&
                                                 onRunAction != null -> {
                                                 onRunAction()
-                                                true
-                                            }
-
-                                            keyEvent.key == Key.Backspace &&
-                                                !ctrlOrMeta &&
-                                                !keyEvent.isAltPressed &&
-                                                (stale || textFieldValue.afterCrLf()) -> {
-                                                keys.edit { changeValue(textFieldValue.backspace()) }
                                                 true
                                             }
 

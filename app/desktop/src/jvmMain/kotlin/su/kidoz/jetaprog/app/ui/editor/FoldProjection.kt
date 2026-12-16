@@ -71,6 +71,15 @@ internal class FoldProjection(
         return (offset + removed).coerceIn(0, source.length)
     }
 
+    /** Check the intended range before the text field or clipboard has changed. */
+    fun hiddenInRange(
+        start: Int,
+        end: Int,
+    ): Set<String> {
+        if (start >= end || folds.isEmpty()) return emptySet()
+        return folds.filter { start < it.end && end > it.start }.map { it.key }.toSet()
+    }
+
     /** Reveals a hidden deletion before accepting a destructive keystroke at a fold boundary. */
     fun hiddenDeletion(newSource: String): Set<String> {
         if (folds.isEmpty() || source == newSource) return emptySet()
@@ -82,9 +91,7 @@ internal class FoldProjection(
         ) {
             suffix++
         }
-        val removedEnd = source.length - suffix
-        if (removedEnd <= prefix) return emptySet()
-        return folds.filter { prefix < it.end && removedEnd > it.start }.map { it.key }.toSet()
+        return hiddenInRange(prefix, source.length - suffix)
     }
 
     fun visualLine(sourceLine: Int): Int {

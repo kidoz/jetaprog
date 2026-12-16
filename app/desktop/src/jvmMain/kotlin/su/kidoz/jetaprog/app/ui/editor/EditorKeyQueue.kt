@@ -125,6 +125,20 @@ internal fun TextFieldValue.backspace(): TextFieldValue {
     return TextFieldValue(text.removeRange(start, end), TextRange(start))
 }
 
+internal fun TextFieldValue.beforeCrLf(): Boolean = selection.collapsed && text.startsWith("\r\n", selection.end)
+
+internal fun TextFieldValue.deleteForward(): TextFieldValue {
+    val start = selection.min
+    val end =
+        when {
+            !selection.collapsed -> selection.max
+            start == text.length -> return this
+            beforeCrLf() -> start + 2
+            else -> text.offsetByCodePoints(start, 1)
+        }
+    return TextFieldValue(text.removeRange(start, end), TextRange(start))
+}
+
 /** Replay just the IME replacement, never the older document that accompanied it. */
 internal fun TextFieldValue.replacementFrom(previous: TextFieldValue): ((TextFieldValue) -> TextFieldValue)? {
     val range = previous.composition ?: previous.selection
