@@ -267,6 +267,10 @@ public class EditorViewModel(
 
     override suspend fun handleIntent(intent: EditorIntent) {
         when (intent) {
+            is EditorIntent.SetReplacementPreview -> {
+                setReplacementPreview(intent)
+            }
+
             is EditorIntent.OpenFile -> {
                 openFile(intent.path)
                 revealEditor(intent.path, intent.requestFocus)
@@ -285,13 +289,13 @@ public class EditorViewModel(
             }
 
             is EditorIntent.Save -> {
-                saveCurrentFile()
+                if (!reviewPreview(currentState.activeTab)) saveCurrentFile()
             }
 
             is EditorIntent.AutoSave -> {
                 if (_settings.value.editor.autoSave &&
                     documentSessions[intent.uri.value]?.version == intent.expectedVersion &&
-                    currentState.tabs.any { it.uri == intent.uri && it.isDirty }
+                    currentState.tabs.any { it.uri == intent.uri && it.isDirty && it.replacementPreview == null }
                 ) {
                     saveDocument(intent.uri, announce = false)
                 }
@@ -306,23 +310,30 @@ public class EditorViewModel(
             }
 
             is EditorIntent.SaveAs -> {
-                saveAs(intent.path)
+                if (!reviewPreview(currentState.activeTab)) saveAs(intent.path)
             }
 
             is EditorIntent.CloseTab -> {
-                closeTab(intent.index, intent.discardChanges)
+                if (intent.discardChanges || !reviewPreview(currentState.tabs.getOrNull(intent.index))) {
+                    closeTab(intent.index, intent.discardChanges)
+                }
             }
 
             is EditorIntent.SaveAndCloseTab -> {
-                saveAndCloseTab(intent.index)
+                if (!reviewPreview(currentState.tabs.getOrNull(intent.index))) saveAndCloseTab(intent.index)
             }
 
             is EditorIntent.CloseAllTabs -> {
-                closeAllTabs(intent.discardChanges)
+                val pending = currentState.tabs.firstOrNull { it.replacementPreview != null }
+                if (intent.discardChanges || !reviewPreview(pending)) closeAllTabs(intent.discardChanges)
             }
 
             is EditorIntent.CloseOtherTabs -> {
-                closeOtherTabs(intent.keepIndex, intent.discardChanges)
+                val kept = currentState.tabs.getOrNull(intent.keepIndex) ?: return
+                val pending = currentState.tabs.firstOrNull { it.uri != kept.uri && it.replacementPreview != null }
+                if (intent.discardChanges || !reviewPreview(pending)) {
+                    closeOtherTabs(intent.keepIndex, intent.discardChanges)
+                }
             }
 
             is EditorIntent.SwitchTab -> {
@@ -862,7 +873,10 @@ public class EditorViewModel(
         if (content == previous.content && !discardChanges) return
         autoSaveJobs.remove(uri)?.cancel()
         updateState {
-            copy(tabs = tabs.map { if (it.uri == uri) it.copy(isDirty = false) else it }, error = null)
+            copy(
+                tabs = tabs.map { if (it.uri == uri) it.copy(isDirty = false, replacementPreview = null) else it },
+                error = null,
+            )
         }
         val languageId = detectLanguage(File(path).name)
         undoManagers.remove(uri.value)
@@ -1055,6 +1069,43 @@ public class EditorViewModel(
         return target.toString()
     }
 
+    private fun setReplacementPreview(intent: EditorIntent.SetReplacementPreview) {
+        val uri = intent.uri
+        val session = documentSessions[uri.value] ?: return
+        if (session.version != intent.expectedVersion) return
+        val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
+        if (tab.replacementPreview == intent.preview) return
+        intent.preview?.let { preview ->
+            val start = minOf(preview.sourceAnchor, preview.sourceCaret)
+            val end = maxOf(preview.sourceAnchor, preview.sourceCaret)
+            if (start < 0 || end > session.content.length || start == end || preview.insertion.isEmpty()) return
+            val inserted = start..(start + preview.insertion.length)
+            if (preview.anchor !in inserted || preview.caret !in inserted) return
+        }
+        updateState {
+            copy(tabs = tabs.map { if (it.uri == uri) it.copy(replacementPreview = intent.preview) else it })
+        }
+        if (intent.preview != null) {
+            autoSaveJobs.remove(uri)?.cancel()
+        } else if (tab.isDirty) {
+            scheduleAutoSave(uri)
+        }
+    }
+
+    /** Show the affected tab before asking the user to resolve its pending input. */
+    private suspend fun reviewPreview(tab: EditorTab?): Boolean {
+        if (tab?.replacementPreview == null) return false
+        switchTab(currentState.tabs.indexOfFirst { it.uri == tab.uri })
+        emitEffect(EditorEffect.RevealEditor(requestFocus = true))
+        emitEffect(
+            EditorEffect.ShowNotification(
+                "Choose Replace or Cancel in ${tab.name} before saving or closing it.",
+                NotificationType.WARNING,
+            ),
+        )
+        return true
+    }
+
     private suspend fun saveCurrentFile() {
         saveDocument(currentState.activeDocumentUri ?: return)
     }
@@ -1160,7 +1211,7 @@ public class EditorViewModel(
 
     private suspend fun saveAllFiles() {
         val originalUri = currentState.activeDocumentUri
-        val dirtyUris = currentState.tabs.filter { it.isDirty }.map { it.uri }
+        val dirtyUris = currentState.tabs.filter { it.isDirty && it.replacementPreview == null }.map { it.uri }
         dirtyUris.forEach { uri ->
             val index = currentState.tabs.indexOfFirst { it.uri == uri }
             if (index >= 0) {
@@ -1170,6 +1221,14 @@ public class EditorViewModel(
         }
         val originalIndex = currentState.tabs.indexOfFirst { it.uri == originalUri }
         if (originalIndex >= 0) switchTab(originalIndex)
+        if (currentState.tabs.any { it.replacementPreview != null }) {
+            emitEffect(
+                EditorEffect.ShowNotification(
+                    "Files with replacement previews were skipped. Choose Replace or Cancel before saving them.",
+                    NotificationType.WARNING,
+                ),
+            )
+        }
     }
 
     private suspend fun saveAndCloseTab(index: Int) {
@@ -1557,11 +1616,11 @@ public class EditorViewModel(
         val session = active?.let { documentSessions[it.uri.value] }
         val dirty = active != null && active.uri.value.startsWith("file://") && session?.isDirty(content) != false
         val updatedTabs =
-            if (active == null || active.isDirty == dirty) {
+            if (active == null || (active.isDirty == dirty && active.replacementPreview == null)) {
                 currentState.tabs
             } else {
                 currentState.tabs.map { tab ->
-                    if (tab.uri == active.uri) tab.copy(isDirty = dirty) else tab
+                    if (tab.uri == active.uri) tab.copy(isDirty = dirty, replacementPreview = null) else tab
                 }
             }
 
@@ -2291,7 +2350,11 @@ public class EditorViewModel(
             copy(
                 tabs =
                     tabs.map { tab ->
-                        if (tab.uri == change.uri) tab.copy(isDirty = session.isDirty(change.updatedContent)) else tab
+                        if (tab.uri == change.uri) {
+                            tab.copy(isDirty = session.isDirty(change.updatedContent), replacementPreview = null)
+                        } else {
+                            tab
+                        }
                     },
             )
         }

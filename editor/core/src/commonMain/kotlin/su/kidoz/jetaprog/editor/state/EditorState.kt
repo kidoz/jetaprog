@@ -38,6 +38,23 @@ public data class EditorTab(
      * Whether this tab is pinned.
      */
     val isPinned: Boolean = false,
+    /** Unconfirmed input stays in memory and never becomes document or workspace content. */
+    @Transient
+    val replacementPreview: ReplacementPreview? = null,
+)
+
+/** Directed source selection and proposed text for a single open tab. Offsets are absolute. */
+public data class ReplacementPreview(
+    /** Anchor of the original source selection. */
+    val sourceAnchor: Int,
+    /** Caret of the original source selection. */
+    val sourceCaret: Int,
+    /** Only the proposed replacement, without the unchanged prefix and suffix. */
+    val insertion: String,
+    /** Anchor in the preview field. */
+    val anchor: Int,
+    /** Caret in the preview field. */
+    val caret: Int,
 )
 
 /** A diagnostic associated with a document in the current workspace. */
@@ -160,7 +177,7 @@ public data class EditorState(
      * Whether there are any unsaved changes.
      */
     public val hasUnsavedChanges: Boolean
-        get() = tabs.any { it.isDirty }
+        get() = tabs.any { it.isDirty || it.replacementPreview != null }
 
     /**
      * The current line number (1-based for display).

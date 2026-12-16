@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -363,7 +364,12 @@ private fun IntelliJTab(
                 .fillMaxHeight()
                 .semantics {
                     selected = isActive
-                    if (tab.isDirty) stateDescription = "Unsaved changes"
+                    if (tab.replacementPreview != null) {
+                        stateDescription =
+                            if (tab.isDirty) "Replacement preview, unsaved changes" else "Replacement preview"
+                    } else if (tab.isDirty) {
+                        stateDescription = "Unsaved changes"
+                    }
                 }.drawWithContent {
                     drawContent()
                     if (isActive) {
@@ -387,8 +393,16 @@ private fun IntelliJTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) Spacing.xs.dp else Spacing.sm.dp),
         ) {
-            // File icon
-            FileIcon(fileName = tab.name)
+            if (tab.replacementPreview != null) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = null,
+                    tint = palette.info,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+            } else {
+                FileIcon(fileName = tab.name)
+            }
 
             // File name
             Text(

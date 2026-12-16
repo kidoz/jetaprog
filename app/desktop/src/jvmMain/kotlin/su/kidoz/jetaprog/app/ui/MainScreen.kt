@@ -1001,7 +1001,11 @@ private fun MainScreenContent(
     val openFile: () -> Unit = {
         showFilePicker(FilePickerRequest.openFile(currentProjectPath))
     }
-    val saveFileAs: () -> Unit = {
+    val saveFileAs: () -> Unit = saveAs@{
+        if (editor.value.activeTab?.replacementPreview != null) {
+            notificationCenter.warning(title = "Editor", message = "Choose Replace or Cancel before saving a copy.")
+            return@saveAs
+        }
         val activeFile =
             workspace.activeDocumentUri
                 ?.value

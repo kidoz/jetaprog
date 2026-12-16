@@ -250,10 +250,14 @@ public fun CodeEditor(
         }
 
     // Track the text field value - keyed by document URI to reset when switching files
-    val field = remember(state.activeDocumentUri) { mutableStateOf(TextFieldValue()) }
+    val field =
+        remember(uri) {
+            mutableStateOf(state.activeTab?.replacementPreview?.fieldValue(state.content) ?: TextFieldValue())
+        }
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
-    var preview by remember(field) { mutableStateOf<FoldedReplacement?>(null) }
+    var preview by remember(field) { mutableStateOf(state.activeTab?.replacementPreview?.restore(state)) }
+    val initialCaretSync = remember(field) { state.caretSyncVersion }
     val pendingEdits = remember(field) { PendingEditorEdits() }
     val sendContent: (String, (String) -> Unit) -> Unit = { content, send ->
         pendingEdits.sent(content)
@@ -367,10 +371,16 @@ public fun CodeEditor(
         }
     }
 
+    fun recordPreview() {
+        if (uri == null) return
+        onIntent(EditorIntent.SetReplacementPreview(uri, state.documentVersion, preview?.snapshot(textFieldValue)))
+    }
+
     fun cancelPreview() {
         val draft = preview ?: return
         textFieldValue = draft.original
         preview = null
+        recordPreview()
     }
 
     // A rapid Enter may belong to the same event batch as the initial input or IME commit.
@@ -382,6 +392,7 @@ public fun CodeEditor(
         val value = textFieldValue
         if (value.composition != null || !draft.contains(value)) return
         preview = null
+        recordPreview()
         // Like Paste, a confirmed replacement must never coalesce with earlier typing.
         if (value.text != draft.original.text) sendContent(value.text, onClipboardChange)
         reportSelection(value.text, draft.original.selection, value.selection)
@@ -390,21 +401,22 @@ public fun CodeEditor(
     fun previewReplacement(value: TextFieldValue): Boolean {
         val current = textFieldValue
         val selection = current.selection
-        val active = preview
-        if (active == null) {
+        var draft = preview
+        if (draft == null) {
             if (selection.collapsed || current.text == value.text) return false
             val hidden = liveProjection.hiddenInRange(selection.min, selection.max)
             if (hidden.isEmpty()) return false
             val folds = liveProjection.folds.filter { it.key in hidden }
-            val draft = FoldedReplacement(current, folds)
+            draft = FoldedReplacement(current, folds)
             if (!draft.contains(value)) return false
             expandFolds(hidden)
             preview = draft
-        } else if (!active.contains(value)) {
+        } else if (!draft.contains(value)) {
             cancelPreview()
             return true
         }
         textFieldValue = value
+        recordPreview()
         return true
     }
 
@@ -566,6 +578,11 @@ public fun CodeEditor(
         syncedDocument = state.activeDocumentUri
         val newRequest = viewports.lastCaretSync != state.caretSyncVersion
         viewports.lastCaretSync = state.caretSyncVersion
+        // Returning from another tab (including Markdown) must not replay its caret request.
+        if (preview != null && state.caretSyncVersion == initialCaretSync) {
+            expandFolds(preview?.keys.orEmpty())
+            return@LaunchedEffect
+        }
         if (state.caretSyncVersion == 0L || (saved != null && !newRequest)) return@LaunchedEffect
         cancelPreview()
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)

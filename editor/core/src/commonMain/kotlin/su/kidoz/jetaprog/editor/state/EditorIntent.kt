@@ -10,6 +10,13 @@ import su.kidoz.jetaprog.editor.document.LanguageId
  * Intents (actions) that can be dispatched to the editor.
  */
 public sealed interface EditorIntent : Intent {
+    /** Keep a preview with its originating document until confirmation, cancellation or a source edit. */
+    public data class SetReplacementPreview(
+        val uri: DocumentUri,
+        val expectedVersion: Int,
+        val preview: ReplacementPreview?,
+    ) : EditorIntent
+
     // File operations
 
     /**

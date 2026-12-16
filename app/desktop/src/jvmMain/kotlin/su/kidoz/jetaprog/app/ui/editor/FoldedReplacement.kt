@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,12 +24,30 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.folding.DependencyFold
+import su.kidoz.jetaprog.editor.folding.DependencyFolding
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.ReplacementPreview
+
+internal fun ReplacementPreview.fieldValue(source: String): TextFieldValue {
+    val range = TextRange(sourceAnchor, sourceCaret)
+    return TextFieldValue(source.replaceRange(range.min, range.max, insertion), TextRange(anchor, caret))
+}
+
+internal fun ReplacementPreview.restore(state: EditorState): FoldedReplacement {
+    val range = TextRange(sourceAnchor, sourceCaret)
+    val folds = DependencyFolding.detect(state.content, state.languageId)
+    return FoldedReplacement(
+        TextFieldValue(state.content, range),
+        folds.filter { it.start < range.max && it.end > range.min },
+    )
+}
 
 /** The original document stays in the model while the field edits a proposed replacement. */
 internal class FoldedReplacement(
     val original: TextFieldValue,
     folds: List<DependencyFold>,
 ) {
+    val keys = folds.map { it.key }.toSet()
     private val label = folds.map { it.label }.distinct().singleOrNull() ?: "declarations"
     val description = "${folds.sumOf { it.declarationCount }} folded $label"
 
@@ -46,6 +65,16 @@ internal class FoldedReplacement(
             value.text.regionMatches(0, original.text, 0, start) &&
             value.text.regionMatches(end, original.text, original.selection.max, tail)
     }
+
+    // Keep only the inserted text. IME composition and the untouched source belong to the live field.
+    fun snapshot(value: TextFieldValue): ReplacementPreview =
+        ReplacementPreview(
+            original.selection.start,
+            original.selection.end,
+            value.text.substring(start, value.text.length - tail),
+            value.selection.start,
+            value.selection.end,
+        )
 
     val excerpt: String =
         original.text
@@ -80,7 +109,7 @@ internal fun FoldedReplacementBar(
     ) {
         Column {
             Text(
-                text = "Preview · Selection includes ${preview.description}",
+                text = "Preview · ${preview.description} · Save paused",
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.textPrimary,
             )

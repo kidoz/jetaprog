@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.TextEditData
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -24,6 +25,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -60,6 +62,79 @@ class EditorEditingRegressionTest {
             Dispatchers.resetMain()
         }
     }
+
+    private val draft = ReplacementPreview(3, 0, "draft", 2, 2)
+
+    @Test
+    fun replacementPausesPendingAutosaveUntilCancellation() =
+        testEditor(autoSave = true) { vm, disk ->
+            val uri = DocumentUri.file("/a.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            val version = vm.perform(EditorIntent.UpdateContent("edited\n")).documentVersion
+            vm.perform(EditorIntent.SetReplacementPreview(uri, version, draft))
+            vm.perform(EditorIntent.AutoSave(uri, version))
+            advanceUntilIdle()
+            assertEquals("cat cat", disk["/a.kt"])
+            assertTrue(vm.state.value.hasUnsavedChanges)
+            vm.perform(EditorIntent.SetReplacementPreview(uri, version, null))
+            vm.state.first { !it.hasUnsavedChanges }
+            assertEquals("edited\n", disk["/a.kt"])
+        }
+
+    @Test
+    fun previewIsTransientAndCloseTargetsThePendingTab() =
+        testEditor { vm, disk ->
+            val uri = DocumentUri.file("/a.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            val pending = vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            assertTrue(pending.hasUnsavedChanges)
+            assertFalse(checkNotNull(pending.activeTab).isDirty)
+            assertFalse(Json.encodeToString(pending.tabs).contains("draft"))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            val reviewed = vm.perform(EditorIntent.CloseTab(0))
+            assertEquals(uri, reviewed.activeDocumentUri)
+            assertEquals(draft, reviewed.activeTab?.replacementPreview)
+            assertEquals(2, reviewed.tabs.size)
+            vm.perform(EditorIntent.CloseOtherTabs(0))
+            assertEquals(1, vm.state.value.tabs.size)
+            vm.perform(EditorIntent.SaveAs("/other.kt"))
+            assertFalse(disk.containsKey("/other.kt"))
+            vm.perform(EditorIntent.CloseAllTabs(discardChanges = true))
+            val reopened = vm.perform(EditorIntent.OpenFile("/a.kt"))
+            assertFalse(reopened.hasUnsavedChanges)
+            assertEquals(null, reopened.activeTab?.replacementPreview)
+        }
+
+    @Test
+    fun saveAllSkipsOnlyPendingFilesAndDoesNotConfirmThem() =
+        testEditor { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("edited A\n"))
+            vm.perform(EditorIntent.SetReplacementPreview(DocumentUri.file("/a.kt"), 2, draft))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.UpdateContent("edited B\n"))
+            val state = vm.perform(EditorIntent.SaveAll)
+            assertEquals("cat cat", disk["/a.kt"])
+            assertEquals("edited B\n", disk["/b.kt"])
+            assertEquals(draft, state.tabs.first().replacementPreview)
+            assertEquals(DocumentUri.file("/b.kt"), state.activeDocumentUri)
+            assertTrue(state.hasUnsavedChanges)
+        }
+
+    @Test
+    fun staleDraftCannotOverwriteAReloadedFile() =
+        testEditor { vm, disk ->
+            val uri = DocumentUri.file("/a.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            disk["/a.kt"] = "x"
+            vm.perform(EditorIntent.ReloadFile("/a.kt"))
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            val restored = vm.perform(EditorIntent.SwitchTab(0))
+            assertEquals("x", restored.content)
+            assertEquals(null, restored.activeTab?.replacementPreview)
+        }
 
     @Test
     fun undoRestoresTheSelectionDirectionAndSeparatesPasteFromTyping() =
