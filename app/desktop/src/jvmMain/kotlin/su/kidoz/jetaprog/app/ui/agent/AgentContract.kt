@@ -554,6 +554,10 @@ public sealed interface Block {
         val javaFixPreview: JavaFixPreview? = null,
         /** Only IDE-owned file writes can substitute the verified content. */
         val canWriteJavaFix: Boolean = false,
+        /** Current page of a pending proposal with more than five findings. */
+        val javaFindingPage: JavaFindingPage? = null,
+        /** Navigable findings on the current page while the proposal is pending. */
+        val javaFindings: JavaFindings? = null,
     ) : Block {
         /** Most specific detail to preview when the request is collapsed. */
         internal val preview: String
@@ -826,6 +830,10 @@ public data class AgentUiState(
     val javaReviewWarnings: Map<String, String> = emptyMap(),
     /** Candidate offsets and one-based locations for each pending Java file. */
     val javaFixLocations: Map<String, Map<Int, String>> = emptyMap(),
+    /** Independent navigation for pending files with multiple pages of findings. */
+    val javaReviewPages: Map<String, JavaFindingPage> = emptyMap(),
+    /** Visible findings for each reviewed snapshot, including those without a fix. */
+    val javaReviewFindings: Map<String, JavaFindings> = emptyMap(),
     /** The one local correction currently being reviewed. */
     val javaFixPreview: JavaFixPreview? = null,
     /**
@@ -894,6 +902,29 @@ public data class AgentReviewHunk(
     val newLines: List<String>,
 )
 
+/** Build-level summary and the currently visible diagnostics, without the source text. */
+@Immutable
+public data class JavaFindings(
+    val header: String,
+    val entries: List<JavaFindingLink>,
+)
+
+/** One-based source coordinates for display and the original UTF-16 offset for navigation. */
+@Immutable
+public data class JavaFindingLink(
+    val offset: Int,
+    val line: Int,
+    val column: Int,
+    val message: String,
+)
+
+/** One-based page and total finding count for a single Java source snapshot. */
+@Immutable
+public data class JavaFindingPage(
+    val number: Int,
+    val totalFindings: Int,
+)
+
 /**
  * One Java compatibility check in review or approval. Only verified changes have [diffs].
  * [id] identifies this preview, so a delayed click cannot approve a different change.
@@ -924,6 +955,18 @@ public data class JavaFixDiff(
 
 /** User intents for the agent surface. */
 public sealed interface AgentIntent {
+    /** Browse findings for one pending file without changing the file. */
+    public data class ShowJavaReviewPage(
+        val path: String,
+        val page: Int,
+    ) : AgentIntent
+
+    /** Visit a visible finding without changing the source or resolving the request. */
+    public data class OpenJavaReviewFinding(
+        val path: String,
+        val offset: Int,
+    ) : AgentIntent
+
     /** Check one finding against the recorded Java source, without writing. */
     public data class PreviewJavaFix(
         val path: String,
@@ -1176,6 +1219,18 @@ public sealed interface AgentIntent {
     public data class SelectApproval(
         val callId: String,
         val optionId: String,
+    ) : AgentIntent
+
+    /** Browse findings without answering the pending permission request. */
+    public data class ShowJavaApprovalPage(
+        val callId: String,
+        val page: Int,
+    ) : AgentIntent
+
+    /** Visit a visible finding without changing the source or resolving the request. */
+    public data class OpenJavaApprovalFinding(
+        val callId: String,
+        val offset: Int,
     ) : AgentIntent
 
     /** Check one finding in a pending full-file approval. */

@@ -10,12 +10,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentQuestion
 import su.kidoz.jetaprog.app.ui.agent.AgentQuestionField
 import su.kidoz.jetaprog.app.ui.agent.AgentQuestionSection
 import su.kidoz.jetaprog.app.ui.agent.AgentReviewFeedback
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingLink
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingPage
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingPager
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingRows
+import su.kidoz.jetaprog.app.ui.agent.JavaFindings
 import su.kidoz.jetaprog.app.ui.agent.ReviewComment
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -48,6 +54,13 @@ internal fun AgentCommunicationSpecimen() {
                 question = question.copy(answers = question.answers + (intent.field to intent.values))
             }
         }, Dimensions.popupCompletionMaxHeight.dp)
+        var findings by remember { mutableStateOf(JavaFindingPage(1, 12)) }
+        JavaFindingPager(findings, "src/Names.java") { findings = findings.copy(number = it) }
+        val line = (findings.number - 1) * MAX_JAVA_FINDINGS + 2
+        JavaFindingRows(
+            JavaFindings("Java 8 · main · full file", listOf(JavaFindingLink(18, line, 5, "Records · Java 16+"))),
+            "src/Names.java",
+        ) {}
         AgentReviewFeedback(
             AgentUiState(
                 reviewComments =

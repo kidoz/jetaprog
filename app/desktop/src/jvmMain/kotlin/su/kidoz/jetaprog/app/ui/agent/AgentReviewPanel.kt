@@ -35,6 +35,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -60,7 +62,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,10 +73,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
@@ -173,7 +179,19 @@ private fun JavaReviewWarnings(
     state.javaReviewWarnings.forEach { (absolute, warning) ->
         val path = absolute.replace('\\', '/').removePrefix(root)
         ReviewText(path, colors.textPrimary)
-        ReviewText(warning, colors.warning)
+        state.javaReviewPages[absolute]?.let { page ->
+            JavaFindingPager(page, path, enabled = !state.isStreaming) {
+                dispatch(AgentIntent.ShowJavaReviewPage(absolute, it))
+            }
+        }
+        val findings = state.javaReviewFindings[absolute]
+        if (findings == null) {
+            ReviewText(warning, colors.warning)
+        } else {
+            JavaFindingRows(findings, path, enabled = !state.isStreaming) {
+                dispatch(AgentIntent.OpenJavaReviewFinding(absolute, it))
+            }
+        }
         val feedback = "Use syntax and APIs compatible with this file's build level.\n$warning"
         val added = state.reviewComments.any { it.path == path && it.text == feedback }
         val preview = state.javaFixPreview?.takeIf { it.path == absolute }
@@ -211,6 +229,81 @@ private fun JavaReviewWarnings(
                 IntelliJButton("Cancel", onClick = { dispatch(AgentIntent.CancelJavaFix(preview.id)) })
             }
         }
+    }
+}
+
+/** Link each visible diagnostic to its source, independent of quick-fix availability. */
+@Composable
+internal fun JavaFindingRows(
+    findings: JavaFindings,
+    file: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onOpen: (Int) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    Column(modifier) {
+        ReviewText(findings.header, colors.warning)
+        for (entry in findings.entries) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                    .semantics {
+                        contentDescription =
+                            "Open $file at line ${entry.line}, column ${entry.column}. ${entry.message}"
+                    }.clickable(enabled = enabled, role = Role.Button) { onOpen(entry.offset) }
+                    .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                    .padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                Text(
+                    "${entry.line}:${entry.column}",
+                    color = if (enabled) colors.accent else colors.textSecondary,
+                    textDecoration = TextDecoration.Underline,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                ReviewText(entry.message, colors.warning)
+            }
+        }
+    }
+}
+
+/** Navigate the current file's findings even when none on this page offer a fix. */
+@Composable
+internal fun JavaFindingPager(
+    page: JavaFindingPage,
+    file: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onPage: (Int) -> Unit,
+) {
+    val first = (page.number - 1) * MAX_JAVA_FINDINGS + 1
+    val last = minOf(first + MAX_JAVA_FINDINGS - 1, page.totalFindings)
+    val range = if (first == last) "Finding $first" else "Findings $first–$last"
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Text(
+            "$range of ${page.totalFindings}",
+            modifier = Modifier.weight(1f),
+            color = LocalIntelliJColors.current.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        IconActionButton(
+            Icons.Default.ChevronLeft,
+            "Previous Java findings for $file",
+            onClick = { onPage(page.number - 1) },
+            enabled = enabled && page.number > 1,
+        )
+        IconActionButton(
+            Icons.Default.ChevronRight,
+            "Next Java findings for $file",
+            onClick = { onPage(page.number + 1) },
+            enabled = enabled && last < page.totalFindings,
+        )
     }
 }
 

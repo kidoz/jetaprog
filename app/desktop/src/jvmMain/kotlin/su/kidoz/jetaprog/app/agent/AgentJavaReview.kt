@@ -60,6 +60,24 @@ internal class AgentJavaReview(
         }
     }
 
+    /** A page change or refreshed source replaces this report. */
+    fun report(path: String): JavaAgentValidation? = reports[path]
+
+    fun matchesSource(
+        path: String,
+        source: String,
+    ): Boolean = inputs[path]?.text == source
+
+    fun showPage(
+        path: String,
+        page: Int,
+    ) {
+        val report = reports[path]?.selectPage(page) ?: return
+        if (preview?.path == path) clearPreview()
+        reports = reports + (path to report)
+        publish(reports, preview)
+    }
+
     fun request(
         path: String,
         offsets: Set<Int>,

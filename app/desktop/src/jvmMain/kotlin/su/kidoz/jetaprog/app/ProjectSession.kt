@@ -711,6 +711,8 @@ public class ProjectSession(
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
             },
             openInEditor = { absolutePath, line -> openAgentFileLocation(absolutePath, line) },
+            openJavaFinding = { editorViewModel.dispatch(it) },
+            openDocumentContent = ::openDocumentContent,
             isEditorDirty = { absolutePath -> editorHasUnsavedBuffer(absolutePath) },
             onWorkspaceFilesChanged = { paths -> reloadWorkspaceFiles(paths) },
             checkout = AgentCheckout.MAIN,
@@ -1322,6 +1324,8 @@ public class ProjectSession(
                 editorViewModel.dispatch(EditorIntent.OpenFile(absolutePath))
             },
             openInEditor = { absolutePath, line -> openAgentFileLocation(absolutePath, line) },
+            openJavaFinding = { editorViewModel.dispatch(it) },
+            openDocumentContent = ::openDocumentContent,
             isEditorDirty = { absolutePath -> editorHasUnsavedBuffer(absolutePath) },
             onWorkspaceFilesChanged = { paths -> reloadWorkspaceFiles(paths) },
             checkout = AgentCheckout.WORKTREE,

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -116,6 +117,93 @@ class AgentReviewCardUiTest {
                 ),
                 actions,
             )
+        }
+
+    @Test
+    fun reviewFindingsInDarkTheme() = reviewFindings(dark = true)
+
+    @Test
+    fun reviewFindingsInLightTheme() = reviewFindings(dark = false)
+
+    private fun reviewFindings(dark: Boolean) =
+        runComposeUiTest {
+            val path = "/proj/src/Names.java"
+            val actions = mutableListOf<AgentIntent>()
+            val first =
+                AgentUiState(
+                    workspacePath = "/proj",
+                    javaReviewWarnings = mapOf(path to "Java 8 · main · full file\n2:5  Records · Java 16+"),
+                    javaReviewPages = mapOf(path to JavaFindingPage(1, 7)),
+                    javaReviewFindings =
+                        mapOf(
+                            path to
+                                JavaFindings(
+                                    "Java 8 · main · full file",
+                                    listOf(JavaFindingLink(18, 2, 5, "Records · Java 16+")),
+                                ),
+                        ),
+                )
+            val current = mutableStateOf(first)
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.agentTranscriptCompactWidth.dp, Dimensions.bottomPanelMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        AgentReviewPanel(current.value, { actions += it }, emptyList(), emptyList())
+                    }
+                }
+            }
+            val previous = "Previous Java findings for src/Names.java"
+            val next = "Next Java findings for src/Names.java"
+            onNodeWithText("Findings 1–5 of 7").assertIsDisplayed()
+            onNodeWithContentDescription(previous).assertIsNotEnabled()
+            onNodeWithContentDescription(next).performClick()
+            assertEquals(AgentIntent.ShowJavaReviewPage(path, 2), actions.single())
+            val warning =
+                "Java 8 · main · full file\n7:5  Local variable type inference · Java 10+\n" +
+                    "8:5  Local variable type inference · Java 10+"
+            val second =
+                first.copy(
+                    javaReviewWarnings = mapOf(path to warning),
+                    javaReviewPages = mapOf(path to JavaFindingPage(2, 7)),
+                    javaReviewFindings =
+                        mapOf(
+                            path to
+                                JavaFindings(
+                                    "Java 8 · main · full file",
+                                    listOf(
+                                        JavaFindingLink(110, 7, 5, "Local variable type inference · Java 10+"),
+                                        JavaFindingLink(130, 8, 5, "Local variable type inference · Java 10+"),
+                                    ),
+                                ),
+                        ),
+                    javaFixLocations = mapOf(path to mapOf(110 to "7:5", 130 to "8:5")),
+                )
+            runOnIdle { current.value = second }
+            onNodeWithContentDescription(next).assertIsNotEnabled()
+            onNodeWithText("Findings 6–7 of 7").assertIsDisplayed()
+            onNodeWithText("8:5").performClick()
+            assertEquals(AgentIntent.OpenJavaReviewFinding(path, 130), actions.last())
+            onNodeWithText("Preview fixes together").performClick()
+            assertEquals(AgentIntent.PreviewJavaFixes(path, setOf(110, 130)), actions.last())
+            onNodeWithText("Add to feedback").performClick()
+            assertEquals(
+                AgentIntent.AddReviewComment(
+                    "src/Names.java",
+                    "",
+                    "Use syntax and APIs compatible with this file's build level.\n$warning",
+                ),
+                actions.last(),
+            )
+            onRoot().saveUiArtifacts("agent-review-pages-${if (dark) "dark" else "light"}")
+            onNodeWithContentDescription(previous).performClick()
+            assertEquals(AgentIntent.ShowJavaReviewPage(path, 1), actions.last())
+            runOnIdle { current.value = second.copy(isStreaming = true) }
+            onNodeWithContentDescription(previous).assertIsNotEnabled()
+            runOnIdle { current.value = first.copy(javaReviewPages = emptyMap()) }
+            onNodeWithContentDescription(next).assertDoesNotExist()
         }
 
     @Test

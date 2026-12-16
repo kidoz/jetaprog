@@ -49,6 +49,8 @@ public sealed interface EditorIntent : Intent {
         val requestFocus: Boolean = true,
         /** Whether to overwrite existing buffer content if a tab with [uri] is already open. */
         val replaceContent: Boolean = false,
+        /** Center this caret only if the open buffer matches [content]. */
+        val position: TextPosition? = null,
     ) : EditorIntent
 
     /**

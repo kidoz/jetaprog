@@ -68,7 +68,14 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - ACP agent workspace with session history, recovery, approvals, queues, checkpoints,
   Git worktrees, and change review
 - Java agent edits use the target source set’s build level. Full-file approval prompts
-  flag unsupported syntax and platform APIs. Choose **Preview fix** to compare
+  flag unsupported syntax and platform APIs. In approvals and `/review`, use the
+  arrows beside the finding count to browse five findings at a time. Pages are
+  independent for each file. Click a finding to jump to its line and column,
+  including when no fix is available. Pending approvals open a separate **Proposed**
+  editor tab. Edits there do not change the proposal or grant permission.
+  After the agent finishes, links in `/review` open the matching project file.
+  Changing pages closes that file's fix preview without
+  writing or answering an approval. Choose **Preview fix** to compare
   the affected lines and see any remaining findings. For multiple findings,
   choose **Preview fixes together** and select locations from the displayed
   findings (up to five). JetaProg checks each change against the updated draft,

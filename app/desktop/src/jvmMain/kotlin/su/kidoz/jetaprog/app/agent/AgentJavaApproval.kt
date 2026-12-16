@@ -7,19 +7,31 @@ import su.kidoz.jetaprog.app.build.java.verifyJavaFixes
 import su.kidoz.jetaprog.app.ui.agent.JavaFixDiff
 import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
+import java.util.UUID
 
 /** Private draft for a single pending request. Never put full source in the transcript. */
 internal class AgentJavaApproval(
     val path: String,
     val source: String,
     val level: LanguageLevel,
-    val report: JavaAgentValidation,
+    report: JavaAgentValidation,
     // Permission-only requests cannot substitute content and have no IDE write baseline.
     val baseline: FileSnapshot?,
 ) {
+    // Distinct proposals for the same path must never share an editor buffer.
+    val previewId: UUID = UUID.randomUUID()
+    var report: JavaAgentValidation = report
+        private set
     var job: Job? = null
     var candidate: JavaFixCandidate? = null
     var approved: String? = null
+
+    fun showPage(page: Int): JavaAgentValidation? {
+        val next = report.selectPage(page) ?: return null
+        clearPreview()
+        report = next
+        return next
+    }
 
     fun clearPreview() {
         job?.cancel()

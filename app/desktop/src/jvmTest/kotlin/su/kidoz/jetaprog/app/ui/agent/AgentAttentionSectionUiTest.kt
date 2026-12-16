@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -159,6 +160,86 @@ class AgentAttentionSectionUiTest {
             onNodeWithText("Preview only.", substring = true).assertIsDisplayed()
             onNodeWithText("Close preview").performClick()
             assertEquals(AgentIntent.CancelApprovalFix("write", 9), actions.last())
+        }
+
+    @Test
+    fun darkApprovalPagesWithoutInitialFixes() = approvalPages(dark = true)
+
+    @Test
+    fun lightApprovalPagesWithoutInitialFixes() = approvalPages(dark = false)
+
+    private fun approvalPages(dark: Boolean) =
+        runComposeUiTest {
+            val path = "src/Names.java"
+            val first =
+                Block.Approval(
+                    "write",
+                    "Write Names.java",
+                    command = null,
+                    filePath = path,
+                    kind = PermissionKind.EDIT,
+                    choices =
+                        listOf(
+                            ApprovalChoice("allow", "Allow once", ApprovalChoiceRole.ALLOW_ONCE),
+                            ApprovalChoice("reject", "Deny", ApprovalChoiceRole.REJECT),
+                        ),
+                    javaFindingPage = JavaFindingPage(1, 6),
+                    javaFindings =
+                        JavaFindings(
+                            "Java 8 · main · full file",
+                            (2..6).map { JavaFindingLink(it * 20, it, 5, "Records · Java 16+") },
+                        ),
+                    javaWarning =
+                        "Java 8 · main · full file\n" + (2..6).joinToString("\n") { "$it:5  Records · Java 16+" },
+                    canWriteJavaFix = true,
+                )
+            val current = mutableStateOf(first)
+            val actions = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.agentTranscriptCompactWidth.dp, Dimensions.bottomPanelMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        AgentAttentionSection(
+                            AgentAttention(AgentExecution.RUNNING, current.value, 0, null),
+                            { actions += it },
+                            detailMaxHeight = Dimensions.agentApprovalMinHeight.dp,
+                            requestExpanded = true,
+                        )
+                    }
+                }
+            }
+            val previous = "Previous Java findings for $path"
+            val next = "Next Java findings for $path"
+            onNodeWithContentDescription(previous).assertIsNotEnabled()
+            onNodeWithText("Findings 1–5 of 6").assertIsDisplayed()
+            onNodeWithContentDescription("Open proposed $path at line 2, column 5. Records · Java 16+").performClick()
+            assertEquals(AgentIntent.OpenJavaApprovalFinding("write", 40), actions.single())
+            onNodeWithText("Deny").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-approval-pages-${if (dark) "dark" else "light"}")
+            onNodeWithContentDescription(next).performClick()
+            assertEquals(AgentIntent.ShowJavaApprovalPage("write", 2), actions.last())
+            runOnIdle {
+                current.value =
+                    first.copy(
+                        javaFindingPage = JavaFindingPage(2, 6),
+                        javaFindings =
+                            JavaFindings(
+                                "Java 8 · main · full file",
+                                listOf(JavaFindingLink(110, 7, 5, "Local variable type inference · Java 10+")),
+                            ),
+                        javaWarning = "Java 8 · main · full file\n7:5  Local variable type inference · Java 10+",
+                        javaFixLocations = mapOf(110 to "7:5"),
+                    )
+            }
+            onNodeWithText("Finding 6 of 6").assertIsDisplayed()
+            onNodeWithContentDescription(next).assertIsNotEnabled()
+            onNodeWithText("Preview fix at 7:5").performClick()
+            assertEquals(AgentIntent.PreviewApprovalFix("write", 110), actions.last())
+            onNodeWithContentDescription(previous).performClick()
+            assertEquals(AgentIntent.ShowJavaApprovalPage("write", 1), actions.last())
         }
 
     @Test

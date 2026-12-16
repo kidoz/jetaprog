@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
@@ -84,6 +86,35 @@ class EditorViewModelLiveContentTest {
                 assertEquals(3, events.size)
                 second.dispose()
                 service.notifyDocumentChanged { error("Disposed subscribers") }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun navigationInAVirtualDocumentReusesTheTabAndPreservesLocalEdits() =
+        runTest {
+            val model = EditorViewModel(fileSystem = fileSystem, settingsService = settingsService)
+            val intent =
+                EditorIntent.OpenVirtualDocument(
+                    DocumentUri("agent-proposal://one"),
+                    "Proposed Names.java",
+                    "class Names {\r\n    record A() {}\r\n    record B() {}\r\n}",
+                    LanguageId.JAVA,
+                    position = TextPosition(1, 4),
+                )
+            try {
+                assertEquals(intent.position, model.perform(intent).cursor.position)
+                model.perform(EditorIntent.OpenFile("/w/A.kt"))
+                val second = model.perform(intent.copy(position = TextPosition(2, 4)))
+                assertEquals(2, second.tabs.size)
+                assertEquals(intent.uri, second.activeDocumentUri)
+                assertEquals(TextPosition(2, 4), second.cursor.position)
+                val edited = model.perform(EditorIntent.UpdateContent("local change"))
+                model.perform(EditorIntent.Save)
+                val reopened = model.perform(intent)
+                assertEquals("local change", reopened.content)
+                assertEquals(edited.cursor.position, reopened.cursor.position)
             } finally {
                 model.dispose()
             }

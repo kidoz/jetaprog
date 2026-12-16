@@ -784,7 +784,7 @@ public class EditorViewModel(
             if (intent.replaceContent && currentState.content != intent.content) {
                 applyContent(intent.content, newCursor = Cursor.Zero)
             }
-            emitEffect(EditorEffect.RevealEditor(intent.requestFocus))
+            revealVirtualDocument(intent)
             return
         }
 
@@ -821,7 +821,18 @@ public class EditorViewModel(
             )
         }
         refreshFindMatches()
+        revealVirtualDocument(intent)
+    }
+
+    private suspend fun revealVirtualDocument(intent: EditorIntent.OpenVirtualDocument) {
         emitEffect(EditorEffect.RevealEditor(intent.requestFocus))
+        val position = intent.position ?: return
+        if (currentState.activeDocumentUri != intent.uri) return
+        if (currentState.content != intent.content) {
+            emitEffect(EditorEffect.ShowError("This tab has changed. Close it to reopen the original preview."))
+            return
+        }
+        moveCursor(position, synchronizeUi = true, scroll = CaretScroll.Center)
     }
 
     private fun setActiveLanguage(languageId: LanguageId) {

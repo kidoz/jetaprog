@@ -42,10 +42,13 @@ import su.kidoz.jetaprog.app.ui.agent.ApprovalChoice
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoiceRole
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.DiffDecision
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingPage
 import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
@@ -56,6 +59,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A scripted ACP peer whose prompt stays open until [release]. */
@@ -536,6 +540,8 @@ class AgentApprovalTest {
         }
 
     private val javaPath = "/proj/src/Names.java"
+    private val opened = mutableListOf<EditorIntent>()
+    private var openBuffer: String? = null
     private val javaDraft = "class Names {\r\n    Object names = java.util.List.of(1, 2);\r\n}"
 
     private suspend fun AgentSessionViewModel.previewApproval(id: String): JavaFixPreview {
@@ -557,6 +563,123 @@ class AgentApprovalTest {
         }
         return requireNotNull(approval(this, id).javaFixPreview)
     }
+
+    private val pagedDraft =
+        "class Names { void f() {\r\n" + (1..7).joinToString("\r\n") { "    var n$it = $it;" } + "\r\n} }"
+
+    @Test
+    fun approvalLinksOpenOnlyVisibleFindingsInTheSameSeparateDraft() =
+        runTest {
+            val records = (1..5).joinToString("\r\n") { "    record R$it() {}" }
+            val draft = "class Names {\r\n$records\r\n    /*😀*/ record End() {}\r\n}"
+            val vm = streamingViewModel()
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val first = approval(vm, id)
+            assertTrue(first.javaFixLocations.isEmpty())
+            val link = requireNotNull(first.javaFindings).entries.first()
+            val last = AgentIntent.OpenJavaApprovalFinding(id, draft.lastIndexOf("record"))
+            vm.dispatch(last)
+            vm.dispatch(AgentIntent.OpenJavaApprovalFinding(id, link.offset))
+            runCurrent()
+            val tab = assertIs<EditorIntent.OpenVirtualDocument>(opened.single())
+            assertEquals(TextPosition(1, 4), tab.position)
+            assertEquals("Proposed Names.java", tab.name)
+            assertTrue(tab.uri.value.startsWith("agent-proposal://"))
+            assertEquals(draft, tab.content)
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, 2))
+            vm.dispatch(AgentIntent.OpenJavaApprovalFinding(id, link.offset))
+            vm.dispatch(last)
+            runCurrent()
+            assertEquals(listOf<EditorIntent>(tab, tab.copy(position = TextPosition(6, 11))), opened)
+            assertFalse(write.isCompleted)
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.SelectApproval(id, "allow"))
+            write.await()
+            vm.dispatch(last)
+            runCurrent()
+            assertEquals(2, opened.size)
+            assertEquals(null, approval(vm, id).javaFindings)
+        }
+
+    @Test
+    fun approvalCanCorrectALaterPageEvenWhenTheFirstPageHasNoFixes() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val records = (1..5).joinToString("\n") { "    record R$it() {}" }
+            val draft = "class Names {\n$records\n    Object names = java.util.List.of(1, 2);\n}"
+            val vm = streamingViewModel()
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val first = approval(vm, id)
+            assertEquals(JavaFindingPage(1, 6), first.javaFindingPage)
+            assertTrue(first.javaFixLocations.isEmpty())
+            assertTrue(first.canWriteJavaFix)
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, 2))
+            runCurrent()
+            val second = approval(vm, id)
+            assertEquals(JavaFindingPage(2, 6), second.javaFindingPage)
+            assertEquals(setOf(draft.indexOf("of(")), second.javaFixLocations.keys)
+            assertContains(second.javaWarning.orEmpty(), "java.util.List.of")
+            assertFalse("Records" in second.javaWarning.orEmpty())
+            val old = vm.previewTogether(id)
+            assertEquals(1, old.fixCount, old.title)
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, 1))
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, old.id))
+            runCurrent()
+            assertEquals(first, approval(vm, id))
+            assertFalse(write.isCompleted)
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, 2))
+            runCurrent()
+            val preview = vm.previewApproval(id)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            assertContains(files.getValue(javaPath), "unmodifiableList")
+            assertContains(files.getValue(javaPath), records)
+            assertEquals(null, approval(vm, id).javaFindingPage)
+        }
+
+    @Test
+    fun externalPermissionPagesRemainPreviewOnlyAndRejectHiddenOffsets() =
+        runTest {
+            val vm = streamingViewModel()
+            val input =
+                buildJsonObject {
+                    put("file_path", javaPath)
+                    put("content", pagedDraft)
+                }
+            val id = "external-pages"
+            val request =
+                RequestPermissionRequest(
+                    "s1",
+                    PermissionToolCall(id, rawInput = input),
+                    listOf(PermissionOption("deny", "Deny", PermissionOptionKind.REJECT_ONCE)),
+                )
+            val response = async { vm.requestPermission(request) }
+            vm.state.first { id in approvalIds(vm) }
+            val first = approval(vm, id)
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, Int.MAX_VALUE))
+            runCurrent()
+            assertEquals(first, approval(vm, id))
+            vm.dispatch(AgentIntent.ShowJavaApprovalPage(id, 2))
+            vm.dispatch(AgentIntent.PreviewApprovalFix(id, first.javaFixLocations.keys.first()))
+            runCurrent()
+            val second = approval(vm, id)
+            assertEquals(JavaFindingPage(2, 7), second.javaFindingPage)
+            assertFalse(second.canWriteJavaFix)
+            assertEquals(null, second.javaFixPreview)
+            val preview = vm.previewTogether(id)
+            assertEquals(2, preview.fixCount)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            runCurrent()
+            assertFalse(response.isCompleted)
+            vm.dispatch(AgentIntent.SelectApproval(id, "deny"))
+            assertEquals(PermissionOutcome.Selected("deny"), response.await().outcome)
+            assertFalse(javaPath in files)
+        }
 
     @Test
     fun oneWriteIncludesVerifiedSyntaxAndApiFixesOnSharedAndDistantLines() =
@@ -947,6 +1070,7 @@ class AgentApprovalTest {
                 .getValue(javaPath)
                 .keys
                 .first()
+        vm.dispatch(AgentIntent.ShowJavaReviewPage(javaPath, 2))
         vm.dispatch(AgentIntent.PreviewJavaFix(javaPath, offset))
         vm.dispatch(
             AgentIntent.PreviewJavaFixes(
@@ -996,6 +1120,76 @@ class AgentApprovalTest {
             }
         return requireNotNull(checked.javaFixPreview)
     }
+
+    @Test
+    fun reviewLinksCheckTheCurrentPageDiskAndOpenBuffer() =
+        runTest {
+            val vm = pendingJavaReview(pagedDraft)
+            val offset = pagedDraft.lastIndexOf("var")
+            val jump = AgentIntent.OpenJavaReviewFinding(javaPath, offset)
+            vm.dispatch(jump)
+            vm.dispatch(AgentIntent.ShowJavaReviewPage(javaPath, 2))
+            vm.dispatch(jump.copy(path = "/outside/Names.java"))
+            vm.dispatch(jump.copy(offset = offset + 1))
+            vm.dispatch(jump)
+            runCurrent()
+            assertEquals(EditorIntent.NavigateTo(javaPath, TextPosition(7, 4)), opened.single())
+            openBuffer = "unsaved"
+            vm.dispatch(jump)
+            runCurrent()
+            openBuffer = null
+            files[javaPath] = "external edit"
+            vm.dispatch(jump)
+            runCurrent()
+            assertEquals(1, opened.size)
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "file changed",
+            )
+            assertEquals("external edit", files[javaPath])
+        }
+
+    @Test
+    fun reviewPagesDiscardOldPreviewsAndRestartAfterApplyingLaterFixes() =
+        runTest {
+            val original = "class Names {}"
+            files[javaPath] = original
+            val vm = pendingJavaReview(pagedDraft, reportDiff = true)
+            val first = vm.state.value
+            assertEquals(JavaFindingPage(1, 7), first.javaReviewPages[javaPath])
+            val old = vm.previewFix()
+            vm.dispatch(AgentIntent.ShowJavaReviewPage(javaPath, 0))
+            vm.dispatch(AgentIntent.ShowJavaReviewPage(javaPath, 3))
+            runCurrent()
+            assertEquals(old, vm.state.value.javaFixPreview)
+            vm.dispatch(AgentIntent.ShowJavaReviewPage(javaPath, 2))
+            vm.dispatch(AgentIntent.ApplyJavaFix(old.id))
+            vm.dispatch(AgentIntent.PreviewJavaFixes(javaPath, first.javaFixLocations.getValue(javaPath).keys))
+            runCurrent()
+            assertEquals(pagedDraft, files[javaPath])
+            val second = vm.state.value
+            assertEquals(null, second.javaFixPreview)
+            assertEquals(JavaFindingPage(2, 7), second.javaReviewPages[javaPath])
+            assertEquals(
+                listOf("7:5", "8:5"),
+                second.javaFixLocations
+                    .getValue(javaPath)
+                    .values
+                    .toList(),
+            )
+            assertContains(second.javaReviewWarnings.getValue(javaPath), "7:5")
+            val preview = vm.previewReviewBatch()
+            assertEquals(2, preview.fixCount, preview.title)
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            val refreshed = vm.state.first { it.javaFixLocations[javaPath]?.size == 5 }
+            assertTrue(javaPath !in refreshed.javaReviewPages)
+            assertEquals(first.javaFixLocations, refreshed.javaFixLocations)
+            assertEquals(pagedDraft.replace("var n6", "int n6").replace("var n7", "int n7"), files[javaPath])
+            vm.dispatch(AgentIntent.DismissReviewFile(javaPath))
+            runCurrent()
+            assertEquals(original, files[javaPath])
+        }
 
     @Test
     fun reviewBatchWritesOnlyTheLatestSelectionAndPreservesTheCheckpoint() =
@@ -1288,6 +1482,8 @@ class AgentApprovalTest {
             fileSystem = fileSystem,
             transportFactory = { agent },
             javaBuildLevel = { javaLevel },
+            openJavaFinding = { opened += it },
+            openDocumentContent = { openBuffer },
             isEditorDirty = isEditorDirty,
             onWorkspaceFilesChanged = onWorkspaceFilesChanged,
         ).also { viewModels += it }

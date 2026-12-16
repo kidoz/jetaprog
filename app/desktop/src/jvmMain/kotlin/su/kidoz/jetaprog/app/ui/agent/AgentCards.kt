@@ -603,7 +603,29 @@ internal fun ApprovalCard(
             ) {
                 block.command?.takeIf { it.isNotBlank() }?.let { CodeBlock("$ $it") }
                 block.filePath?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
-                block.javaWarning?.let { Text(it, color = colors.warning, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        if (!block.resolved && block.javaFindingPage != null) {
+            JavaFindingPager(
+                block.javaFindingPage,
+                block.filePath ?: block.title,
+                Modifier.padding(horizontal = Spacing.md.dp),
+            ) { dispatch(AgentIntent.ShowJavaApprovalPage(block.id, it)) }
+        }
+        if (!block.resolved && block.javaFindings != null) {
+            JavaFindingRows(
+                block.javaFindings,
+                "proposed ${block.filePath ?: block.title}",
+                Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            ) { dispatch(AgentIntent.OpenJavaApprovalFinding(block.id, it)) }
+        } else if (block.javaWarning != null) {
+            SelectionContainer {
+                Text(
+                    block.javaWarning,
+                    modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    color = colors.warning,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         if (!block.resolved && block.javaFixLocations.isNotEmpty()) {

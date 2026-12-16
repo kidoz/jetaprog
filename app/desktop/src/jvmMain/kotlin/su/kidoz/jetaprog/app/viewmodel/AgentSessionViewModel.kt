@@ -138,6 +138,8 @@ import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
+import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
+import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.ui.agent.AgentCommand
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
@@ -176,6 +178,9 @@ import su.kidoz.jetaprog.app.ui.agent.GOAL_FAILED_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_PLAN_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_ROUND_LIMIT
 import su.kidoz.jetaprog.app.ui.agent.GoalCommand
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingLink
+import su.kidoz.jetaprog.app.ui.agent.JavaFindingPage
+import su.kidoz.jetaprog.app.ui.agent.JavaFindings
 import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.ModeOption
@@ -232,6 +237,10 @@ import su.kidoz.jetaprog.app.ui.agent.validReviewLines
 import su.kidoz.jetaprog.app.ui.agent.withoutMentionToken
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
@@ -274,6 +283,8 @@ import java.util.concurrent.ConcurrentHashMap
  * @param remembersAgentChoice When true, the selected agent is saved as the project default.
  * @param workspaceReviewSource Read-only Git inspection for this checkout; null reports unavailable.
  * @param terminalRunner Manages ACP terminal commands; defaults to a JVM process runner.
+ * @param openJavaFinding Dispatches navigation to a reviewed file or a separate proposal tab.
+ * @param openDocumentContent Reads a live editor buffer, including background tabs.
  * @param javaBuildLevel Compiler source level for generated code in this checkout, excluding editor overrides.
  * @param javaContext Resolves Java levels for checkout-local attachment paths, or the project when empty.
  */
@@ -304,6 +315,8 @@ public class AgentSessionViewModel(
     terminalRunner: AgentTerminalRunner? = null,
     private val javaContext: (List<String>) -> String? = { null },
     private val javaBuildLevel: (String) -> LanguageLevel? = { null },
+    private val openJavaFinding: (EditorIntent) -> Unit = {},
+    private val openDocumentContent: (String) -> String? = { null },
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -402,7 +415,10 @@ public class AgentSessionViewModel(
         AgentJavaReview(scope, javaBuildLevel) { reports, preview ->
             _state.update { state ->
                 state.copy(
-                    javaReviewWarnings = reports.mapValues { it.value.summary },
+                    javaReviewWarnings = reports.mapValues { it.value.panelText },
+                    javaReviewFindings = reports.mapValues { it.value.visibleFindings() },
+                    javaReviewPages =
+                        reports.mapNotNull { (path, report) -> report.findingPage()?.let { path to it } }.toMap(),
                     javaFixLocations = reports.mapValues { it.value.fixLocations },
                     javaFixPreview = preview,
                 )
@@ -557,6 +573,14 @@ public class AgentSessionViewModel(
 
             AgentIntent.ShowReview -> {
                 showReview(clearComposer = false)
+            }
+
+            is AgentIntent.OpenJavaReviewFinding -> {
+                openReviewFinding(intent.path, intent.offset)
+            }
+
+            is AgentIntent.ShowJavaReviewPage -> {
+                if (canNavigateJavaReview()) javaReview.showPage(intent.path, intent.page)
             }
 
             is AgentIntent.PreviewJavaFix -> {
@@ -769,6 +793,37 @@ public class AgentSessionViewModel(
 
             AgentIntent.RevertAll -> {
                 decideAll(accept = false)
+            }
+
+            is AgentIntent.OpenJavaApprovalFinding -> {
+                val draft = pendingApprovals[intent.callId]?.java ?: return
+                val position = draft.report.positionAt(intent.offset) ?: return
+                openJavaFinding(
+                    EditorIntent.OpenVirtualDocument(
+                        uri = DocumentUri("agent-proposal://${draft.previewId}"),
+                        name = "Proposed ${draft.path.substringAfterLast('/').substringAfterLast('\\')}",
+                        content = draft.source,
+                        languageId = LanguageId.JAVA,
+                        position = position,
+                    ),
+                )
+            }
+
+            is AgentIntent.ShowJavaApprovalPage -> {
+                val report = pendingApprovals[intent.callId]?.java?.showPage(intent.page) ?: return
+                mutateBlock(intent.callId) { block ->
+                    if (block is Block.Approval && !block.resolved) {
+                        block.copy(
+                            javaWarning = report.panelText,
+                            javaFindings = report.visibleFindings(),
+                            javaFindingPage = report.findingPage(),
+                            javaFixLocations = report.fixLocations,
+                            javaFixPreview = null,
+                        )
+                    } else {
+                        block
+                    }
+                }
             }
 
             is AgentIntent.PreviewApprovalFix -> {
@@ -4178,6 +4233,50 @@ public class AgentSessionViewModel(
             .flatMap { turn -> (turn as? Turn.Agent)?.blocks.orEmpty() }
             .filterIsInstance<Block.Diff>()
 
+    private fun JavaAgentValidation.visibleFindings(): JavaFindings =
+        JavaFindings(
+            header,
+            diagnostics.map { (finding, line, column) ->
+                JavaFindingLink(finding.range.startOffset, line, column, finding.message)
+            },
+        )
+
+    private fun JavaAgentValidation.positionAt(offset: Int): TextPosition? =
+        diagnostics.firstOrNull { it.finding.range.startOffset == offset }?.let {
+            TextPosition(it.line - 1, it.column - 1)
+        }
+
+    private fun canNavigateJavaReview(): Boolean {
+        val state = _state.value
+        return state.reviewVisible && state.reviewScope == ReviewScope.AGENT && !state.isStreaming
+    }
+
+    private suspend fun openReviewFinding(
+        path: String,
+        offset: Int,
+    ) {
+        if (!canNavigateJavaReview()) return
+        val report = javaReview.report(path) ?: return
+        val position = report.positionAt(offset) ?: return
+        if (resolvedPath(path) != path) return
+        val source = currentSnapshot(path)?.content
+        if (!canNavigateJavaReview() || javaReview.report(path) !== report) return
+        if (resolvedPath(path) != path || source == null || !javaReview.matchesSource(path, source) ||
+            isEditorDirty(path) || (openDocumentContent(path) ?: source) != source
+        ) {
+            _state.update {
+                it.copy(
+                    reviewNotice = "The file changed. Review the current source before opening this finding.",
+                )
+            }
+            return
+        }
+        openJavaFinding(EditorIntent.NavigateTo(path, position))
+    }
+
+    private fun JavaAgentValidation.findingPage(): JavaFindingPage? =
+        if (totalFindings > MAX_JAVA_FINDINGS) JavaFindingPage(page, totalFindings) else null
+
     private fun previewApprovalFix(
         callId: String,
         offsets: Set<Int>,
@@ -4229,6 +4328,8 @@ public class AgentSessionViewModel(
             resolved = true,
             decisionLabel = label,
             javaFixLocations = emptyMap(),
+            javaFindingPage = null,
+            javaFindings = null,
             javaFixPreview = null,
             canWriteJavaFix = false,
         )
@@ -4639,7 +4740,7 @@ public class AgentSessionViewModel(
         val level = javaBuildLevel(path) ?: return null
         val report = validateAgentJava(path, source, level)
         if (!report.incompatible) return null
-        val before = if (direct && report.fixLocations.isNotEmpty()) captureSnapshot(path) else null
+        val before = if (direct && report.hasFixCandidates) captureSnapshot(path) else null
         return AgentJavaApproval(path, source, level, report, before)
     }
 
@@ -4761,7 +4862,9 @@ public class AgentSessionViewModel(
                     title = title,
                     command = detail.takeIf { kind == PermissionKind.RUN },
                     filePath = detail.takeUnless { kind == PermissionKind.RUN },
-                    javaWarning = draft?.report?.warning,
+                    javaWarning = draft?.report?.panelText,
+                    javaFindings = draft?.report?.visibleFindings(),
+                    javaFindingPage = draft?.report?.findingPage(),
                     javaFixLocations = draft?.report?.fixLocations.orEmpty(),
                     canWriteJavaFix = draft?.baseline != null,
                     kind = kind,
@@ -4836,7 +4939,9 @@ public class AgentSessionViewModel(
                             title = request.toolCall.title ?: "Tool call",
                             command = stringField(request.toolCall.rawInput, "command", "cmd"),
                             filePath = filePath,
-                            javaWarning = draft?.report?.warning,
+                            javaWarning = draft?.report?.panelText,
+                            javaFindings = draft?.report?.visibleFindings(),
+                            javaFindingPage = draft?.report?.findingPage(),
                             javaFixLocations = draft?.report?.fixLocations.orEmpty(),
                             kind = kind,
                             choices = choices,
