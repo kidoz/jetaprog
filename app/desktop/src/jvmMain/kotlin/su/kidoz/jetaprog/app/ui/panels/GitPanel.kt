@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -190,6 +191,11 @@ public fun GitPanel(
                 }
             }
         }
+    // Include collapsed paths so expanding a folder doesn't shift other rows sideways.
+    val maxDepth =
+        remember(allDirectoryPaths) {
+            allDirectoryPaths.maxOfOrNull { path -> 1 + path.count { it == '/' } } ?: 1
+        }
     val showTrackedUnstagedHeader =
         trackedUnstaged.isNotEmpty() && (state.staged.isNotEmpty() || untracked.isNotEmpty())
 
@@ -248,6 +254,9 @@ public fun GitPanel(
         pendingRollback = directory.changes
     }
     BoxWithConstraints(modifier.fillMaxSize().background(LocalIntelliJColors.current.toolWindowBackground)) {
+        // Allow one full indent at minimum width, then share extra space with the filename.
+        val indentBudget = Spacing.lg.dp + (maxWidth - Dimensions.toolWindowMinWidth.dp) / 2
+        val indentStep = (indentBudget / maxDepth).coerceIn(Spacing.none.dp, Spacing.lg.dp)
         val reviewHeight =
             (
                 Dimensions.panelHeaderHeight + Dimensions.gitChangesHeaderHeight +
@@ -326,6 +335,7 @@ public fun GitPanel(
                                     sectionPrefix = "staged",
                                     changes = state.staged,
                                     treeItems = stagedTree,
+                                    indentStep = indentStep,
                                     viewMode = state.changesViewMode,
                                     selectedKeys = selectedKeys,
                                     collapsedDirectories = collapsedDirectories,
@@ -367,6 +377,7 @@ public fun GitPanel(
                                     sectionPrefix = "unstaged",
                                     changes = trackedUnstaged,
                                     treeItems = unstagedTree,
+                                    indentStep = indentStep,
                                     viewMode = state.changesViewMode,
                                     selectedKeys = selectedKeys,
                                     collapsedDirectories = collapsedDirectories,
@@ -407,6 +418,7 @@ public fun GitPanel(
                                     sectionPrefix = "unversioned",
                                     changes = untracked,
                                     treeItems = unversionedTree,
+                                    indentStep = indentStep,
                                     viewMode = state.changesViewMode,
                                     selectedKeys = selectedKeys,
                                     collapsedDirectories = collapsedDirectories,
@@ -532,6 +544,7 @@ private fun LazyListScope.changeEntries(
     sectionPrefix: String,
     changes: List<GitChange>,
     treeItems: List<GitChangeTreeItem>,
+    indentStep: Dp,
     viewMode: GitChangesViewMode,
     selectedKeys: Set<GitChangeKey>,
     collapsedDirectories: Set<String>,
@@ -567,6 +580,7 @@ private fun LazyListScope.changeEntries(
                 is GitChangeTreeItem.Directory -> {
                     DirectoryRow(
                         directory = item,
+                        indent = indentStep * item.depth,
                         isExpanded = item.path !in collapsedDirectories,
                         canStage = !isBusy,
                         canRevert = !isBusy,
@@ -581,7 +595,7 @@ private fun LazyListScope.changeEntries(
                     ChangeRow(
                         change = item.change,
                         isSelected = item.change.selectionKey() in selectedKeys,
-                        depth = item.depth,
+                        indent = indentStep * item.depth,
                         showParentPath = false,
                         onToggle = { onToggleStage(item.change) },
                         onClick = { toggle, extend -> onSelectFile(item.change, toggle, extend) },
@@ -842,7 +856,7 @@ private fun EmptyChanges() {
 private fun ChangeRow(
     change: GitChange,
     isSelected: Boolean,
-    depth: Int = 0,
+    indent: Dp = Spacing.none.dp,
     showParentPath: Boolean,
     onToggle: () -> Unit,
     onClick: (toggle: Boolean, extend: Boolean) -> Unit,
@@ -892,7 +906,7 @@ private fun ChangeRow(
                         val modifiers = clickModifiers
                         clickModifiers = PointerKeyboardModifiers()
                         onClick(modifiers.isCtrlPressed || modifiers.isMetaPressed, modifiers.isShiftPressed)
-                    }.padding(start = (Spacing.md + depth * Spacing.lg).dp, end = Spacing.sm.dp),
+                    }.padding(start = Spacing.md.dp + indent, end = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
@@ -1036,6 +1050,7 @@ private fun buildChangeRowMenu(
 @Suppress("LongParameterList")
 private fun DirectoryRow(
     directory: GitChangeTreeItem.Directory,
+    indent: Dp,
     isExpanded: Boolean,
     canStage: Boolean,
     canRevert: Boolean,
@@ -1068,7 +1083,7 @@ private fun DirectoryRow(
                             }
                         }
                     }.clickable(onClick = onToggleExpanded)
-                    .padding(start = (Spacing.xs + directory.depth * Spacing.lg).dp, end = Spacing.sm.dp),
+                    .padding(start = Spacing.xs.dp + indent, end = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {

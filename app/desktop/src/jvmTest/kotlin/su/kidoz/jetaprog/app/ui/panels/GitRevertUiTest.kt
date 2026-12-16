@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
@@ -66,6 +68,34 @@ class GitRevertUiTest {
             status.assertIsDisplayed()
             assertTrue(action.getBoundsInRoot().right <= status.getBoundsInRoot().left)
         }
+
+    @Test
+    fun deepTreeKeepsFileNameAndActionsVisibleInLargeChangeSet() {
+        val folder = "app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/dialogs/settings/controls"
+        val target = unstaged.copy(path = "$folder/Main.kt")
+        val changes = List(2_000) { unstaged.copy(path = "$folder/File$it.kt") } + target
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val vm = mockk<GitViewModel>(relaxed = true)
+                every { vm.state } returns
+                    MutableStateFlow(GitState(unstaged = changes, changesViewMode = GitChangesViewMode.DIRECTORY_TREE))
+                val width = if (dark) Dimensions.toolWindowMinWidth else Dimensions.toolWindowDefaultWidth
+                setContent { JetaProgTheme(darkTheme = dark) { GitPanel(vm, Modifier.width(width.dp)) } }
+
+                val list = onNode(hasScrollToIndexAction())
+                val depth = folder.split('/').size
+                list.performScrollToIndex(depth + changes.lastIndex)
+                onNodeWithText("Main.kt", useUnmergedTree = true).assertIsDisplayed().performMouseInput { click() }
+                verify(exactly = 1) { vm.select(target) }
+                onNodeWithContentDescription("Stage ${target.path}").assertIsDisplayed()
+                onNodeWithContentDescription("Revert uncommitted changes in ${target.path}").assertIsDisplayed()
+                onRoot().saveUiArtifacts("git-tree-$width")
+                list.performScrollToIndex(0)
+                onNodeWithText("controls", useUnmergedTree = true).assertIsDisplayed()
+                onRoot().saveUiArtifacts("git-folders-$width")
+            }
+        }
+    }
 
     private fun checkSelectedRevert(dark: Boolean) =
         runComposeUiTest {
