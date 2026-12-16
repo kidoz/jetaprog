@@ -398,7 +398,10 @@ public fun CodeEditor(
         reportSelection(value.text, draft.original.selection, value.selection)
     }
 
-    fun previewReplacement(value: TextFieldValue): Boolean {
+    fun previewReplacement(
+        value: TextFieldValue,
+        typedInput: Boolean = false,
+    ): Boolean {
         val current = textFieldValue
         val selection = current.selection
         var draft = preview
@@ -415,7 +418,15 @@ public fun CodeEditor(
             cancelPreview()
             return true
         }
-        textFieldValue = value
+        // A preview owns only the replacement. Never skip a closer in the original suffix,
+        // pair a clipboard entry or interfere with an input method's candidate.
+        textFieldValue =
+            if (typedInput && settings.autoCloseBrackets && !value.isCompositionChangeFrom(current)) {
+                val typed = value.singleInsertionInto(current.text, selection)
+                value.autoClosed(typed)?.takeIf(draft::contains) ?: value
+            } else {
+                value
+            }
         recordPreview()
         return true
     }
@@ -1363,7 +1374,7 @@ public fun CodeEditor(
                                 reportSelection,
                             )
                         val changeValue: (TextFieldValue) -> Unit = change@{ newValue ->
-                            if (previewReplacement(newValue)) return@change
+                            if (previewReplacement(newValue, typedInput = true)) return@change
                             revealRange(newValue.selection.min, newValue.selection.max)
                             val hidden = projection.hiddenDeletion(newValue.text)
                             if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
@@ -1378,22 +1389,8 @@ public fun CodeEditor(
                             val composing = newValue.isCompositionChangeFrom(textFieldValue)
                             val typedChar = if (composing) null else newValue.singleInsertionInto(oldText)
 
-                            // Auto-close brackets/quotes or skip over an existing closer
                             val processed =
-                                typedChar
-                                    ?.takeIf { settings.autoCloseBrackets }
-                                    ?.let {
-                                        TextEditingOps.autoCloseAfterInsert(
-                                            newValue.text,
-                                            newValue.selection.start,
-                                            it,
-                                        )
-                                    }?.let {
-                                        TextFieldValue(
-                                            text = it.text,
-                                            selection = TextRange(it.selectionStart, it.selectionEnd),
-                                        )
-                                    } ?: newValue
+                                if (settings.autoCloseBrackets) newValue.autoClosed(typedChar) ?: newValue else newValue
 
                             textFieldValue = processed
                             // Snapshot the pre-edit cursor for Undo, then publish the new selection.
@@ -2218,13 +2215,24 @@ internal fun positionToOffset(
 private fun TextFieldValue.isCompositionChangeFrom(previous: TextFieldValue): Boolean =
     composition != null || previous.composition != null
 
-/** Recognize a single keystroke without copying the rest of a potentially large document. */
-private fun TextFieldValue.singleInsertionInto(previous: String): Char? {
+private fun TextFieldValue.autoClosed(typed: Char?): TextFieldValue? {
+    if (typed == null) return null
+    val result = TextEditingOps.autoCloseAfterInsert(text, selection.start, typed) ?: return null
+    return TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
+}
+
+/** Recognize one keystroke, optionally replacing a selection, without copying the document. */
+private fun TextFieldValue.singleInsertionInto(
+    previous: String,
+    replaced: TextRange? = null,
+): Char? {
     val index = selection.start - 1
-    if (!selection.collapsed || index < 0 || text.length != previous.length + 1) return null
+    if (!selection.collapsed || index < 0 || text.length != previous.length - (replaced?.length ?: 0) + 1) return null
+    if (replaced != null && index != replaced.min) return null
+    val tail = replaced?.max ?: index
     return text[index].takeIf {
         text.regionMatches(0, previous, 0, index) &&
-            text.regionMatches(index + 1, previous, index, previous.length - index)
+            text.regionMatches(index + 1, previous, tail, previous.length - tail)
     }
 }
 

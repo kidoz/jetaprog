@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import java.awt.datatransfer.StringSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,7 +50,7 @@ import kotlin.test.assertEquals
 class FoldedReplacementUiTest {
     private val imports = "import demo.A\nimport demo.B\nimport demo.C"
     private val suffix = "\n\nfun main() {}"
-    private val paste = "import demo.tools.*"
+    private var paste = "import demo.tools.*"
     private val editor =
         mutableStateOf(
             EditorState(
@@ -75,7 +76,10 @@ class FoldedReplacementUiTest {
             override suspend fun setClipEntry(clipEntry: ClipEntry?): Unit = error("Unexpected clipboard write")
         }
 
-    private fun ComposeUiTest.open(dark: Boolean = true) {
+    private fun ComposeUiTest.open(
+        dark: Boolean = true,
+        autoClose: Boolean = true,
+    ) {
         setContent {
             InterceptPlatformTextInput(
                 interceptor = { request, _ ->
@@ -90,6 +94,7 @@ class FoldedReplacementUiTest {
                             modifier = if (dark) Modifier else Modifier.fillMaxWidth(0.35f),
                             onContentChange = { error("Replacement must have a separate undo step") },
                             onClipboardChange = changes::add,
+                            settings = EditorSettings.DEFAULT.copy(autoCloseBrackets = autoClose),
                         )
                     }
                 }
@@ -197,6 +202,100 @@ class FoldedReplacementUiTest {
             assertEquals(paste + suffix, displayedEditorText().text)
             onNodeWithText("Cancel (Esc)").performClick()
             assertEquals(imports + suffix, displayedEditorText().text)
+            assertEquals(emptyList(), changes)
+        }
+
+    @Test
+    fun enterRevealsBeforeReplacingTheBackwardSelection() = checkEnter(Key.Enter)
+
+    @Test
+    fun keypadEnterUsesTheSameRevealBoundary() = checkEnter(Key.NumPadEnter)
+
+    private fun checkEnter(key: Key) =
+        runComposeUiTest {
+            open()
+            val field = onNode(hasSetTextAction())
+            val root = checkNotNull(field.fetchSemanticsNode().root)
+            selectFold {
+                root.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+                root.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            }
+            assertEquals(imports + suffix, displayedEditorText().text)
+            assertEquals(
+                TextRange(imports.length, 0),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            assertEquals(emptyList(), changes)
+            field.performKeyInput { pressKey(key) }
+            assertEquals("\n$suffix", displayedEditorText().text)
+            assertEquals(listOf("\n$suffix"), changes)
+        }
+
+    @Test
+    fun pairAndSkipStayInTheDraftUntilConfirmed() =
+        runComposeUiTest {
+            open()
+            selectFold()
+            val field = onNode(hasSetTextAction())
+            field.performTextInput("(")
+            assertEquals("()$suffix", displayedEditorText().text)
+            assertEquals(TextRange(1), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            field.performTextInput("x")
+            field.performTextInput(")")
+            assertEquals("(x)$suffix", displayedEditorText().text)
+            assertEquals(TextRange(3), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            assertEquals(emptyList(), changes)
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(listOf("(x)$suffix"), changes)
+        }
+
+    @Test
+    fun cancellingPairedQuotesRestoresTheDirectedSelection() =
+        runComposeUiTest {
+            open()
+            selectFold()
+            val field = onNode(hasSetTextAction())
+            field.performTextInput("\"")
+            assertEquals("\"\"$suffix", displayedEditorText().text)
+            field.performKeyInput { pressKey(Key.Escape) }
+            assertEquals(imports + suffix, displayedEditorText().text)
+            assertEquals(
+                TextRange(imports.length, 0),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            assertEquals(emptyList(), changes)
+        }
+
+    @Test
+    fun disablingPairingAlsoAppliesToThePreview() =
+        runComposeUiTest {
+            open(autoClose = false)
+            selectFold()
+            onNode(hasSetTextAction()).performTextInput("[")
+            assertEquals("[$suffix", displayedEditorText().text)
+            assertEquals(emptyList(), changes)
+        }
+
+    @Test
+    fun aPastedOpenerRemainsLiteral() =
+        runComposeUiTest {
+            paste = "{"
+            open()
+            selectFold()
+            onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.V) } }
+            waitUntilExactlyOneExists(hasText("Replace (Enter)"), timeoutMillis = 3000)
+            assertEquals("{$suffix", displayedEditorText().text)
+            assertEquals(emptyList(), changes)
+        }
+
+    @Test
+    fun composingAnOpenerDoesNotPairIt() =
+        runComposeUiTest {
+            open()
+            selectFold()
+            runOnIdle { input.editText { setComposingText("(", 1) } }
+            onNodeWithText("Replace (Enter)").assertIsNotEnabled()
+            assertEquals("($suffix", displayedEditorText().text)
             assertEquals(emptyList(), changes)
         }
 
