@@ -53,9 +53,11 @@ private val logger = KotlinLogging.logger {}
 private fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
         "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
-            "Set format to json for diagnostics. Pass nonempty fixLocations as locations to java_quick_fix_batch " +
-            "or one line and column to java_quick_fix with the same draft. " +
-            "Match sourceSha256, apply edits in order and revalidate before writing."
+            "Set format to json and follow nextPage as page on the same draft. Pass page and nonempty " +
+            "fixLocations as locations to java_quick_fix_batch or one line and column to java_quick_fix. " +
+            "Match sourceSha256 and apply edits in order. For another batch, use afterValidation.fixLocations " +
+            "only with the edited draft matching afterValidation.sourceSha256. Skip no_fix locations. " +
+            "Revalidate before writing."
     }
 
 /**
@@ -94,14 +96,15 @@ public fun registerIdeTools(
             name = "validate_java",
             description =
                 "Check Java syntax and platform APIs against the file's build without writing. " +
-                    "Set format to json for diagnostics and fixLocations. Use java_quick_fix at one location " +
-                    "or pass fixLocations as locations to java_quick_fix_batch.",
+                    "Set format to json and follow nextPage as page. Use java_quick_fix at one location " +
+                    "or pass the same page and its fixLocations as locations to java_quick_fix_batch.",
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",
                     "content" to "Full proposed Java source, including unchanged lines",
                     required = listOf("path", "content"),
                 ) {
+                    javaPageSchema()
                     putJsonObject("format") {
                         put("type", "string")
                         put("description", "Choose json for diagnostics, level, sourceSha256 and fixLocations.")
@@ -126,7 +129,8 @@ public fun registerIdeTools(
                 }
             if (languageOf(resolved) != "java") return@Tool ToolResult.Error("Expected a Java source file.")
             val level = session.javaLevels.value.buildLevelFor(resolved)
-            val report = validateAgentJava(resolved, content, level)
+            val report =
+                args.javaValidationPage(resolved, content, level) ?: return@Tool ToolResult.Error(JAVA_PAGE_ERROR)
             if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
                 return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
             }

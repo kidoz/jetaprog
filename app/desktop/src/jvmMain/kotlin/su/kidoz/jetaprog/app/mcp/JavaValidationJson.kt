@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.mcp
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -8,9 +9,33 @@ import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.build.java.JavaAgentDiagnostic
 import su.kidoz.jetaprog.app.build.java.JavaAgentFinding
 import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
+import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_REVIEW_CHARS
+import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import java.security.MessageDigest
+
+internal const val JAVA_PAGE_ERROR = "Provide an existing positive integer page. Start at page 1."
+
+internal fun JsonObjectBuilder.javaPageSchema() {
+    putJsonObject("page") {
+        put("type", "integer")
+        put("minimum", 1)
+        put("default", 1)
+        put("description", "One-based page of $MAX_JAVA_FINDINGS findings. Use nextPage with the same draft.")
+    }
+}
+
+/** Validation and batch previews must agree on which locations belong to the requested page. */
+internal suspend fun JsonObject.javaValidationPage(
+    path: String,
+    content: String,
+    level: LanguageLevel?,
+): JavaAgentValidation? {
+    val page = if ("page" !in this) 1 else positiveInt("page") ?: return null
+    val report = validateAgentJava(path, content, level, page = page)
+    return report.takeIf { page == 1 || it.diagnostics.isNotEmpty() || it.uncheckedReason != null }
+}
 
 internal fun sourceSha256(content: String): String =
     MessageDigest.getInstance("SHA-256").digest(content.encodeToByteArray()).toHexString()
@@ -48,6 +73,9 @@ internal fun JavaAgentValidation.validationJson(
             }
         }
         put("totalFindings", totalFindings)
+        put("page", page)
+        put("pageSize", MAX_JAVA_FINDINGS)
+        if (page.toLong() * MAX_JAVA_FINDINGS < totalFindings) put("nextPage", page + 1)
         putJsonArray("diagnostics") {
             for (diagnostic in diagnostics) add(diagnostic.toJson())
         }

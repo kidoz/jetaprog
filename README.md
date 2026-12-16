@@ -104,13 +104,13 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 1. Call `validate_java` with the project-relative `path`, full proposed `content`
    and `"format": "json"`. Omit `format` for the original plain-text summary.
 2. For one finding, call `java_quick_fix` with the same draft and its one-based
-   integer `line` and `column`. For several findings, pass the nonempty
-   `fixLocations` array as `locations` to `java_quick_fix_batch` with the same
-   draft. Columns count UTF-16 code units.
+   integer `line` and `column`. For several findings, pass the report's `page`
+   and its nonempty `fixLocations` array as `locations` to `java_quick_fix_batch`
+   with the same draft. Columns count UTF-16 code units.
 3. For an `available` result, match `sourceSha256` to the UTF-8 draft. Apply each
    item in `edits` in the listed order, replacing the zero-based UTF-16 range
-   `[startOffset, endOffset)` with `newText`. Revalidate before requesting another
-   fix or using `write_file`. All three inspection tools leave files unchanged.
+   `[startOffset, endOffset)` with `newText`. Run `validate_java` again before
+   using `write_file`. All three inspection tools leave files unchanged.
 
 The JSON response arrives as MCP text. It includes the original `summary`, the
 file's build `level` when known, and `sourceSha256` for drafts within the size
@@ -124,11 +124,18 @@ limit. Check `status` before using the results.
 
 Check `platformApisChecked` separately. Syntax checks can run even when
 `platformApiUncheckedReason` explains why API comparison was skipped.
-`diagnostics` lists the first five findings in source order. `totalFindings`
-counts all findings. Each entry gives a `kind` (`syntax` or `platform_api`),
+`diagnostics` lists up to five findings in source order. `totalFindings`
+counts all findings in the file. Each entry gives a `kind` (`syntax` or `platform_api`),
 a feature or symbol, a message, line and column, and zero-based UTF-16 offsets
 with an exclusive end. `canRequestFix` identifies candidates for verification.
 Some candidates may have no safe replacement.
+
+Both text and JSON validation accept a one-based `page` (default 1). JSON
+includes `page`, `pageSize` and, when more findings exist, `nextPage`. For
+example, if `nextPage` is 2, repeat `validate_java` with `"page": 2` and the
+same path and content to inspect findings 6 through 10. Follow `nextPage` even
+when `fixLocations` is empty. Restart at page 1 if the draft or build level
+changes. Positions always refer to the full file.
 
 For example, on a Java 8 source set, these arguments to `java_quick_fix_batch`
 preview two local variable type replacements.
@@ -146,6 +153,15 @@ validation summaries and one entry in `results` per location, in request order.
 Check each status. An `available` batch may skip overlapping or unverified fixes,
 marked `no_fix`. Apply the single combined `edits` array once. A top-level
 `no_fix` result has no edits.
+
+The batch's `afterValidation` object has the same fields as `validate_java` in
+JSON mode. It describes the draft after all returned edits. For another preview,
+match the edited draft's UTF-8 hash to `afterValidation.sourceSha256`, then use
+that draft and the new `afterValidation.fixLocations`. Earlier edits can shift
+the remaining positions, so a batch with edits returns page 1 of the updated
+draft. If you changed the draft separately, revalidate it first. A `no_fix`
+batch keeps the requested page. Skip those locations and use `nextPage` if
+present to check later findings.
 
 A verified edit reduces compiler errors at the target release without adding
 new ones in the isolated file check. The project build may still report other

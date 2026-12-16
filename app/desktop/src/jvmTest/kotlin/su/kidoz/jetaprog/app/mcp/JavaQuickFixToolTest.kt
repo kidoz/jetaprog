@@ -129,12 +129,14 @@ class JavaQuickFixToolTest {
     private suspend fun diagnostics(
         content: String,
         file: String = path,
+        page: Int? = null,
     ): JsonObject {
         val arguments =
             buildJsonObject {
                 put("path", file)
                 put("content", content)
                 put("format", "json")
+                page?.let { put("page", it) }
             }
         return Json.parseToJsonElement(call("validate_java", arguments)).jsonObject
     }
@@ -145,10 +147,12 @@ class JavaQuickFixToolTest {
         draft: String,
         selected: List<JsonObject>,
         file: String = path,
+        page: Int? = null,
     ) = buildJsonObject {
         put("path", file)
         put("content", draft)
         put("locations", JsonArray(selected))
+        page?.let { put("page", it) }
     }
 
     private suspend fun batch(arguments: JsonObject): JsonObject =
@@ -191,6 +195,7 @@ class JavaQuickFixToolTest {
             assertEquals(JsonPrimitive("no_findings"), checked["status"])
             assertTrue(checked.locations().isEmpty())
             assertEquals(checked["summary"], result["after"])
+            assertEquals(checked, result["afterValidation"])
             verify { fs wasNot Called }
         }
 
@@ -282,6 +287,7 @@ class JavaQuickFixToolTest {
             val payload = call("java_quick_fix", args(draft, line.toInt(), column.toInt()))
             assertFalse("private note" in payload)
             val result = Json.parseToJsonElement(payload).jsonObject
+            assertFalse("afterValidation" in result)
             val updated = applyFix(draft, result)
             assertContains(updated, "unmodifiableList(java.util.Arrays.asList(1, 2))")
             assertContains(validate(updated), "No confirmed platform API issues")
@@ -418,6 +424,52 @@ class JavaQuickFixToolTest {
         }
 
     @Test
+    fun afterValidationCanDriveAnotherBatchWithShiftedCoordinates() =
+        runTest {
+            val draft = "// private note\r\nclass C { String s = \"😀\"; void f() { var n = 1L; var m = 2; } }"
+            val original = diagnostics(draft).locations()
+            assertEquals(2, original.size)
+            val first = batch(batchArgs(draft, original.take(1)))
+            val updated = applyFix(draft, first)
+            assertEquals(draft.replace("var n", "long n"), updated)
+            val remaining = first.getValue("afterValidation").jsonObject
+            assertEquals(JsonPrimitive("incompatible"), remaining["status"])
+            assertEquals(first["after"], remaining["summary"])
+            assertFalse("private note" in remaining.toString())
+            assertEquals(
+                original
+                    .last()
+                    .getValue("column")
+                    .jsonPrimitive.int + 1,
+                remaining
+                    .locations()
+                    .single()
+                    .getValue("column")
+                    .jsonPrimitive.int,
+            )
+            val second = batch(batchArgs(updated, remaining.locations()))
+            assertEquals(remaining["sourceSha256"], second["sourceSha256"])
+            val corrected = applyFix(updated, second)
+            assertEquals(updated.replace("var m", "int m"), corrected)
+            assertEquals(diagnostics(corrected), second["afterValidation"])
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun noFixKeepsTheOriginalDiagnosticsAndHashEvenForAReportedCandidate() =
+        runTest {
+            val draft = "class C { Object a = java.util.Set.of(1, 1); }"
+            val report = diagnostics(draft)
+            val result = batch(batchArgs(draft, report.locations()))
+            assertEquals(JsonPrimitive("no_fix"), result["status"])
+            assertEquals(JsonPrimitive("incompatible"), report["status"])
+            assertEquals(report, result["afterValidation"])
+            assertEquals(report["sourceSha256"], result["sourceSha256"])
+            assertTrue(result.getValue("edits").jsonArray.isEmpty())
+            verify { fs wasNot Called }
+        }
+
+    @Test
     fun batchSkipsOverlappingAndUnsafeReplacementsAndReportsRemainingIssues() =
         runTest {
             val draft =
@@ -437,6 +489,7 @@ class JavaQuickFixToolTest {
             assertContains(updated, "java.util.List.of((String) java.lang.String.join")
             assertContains(updated, "java.util.Set.of(1, 1)")
             assertEquals(validate(updated), result.getValue("after").jsonPrimitive.content)
+            assertEquals(diagnostics(updated), result["afterValidation"])
         }
 
     @Test
@@ -454,6 +507,7 @@ class JavaQuickFixToolTest {
             val stale = batch(request)
             assertContains(stale.getValue("before").jsonPrimitive.content, "stale")
             assertEquals(stale["before"], stale["after"])
+            assertEquals(diagnostics(source), stale["afterValidation"])
             assertTrue(stale.getValue("edits").jsonArray.isEmpty())
             verify { fs wasNot Called }
         }
@@ -476,7 +530,100 @@ class JavaQuickFixToolTest {
         }
 
     @Test
-    fun batchOnlyOffersTheFirstFiveReportedLocations() =
+    fun pagesCoverEveryFindingInSourceOrderWithAbsoluteCoordinates() =
+        runTest {
+            val variables = (1..11).joinToString("\r\n") { "  var n$it = $it;" }
+            val draft = "class C { void f() {\r\n$variables\r\n} }"
+            val first = diagnostics(draft)
+            assertEquals(diagnostics(draft, page = 1), first)
+            assertEquals(validate(draft), first.getValue("summary").jsonPrimitive.content)
+            val second = diagnostics(draft, page = first.getValue("nextPage").jsonPrimitive.int)
+            val last = diagnostics(draft, page = second.getValue("nextPage").jsonPrimitive.int)
+            val pages = listOf(first, second, last)
+            assertEquals(listOf(1, 2, 3), pages.map { it.getValue("page").jsonPrimitive.int })
+            assertEquals(listOf(5, 5, 1), pages.map { it.locations().size })
+            assertFalse("nextPage" in last)
+            for (page in pages) {
+                assertEquals(JsonPrimitive(5), page["pageSize"])
+                assertEquals(JsonPrimitive(11), page["totalFindings"])
+                assertEquals(first["sourceSha256"], page["sourceSha256"])
+                assertEquals(first["level"], page["level"])
+            }
+            val findings = pages.flatMap { it.getValue("diagnostics").jsonArray }.map { it.jsonObject }
+            assertEquals((2..12).toList(), findings.map { it.getValue("line").jsonPrimitive.int })
+            assertTrue(findings.all { it["column"] == JsonPrimitive(3) })
+            assertEquals(
+                (1..11).map { draft.indexOf("var n$it =") },
+                findings.map { it.getValue("startOffset").jsonPrimitive.int },
+            )
+            val textPage =
+                call(
+                    "validate_java",
+                    buildJsonObject {
+                        put("path", path)
+                        put("content", draft)
+                        put("page", 2)
+                    },
+                )
+            assertEquals(second["summary"], JsonPrimitive(textPage))
+            assertContains(textPage, "7:3  Local variable")
+            assertFalse("2:3  Local variable" in textPage)
+            assertFalse("more findings" in last.getValue("summary").jsonPrimitive.content)
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun pageWithoutCandidatesDoesNotHideLaterApiFindingsAndNoFixKeepsItsPage() =
+        runTest {
+            val records = (1..5).joinToString("\n") { "record R$it() {}" }
+            val draft = "class C {\n$records\nString s = \"😀\"; Object x = java.util.Set.of(1, 1); }"
+            val first = diagnostics(draft)
+            assertTrue(first.locations().isEmpty())
+            val second = diagnostics(draft, page = first.getValue("nextPage").jsonPrimitive.int)
+            val issue =
+                second
+                    .getValue("diagnostics")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals(JsonPrimitive("platform_api"), issue["kind"])
+            assertEquals(JsonPrimitive(draft.indexOf("of(")), issue["startOffset"])
+            assertEquals(JsonPrimitive(draft.substringAfterLast('\n').indexOf("of(") + 1), issue["column"])
+            val result = batch(batchArgs(draft, second.locations(), page = 2))
+            assertEquals(JsonPrimitive("no_fix"), result["status"])
+            assertEquals(second, result["afterValidation"])
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun bothToolsRejectInvalidOrOutOfRangePages() =
+        runTest {
+            val request = batchArgs(source, diagnostics(source).locations())
+            for (name in listOf("validate_java", "java_quick_fix_batch")) {
+                val tool = requireNotNull(server.tools.get(name))
+                val schema =
+                    tool.inputSchema
+                        .getValue("properties")
+                        .jsonObject
+                        .getValue("page")
+                        .jsonObject
+                assertEquals(JsonPrimitive("integer"), schema["type"])
+                assertEquals(JsonPrimitive(1), schema["minimum"])
+                assertEquals(JsonPrimitive(1), schema["default"])
+                val base = if (name == "validate_java") JsonObject(request - "locations") else request
+                val invalid =
+                    listOf(0, -1, 2, Int.MAX_VALUE).map { JsonPrimitive(it) } +
+                        listOf(JsonPrimitive("1"), JsonPrimitive(1.5), JsonPrimitive(true), JsonArray(emptyList()))
+                for (page in invalid) {
+                    val result = server.tools.execute(name, JsonObject(base + ("page" to page)))
+                    assertContains(assertIs<ToolResult.Error>(result).message, "page")
+                }
+            }
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun batchUsesOnlyTheRequestedPageAndRestartsAfterAnEdit() =
         runTest {
             val variables = (1..6).joinToString("\n") { "var n$it = $it;" }
             val draft = "class C { void f() {\n$variables\n} }"
@@ -492,16 +639,28 @@ class JavaQuickFixToolTest {
                 }
             val skipped = batch(batchArgs(draft, listOf(hidden)))
             assertEquals(JsonPrimitive("no_fix"), skipped["status"])
+            val second = diagnostics(draft, page = report.getValue("nextPage").jsonPrimitive.int)
+            assertEquals(listOf(hidden), second.locations())
+            val later = batch(batchArgs(draft, second.locations(), page = 2))
+            assertEquals(second["summary"], later["before"])
+            val corrected = applyFix(draft, later)
+            assertEquals(draft.replace("var n6", "int n6"), corrected)
+            val restarted = later.getValue("afterValidation").jsonObject
+            assertEquals(diagnostics(corrected), restarted)
+            assertEquals(found, restarted.locations())
+            assertEquals(JsonPrimitive(1), restarted["page"])
+            assertFalse("nextPage" in restarted)
             val visible = batch(batchArgs(draft, found))
             val updated = applyFix(draft, visible)
             assertEquals(draft.replace("var", "int").replace("int n6", "var n6"), updated)
-            assertEquals(listOf(hidden), diagnostics(updated).locations())
+            assertEquals(listOf(hidden), visible.getValue("afterValidation").jsonObject.locations())
         }
 
     @Test
     fun batchAdvertisesAndEnforcesBoundedUniqueCoordinates() =
         runTest {
             val tool = requireNotNull(server.tools.get("java_quick_fix_batch"))
+            assertContains(tool.description, "afterValidation")
             assertContains(requireNotNull(server.tools.get("validate_java")).description, tool.name)
             val schema =
                 tool.inputSchema

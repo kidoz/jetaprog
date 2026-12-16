@@ -67,19 +67,45 @@ internal enum class JavaCheckSkipped(
     PARSER_FAILURE("The parser could not inspect this file."),
 }
 
-private fun unchecked(reason: JavaCheckSkipped) =
-    JavaAgentValidation("Java compatibility unchecked. ${reason.description}", uncheckedReason = reason)
-
 /** A full-file syntax and platform API check. Only actual incompatibilities need a review action. */
 internal data class JavaAgentValidation(
-    val summary: String,
-    val diagnostics: List<JavaAgentDiagnostic> = emptyList(),
-    val totalFindings: Int = 0,
+    val header: String,
+    private val findings: List<JavaAgentDiagnostic> = emptyList(),
+    val page: Int = 1,
     val uncheckedReason: JavaCheckSkipped? = null,
     val platformApiUncheckedReason: String? = null,
     /** Only populated for an explicit fix request on this exact source buffer. */
     val fix: QuickFix? = null,
 ) {
+    val totalFindings: Int get() = findings.size
+    val hasFixCandidates: Boolean get() = findings.any { it.finding.canRequestFix }
+
+    // Only the visible slice is published. Page changes reuse the same inspected snapshot.
+    private val start = minOf((page - 1L) * MAX_JAVA_FINDINGS, totalFindings.toLong()).toInt()
+    private val end = minOf(start + MAX_JAVA_FINDINGS, totalFindings)
+    val diagnostics: List<JavaAgentDiagnostic> = findings.subList(start, end)
+
+    fun selectPage(number: Int): JavaAgentValidation? {
+        if (number == page || number < 1 || (number - 1L) * MAX_JAVA_FINDINGS >= totalFindings) return null
+        return copy(page = number, fix = null)
+    }
+
+    /** The panel already shows the range and total in its navigation controls. */
+    val panelText: String get() = render(includeRange = false)
+    val summary: String get() = render(includeRange = true)
+
+    private fun render(includeRange: Boolean): String =
+        buildString {
+            append(header)
+            if (includeRange && page > 1 && start < end) {
+                append("\nPage $page · findings ${start + 1}–$end of $totalFindings")
+            }
+            for ((finding, row, column) in diagnostics) {
+                append("\n$row:$column  ${finding.message}")
+            }
+            if (includeRange && end < totalFindings) append("\n${totalFindings - end} more findings")
+        }
+
     val incompatible: Boolean get() = totalFindings > 0
     val warning: String? get() = summary.takeIf { incompatible }
 
@@ -96,7 +122,17 @@ internal suspend fun validateAgentJava(
     source: String,
     level: LanguageLevel?,
     fixOffset: Int? = null,
+    page: Int = 1,
 ): JavaAgentValidation {
+    require(page > 0)
+
+    fun unchecked(reason: JavaCheckSkipped) =
+        JavaAgentValidation(
+            "Java compatibility unchecked. ${reason.description}",
+            page = page,
+            uncheckedReason = reason,
+        )
+
     if (level == null || (level.version.toIntOrNull() ?: 0) <= 0) {
         return unchecked(JavaCheckSkipped.UNKNOWN_LEVEL)
     }
@@ -117,7 +153,7 @@ internal suspend fun validateAgentJava(
                 } else {
                     inspectJavaApis(source, level, fixOffset)
                 }
-            val report = renderValidation(level, source, syntax, apis)
+            val report = renderValidation(level, source, syntax, apis, page)
             if (fixOffset == null || descriptor) return@withContext report
             val syntaxIssue = syntax.singleOrNull { fixOffset in it.range }
             val fix =
@@ -140,6 +176,7 @@ private fun renderValidation(
     source: String,
     syntax: List<JavaLevelIssue>,
     apis: JavaApiReport,
+    page: Int,
 ): JavaAgentValidation {
     val api = level.platformApi
     val version = level.version.toInt()
@@ -148,10 +185,10 @@ private fun renderValidation(
             apis.issues.map { JavaAgentFinding.PlatformApi(it, requireNotNull(api).release) }
     var line = 1
     var lineStart = 0
+    var newline = source.indexOf('\n')
     val diagnostics =
-        findings.sortedBy { it.range.startOffset }.take(MAX_JAVA_FINDINGS).map { finding ->
+        findings.sortedBy { it.range.startOffset }.map { finding ->
             val offset = finding.range.startOffset
-            var newline = source.indexOf('\n', lineStart)
             while (newline in lineStart until offset) {
                 line++
                 lineStart = newline + 1
@@ -159,7 +196,7 @@ private fun renderValidation(
             }
             JavaAgentDiagnostic(finding, line, offset - lineStart + 1)
         }
-    val summary =
+    val header =
         buildString {
             append("Java ${level.version}")
             if (level.preview) append(" preview")
@@ -175,14 +212,14 @@ private fun renderValidation(
                 append("\nNo unsupported syntax detected among the checked features.")
                 if (apis.uncheckedReason == null) append(" No confirmed platform API issues.")
                 append(" Project dependencies were not checked.")
-            } else {
-                for ((finding, row, column) in diagnostics) {
-                    append("\n$row:$column  ${finding.message}")
-                }
-                if (findings.size > diagnostics.size) append("\n${findings.size - diagnostics.size} more findings")
             }
         }
-    return JavaAgentValidation(summary, diagnostics, findings.size, platformApiUncheckedReason = apis.uncheckedReason)
+    return JavaAgentValidation(
+        header,
+        diagnostics,
+        page = page,
+        platformApiUncheckedReason = apis.uncheckedReason,
+    )
 }
 
 /** Edits keyed by original finding offset, in right-to-left application order. */

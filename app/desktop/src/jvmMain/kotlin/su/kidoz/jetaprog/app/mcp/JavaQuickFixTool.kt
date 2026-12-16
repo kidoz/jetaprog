@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_REVIEW_CHARS
 import su.kidoz.jetaprog.app.build.java.buildLevelFor
@@ -35,13 +36,14 @@ internal fun javaQuickFixTool(
             (
                 if (batch) {
                     "Preview fixes for up to $MAX_JAVA_FINDINGS validate_java locations in one file without writing. " +
-                        "Returns results per location and before/after summaries. Skips unverified or overlapping fixes. "
+                        "Use the same page as validate_java. Skips unverified or overlapping fixes. " +
+                        "Edits reset afterValidation to page 1. Match its sourceSha256 before reusing locations. "
                 } else {
                     "Request a verified compatibility fix at a validate_java finding without writing. "
                 }
             ) +
                 "Use the same path and full content. Returns JSON with status available or no_fix. " +
-                "Check sourceSha256 against the UTF-8 draft, apply edits in order and run validate_java again.",
+                "Check sourceSha256 against the UTF-8 draft, apply edits in order and revalidate before writing.",
         inputSchema = fixSchema(batch),
     ) { args ->
         val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
@@ -65,7 +67,9 @@ internal fun javaQuickFixTool(
                         ?: return@Tool ToolResult.Error(
                             "Provide 1 to $MAX_JAVA_FINDINGS distinct one-based locations within the proposed source.",
                         )
-                batchResponse(resolved, content, level, locations)
+                val before =
+                    args.javaValidationPage(resolved, content, level) ?: return@Tool ToolResult.Error(JAVA_PAGE_ERROR)
+                batchResponse(resolved, content, level, locations, before)
             } else {
                 val line = args.positiveInt("line") ?: return@Tool ToolResult.Error("Provide a one-based line.")
                 val column = args.positiveInt("column") ?: return@Tool ToolResult.Error("Provide a one-based column.")
@@ -97,6 +101,7 @@ private fun fixSchema(batch: Boolean): JsonObject =
                 put("description", "Full proposed source as passed to validate_java")
             }
             if (batch) {
+                javaPageSchema()
                 putJsonObject("locations") {
                     put("type", "array")
                     put("minItems", 1)
@@ -160,7 +165,7 @@ private fun JsonObject.locations(content: String): List<Location>? {
 internal fun JsonObject.sourceString(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private fun JsonObject.positiveInt(key: String): Int? =
+internal fun JsonObject.positiveInt(key: String): Int? =
     (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
 
 // Match validate_java's LF-based line numbering and UTF-16 columns without normalizing the buffer.
@@ -185,13 +190,14 @@ private suspend fun batchResponse(
     content: String,
     level: LanguageLevel?,
     locations: List<Location>,
+    before: JavaAgentValidation,
 ): JsonObject {
-    val before = validateAgentJava(path, content, level)
     val offsets = locations.map { it.offset }.intersect(before.fixLocations.keys)
     val batch = verifyJavaFixes(path, content, level, offsets)
     val after = if (batch.fixes.isEmpty()) before else validateAgentJava(path, batch.updated, level)
     return fixResponse(content, before.summary, batch.fixes.values.flatMap { it.edits }) {
         put("after", after.summary)
+        put("afterValidation", after.validationJson(batch.updated, level))
         putJsonArray("results") {
             for (location in locations) {
                 val fix = batch.fixes[location.offset]
