@@ -42,6 +42,26 @@ class TextEditingOpsTest {
     }
 
     @Test
+    fun newlineInsideLeadingWhitespaceDoesNotDuplicateTheRemainingIndent() {
+        val text = "top\r\n    item"
+        assertEquals(EditResult("top\r\n\r\n    item", 7), TextEditingOps.autoIndentNewline(text, 5, 5))
+        assertEquals(EditResult("top\r\n  \r\n    item", 11), TextEditingOps.autoIndentNewline(text, 7, 7))
+    }
+
+    @Test
+    fun newlineReplacesBackwardSelectionWithoutCopyingSelectedIndent() {
+        val text = "top\r\n    one\r\n    two\r\nend"
+        val result = TextEditingOps.autoIndentNewline(text, text.indexOf("two") + 3, 5)
+        assertEquals(EditResult("top\r\n\r\n\r\nend", 7), result)
+    }
+
+    @Test
+    fun newlineBetweenBracesUsesLocalIndentAfterCarriageReturn() {
+        val text = "top\r\t{}"
+        assertEquals(EditResult("top\r\t{\r\t\t\r\t}", 9), TextEditingOps.autoIndentNewline(text, 6, 6, "\t"))
+    }
+
+    @Test
     fun newlineReplacesSelection() {
         val text = "abcdef"
         val result = TextEditingOps.autoIndentNewline(text, 2, 4)
@@ -192,6 +212,47 @@ class TextEditingOpsTest {
     }
 
     // ------------------------------------------------------------------
+    // Directed line selections
+
+    @Test
+    fun indentAndOutdentPreserveDirectionAndExcludeColumnZero() {
+        val text = "pre\r\none\n\n\ttwo\r\nthree"
+        val anchor = text.indexOf("three")
+        val caret = text.indexOf("one")
+        val indented = TextEditingOps.indentLines(text, anchor, caret, "  ")
+        assertEquals(EditResult("pre\r\n  one\n\n  \ttwo\r\nthree", anchor + 4, caret + 2), indented)
+        assertEquals(
+            EditResult(text, anchor, caret),
+            TextEditingOps.dedentLines(indented.text, indented.selectionStart, indented.selectionEnd, "  "),
+        )
+    }
+
+    @Test
+    fun outdentClampsEachEndpointToItsOwnLine() {
+        val text = "pre\r\n    one\n\ttwo\r  three"
+        assertEquals(EditResult("pre\r\none\n\ttwo\r  three", 5), TextEditingOps.dedentLines(text, 6, 6))
+        assertEquals(EditResult("pre\r\none\ntwo\rthree", 13, 5), TextEditingOps.dedentLines(text, 19, 5))
+    }
+
+    @Test
+    fun moveMixedSeparatorsMapsTheAnchorAndCaretIndependently() {
+        val text = "a\r\nbb\nccc\r\nd"
+        val moved = TextEditingOps.moveLines(text, 5, 0, up = false)
+        assertEquals(EditResult("ccc\r\na\nbb\r\nd", 9, 5), moved)
+        assertEquals(EditResult(text, 5, 0), TextEditingOps.moveLines(requireNotNull(moved).text, 9, 5, up = true))
+    }
+
+    @Test
+    fun moveExcludesTheLineAtColumnZeroAndStopsAtTheRealEndOfFile() {
+        assertEquals(EditResult("b\r\na", 4), TextEditingOps.moveLines("a\r\nb", 2, 2, up = false))
+        assertEquals(EditResult("b\r\na", 4, 3), TextEditingOps.moveLines("a\r\nb", 3, 0, up = false))
+        assertEquals(EditResult("b\r\na\n", 3, 0), TextEditingOps.moveLines("a\r\nb\n", 5, 3, up = true))
+        assertEquals(EditResult("b\n\na", 0), TextEditingOps.moveLines("\nb\na", 1, 1, up = true))
+        assertNull(TextEditingOps.moveLines("a\nb\n", 4, 4, up = true))
+        assertNull(TextEditingOps.moveLines("a\nb\n", 4, 0, up = false))
+        assertNull(TextEditingOps.moveLines("a\nb\n", 2, 0, up = true))
+    }
+
     // moveLines
     // ------------------------------------------------------------------
 

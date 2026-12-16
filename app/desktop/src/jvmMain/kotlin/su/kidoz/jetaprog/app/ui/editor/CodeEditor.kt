@@ -107,6 +107,7 @@ import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.editing.CommentSyntax
 import su.kidoz.jetaprog.editor.editing.EditResult
+import su.kidoz.jetaprog.editor.editing.SelectedLines
 import su.kidoz.jetaprog.editor.editing.TextEditingOps
 import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import su.kidoz.jetaprog.editor.search.FindMatch
@@ -153,7 +154,7 @@ internal val LocalEditorLineCache = staticCompositionLocalOf<EditorLineIndexCach
  * @param focusRequest Incremented by the shell whenever the editor was revealed (a file
  * was opened or navigated to). The editor then takes the keyboard, as IntelliJ does
  * after navigation.
- * @param onClipboardChange Records clipboard edits and confirmed replacements as separate undo steps.
+ * @param onClipboardChange Records clipboard edits, line commands and confirmed replacements as separate undo steps.
  * @param onFocusRequestHandled Reports that [focusRequest] was served, so the shell can
  * clear it: an editor composed later for unrelated reasons must not take the keyboard.
  */
@@ -407,16 +408,7 @@ public fun CodeEditor(
         return true
     }
 
-    // Apply a text-editing operation result to the field and propagate the change
-    val applyResult: (EditResult, (String) -> Unit) -> Unit = edit@{ result, send ->
-        // An Enter queued behind Paste must not publish the draft before it has appeared.
-        if (preview != null) return@edit
-        revealRange(textFieldValue.selection.min, textFieldValue.selection.max)
-        val hidden = projection.hiddenDeletion(result.text)
-        if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
-            expandFolds(hidden)
-            return@edit
-        }
+    val publishResult: (EditResult, (String) -> Unit) -> Unit = { result, send ->
         val previousSelection = textFieldValue.selection
         val changed = result.text != textFieldValue.text
         textFieldValue =
@@ -429,7 +421,37 @@ public fun CodeEditor(
         reportSelection(result.text, previousSelection, textFieldValue.selection)
     }
 
+    // Apply a text-editing operation result to the field and propagate the change
+    val applyResult: (EditResult, (String) -> Unit) -> Unit = edit@{ result, send ->
+        // An Enter queued behind Paste must not publish the draft before it has appeared.
+        if (preview != null) return@edit
+        revealRange(textFieldValue.selection.min, textFieldValue.selection.max)
+        val hidden = projection.hiddenDeletion(result.text)
+        if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
+            expandFolds(hidden)
+            return@edit
+        }
+        publishResult(result, send)
+    }
+
     val applyEdit: (EditResult) -> Unit = { applyResult(it, onContentChange) }
+
+    fun smartEnter() {
+        val value = textFieldValue
+        if (preview != null || value.composition != null) return
+        val range = value.selection
+        // Splitting the line at either edge of a folded label also affects hidden source.
+        val start = if (range.collapsed) range.end - 1 else range.min
+        val end = if (range.collapsed) range.end + 1 else range.max
+        val hidden = liveProjection.hiddenInRange(start, end)
+        if (hidden.isNotEmpty()) {
+            expandFolds(hidden)
+            return
+        }
+        val result = TextEditingOps.autoIndentNewline(value.text, range.start, range.end, indentUnit)
+        // Keep ordinary typing synchronous. Replacing a selection gets its own undo step.
+        publishResult(result, if (range.collapsed) onContentChange else onClipboardChange)
+    }
 
     fun revealBeforeDeletion(key: Key): Boolean {
         val range = textFieldValue.selection
@@ -1150,32 +1172,106 @@ public fun CodeEditor(
                         }
                     }
 
-                    // The actions the context menu shares with their shortcuts: one code
-                    // path for both. They read the field when they run, not when composed.
+                    // The Code menu, context menu and shortcuts all resolve the latest selection.
                     val formatDocument: () -> Unit = { onFormatDocument?.invoke() }
-                    val duplicateLine: () -> Unit = { onIntent(EditorIntent.DuplicateLine) }
-                    val deleteLine: () -> Unit = { onIntent(EditorIntent.DeleteLine) }
-                    val toggleLineComment: () -> Unit = {
-                        commentPrefix?.let { prefix ->
-                            applyEdit(
-                                TextEditingOps.toggleLineComment(
-                                    textFieldValue.text,
-                                    textFieldValue.selection.min,
-                                    textFieldValue.selection.max,
-                                    prefix,
-                                ),
-                            )
+
+                    fun editLines(
+                        affected: (SelectedLines) -> IntRange? = { it.start until it.end },
+                        operation: (SelectedLines) -> EditResult?,
+                    ) {
+                        focusRequester.requestFocus()
+                        keys.enqueue {
+                            snapshotFlow { liveProjection.source == textFieldValue.text }.first { it }
+                            if (preview != null || textFieldValue.composition != null) return@enqueue
+                            val value = textFieldValue
+                            val lines = SelectedLines(value.text, value.selection.start, value.selection.end)
+                            // At either edge of a folded label the caret itself can be outside
+                            // the fold. Check the full lines before modifying the document.
+                            val range = affected(lines) ?: return@enqueue
+                            val hidden = liveProjection.hiddenInRange(range.first, range.last + 1)
+                            if (hidden.isNotEmpty()) {
+                                expandFolds(hidden)
+                                return@enqueue
+                            }
+                            operation(lines)?.let { publishResult(it, onClipboardChange) }
                         }
                     }
+
+                    val deleteLine: () -> Unit = { editLines(operation = SelectedLines::delete) }
+                    val duplicateLine: () -> Unit = {
+                        editLines { lines ->
+                            val result = lines.duplicate()
+                            // A copied header may introduce another fold with its own key.
+                            if (settings.collapseImportsByDefault) {
+                                val end = lines.end + (result.text.length - textFieldValue.text.length)
+                                expandFolds(
+                                    DependencyFolding
+                                        .detect(result.text, state.languageId)
+                                        .filter { it.start < end && it.end > lines.end }
+                                        .map { it.key }
+                                        .toSet(),
+                                )
+                            }
+                            result
+                        }
+                    }
+                    val toggleLineComment: () -> Unit = {
+                        commentPrefix?.let { prefix ->
+                            editLines {
+                                val value = textFieldValue
+                                TextEditingOps.toggleLineComment(
+                                    value.text,
+                                    value.selection.start,
+                                    value.selection.end,
+                                    prefix,
+                                )
+                            }
+                        }
+                    }
+
+                    fun changeIndent(outdent: Boolean) {
+                        val edit = if (outdent) TextEditingOps::dedentLines else TextEditingOps::indentLines
+                        editLines {
+                            val value = textFieldValue
+                            edit(value.text, value.selection.start, value.selection.end, indentUnit)
+                        }
+                    }
+
+                    fun moveLines(up: Boolean) {
+                        editLines(affected = { it.moveRange(up) }) {
+                            val value = textFieldValue
+                            TextEditingOps.moveLines(value.text, value.selection.start, value.selection.end, up)
+                        }
+                    }
+
+                    BindEditorLineCommands(
+                        deleteLine,
+                        duplicateLine,
+                        commentPrefix?.let { toggleLineComment },
+                        enabled = preview == null && textFieldValue.composition == null,
+                    )
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
                             clipboardCommand = clipboardCommand,
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
-                            // Hit-tested the way hover and Ctrl+Click are, on the editor's fixed
-                            // character grid. The grid is laid out by text line, so a wrapped
-                            // document defers to the text field's own answer.
-                            onCharacter = { position ->
-                                settings.wordWrap ||
+                            prepareSelection = { position, selectWord ->
+                                // A folded label represents one source range. Compose's word selection
+                                // would collapse it to a caret and reveal it as the menu opens.
+                                val fold =
+                                    if (liveProjection.folds.isEmpty()) {
+                                        null
+                                    } else {
+                                        textLayout.value
+                                            ?.characterAt(position)
+                                            ?.let(liveProjection::transformedToOriginal)
+                                            ?.let { offset -> liveProjection.folds.firstOrNull { it.start == offset } }
+                                    }
+                                if (fold != null) {
+                                    val range = textFieldValue.selection
+                                    if (range.min > fold.start || range.max < fold.end) {
+                                        selectFromKeyboard(TextRange(fold.start, fold.end))
+                                    }
+                                } else if (settings.wordWrap ||
                                     pointerTextPosition(
                                         pointer = position,
                                         lines = liveProjection.visualLines,
@@ -1184,6 +1280,9 @@ public fun CodeEditor(
                                         lineHeightPx = lineHeightPxF,
                                         charWidthPx = charWidthPx,
                                     ) != null
+                                ) {
+                                    selectWord()
+                                }
                             },
                             goToDeclaration = onGoToDefinition,
                             goToDeclarationShortcut = goToDeclarationShortcut,
@@ -1211,7 +1310,7 @@ public fun CodeEditor(
                                             // selection it lands in, and otherwise selects the word
                                             // under the pointer. Past the end of a line there is no
                                             // word, and the selection stays as it was.
-                                            if (currentMenuActions.onCharacter(position)) {
+                                            currentMenuActions.prepareSelection(position) {
                                                 textManager.selectWordAtPositionIfNotAlreadySelected(position)
                                             }
                                             state.status = ContextMenuState.Status.Open(Rect(position, 0f))
@@ -1332,9 +1431,21 @@ public fun CodeEditor(
                         var processorValue = composedValue
                         BasicTextField(
                             value = textFieldValue,
-                            onValueChange = { value ->
+                            onValueChange = change@{ value ->
                                 val previous = processorValue
                                 processorValue = value
+                                // Compose collapses to the high endpoint just before it reports focus loss.
+                                // Check focus after that event so the Code menu keeps the directed selection.
+                                val range = previous.selection
+                                if (previous === textFieldValue && !range.collapsed &&
+                                    value.selection == TextRange(range.max) && value.text == previous.text &&
+                                    !value.isCompositionChangeFrom(previous)
+                                ) {
+                                    keys.enqueue {
+                                        if (textFieldFocused && previous === textFieldValue) changeValue(value)
+                                    }
+                                    return@change
+                                }
                                 val stale = keys.waiting || previous !== textFieldValue
                                 val selectionOnly =
                                     stale && value.text == textFieldValue.text &&
@@ -1690,47 +1801,16 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Smart Enter with auto-indent
-                                            keyEvent.key == Key.Enter &&
+                                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
                                                 !ctrlOrMeta &&
                                                 !keyEvent.isAltPressed &&
                                                 !keyEvent.isShiftPressed -> {
-                                                keys.edit {
-                                                    applyEdit(
-                                                        TextEditingOps.autoIndentNewline(
-                                                            textFieldValue.text,
-                                                            textFieldValue.selection.min,
-                                                            textFieldValue.selection.max,
-                                                            indentUnit,
-                                                        ),
-                                                    )
-                                                }
+                                                keys.edit { smartEnter() }
                                                 true
                                             }
 
-                                            // Dedent: Shift+Tab
-                                            keyEvent.key == Key.Tab && keyEvent.isShiftPressed -> {
-                                                applyEdit(
-                                                    TextEditingOps.dedentLines(
-                                                        textFieldValue.text,
-                                                        textFieldValue.selection.min,
-                                                        textFieldValue.selection.max,
-                                                        indentUnit,
-                                                    ),
-                                                )
-                                                true
-                                            }
-
-                                            // Indent: Tab
                                             keyEvent.key == Key.Tab -> {
-                                                applyEdit(
-                                                    TextEditingOps.indentLines(
-                                                        textFieldValue.text,
-                                                        textFieldValue.selection.min,
-                                                        textFieldValue.selection.max,
-                                                        indentUnit,
-                                                    ),
-                                                )
+                                                changeIndent(outdent = keyEvent.isShiftPressed)
                                                 true
                                             }
 
@@ -1747,13 +1827,7 @@ public fun CodeEditor(
                                                     keyEvent.key == Key.DirectionUp ||
                                                         keyEvent.key == Key.DirectionDown
                                                 ) -> {
-                                                TextEditingOps
-                                                    .moveLines(
-                                                        textFieldValue.text,
-                                                        textFieldValue.selection.min,
-                                                        textFieldValue.selection.max,
-                                                        up = keyEvent.key == Key.DirectionUp,
-                                                    )?.let(applyEdit)
+                                                moveLines(up = keyEvent.key == Key.DirectionUp)
                                                 true
                                             }
 
@@ -1909,7 +1983,7 @@ private fun ProvideEditorTextField(
 private class EditorMenuActions(
     private val clipboardCommand: (Key) -> Unit,
     private val caretPosition: () -> TextPosition,
-    val onCharacter: (Offset) -> Boolean,
+    val prepareSelection: (Offset, () -> Unit) -> Unit,
     private val goToDeclaration: ((TextPosition) -> Unit)?,
     private val goToDeclarationShortcut: String?,
     private val findUsages: ((TextPosition) -> Unit)?,
@@ -1961,7 +2035,7 @@ private class EditorMenuActions(
 }
 
 /** A chord the text field or the editor handles itself, printed as the menus print shortcuts. */
-private fun shortcutLabel(
+internal fun shortcutLabel(
     key: Key,
     alt: Boolean = false,
 ): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString()

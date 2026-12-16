@@ -80,7 +80,7 @@ public object TextEditingOps {
     }
 
     /**
-     * Insert a newline keeping the current line's indentation.
+     * Insert a newline copying only the leading whitespace before the selection.
      *
      * After an opening brace the indentation is increased by [indentUnit]; when the
      * caret sits between a brace pair (`{|}`), the closing brace is moved to its own
@@ -93,14 +93,14 @@ public object TextEditingOps {
         selectionEnd: Int,
         indentUnit: String = DEFAULT_INDENT_UNIT,
     ): EditResult {
-        val start = selectionStart.coerceIn(0, text.length)
-        val end = selectionEnd.coerceIn(0, text.length)
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
 
-        val lineStart = text.lastIndexOf('\n', start - 1) + 1
+        val lineStart = text.lastIndexOfAny(charArrayOf('\r', '\n'), start - 1) + 1
         val indent =
             buildString {
                 var i = lineStart
-                while (i < text.length && (text[i] == ' ' || text[i] == '\t')) {
+                while (i < start && (text[i] == ' ' || text[i] == '\t')) {
                     append(text[i])
                     i++
                 }
@@ -202,39 +202,40 @@ public object TextEditingOps {
         selectionEnd: Int,
         prefix: String,
     ): EditResult {
-        val lines = splitLines(text)
-        val startLine = lineIndexOf(text, selectionStart.coerceIn(0, text.length))
-        val endLine = lineIndexOf(text, selectionEnd.coerceIn(0, text.length))
-
-        val covered = (startLine..endLine).map { lines[it].content }
-        val addComments =
-            covered.any { line ->
-                line.isNotBlank() && !line.trimStart().startsWith(prefix)
+        val block = SelectedLines(text, selectionStart, selectionEnd)
+        val lines = splitLines(text.substring(block.start, block.end))
+        val addComments = lines.any { it.content.isNotBlank() && !it.content.trimStart().startsWith(prefix) }
+        return editPrefixes(block, lines, afterIndent = true) { line, indent ->
+            when {
+                line.isBlank() -> line
+                addComments -> line.substring(0, indent) + prefix + " " + line.substring(indent)
+                else -> uncommentLine(line, prefix)
             }
+        }
+    }
 
-        var startDelta = 0
-        var totalDelta = 0
-        val newLines =
-            lines.mapIndexed { index, documentLine ->
+    private fun editPrefixes(
+        block: SelectedLines,
+        lines: List<DocumentLine> = splitLines(block.text.substring(block.start, block.end)),
+        afterIndent: Boolean = false,
+        transform: (String, Int) -> String,
+    ): EditResult {
+        var anchor = block.anchor
+        var caret = block.caret
+        var start = block.start
+        val updated =
+            lines.map { documentLine ->
                 val line = documentLine.content
-                if (index !in startLine..endLine || line.isBlank()) return@mapIndexed line
-                val newLine =
-                    if (addComments) {
-                        val indentLength = line.length - line.trimStart().length
-                        line.substring(0, indentLength) + prefix + " " + line.substring(indentLength)
-                    } else {
-                        uncommentLine(line, prefix)
-                    }
-                val delta = newLine.length - line.length
-                if (index == startLine) startDelta = delta
-                totalDelta += delta
-                newLine
+                val indent = if (afterIndent) line.length - line.trimStart().length else 0
+                val result = transform(line, indent)
+                val marker = start + indent
+                val delta = result.length - line.length
+                if (anchor >= marker) anchor = (anchor + delta).coerceAtLeast(marker)
+                if (caret >= marker) caret = (caret + delta).coerceAtLeast(marker)
+                start += result.length + documentLine.separator.length
+                result
             }
-
-        val newText = joinLines(lines, newLines)
-        val newStart = (selectionStart + startDelta).coerceIn(0, newText.length)
-        val newEnd = (selectionEnd + totalDelta).coerceIn(0, newText.length)
-        return EditResult(newText, newStart, newEnd)
+        return EditResult(block.text.replaceRange(block.start, block.end, joinLines(lines, updated)), anchor, caret)
     }
 
     private fun uncommentLine(
@@ -265,23 +266,9 @@ public object TextEditingOps {
             return EditResult(newText, caret + indentUnit.length)
         }
 
-        val lines = splitLines(text)
-        val startLine = lineIndexOf(text, selectionStart)
-        val endLine = lineIndexOf(text, selectionEnd)
-
-        val newLines =
-            lines.mapIndexed { index, documentLine ->
-                val line = documentLine.content
-                if (index in startLine..endLine && line.isNotEmpty()) indentUnit + line else line
-            }
-        val newText = joinLines(lines, newLines)
-        val startDelta = if (lines[startLine].content.isNotEmpty()) indentUnit.length else 0
-        val totalDelta = newText.length - text.length
-        return EditResult(
-            newText,
-            (selectionStart + startDelta).coerceIn(0, newText.length),
-            (selectionEnd + totalDelta).coerceIn(0, newText.length),
-        )
+        return editPrefixes(SelectedLines(text, selectionStart, selectionEnd)) { line, _ ->
+            if (line.isEmpty()) line else indentUnit + line
+        }
     }
 
     /**
@@ -293,31 +280,10 @@ public object TextEditingOps {
         selectionStart: Int,
         selectionEnd: Int,
         indentUnit: String = DEFAULT_INDENT_UNIT,
-    ): EditResult {
-        val lines = splitLines(text)
-        val startLine = lineIndexOf(text, selectionStart.coerceIn(0, text.length))
-        val endLine = lineIndexOf(text, selectionEnd.coerceIn(0, text.length))
-
-        var startDelta = 0
-        var totalDelta = 0
-        val newLines =
-            lines.mapIndexed { index, documentLine ->
-                val line = documentLine.content
-                if (index !in startLine..endLine) return@mapIndexed line
-                val removed = dedentAmount(line, indentUnit)
-                val newLine = line.substring(removed)
-                if (index == startLine) startDelta = -removed
-                totalDelta -= removed
-                newLine
-            }
-
-        val newText = joinLines(lines, newLines)
-        return EditResult(
-            newText,
-            (selectionStart + startDelta).coerceAtLeast(0).coerceAtMost(newText.length),
-            (selectionEnd + totalDelta).coerceAtLeast(0).coerceAtMost(newText.length),
-        )
-    }
+    ): EditResult =
+        editPrefixes(SelectedLines(text, selectionStart, selectionEnd)) { line, _ ->
+            line.drop(dedentAmount(line, indentUnit))
+        }
 
     private fun dedentAmount(
         line: String,
@@ -340,39 +306,30 @@ public object TextEditingOps {
         selectionEnd: Int,
         up: Boolean,
     ): EditResult? {
-        val lines = splitLines(text)
-        val startLine = lineIndexOf(text, selectionStart.coerceIn(0, text.length))
-        val hasFinalSeparator = lines.size > 1 && lines.last().content.isEmpty()
-        val lastMovableLine = lines.lastIndex - if (hasFinalSeparator) 1 else 0
-        if (startLine > lastMovableLine) return null
-        val endLine =
-            lineIndexOf(text, selectionEnd.coerceIn(0, text.length)).coerceAtMost(lastMovableLine)
-
-        if (up && startLine == 0) return null
-        if (!up && endLine == lastMovableLine) return null
-
+        val block = SelectedLines(text, selectionStart, selectionEnd)
+        val range = block.moveRange(up) ?: return null
+        val source = text.substring(range)
+        val lines = splitLines(source)
+        // The empty row after a terminal separator is not a movable line.
+        val last = lines.lastIndex - if (lines.last().content.isEmpty()) 1 else 0
         val contents = lines.map { it.content }.toMutableList()
-        if (up) {
-            // Move the line above to just below the selected block
-            val above = contents.removeAt(startLine - 1)
-            contents.add(endLine, above)
-        } else {
-            // Move the line below to just above the selected block
-            val below = contents.removeAt(endLine + 1)
-            contents.add(startLine, below)
+        val neighbor = contents.removeAt(if (up) 0 else last)
+        contents.add(if (up) last else 0, neighbor)
+
+        // Separators stay in their original slots. Each endpoint crosses a different
+        // separator for a multi-line selection, which matters when LF and CRLF mix.
+        fun moved(offset: Int): Int {
+            val position = if (text.startsWith("\r\n", offset - 1)) offset - 1 else offset
+            val line = lineIndexOf(source, position - range.first)
+            val separator = lines[if (up) line - 1 else line].separator
+            val distance = neighbor.length + separator.length
+            return if (up) position - distance else position + distance
         }
 
-        val newText = joinLines(lines, contents)
-        val delta =
-            if (up) {
-                -(lines[startLine - 1].content.length + lines[startLine - 1].separator.length)
-            } else {
-                lines[endLine + 1].content.length + lines[endLine].separator.length
-            }
         return EditResult(
-            newText,
-            (selectionStart + delta).coerceIn(0, newText.length),
-            (selectionEnd + delta).coerceIn(0, newText.length),
+            text.replaceRange(range, joinLines(lines, contents)),
+            moved(block.anchor),
+            moved(block.caret),
         )
     }
 

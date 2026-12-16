@@ -36,6 +36,7 @@ import su.kidoz.jetaprog.editor.completion.smart.TypeContextKind
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.editing.SelectedLines
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.SearchScope
@@ -609,11 +610,11 @@ public class EditorViewModel(
 
             // Line operation intents
             is EditorIntent.DeleteLine -> {
-                deleteLine()
+                editLines(duplicate = false)
             }
 
             is EditorIntent.DuplicateLine -> {
-                duplicateLine()
+                editLines(duplicate = true)
             }
 
             // Find/replace intents
@@ -1644,63 +1645,18 @@ public class EditorViewModel(
         applyContent(restored.content, newCursor = Cursor(restored.cursor, restored.anchor))
     }
 
-    private fun deleteLine() {
+    private fun editLines(duplicate: Boolean) {
         val content = currentState.content
-        val line = currentState.cursor.position.line
-        val bounds = lineBounds(content, line) ?: return
-        val removalStart =
-            if (bounds.separatorEnd == bounds.contentEnd && bounds.start > 0) {
-                if (bounds.start >= 2 && content[bounds.start - 2] == '\r') bounds.start - 2 else bounds.start - 1
-            } else {
-                bounds.start
-            }
-        val removalEnd = if (bounds.separatorEnd > bounds.contentEnd) bounds.separatorEnd else bounds.contentEnd
-        val updated = content.removeRange(removalStart, removalEnd)
-        updateContent(updated, coalesceUndo = false)
-        val newLine = line.coerceAtMost((updated.lines().size - 1).coerceAtLeast(0))
-        moveCursor(TextPosition(newLine, 0), synchronizeUi = true)
+        val cursor = currentState.cursor
+        val caret = positionToOffset(content, cursor.position)
+        val anchor = cursor.anchor?.let { positionToOffset(content, it) } ?: caret
+        val lines = SelectedLines(content, anchor, caret)
+        val result = if (duplicate) lines.duplicate() else lines.delete()
+        updateContent(result.text, coalesceUndo = false)
+        val position = offsetToPosition(result.text, result.selectionEnd)
+        val fixed = offsetToPosition(result.text, result.selectionStart)
+        syncCursor(Cursor(position, fixed.takeUnless { it == position }), CaretScroll.Keep)
     }
-
-    private fun duplicateLine() {
-        val content = currentState.content
-        val position = currentState.cursor.position
-        val bounds = lineBounds(content, position.line) ?: return
-        val lineText = content.substring(bounds.start, bounds.contentEnd)
-        val separator = if (content.contains("\r\n")) "\r\n" else "\n"
-        val updated =
-            if (bounds.separatorEnd > bounds.contentEnd) {
-                content.replaceRange(bounds.separatorEnd, bounds.separatorEnd, lineText + separator)
-            } else {
-                content + separator + lineText
-            }
-        updateContent(updated, coalesceUndo = false)
-        moveCursor(TextPosition(position.line + 1, position.column), synchronizeUi = true)
-    }
-
-    private fun lineBounds(
-        content: String,
-        targetLine: Int,
-    ): LineBounds? {
-        if (targetLine < 0) return null
-        var start = 0
-        var line = 0
-        while (line < targetLine) {
-            val newline = content.indexOf('\n', start)
-            if (newline < 0) return null
-            start = newline + 1
-            line++
-        }
-        val newline = content.indexOf('\n', start)
-        if (newline < 0) return LineBounds(start, content.length, content.length)
-        val contentEnd = if (newline > start && content[newline - 1] == '\r') newline - 1 else newline
-        return LineBounds(start, contentEnd, newline + 1)
-    }
-
-    private data class LineBounds(
-        val start: Int,
-        val contentEnd: Int,
-        val separatorEnd: Int,
-    )
 
     // ========================================================================
     // Find/Replace Methods

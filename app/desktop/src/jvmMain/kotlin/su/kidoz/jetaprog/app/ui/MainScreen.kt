@@ -145,13 +145,16 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.JavaSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.javaLabel
+import su.kidoz.jetaprog.app.ui.editor.BindEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.CodeEditor
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
 import su.kidoz.jetaprog.app.ui.editor.EditorHistory
+import su.kidoz.jetaprog.app.ui.editor.EditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorHistory
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
+import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
@@ -1127,6 +1130,7 @@ private fun MainScreenContent(
         session.ideActionRequests.collect { action -> currentPerformIdeAction(action) }
     }
 
+    val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
     val menuFocus = remember(session) { MenuFocus(app.keymapManager) { editorFocusRequest++ } }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1135,6 +1139,7 @@ private fun MainScreenContent(
             // Top menu bar
             IntelliJMenuBar(
                 menuFocus = menuFocus,
+                lineCommands = lineCommands,
                 gradleState = gradleState,
                 session = session,
                 app = app,
@@ -1758,7 +1763,7 @@ private fun MainScreenContent(
                             )
                         }
 
-                        EditorContentBox(session, lineCache, Modifier.weight(1f)) {
+                        EditorContentBox(session, lineCache, lineCommands, Modifier.weight(1f)) {
                             val editorState = editor.value
 
                             val activeTab = editorState.activeTab
@@ -1774,6 +1779,10 @@ private fun MainScreenContent(
                                     )
                                 }
                                 if (isMarkdown) {
+                                    BindEditorLineCommands(
+                                        delete = { session.editorViewModel.dispatch(EditorIntent.DeleteLine) },
+                                        duplicate = { session.editorViewModel.dispatch(EditorIntent.DuplicateLine) },
+                                    )
                                     MarkdownEditor(
                                         state = editorState,
                                         onClipboardChange = clipboardEdit,
@@ -2430,6 +2439,7 @@ private fun WorkspaceStatusBar(
 private fun EditorContentBox(
     session: ProjectSession,
     lineCache: EditorLineIndexCache,
+    lineCommands: EditorLineCommands,
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -2440,7 +2450,11 @@ private fun EditorContentBox(
                 if (editor.state.value.activeDocumentUri == document) editor.perform(intent) else null
             }
         }
-    CompositionLocalProvider(LocalEditorLineCache provides lineCache, LocalEditorHistory provides history) {
+    CompositionLocalProvider(
+        LocalEditorLineCache provides lineCache,
+        LocalEditorHistory provides history,
+        LocalEditorLineCommands provides lineCommands,
+    ) {
         Box(modifier) { content() }
     }
 }
@@ -2499,6 +2513,7 @@ internal fun ProjectTransitionDialog(
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun IntelliJMenuBar(
     menuFocus: MenuFocus,
+    lineCommands: EditorLineCommands,
     gradleState: WorkspaceBuild,
     session: ProjectSession,
     app: JetaProgApplication,
@@ -2672,16 +2687,17 @@ private fun IntelliJMenuBar(
         MenuBarItem(
             text = "Code",
             entries =
-                listOf(
-                    MenuEntry("Format Document") {
-                        session.editorViewModel.dispatch(EditorIntent.FormatDocument)
-                    },
-                    null,
-                    MenuEntry("Delete Line") { session.editorViewModel.dispatch(EditorIntent.DeleteLine) },
-                    MenuEntry("Duplicate Line") {
-                        session.editorViewModel.dispatch(EditorIntent.DuplicateLine)
-                    },
-                ),
+                buildList {
+                    add(
+                        MenuEntry("Format Document") {
+                            session.editorViewModel.dispatch(EditorIntent.FormatDocument)
+                        },
+                    )
+                    if (lineCommands.entries.isNotEmpty()) {
+                        add(null)
+                        addAll(lineCommands.entries)
+                    }
+                },
         )
         MenuBarItem(
             text = "Refactor",

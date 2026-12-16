@@ -175,12 +175,12 @@ public sealed interface EditorIntent : Intent {
     public data object Delete : EditorIntent
 
     /**
-     * Delete the current line.
+     * Delete the selected lines or the current line when the selection is empty.
      */
     public data object DeleteLine : EditorIntent
 
     /**
-     * Duplicate the current line.
+     * Duplicate the selected lines or the current line when the selection is empty.
      */
     public data object DuplicateLine : EditorIntent
 
