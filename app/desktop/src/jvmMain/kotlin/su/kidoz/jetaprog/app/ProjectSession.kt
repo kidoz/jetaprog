@@ -901,7 +901,7 @@ public class ProjectSession(
             combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
                 levels to choices
             }.distinctUntilChanged().collect {
-                editorViewModel.refreshJavaInspections()
+                editorViewModel.refreshJavaLanguageLevel()
             }
         }
         sessionScope.launch { loadGradleModel() }

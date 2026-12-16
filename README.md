@@ -29,7 +29,8 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Smart typing: auto-indent, auto-closing brackets and quotes, comment toggling,
   indent/dedent, move-line, and bracket matching
 - Inline diagnostics with severity highlighting and hover messages
-- Java language-level inspections use the active source set and its preview flag.
+- Java completion and inspections use the active source set and its preview flag.
+  Completion filters unsupported keywords and snippets from native and LSP providers.
   Press Alt+Enter on highlighted syntax to see compatible rewrites or review a
   module override in Java settings. Overrides only affect editor assistance.
 - Per-language code formatting (format on demand)

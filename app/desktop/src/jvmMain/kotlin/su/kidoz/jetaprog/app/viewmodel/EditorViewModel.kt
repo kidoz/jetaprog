@@ -84,6 +84,8 @@ import su.kidoz.jetaprog.plugins.api.services.SignatureHelpContext
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentContentChange
+import su.kidoz.jetaprog.plugins.java.JavaFeature
+import su.kidoz.jetaprog.plugins.java.javaCompletionFilter
 import su.kidoz.jetaprog.plugins.java.unsupportedJavaFeatures
 import su.kidoz.jetaprog.plugins.kotlin.KotlinFormatter
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventService
@@ -115,7 +117,7 @@ private val logger = KotlinLogging.logger {}
  * @param activationEvents Service for firing activation triggers when documents open.
  * @param lintService Service running registered lint rules to produce editor diagnostics.
  * @param quickFixProvider Supplies quick fixes for the caret position (Alt+Enter).
- * @param javaLevel Resolves the effective language level for Java quick fixes.
+ * @param javaLevel Resolves the effective language level for Java completion and quick fixes.
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
  * @param workspacePath Root used to constrain file changes requested by language servers.
@@ -158,12 +160,15 @@ public class EditorViewModel(
     }
 
     /**
-     * The result set exactly as the provider returned it.
+     * The compatible suggestions before prefix matching and smart ranking.
      *
      * Filtering narrows a copy: filtering the already-filtered list in place meant
      * backspacing could never widen the popup again.
      */
     private var unfilteredCompletionItems: List<CompletionItem> = emptyList()
+    private var completionJavaLevel: LanguageLevel? = null
+    private var suppliedJavaItems: List<CompletionItem>? = null
+    private var smartCompletionRequested = false
     private var activeSmartExpectedType: ExpectedTypeContext? = null
     private var completionJob: Job? = null
     private var resolveJob: Job? = null
@@ -2641,7 +2646,13 @@ public class EditorViewModel(
         automatic: Boolean = false,
     ) {
         cancelCompletionRequests()
-        if (triggerKind == CompletionTriggerKind.TriggerCharacter) unfilteredCompletionItems = emptyList()
+        val level = currentJavaLevel()
+        if (triggerKind == CompletionTriggerKind.TriggerCharacter || completionJavaLevel != level) {
+            unfilteredCompletionItems = emptyList()
+        }
+        completionJavaLevel = level
+        suppliedJavaItems = null
+        smartCompletionRequested = smart
         if (!smart) {
             activeSmartExpectedType = null
         }
@@ -2737,6 +2748,7 @@ public class EditorViewModel(
                             }
                         }
                     }
+                ensureActive()
                 val completionItems = completionList.items
                 unfilteredCompletionItems = completionItems
                 // Apply latest filter to the items (may have updated while request was in flight)
@@ -2991,9 +3003,34 @@ public class EditorViewModel(
         return line.substring(start + 1, position.column)
     }
 
+    private fun currentJavaLevel(): LanguageLevel? {
+        if (currentState.languageId != LanguageId.JAVA) return null
+        return currentState.activeDocumentUri?.toPath()?.let(javaLevel)
+    }
+
+    private fun completionFilter(
+        state: EditorState,
+        level: LanguageLevel?,
+    ): ((CompletionItem) -> Boolean)? {
+        if (level == null) return null
+        val descriptor = state.activeTab?.name == "module-info.java"
+        // A bare module keyword can also follow import in an ordinary compilation unit.
+        val afterImport =
+            if (level.version.toIntOrNull()?.let { JavaFeature.MODULE_IMPORTS.available(it, level.preview) } == true) {
+                val end = positionToOffset(state.content, state.cursor.position)
+                val start = state.content.lastIndexOf('\n', end - 1) + 1
+                val prefix = state.content.substring(start, end).dropLastWhile { it.isJavaIdentifierPart() }
+                prefix.trim() == "import"
+            } else {
+                false
+            }
+        return javaCompletionFilter(level, descriptor, afterImport)
+    }
+
     private suspend fun getCompletionItems(): CompletionList {
         val registry = languageRegistry ?: return CompletionList(emptyList(), isIncomplete = false)
         val state = currentState
+        val level = completionJavaLevel
         return withContext(Dispatchers.Default) {
             val document = TextDocumentAdapter(state)
             val context =
@@ -3002,7 +3039,7 @@ public class EditorViewModel(
                     triggerCharacter = state.completionState.triggerCharacter,
                 )
 
-            registry.provideCompletions(document, state.cursor.position, context)
+            registry.provideCompletions(document, state.cursor.position, context, completionFilter(state, level))
         }
     }
 
@@ -3015,6 +3052,11 @@ public class EditorViewModel(
         cancelCompletionRequests()
         // Servers such as jdtls and rust-analyzer deliver import edits only on resolve.
         val item = resolveCompletionItem(selected) ?: selected
+        // The build may have changed while the provider resolved the selected item.
+        if (completionFilter(currentState, currentJavaLevel())?.invoke(item) == false) {
+            dismissCompletion()
+            return
+        }
         val content = currentState.content
         val cursorPosition = currentState.cursor.position
 
@@ -3165,6 +3207,9 @@ public class EditorViewModel(
     private fun dismissCompletion() {
         cancelCompletionRequests()
         unfilteredCompletionItems = emptyList()
+        completionJavaLevel = null
+        suppliedJavaItems = null
+        smartCompletionRequested = false
         activeSmartExpectedType = null
         updateState {
             copy(completionState = CompletionState())
@@ -3298,17 +3343,28 @@ public class EditorViewModel(
         isIncomplete: Boolean,
     ) {
         cancelCompletionRequests()
-        unfilteredCompletionItems = items
+        completionJavaLevel = currentJavaLevel()
+        suppliedJavaItems = items.takeIf { currentState.languageId == LanguageId.JAVA }
+        smartCompletionRequested = false
+        val accept = completionFilter(currentState, completionJavaLevel)
+        unfilteredCompletionItems = if (accept == null) items else items.filter(accept)
+        val prefix = currentState.completionState.filterText
+        val compatible =
+            if (suppliedJavaItems != null && prefix.isNotEmpty()) {
+                completionController.filterItems(unfilteredCompletionItems, prefix)
+            } else {
+                unfilteredCompletionItems
+            }
         activeSmartExpectedType = null
         updateState {
             copy(
                 completionState =
                     completionState.copy(
-                        items = items,
+                        items = compatible,
                         isIncomplete = isIncomplete,
                         isLoading = false,
                         selectedIndex = 0,
-                        isVisible = items.isNotEmpty(),
+                        isVisible = compatible.isNotEmpty(),
                     ),
             )
         }
@@ -3918,11 +3974,31 @@ public class EditorViewModel(
         scheduleLint(uri, currentState.languageId, currentState.content, LintTrigger.OPEN)
     }
 
+    private fun refreshJavaCompletion() {
+        val popup = currentState.completionState
+        if (completionJavaLevel == currentJavaLevel()) return
+        val supplied = suppliedJavaItems
+        if (supplied != null) {
+            setCompletionItems(supplied, popup.isIncomplete)
+            return
+        }
+        val pending = completionJob?.isActive == true
+        val smart = smartCompletionRequested
+        dismissCompletion()
+        if (popup.isVisible || pending) {
+            // A higher level can enable templates omitted entirely from the previous request.
+            requestCompletion(popup.triggerKind, popup.triggerCharacter, popup.filterText, smart)
+        }
+    }
+
     /** Level changes also affect previously visited tabs and their entries in Problems. */
-    internal fun refreshJavaInspections() {
-        if (currentState.languageId == LanguageId.JAVA && pendingJavaActions.isNotEmpty()) {
-            pendingJavaActions = emptyList()
-            updateState { copy(quickFixState = QuickFixState()) }
+    internal fun refreshJavaLanguageLevel() {
+        if (currentState.languageId == LanguageId.JAVA) {
+            refreshJavaCompletion()
+            if (pendingJavaActions.isNotEmpty()) {
+                pendingJavaActions = emptyList()
+                updateState { copy(quickFixState = QuickFixState()) }
+            }
         }
         for (tab in currentState.tabs) {
             val session = documentSessions[tab.uri.value] ?: continue

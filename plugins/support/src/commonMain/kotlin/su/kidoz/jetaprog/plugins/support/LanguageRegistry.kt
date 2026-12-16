@@ -455,17 +455,20 @@ public class LanguageRegistry(
 
     /**
      * Get completions for a document position.
+     *
+     * @param accept Optional document-specific filter applied before duplicate labels are merged.
      */
     public suspend fun provideCompletions(
         document: TextDocument,
         position: TextPosition,
         context: CompletionContext,
+        accept: ((CompletionItem) -> Boolean)? = null,
     ): CompletionList {
         val provider =
             providers[document.languageId.value]
                 ?: return CompletionList(emptyList(), false)
 
-        return provider.provideCompletions(document, position, context)
+        return provider.provideCompletions(document, position, context, accept)
     }
 
     /**

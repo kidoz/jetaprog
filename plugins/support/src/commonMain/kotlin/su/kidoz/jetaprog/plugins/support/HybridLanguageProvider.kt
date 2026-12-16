@@ -326,11 +326,14 @@ public class HybridLanguageProvider(
 
     /**
      * Get completions from the appropriate provider based on settings.
+     *
+     * @param accept Optional document-specific filter applied before duplicate labels are merged.
      */
     public suspend fun provideCompletions(
         document: TextDocument,
         position: TextPosition,
         context: CompletionContext,
+        accept: ((CompletionItem) -> Boolean)? = null,
     ): CompletionList {
         val languageConfig = languageConfig()
         val preference =
@@ -355,7 +358,11 @@ public class HybridLanguageProvider(
             try {
                 val result = registered.provider.provideCompletionItems(document, position, context)
                 if (result != null) {
-                    allItems.addAll(result.items)
+                    if (accept == null) {
+                        allItems.addAll(result.items)
+                    } else {
+                        result.items.filterTo(allItems, accept)
+                    }
                     if (result.isIncomplete) {
                         allIncomplete = true
                     }

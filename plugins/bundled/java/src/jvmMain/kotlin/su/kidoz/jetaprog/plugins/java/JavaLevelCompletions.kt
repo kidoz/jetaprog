@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.java
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionItemKind
 import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.completion.CompletionSource
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
@@ -50,7 +51,7 @@ internal fun javaTemplates(
     descriptor: Boolean,
 ): List<CompletionItem> {
     val version = level.version.toIntOrNull() ?: return emptyList()
-    if (prefix.isEmpty() || level.stale) return emptyList()
+    if (prefix.isEmpty() || level.stale || version <= 0) return emptyList()
     return templates
         .filter {
             (it.feature == JavaFeature.MODULES) == descriptor && it.label.startsWith(prefix) &&
@@ -62,6 +63,7 @@ internal fun javaTemplates(
                 detail = "Java $version · ${it.feature.title}",
                 insertText = it.text,
                 insertTextIsSnippet = true,
+                source = CompletionSource.Templates,
             )
         }
 }

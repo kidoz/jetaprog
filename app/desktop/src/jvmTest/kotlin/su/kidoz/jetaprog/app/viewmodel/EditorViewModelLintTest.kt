@@ -114,7 +114,7 @@ class EditorViewModelLintTest {
                 editor.perform(EditorIntent.OpenFile("/p/Main.kt"))
                 editor.state.first { it.workspaceDiagnostics.size == 2 }
                 coEvery { lintService.lintFile(any(), "java", any()) } returns emptyList()
-                editor.refreshJavaInspections()
+                editor.refreshJavaLanguageLevel()
                 val updated = editor.state.first { it.workspaceDiagnostics.size == 1 }
                 assertEquals(
                     "Unresolved name",
