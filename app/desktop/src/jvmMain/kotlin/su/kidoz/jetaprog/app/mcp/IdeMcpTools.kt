@@ -53,7 +53,8 @@ private fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
         "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
             "For a finding, request java_quick_fix with the same path, content and one-based line and column. " +
-            "Apply returned edits in order and revalidate before writing."
+            "For several findings in one file, use java_quick_fix_batch with the same draft and a locations array " +
+            "of line/column pairs. Match sourceSha256, apply edits in order and revalidate before writing."
     }
 
 /**
@@ -92,7 +93,7 @@ public fun registerIdeTools(
             name = "validate_java",
             description =
                 "Check Java syntax and platform APIs against the file's build without writing. " +
-                    "Use java_quick_fix at a reported line and column to request a replacement.",
+                    "Use java_quick_fix at one reported line and column or java_quick_fix_batch for several.",
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",
@@ -115,7 +116,8 @@ public fun registerIdeTools(
         },
     )
 
-    server.tools.register(javaQuickFixTool(currentSession))
+    server.tools.register(javaQuickFixTool(currentSession = currentSession))
+    server.tools.register(javaQuickFixTool(batch = true, currentSession = currentSession))
 
     server.tools.register(
         Tool(

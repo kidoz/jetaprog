@@ -102,17 +102,35 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 ### Java compatibility fixes over MCP
 
 1. Call `validate_java` with the project-relative `path` and full proposed `content`.
-2. Call `java_quick_fix` with the same draft and a finding’s one-based integer
-   `line` and `column`. Columns count UTF-16 code units.
+2. For one finding, call `java_quick_fix` with the same draft and its one-based
+   integer `line` and `column`. For several findings, call `java_quick_fix_batch`
+   with the same draft and a `locations` array of up to five distinct reported
+   positions. Columns count UTF-16 code units.
 3. For an `available` result, match `sourceSha256` to the UTF-8 draft. Apply each
    item in `edits` in the listed order, replacing the zero-based UTF-16 range
    `[startOffset, endOffset)` with `newText`. Revalidate before requesting another
-   fix or using `write_file`. Both inspection tools leave files unchanged.
+   fix or using `write_file`. All three inspection tools leave files unchanged.
 
-The tool returns JSON as MCP text. The `before` field summarizes the submitted
-draft. A `no_fix` result has no edits. A verified edit reduces compiler errors at
-the target release without adding new ones in the isolated file check. The project
-build may still report other issues.
+For example, on a Java 8 source set, pass these arguments to `java_quick_fix_batch`
+to preview two local variable type replacements.
+
+```json
+{
+  "path": "src/main/java/C.java",
+  "content": "class C { void f() {\nvar n = 1;\nvar m = 2L;\n} }",
+  "locations": [{"line": 2, "column": 1}, {"line": 3, "column": 1}]
+}
+```
+
+Both fix tools return JSON as MCP text. A batch includes `before` and `after`
+validation summaries and one entry in `results` per location, in request order.
+Check each status. An `available` batch may skip overlapping or unverified fixes,
+marked `no_fix`. Apply the single combined `edits` array once. A top-level
+`no_fix` result has no edits.
+
+A verified edit reduces compiler errors at the target release without adding
+new ones in the isolated file check. The project build may still report other
+issues.
 
 ### Project permissions and agent data
 - Gradle discovery, sync and tasks share an approval prompt each time you open a Gradle project.

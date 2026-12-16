@@ -7,6 +7,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -88,45 +89,76 @@ class JavaQuickFixToolTest {
         }
     }
 
+    private suspend fun validate(content: String) =
+        text(
+            server.tools.execute(
+                "validate_java",
+                buildJsonObject {
+                    put("path", path)
+                    put("content", content)
+                },
+            ),
+        )
+
+    private suspend fun call(
+        name: String,
+        arguments: JsonObject,
+    ): String {
+        val dispatcher = McpDispatcher(ServerInfo("test", "1"), server.tools)
+        val request =
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", 1)
+                put("method", "tools/call")
+                putJsonObject("params") {
+                    put("name", name)
+                    put("arguments", arguments)
+                }
+            }
+        val rpc = requireNotNull(dispatcher.handle(request)).getValue("result").jsonObject
+        assertEquals(JsonPrimitive(false), rpc["isError"])
+        return rpc
+            .getValue("content")
+            .jsonArray
+            .single()
+            .jsonObject
+            .getValue("text")
+            .jsonPrimitive.content
+    }
+
+    private fun locations(summary: String): List<JsonObject> =
+        Regex("""^(\d+):(\d+)  """, RegexOption.MULTILINE)
+            .findAll(summary)
+            .map {
+                val (line, column) = it.destructured
+                buildJsonObject {
+                    put("line", line.toInt())
+                    put("column", column.toInt())
+                }
+            }.toList()
+
+    private fun batchArgs(
+        draft: String,
+        selected: List<JsonObject>,
+        file: String = path,
+    ) = buildJsonObject {
+        put("path", file)
+        put("content", draft)
+        put("locations", JsonArray(selected))
+    }
+
+    private suspend fun batch(arguments: JsonObject): JsonObject =
+        Json.parseToJsonElement(call("java_quick_fix_batch", arguments)).jsonObject
+
     @Test
     fun validationCoordinatesRoundTripThroughMcpWithoutWorkspaceAccess() =
         runTest {
-            val dispatcher = McpDispatcher(ServerInfo("test", "1"), server.tools)
             val draft = "// private note\r\nclass C { String s = \"😀\"; Object names = java.util.List.of(1, 2); }"
 
-            suspend fun validate(content: String) =
-                text(
-                    server.tools.execute(
-                        "validate_java",
-                        buildJsonObject {
-                            put("path", path)
-                            put("content", content)
-                        },
-                    ),
-                )
             val report = validate(draft)
             val found = requireNotNull(Regex("""(\d+):(\d+)  java.util.List.of""").find(report))
             val (line, column) = found.destructured
-            val request =
-                buildJsonObject {
-                    put("jsonrpc", "2.0")
-                    put("id", 1)
-                    put("method", "tools/call")
-                    putJsonObject("params") {
-                        put("name", "java_quick_fix")
-                        put("arguments", args(draft, line.toInt(), column.toInt()))
-                    }
-                }
-            val rpc = requireNotNull(dispatcher.handle(request)).getValue("result").jsonObject
-            assertEquals(JsonPrimitive(false), rpc["isError"])
-            val payload =
-                rpc
-                    .getValue("content")
-                    .jsonArray
-                    .single()
-                    .jsonObject
-                    .getValue("text")
-                    .jsonPrimitive.content
+            val payload = call("java_quick_fix", args(draft, line.toInt(), column.toInt()))
             assertFalse("private note" in payload)
             val result = Json.parseToJsonElement(payload).jsonObject
             val updated = applyFix(draft, result)
@@ -232,5 +264,140 @@ class JavaQuickFixToolTest {
             val failure = assertIs<ToolResult.Error>(tool.handler(args()))
             assertContains(failure.message, "changed")
             assertIs<ToolResult.Error>(tool.handler(args()))
+        }
+
+    @Test
+    fun batchPreviewsOnlySelectedFindingsAndRoundTripsInApplicationOrder() =
+        runTest {
+            val draft =
+                "// private note\r\n" +
+                    "class C { String s = \"😀\"; void f() { var n = 1; var m = 2L; }\r\n" +
+                    "Object names = java.util.List.of(1, 2); }"
+            val before = validate(draft)
+            val found = locations(before)
+            assertEquals(3, found.size, before)
+            val selected = listOf(found[2], found[0])
+            val result = batch(batchArgs(draft, selected))
+            assertEquals(before, result.getValue("before").jsonPrimitive.content)
+            assertFalse("private note" in result.toString())
+            val results = result.getValue("results").jsonArray.map { it.jsonObject }
+            assertEquals(selected, results.map { JsonObject(it - "title" - "status") })
+            assertTrue(results.all { it["status"] == JsonPrimitive("available") && "title" in it })
+            val updated = applyFix(draft, result)
+            assertContains(updated, "int n = 1; var m = 2L;")
+            assertContains(updated, "unmodifiableList(java.util.Arrays.asList(1, 2))")
+            val after = validate(updated)
+            assertEquals(after, result.getValue("after").jsonPrimitive.content)
+            assertEquals(1, locations(after).size)
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun batchSkipsOverlappingAndUnsafeReplacementsAndReportsRemainingIssues() =
+        runTest {
+            val draft =
+                """class C { Object a = java.util.List.of((String) "x".repeat(2)); """ +
+                    "Object b = java.util.Set.of(1, 1); }"
+            val found = locations(validate(draft))
+            assertEquals(3, found.size)
+            val result = batch(batchArgs(draft, found))
+            val statuses =
+                result.getValue("results").jsonArray.map {
+                    it.jsonObject
+                        .getValue("status")
+                        .jsonPrimitive.content
+                }
+            assertEquals(listOf("no_fix", "available", "no_fix"), statuses)
+            val updated = applyFix(draft, result)
+            assertContains(updated, "java.util.List.of((String) java.lang.String.join")
+            assertContains(updated, "java.util.Set.of(1, 1)")
+            assertEquals(validate(updated), result.getValue("after").jsonPrimitive.content)
+        }
+
+    @Test
+    fun batchUsesTheExactFileLevelAndDiscardsResultsAfterAProjectSwitch() =
+        runTest {
+            val found = locations(validate(source))
+            val request = batchArgs(source, found)
+            var open = true
+            val tool = javaQuickFixTool(batch = true) { if (open) session.also { open = false } else null }
+            assertContains(assertIs<ToolResult.Error>(tool.handler(request)).message, "changed")
+            val supported = batch(batchArgs(source, found, "src/test/Names.java"))
+            assertEquals(JsonPrimitive("no_fix"), supported["status"])
+            assertTrue(supported.getValue("edits").jsonArray.isEmpty())
+            levels.value = levels.value.copy(scopes = listOf(main.copy(stale = true)))
+            val stale = batch(request)
+            assertContains(stale.getValue("before").jsonPrimitive.content, "stale")
+            assertEquals(stale["before"], stale["after"])
+            assertTrue(stale.getValue("edits").jsonArray.isEmpty())
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun batchRejectsAnInFlightLevelChangeEvenInTheSameSession() =
+        runTest {
+            val request = batchArgs(source, locations(validate(source)))
+            var calls = 0
+            val tool =
+                javaQuickFixTool(batch = true) {
+                    calls++
+                    if (calls == 2) {
+                        levels.value = levels.value.copy(scopes = listOf(main.copy(version = 17, api = 17)))
+                    }
+                    session
+                }
+            assertContains(assertIs<ToolResult.Error>(tool.handler(request)).message, "changed")
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun batchOnlyOffersTheFirstFiveReportedLocations() =
+        runTest {
+            val variables = (1..6).joinToString("\n") { "var n$it = $it;" }
+            val draft = "class C { void f() {\n$variables\n} }"
+            val found = locations(validate(draft))
+            assertEquals(5, found.size)
+            val hidden =
+                buildJsonObject {
+                    put("line", 7)
+                    put("column", 1)
+                }
+            val skipped = batch(batchArgs(draft, listOf(hidden)))
+            assertEquals(JsonPrimitive("no_fix"), skipped["status"])
+            val visible = batch(batchArgs(draft, found))
+            assertEquals(draft.replace("var", "int").replace("int n6", "var n6"), applyFix(draft, visible))
+            assertEquals(listOf(hidden), locations(visible.getValue("after").jsonPrimitive.content))
+        }
+
+    @Test
+    fun batchAdvertisesAndEnforcesBoundedUniqueCoordinates() =
+        runTest {
+            val tool = requireNotNull(server.tools.get("java_quick_fix_batch"))
+            assertContains(requireNotNull(server.tools.get("validate_java")).description, tool.name)
+            val schema =
+                tool.inputSchema
+                    .getValue("properties")
+                    .jsonObject
+                    .getValue("locations")
+                    .jsonObject
+            assertEquals(JsonPrimitive(1), schema["minItems"])
+            assertEquals(JsonPrimitive(5), schema["maxItems"])
+            assertEquals(JsonPrimitive(true), schema["uniqueItems"])
+            val point = locations(validate(source)).single()
+            val valid = batchArgs(source, listOf(point))
+            val invalid =
+                listOf(
+                    args(),
+                    JsonObject(valid + ("locations" to point)),
+                    batchArgs(source, emptyList()),
+                    batchArgs(source, listOf(point, point)),
+                    batchArgs(source, List(6) { JsonObject(point + ("column" to JsonPrimitive(it + 1))) }),
+                    batchArgs(source, listOf(point, JsonObject(point - "line"))),
+                    batchArgs(source, listOf(point, JsonObject(point + ("line" to JsonPrimitive("1"))))),
+                    batchArgs(source, listOf(point, JsonObject(point + ("column" to JsonPrimitive(Int.MAX_VALUE))))),
+                    batchArgs(source, listOf(point), "../Names.java"),
+                )
+            for (request in invalid) assertIs<ToolResult.Error>(server.tools.execute(tool.name, request))
+            verify { fs wasNot Called }
         }
 }
