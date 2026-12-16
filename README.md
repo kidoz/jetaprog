@@ -36,6 +36,11 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Java platform inspections flag standard library calls such as `List.of()` under
   `--release 8`. When only a source level is known, the IDE uses it as a suggested
   portability baseline and issues warnings. An editor override leaves that baseline intact.
+  Press Alt+Enter on flagged calls to `List.of()`, `Set.of()`, `Map.of()`, `String.isBlank()`,
+  `String.repeat()`, or `Stream.toList()` for Java 8-compatible rewrites. Multi-element
+  sets and multi-entry maps require distinct literal elements or keys. The editor skips
+  unsafe argument reordering, checks each replacement against the target release,
+  and applies it as one undoable edit.
 - Per-language code formatting (format on demand)
 
 ### Language intelligence

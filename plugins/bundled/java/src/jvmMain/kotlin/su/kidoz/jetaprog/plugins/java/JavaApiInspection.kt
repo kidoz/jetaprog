@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.OffsetRange
+import su.kidoz.jetaprog.editor.quickfix.QuickFix
+import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import java.io.IOException
 import java.net.URI
@@ -37,6 +39,8 @@ public data class JavaApiIssue(
     val range: OffsetRange,
     /** Fully qualified platform symbol, without source arguments. */
     val symbol: String,
+    /** Local replacement verified against the requested release when the editor asks for one. */
+    val fix: QuickFix? = null,
 )
 
 /** An unavailable check is distinct from a check with no confirmed incompatibilities. */
@@ -49,11 +53,13 @@ public data class JavaApiReport(
 
 /**
  * Compare release-specific resolution failures with real platform symbols in the running JDK.
- * Both passes use only the proposed file and JDK symbols. Never run processors or emit classes.
+ * Pass [fixOffset] to request a checked replacement at the caret. Analysis uses only
+ * the proposed file and JDK symbols, without running processors or emitting classes.
  */
 public suspend fun inspectJavaApis(
     content: String,
     level: LanguageLevel,
+    fixOffset: Int? = null,
 ): JavaApiReport {
     val api = level.platformApi
     if (level.stale || api == null) return JavaApiReport(uncheckedReason = "No current API baseline.")
@@ -65,23 +71,27 @@ public suspend fun inspectJavaApis(
         val compiler =
             ToolProvider.getSystemJavaCompiler()
                 ?: return@withContext JavaApiReport(uncheckedReason = "JDK compiler unavailable.")
-        val source =
-            object : SimpleJavaFileObject(URI.create("string:///Source.java"), JavaFileObject.Kind.SOURCE) {
-                override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = content
-            }
         try {
-            val candidates =
-                compiler.analyzeSource(source, listOf("--release", api.release.toString())) { _, _, errors ->
-                    errors.filter { it.isResolutionError() }.mapNotNull { it.offsets() }.toSet()
-                }
+            val release = listOf("--release", api.release.toString())
+            val errors = compiler.analyzeSource(content, release) { _, _, diagnostics -> diagnostics }
+            val candidates = errors.filter { it.isResolutionError() }.mapNotNull { it.offsets() }.toSet()
             ensureActive()
             if (candidates.isEmpty()) return@withContext JavaApiReport()
-            compiler.analyzeSource(source, emptyList()) { task, unit, errors ->
-                val unresolved = errors.mapNotNull { it.offsets() }.toSet()
-                val scanner = PlatformScanner(task, unit, candidates - unresolved)
-                scanner.scan(unit, Unit)
-                JavaApiReport(scanner.issues)
-            }
+            val issues =
+                compiler.analyzeSource(content, emptyList()) { task, unit, diagnostics ->
+                    val unresolved = diagnostics.mapNotNull { it.offsets() }.toSet()
+                    val scanner = PlatformScanner(task, unit, candidates - unresolved, content, fixOffset)
+                    scanner.scan(unit, Unit)
+                    scanner.issues
+                }
+            ensureActive()
+            if (fixOffset == null) return@withContext JavaApiReport(issues)
+            val checked =
+                issues.map { issue ->
+                    val fix = issue.fix ?: return@map issue
+                    if (compiler.removesError(content, release, errors, fix)) issue else issue.copy(fix = null)
+                }
+            JavaApiReport(checked)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IllegalArgumentException) {
@@ -94,11 +104,64 @@ public suspend fun inspectJavaApis(
     }
 }
 
+/**
+ * Check a local syntax rewrite against the target release before offering it to an agent.
+ * Existing unrelated errors may remain. No project classpath or processors are loaded.
+ */
+public suspend fun verifiedJavaSyntaxFix(
+    content: String,
+    level: LanguageLevel,
+    issue: JavaLevelIssue,
+): QuickFix? {
+    val fix = issue.fix ?: return null
+    val version = level.version.toIntOrNull() ?: return null
+    if (level.stale || content.length > MAX_SOURCE_LENGTH) return null
+    if (issue.feature.available(version, level.preview)) return null
+    return withContext(apiDispatcher) {
+        val compiler = ToolProvider.getSystemJavaCompiler() ?: return@withContext null
+        val release = listOf("--release", version.toString())
+        try {
+            val errors = compiler.analyzeSource(content, release) { _, _, diagnostics -> diagnostics }
+            ensureActive()
+            fix.takeIf { compiler.removesError(content, release, errors, it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+}
+
+private fun JavaCompiler.removesError(
+    content: String,
+    release: List<String>,
+    errors: List<Diagnostic<out JavaFileObject>>,
+    fix: QuickFix,
+): Boolean {
+    if (errors.isEmpty()) return false
+    val updated = applyReplacements(content, fix.edits)
+    if (updated.length > MAX_SOURCE_LENGTH) return false
+    val expected = errors.map { it.code to fix.translatePosition(it.position) }.toSet()
+    return analyzeSource(updated, release) { _, _, remaining ->
+        remaining.size < errors.size && remaining.all { (it.code to it.position) in expected }
+    }
+}
+
+// A file may already contain unrelated errors. Match them by code and adjusted source position.
+private fun QuickFix.translatePosition(position: Long): Long =
+    position + edits.filter { it.endOffset <= position }.sumOf { it.newText.length - (it.endOffset - it.startOffset) }
+
 private fun <T> JavaCompiler.analyzeSource(
-    source: JavaFileObject,
+    content: String,
     options: List<String>,
     result: (JavacTask, CompilationUnitTree, List<Diagnostic<out JavaFileObject>>) -> T,
 ): T {
+    val source =
+        object : SimpleJavaFileObject(URI.create("string:///Source.java"), JavaFileObject.Kind.SOURCE) {
+            override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = content
+        }
     val diagnostics = DiagnosticCollector<JavaFileObject>()
     return getStandardFileManager(diagnostics, null, null).use { files ->
         files.setLocation(StandardLocation.CLASS_PATH, emptyList())
@@ -129,6 +192,8 @@ private class PlatformScanner(
     private val task: JavacTask,
     private val unit: CompilationUnitTree,
     private val candidates: Set<OffsetRange>,
+    private val content: String,
+    private val fixOffset: Int?,
 ) : TreePathScanner<Unit, Unit>() {
     val issues = mutableListOf<JavaApiIssue>()
     private val trees = Trees.instance(task)
@@ -185,6 +250,13 @@ private class PlatformScanner(
                 else -> "${owner.qualifiedName}.${element.simpleName}"
             }
         val offset = if (nameLength == null) start else maxOf(start, end - nameLength)
-        issues.add(JavaApiIssue(OffsetRange(offset, end), symbol))
+        val issue = JavaApiIssue(OffsetRange(offset, end), symbol)
+        val fix =
+            if (fixOffset != null && fixOffset in offset..end) {
+                javaApiEdit(content, currentPath, trees, issue)
+            } else {
+                null
+            }
+        issues.add(if (fix == null) issue else issue.copy(fix = fix))
     }
 }

@@ -27,6 +27,7 @@ import su.kidoz.jetaprog.lsp.protocol.VersionedTextDocumentIdentifier
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeAction
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
+import su.kidoz.jetaprog.plugins.api.services.PlatformApi
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
@@ -104,6 +105,69 @@ class EditorViewModelQuickFixTest {
             assertFalse(changed.quickFixState.isVisible)
             assertEquals("// $source", editor.perform(EditorIntent.ApplyQuickFix(0)).content)
             editor.dispose()
+        }
+
+    @Test
+    fun javaApiFixUsesBuildReleaseAndUndoesAsOneEdit() =
+        runTest {
+            var level = LanguageLevel("21", false, "Project override", ".", "main", platformApi = PlatformApi(8))
+            val source = "class Names { Object list = java.util.List.of(1, 2); }"
+            val settings = AllSettings.DEFAULT.let { it.copy(editor = it.editor.copy(autoSave = false)) }
+            every { settingsService.getCurrentSettings() } returns settings
+            every { settingsService.settings } returns MutableStateFlow(settings)
+            val editor = EditorViewModel(fileSystem, settingsService, javaLevel = { level })
+            try {
+                editor.perform(EditorIntent.OpenFile("/project/Names.java"))
+                editor.perform(EditorIntent.UpdateContent(source))
+                val caret = TextPosition(0, source.indexOf("of(") + 1)
+                editor.perform(EditorIntent.MoveCursor(caret))
+                val menu = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+                assertTrue(
+                    menu.fixes
+                        .single()
+                        .title
+                        .contains("List.of"),
+                )
+                val edited = editor.perform(EditorIntent.ApplyQuickFix(0))
+                assertTrue(edited.content.contains("unmodifiableList(java.util.Arrays.asList(1, 2))"))
+                assertEquals(source, editor.perform(EditorIntent.Undo).content)
+                editor.perform(EditorIntent.MoveCursor(caret))
+                assertTrue(editor.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+                level = level.copy(platformApi = PlatformApi(11))
+                assertEquals(source, editor.perform(EditorIntent.ApplyQuickFix(0)).content)
+                assertFalse(editor.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
+    fun streamToListFixIsOfferedOnlyBelowItsApiRelease() =
+        runTest {
+            var level = LanguageLevel("11", false, "Gradle", ".", "test", platformApi = PlatformApi(11))
+            val source = "class C { Object result = java.util.stream.Stream.of(1, 2).toList(); }"
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success(source)
+            val editor = EditorViewModel(fileSystem, settingsService, javaLevel = { level })
+            try {
+                editor.perform(EditorIntent.OpenFile("/project/src/test/C.java"))
+                val caret = TextPosition(0, source.indexOf("toList") + 1)
+                editor.perform(EditorIntent.MoveCursor(caret))
+                val menu = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+                assertTrue(
+                    menu.fixes
+                        .single()
+                        .title
+                        .contains("unmodifiable list"),
+                )
+                val edited = editor.perform(EditorIntent.ApplyQuickFix(0))
+                assertTrue(edited.content.contains("collect(java.util.stream.Collectors.toList())"))
+                assertEquals(source, editor.perform(EditorIntent.Undo).content)
+                level = level.copy(version = "16", platformApi = PlatformApi(16))
+                editor.perform(EditorIntent.MoveCursor(caret))
+                assertFalse(editor.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+            } finally {
+                editor.dispose()
+            }
         }
 
     @Test

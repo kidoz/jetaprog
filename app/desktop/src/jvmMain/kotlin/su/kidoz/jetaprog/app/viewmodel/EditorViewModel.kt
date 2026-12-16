@@ -85,6 +85,7 @@ import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentContentChange
 import su.kidoz.jetaprog.plugins.java.JavaFeature
+import su.kidoz.jetaprog.plugins.java.inspectJavaApis
 import su.kidoz.jetaprog.plugins.java.javaCompletionFilter
 import su.kidoz.jetaprog.plugins.java.unsupportedJavaFeatures
 import su.kidoz.jetaprog.plugins.kotlin.KotlinFormatter
@@ -196,6 +197,7 @@ public class EditorViewModel(
     )
 
     private var pendingJavaActions = emptyList<JavaAction>()
+    private var pendingJavaLevel: LanguageLevel? = null
     private var pendingWorkspaceQuickFixes = emptyList<Pair<QuickFix, LanguageWorkspaceEdit>>()
 
     /**
@@ -2106,12 +2108,17 @@ public class EditorViewModel(
         val path = currentState.activeTab?.uri?.toPath() ?: return
         val position = currentState.cursor.position
         val level = if (currentState.languageId == LanguageId.JAVA) javaLevel(path) else null
+        val source = currentState.content
         val actions = level?.let { javaActions(path, position, it) }.orEmpty()
         val fixes =
             actions.map { it.fix } +
                 quickFixProvider?.quickFixes(path, currentState.content, position).orEmpty() +
                 languageCodeActions(position)
-        if (level != null && level != javaLevel(path)) return
+        if (level != null) {
+            if (level != currentJavaLevel() || currentState.activeTab?.uri?.toPath() != path) return
+            if (currentState.content != source || currentState.cursor.position != position) return
+        }
+        pendingJavaLevel = level
         pendingJavaActions = actions
         if (fixes.isEmpty()) {
             updateState { copy(quickFixState = QuickFixState()) }
@@ -2137,12 +2144,19 @@ public class EditorViewModel(
         level: LanguageLevel,
     ): List<JavaAction> {
         val source = currentState.content
+        val offset = positionToOffset(source, position)
+        val descriptor = File(path).name == "module-info.java"
         val issue =
             withContext(Dispatchers.Default) {
-                val offset = positionToOffset(source, position)
-                unsupportedJavaFeatures(source, level, File(path).name == "module-info.java")
+                unsupportedJavaFeatures(source, level, descriptor)
                     .firstOrNull { offset in it.range.startOffset..it.range.endOffset }
-            } ?: return emptyList()
+            }
+        if (issue == null) {
+            if (descriptor || level.platformApi == null) return emptyList()
+            return inspectJavaApis(source, level, fixOffset = offset).issues.mapNotNull { finding ->
+                finding.fix?.let { JavaAction(it) }
+            }
+        }
         val version = level.version.toInt()
         return buildList {
             issue.fix?.let { add(JavaAction(it)) }
@@ -2387,6 +2401,7 @@ public class EditorViewModel(
         val action = pendingJavaActions.firstOrNull { it.fix === fix }
         if (action != null) {
             updateState { copy(quickFixState = QuickFixState()) }
+            if (pendingJavaLevel != currentJavaLevel()) return
             if (action.suggestion != null) {
                 emitEffect(action.suggestion)
             } else {
