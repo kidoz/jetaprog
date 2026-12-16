@@ -51,7 +51,9 @@ private val logger = KotlinLogging.logger {}
 
 private fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
-        "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs."
+        "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
+            "For a finding, request java_quick_fix with the same path, content and one-based line and column. " +
+            "Apply returned edits in order and revalidate before writing."
     }
 
 /**
@@ -88,7 +90,9 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "validate_java",
-            description = "Check Java syntax and platform APIs against the file's build without writing.",
+            description =
+                "Check Java syntax and platform APIs against the file's build without writing. " +
+                    "Use java_quick_fix at a reported line and column to request a replacement.",
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",
@@ -110,6 +114,8 @@ public fun registerIdeTools(
             text(validateAgentJava(resolved, content, level).summary)
         },
     )
+
+    server.tools.register(javaQuickFixTool(currentSession))
 
     server.tools.register(
         Tool(
@@ -595,7 +601,7 @@ private fun samePath(
     right: String,
 ): Boolean = runCatching { File(left).canonicalPath == File(right).canonicalPath }.getOrDefault(left == right)
 
-private fun languageOf(path: String): String =
+internal fun languageOf(path: String): String =
     LanguageDefinitionRegistry.detect(path)?.value
         ?: path.substringAfterLast('.', "").lowercase().ifEmpty { "plaintext" }
 

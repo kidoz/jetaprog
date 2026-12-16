@@ -83,6 +83,21 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - MCP tools cover file access, project context, diagnostics/inspections, search, debug,
   run-configuration discovery, and Gradle tasks; resources expose project/editor context
 
+### Java compatibility fixes over MCP
+
+1. Call `validate_java` with the project-relative `path` and full proposed `content`.
+2. Call `java_quick_fix` with the same draft and a finding’s one-based integer
+   `line` and `column`. Columns count UTF-16 code units.
+3. For an `available` result, match `sourceSha256` to the UTF-8 draft. Apply each
+   item in `edits` in the listed order, replacing the zero-based UTF-16 range
+   `[startOffset, endOffset)` with `newText`. Revalidate before requesting another
+   fix or using `write_file`. Both inspection tools leave files unchanged.
+
+The tool returns JSON as MCP text. The `before` field summarizes the submitted
+draft. A `no_fix` result has no edits. A verified edit reduces compiler errors at
+the target release without adding new ones in the isolated file check. The project
+build may still report other issues.
+
 ### Project permissions and agent data
 - Gradle discovery, sync and tasks share an approval prompt each time you open a Gradle project.
   Deny to keep editing without Gradle. Reopen to reconsider. This controls the IDE's Gradle

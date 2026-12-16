@@ -3,11 +3,13 @@ package su.kidoz.jetaprog.app.build.java
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.editor.quickfix.QuickFix
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import su.kidoz.jetaprog.plugins.java.JavaApiReport
 import su.kidoz.jetaprog.plugins.java.JavaLevelIssue
 import su.kidoz.jetaprog.plugins.java.inspectJavaApis
 import su.kidoz.jetaprog.plugins.java.unsupportedJavaFeatures
+import su.kidoz.jetaprog.plugins.java.verifiedJavaSyntaxFix
 import java.io.File
 import javax.tools.ToolProvider
 
@@ -22,6 +24,10 @@ internal fun JavaLevels.buildLevelFor(path: String): LanguageLevel? = forFile(pa
 internal data class JavaAgentValidation(
     val summary: String,
     val incompatible: Boolean = false,
+    /** Only populated for an explicit fix request on this exact source buffer. */
+    val fix: QuickFix? = null,
+    /** Visible findings for which review can request a rewrite, keyed by source offset. */
+    val fixLocations: Map<Int, String> = emptyMap(),
 ) {
     val warning: String? get() = summary.takeIf { incompatible }
 }
@@ -31,6 +37,7 @@ internal suspend fun validateAgentJava(
     path: String,
     source: String,
     level: LanguageLevel?,
+    fixOffset: Int? = null,
 ): JavaAgentValidation {
     if (level == null || (level.version.toIntOrNull() ?: 0) <= 0) {
         return JavaAgentValidation("Java compatibility unchecked. The build language level is unknown.")
@@ -50,9 +57,18 @@ internal suspend fun validateAgentJava(
                 if (descriptor) {
                     JavaApiReport(uncheckedReason = "Module descriptor.")
                 } else {
-                    inspectJavaApis(source, level)
+                    inspectJavaApis(source, level, fixOffset)
                 }
-            renderValidation(level, source, syntax, apis)
+            val report = renderValidation(level, source, syntax, apis)
+            if (fixOffset == null || descriptor) return@withContext report
+            val syntaxIssue = syntax.singleOrNull { fixOffset in it.range }
+            val fix =
+                if (syntaxIssue != null) {
+                    verifiedJavaSyntaxFix(source, level, syntaxIssue)
+                } else {
+                    apis.issues.singleOrNull { fixOffset in it.range }?.fix
+                }
+            report.copy(fix = fix)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
@@ -79,6 +95,7 @@ private fun renderValidation(
             range to "$symbol unavailable in the Java ${requireNotNull(api).release} API"
         }
     val findings = syntaxFindings + apiFindings
+    val fixLocations = mutableMapOf<Int, String>()
     val summary =
         buildString {
             append("Java ${level.version}")
@@ -106,10 +123,13 @@ private fun renderValidation(
                         newline = source.indexOf('\n', lineStart)
                     }
                     val column = range.startOffset - lineStart + 1
+                    if (syntax.any { it.range == range && it.fix != null } || apis.issues.any { it.range == range }) {
+                        fixLocations[range.startOffset] = "$line:$column"
+                    }
                     append("\n$line:$column  $message")
                 }
                 if (findings.size > MAX_FINDINGS) append("\n${findings.size - MAX_FINDINGS} more findings")
             }
         }
-    return JavaAgentValidation(summary, incompatible = findings.isNotEmpty())
+    return JavaAgentValidation(summary, incompatible = findings.isNotEmpty(), fixLocations = fixLocations)
 }
