@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,7 +14,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -40,6 +44,77 @@ class AgentReviewCardUiTest {
                     "Use syntax and APIs compatible with this file's build level.\n$warning",
                 ),
                 actions.single(),
+            )
+        }
+
+    @Test
+    fun javaFixPreviewInDarkTheme() = javaFixPreview(dark = true)
+
+    @Test
+    fun javaFixPreviewInLightTheme() = javaFixPreview(dark = false)
+
+    private fun javaFixPreview(dark: Boolean) =
+        runComposeUiTest {
+            val path = "/proj/src/Names.java"
+            val actions = mutableListOf<AgentIntent>()
+            val preview =
+                JavaFixPreview(
+                    path,
+                    42,
+                    "2:5 · Replace var with int",
+                    listOf(JavaFixDiff("    var n = 1;", "    int n = 1;", listOf("2:5 · Replace var with int"))),
+                )
+            val state =
+                AgentUiState(
+                    workspacePath = "/proj",
+                    javaReviewWarnings =
+                        mapOf(path to "Java 8 · main · full file\n2:5  Local variable type inference · Java 10+"),
+                    javaFixLocations = mapOf(path to mapOf(18 to "2:5")),
+                )
+            val current = mutableStateOf(state)
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.agentTranscriptCompactWidth.dp, Dimensions.agentApprovalMinHeight.dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        AgentReviewPanel(
+                            current.value,
+                            { intent ->
+                                actions += intent
+                                current.value =
+                                    if (intent is AgentIntent.PreviewJavaFix) {
+                                        state.copy(
+                                            javaFixPreview = preview,
+                                        )
+                                    } else {
+                                        state
+                                    }
+                            },
+                            emptyList(),
+                            emptyList(),
+                        )
+                    }
+                }
+            }
+            onNodeWithText("Apply fix").assertDoesNotExist()
+            onNodeWithText("Preview fix at 2:5").assertIsDisplayed().performClick()
+            onNodeWithText("-     var n = 1;").assertIsDisplayed()
+            onNodeWithText("+     int n = 1;").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-java-fix-${if (dark) "dark" else "light"}")
+            onNodeWithText("Cancel").assertIsDisplayed().performClick()
+            onNodeWithText("Apply fix").assertDoesNotExist()
+            onNodeWithText("Preview fix at 2:5").performClick()
+            onNodeWithText("Apply fix").assertIsDisplayed().performClick()
+            assertEquals(
+                listOf(
+                    AgentIntent.PreviewJavaFix(path, 18),
+                    AgentIntent.CancelJavaFix(42),
+                    AgentIntent.PreviewJavaFix(path, 18),
+                    AgentIntent.ApplyJavaFix(42),
+                ),
+                actions,
             )
         }
 

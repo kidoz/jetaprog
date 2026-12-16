@@ -68,8 +68,22 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - ACP agent workspace with session history, recovery, approvals, queues, checkpoints,
   Git worktrees, and change review
 - Java agent edits use the target source set’s build level. Full-file approval prompts
-  flag unsupported syntax and platform APIs. In ACP, open `/review` and choose **Add to feedback** to
-  include findings in an editable revision request. MCP clients can call `validate_java`
+  flag unsupported syntax and platform APIs. Choose **Preview fix** to compare
+  the affected lines and see any remaining findings. For multiple findings,
+  choose **Preview fixes together** and select locations from the displayed
+  findings (up to five). JetaProg checks each change against the updated draft,
+  skips overlapping or unverified edits, and shows the number of fixes included.
+  **Write with fix** saves one correction. **Write with 2 fixes**, for example,
+  saves both corrections in one write. **Write original** keeps the agent’s
+  proposal and **Deny** rejects the write. **Close preview**
+  leaves the request pending. External tools that only ask for permission can
+  show a preview, but approving them authorizes their original request.
+- Once the agent finishes, open `/review` and choose **Preview fix** beside a
+  Java finding in **Agent changes**. **Apply fix**
+  writes the displayed correction and rechecks the file. The file stays pending
+  for Keep or Revert. **Cancel** leaves it unchanged. Use **Add to feedback** to
+  request a revision, including when a fix cannot be verified or the affected
+  lines exceed 8,192 characters. MCP clients can call `validate_java`
   with `path` and full `content` before writing. Checks cover selected syntax features
   and standard library symbols resolvable by the IDE's JDK. They may include existing
   issues. They do not run the project build or load project dependencies.

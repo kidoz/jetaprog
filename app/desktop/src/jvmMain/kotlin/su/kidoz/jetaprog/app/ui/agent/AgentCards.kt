@@ -85,6 +85,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentGoalStatus
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -549,13 +551,13 @@ private fun DecisionPill(decision: DiffDecision) {
  * An approval card. Each [Block.Approval.choices] entry is one outcome, sent back with its option id.
  *
  * @param block The permission gate to show.
- * @param onSelect Called with the ACP option id of the button the user picked.
+ * @param dispatch Routes permission decisions and local Java previews separately.
  */
 @Composable
 internal fun ApprovalCard(
     block: Block.Approval,
+    dispatch: (AgentIntent) -> Unit,
     choicesModifier: Modifier = Modifier,
-    onSelect: (optionId: String) -> Unit,
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadiusLarge.dp)
     val colors = LocalIntelliJColors.current
@@ -605,13 +607,27 @@ internal fun ApprovalCard(
                 block.javaWarning?.let { Text(it, color = colors.warning, style = MaterialTheme.typography.bodySmall) }
             }
         }
+        if (!block.resolved && block.javaFixLocations.isNotEmpty()) {
+            JavaApprovalActions(block, dispatch)
+        }
         if (!block.resolved) {
             val action =
                 when (block.kind) {
-                    PermissionKind.READ -> "Read or search the workspace."
-                    PermissionKind.EDIT -> "Change files in this workspace."
-                    PermissionKind.RUN -> "Run a command in this workspace."
-                    null -> if (block.command.isNullOrBlank()) "Review this tool request." else "Run a command."
+                    PermissionKind.READ -> {
+                        "Read or search the workspace."
+                    }
+
+                    PermissionKind.EDIT -> {
+                        if (block.canWriteJavaFix) "Write this file once." else "Change files in this workspace."
+                    }
+
+                    PermissionKind.RUN -> {
+                        "Run a command in this workspace."
+                    }
+
+                    null -> {
+                        if (block.command.isNullOrBlank()) "Review this tool request." else "Run a command."
+                    }
                 }
             val recurring = block.choices.firstOrNull { it.role == ApprovalChoiceRole.ALLOW_ALWAYS }
             val scope =
@@ -641,8 +657,90 @@ internal fun ApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
-                block.choices.forEach { choice -> ApprovalChoiceButton(choice) { onSelect(choice.optionId) } }
+                val preview = block.javaFixPreview?.takeIf { block.canWriteJavaFix }
+                if (preview != null && preview.diffs.isNotEmpty()) {
+                    val label = if (preview.fixCount == 1) "Write with fix" else "Write with ${preview.fixCount} fixes"
+                    GradientButton(label, Icons.Default.Check) {
+                        dispatch(AgentIntent.WriteWithJavaFix(block.id, preview.id))
+                    }
+                }
+                block.choices.forEach { choice ->
+                    val select = { dispatch(AgentIntent.SelectApproval(block.id, choice.optionId)) }
+                    if (preview != null && choice.role == ApprovalChoiceRole.ALLOW_ONCE) {
+                        PillButton(
+                            "Write original",
+                            null,
+                            colors.buttonBackground,
+                            colors.textPrimary,
+                            select,
+                            bordered = true,
+                        )
+                    } else {
+                        ApprovalChoiceButton(choice, select)
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun JavaApprovalActions(
+    block: Block.Approval,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            val selected = block.javaFixPreview?.selectedOffsets.orEmpty()
+            if (selected.isEmpty()) {
+                if (block.javaFixLocations.size > 1) {
+                    IntelliJButton(
+                        "Preview fixes together",
+                        onClick = { dispatch(AgentIntent.PreviewApprovalFixes(block.id, block.javaFixLocations.keys)) },
+                    )
+                }
+                for ((offset, location) in block.javaFixLocations) {
+                    IntelliJButton(
+                        "Preview fix at $location",
+                        onClick = { dispatch(AgentIntent.PreviewApprovalFix(block.id, offset)) },
+                    )
+                }
+            } else {
+                for ((offset, location) in block.javaFixLocations) {
+                    IntelliJCheckbox(
+                        label = location,
+                        accessibleLabel = "Include fix at $location",
+                        checked = offset in selected,
+                        enabled = offset !in selected || selected.size > 1,
+                        onCheckedChange = { checked ->
+                            val offsets = if (checked) selected + offset else selected - offset
+                            dispatch(AgentIntent.PreviewApprovalFixes(block.id, offsets))
+                        },
+                    )
+                }
+            }
+            block.javaFixPreview?.let { preview ->
+                IntelliJButton(
+                    "Close preview",
+                    onClick = { dispatch(AgentIntent.CancelApprovalFix(block.id, preview.id)) },
+                )
+            }
+        }
+        block.javaFixPreview?.let { preview ->
+            if (!block.canWriteJavaFix && preview.diffs.isNotEmpty()) {
+                Text(
+                    "Preview only. This tool controls the write. Allowing it approves the original code.",
+                    color = LocalIntelliJColors.current.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            JavaFixDetails(preview)
         }
     }
 }

@@ -548,6 +548,12 @@ public sealed interface Block {
         val decisionLabel: String? = null,
         /** Build-level findings for a complete proposed Java source file, when supplied. */
         val javaWarning: String? = null,
+        /** Source offsets and one-based coordinates for this request only. */
+        val javaFixLocations: Map<Int, String> = emptyMap(),
+        /** Local preview discarded when the approval resolves. */
+        val javaFixPreview: JavaFixPreview? = null,
+        /** Only IDE-owned file writes can substitute the verified content. */
+        val canWriteJavaFix: Boolean = false,
     ) : Block {
         /** Most specific detail to preview when the request is collapsed. */
         internal val preview: String
@@ -818,6 +824,10 @@ public data class AgentUiState(
     val reviewCounts: Map<String, ReviewDelta> = emptyMap(),
     /** Compatibility findings for pending full-file Java writes in this checkout. */
     val javaReviewWarnings: Map<String, String> = emptyMap(),
+    /** Candidate offsets and one-based locations for each pending Java file. */
+    val javaFixLocations: Map<String, Map<Int, String>> = emptyMap(),
+    /** The one local correction currently being reviewed. */
+    val javaFixPreview: JavaFixPreview? = null,
     /**
      * Per-hunk review for pending files, keyed by absolute path.
      *
@@ -884,8 +894,52 @@ public data class AgentReviewHunk(
     val newLines: List<String>,
 )
 
+/**
+ * One Java compatibility check in review or approval. Only verified changes have [diffs].
+ * [id] identifies this preview, so a delayed click cannot approve a different change.
+ */
+@Immutable
+public data class JavaFixPreview(
+    val path: String,
+    val id: Long,
+    val title: String,
+    val diffs: List<JavaFixDiff> = emptyList(),
+    /** Other compatibility findings after the previewed changes, if checked before approval. */
+    val remainingWarning: String? = null,
+    /** Original source offsets selected for a combined preview. Empty for individual previews. */
+    val selectedOffsets: Set<Int> = emptySet(),
+) {
+    /** Number of verified fixes, including changes sharing a source line. */
+    public val fixCount: Int get() = diffs.sumOf { it.labels.size }
+}
+
+/** Complete affected lines in the pending snapshot and the verified replacement. */
+@Immutable
+public data class JavaFixDiff(
+    val before: String,
+    val after: String,
+    /** Location and description of each fix represented in these lines. */
+    val labels: List<String>,
+)
+
 /** User intents for the agent surface. */
 public sealed interface AgentIntent {
+    /** Check one finding against the recorded Java source, without writing. */
+    public data class PreviewJavaFix(
+        val path: String,
+        val offset: Int,
+    ) : AgentIntent
+
+    /** Apply exactly the preview the user approved. */
+    public data class ApplyJavaFix(
+        val id: Long,
+    ) : AgentIntent
+
+    /** Discard a preview or cancel its pending analysis. */
+    public data class CancelJavaFix(
+        val id: Long,
+    ) : AgentIntent
+
     /** Requests a new value for an advertised boolean setting. */
     public data class SetBooleanConfigOption(
         /** Setting identifier. */
@@ -1116,6 +1170,30 @@ public sealed interface AgentIntent {
     public data class SelectApproval(
         val callId: String,
         val optionId: String,
+    ) : AgentIntent
+
+    /** Check one finding in a pending full-file approval. */
+    public data class PreviewApprovalFix(
+        val callId: String,
+        val offset: Int,
+    ) : AgentIntent
+
+    /** Preview the selected Java findings together using the original pending source offsets. */
+    public data class PreviewApprovalFixes(
+        val callId: String,
+        val offsets: Set<Int>,
+    ) : AgentIntent
+
+    /** Discard this preview without answering the permission request. */
+    public data class CancelApprovalFix(
+        val callId: String,
+        val previewId: Long,
+    ) : AgentIntent
+
+    /** Authorize one IDE-owned write of the exact corrected draft shown in the approval. */
+    public data class WriteWithJavaFix(
+        val callId: String,
+        val previewId: Long,
     ) : AgentIntent
 
     /** Change a permission kind's policy. */

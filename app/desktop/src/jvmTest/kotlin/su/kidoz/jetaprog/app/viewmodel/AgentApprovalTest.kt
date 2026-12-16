@@ -24,17 +24,24 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
+import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.acp.protocol.PermissionOption
 import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
 import su.kidoz.jetaprog.acp.protocol.PermissionOutcome
 import su.kidoz.jetaprog.acp.protocol.PermissionToolCall
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionRequest
+import su.kidoz.jetaprog.acp.protocol.SessionNotification
+import su.kidoz.jetaprog.acp.protocol.SessionUpdate
+import su.kidoz.jetaprog.acp.protocol.ToolCallContent
+import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
+import su.kidoz.jetaprog.acp.protocol.ToolKind
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoice
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoiceRole
 import su.kidoz.jetaprog.app.ui.agent.Block
+import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
@@ -491,10 +498,10 @@ class AgentApprovalTest {
             val viewModel = streamingViewModel()
             files["/proj/src/Reader.kt"] = "old"
             val staleWrite = WriteTextFileRequest("old-session", "/proj/src/Reader.kt", "new")
-            kotlin.test.assertFailsWith<su.kidoz.jetaprog.acp.protocol.AcpRequestException> {
+            kotlin.test.assertFailsWith<AcpRequestException> {
                 viewModel.writeTextFile(staleWrite)
             }
-            kotlin.test.assertFailsWith<su.kidoz.jetaprog.acp.protocol.AcpRequestException> {
+            kotlin.test.assertFailsWith<AcpRequestException> {
                 viewModel.requestPermission(runRequest("stale").copy(sessionId = "old-session"))
             }
             assertEquals("old", files["/proj/src/Reader.kt"])
@@ -515,7 +522,7 @@ class AgentApprovalTest {
                 )
             viewModel.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
             runCurrent()
-            kotlin.test.assertFailsWith<su.kidoz.jetaprog.acp.protocol.AcpRequestException> {
+            kotlin.test.assertFailsWith<AcpRequestException> {
                 viewModel.writeTextFile(WriteTextFileRequest("s1", path, "dirty overwrite"))
             }
             assertEquals("old", files[path])
@@ -525,6 +532,592 @@ class AgentApprovalTest {
             viewModel.writeTextFile(WriteTextFileRequest("s1", path, "agent content"))
             assertEquals("agent content", files[path])
             assertEquals(listOf(listOf(path)), reloaded)
+        }
+
+    private val javaPath = "/proj/src/Names.java"
+    private val javaDraft = "class Names {\r\n    Object names = java.util.List.of(1, 2);\r\n}"
+
+    private suspend fun AgentSessionViewModel.previewApproval(id: String): JavaFixPreview {
+        val offset = approval(this, id).javaFixLocations.keys.first()
+        dispatch(AgentIntent.PreviewApprovalFix(id, offset))
+        state.first { approval(this, id).javaFixPreview?.diffs?.isNotEmpty() == true }
+        return requireNotNull(approval(this, id).javaFixPreview)
+    }
+
+    private suspend fun AgentSessionViewModel.previewTogether(
+        id: String,
+        offsets: Set<Int> = approval(this, id).javaFixLocations.keys,
+    ): JavaFixPreview {
+        val previous = approval(this, id).javaFixPreview?.id
+        dispatch(AgentIntent.PreviewApprovalFixes(id, offsets))
+        state.first {
+            val current = approval(this, id).javaFixPreview
+            current != null && current.id != previous && !current.title.startsWith("Checking")
+        }
+        return requireNotNull(approval(this, id).javaFixPreview)
+    }
+
+    @Test
+    fun oneWriteIncludesVerifiedSyntaxAndApiFixesOnSharedAndDistantLines() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val writes = mutableListOf<String>()
+            val vm = streamingViewModel(onWorkspaceFilesChanged = { writes += files.getValue(javaPath) })
+            val line = "    void f() { var n = 1; var m = 2L; }"
+            val gap = "    // untouched " + "x".repeat(9000)
+            val api = "    Object names = java.util.List.of(1, 2);"
+            val draft = listOf("class Names {", line, gap, api, "}").joinToString("\r\n")
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewTogether(id)
+            assertEquals(3, preview.fixCount, preview.title)
+            assertEquals(3, preview.selectedOffsets.size)
+            assertEquals(listOf(line, api), preview.diffs.map { it.before })
+            assertEquals(
+                2,
+                preview.diffs
+                    .first()
+                    .labels.size,
+            )
+            assertEquals("    void f() { int n = 1; long m = 2L; }", preview.diffs.first().after)
+            assertContains(preview.diffs.last().after, "unmodifiableList(java.util.Arrays.asList(1, 2))")
+            assertEquals(null, preview.remainingWarning)
+            assertTrue(writes.isEmpty())
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            val expected = preview.diffs.fold(draft) { text, diff -> text.replace(diff.before, diff.after) }
+            assertEquals(listOf(expected), writes)
+            assertEquals(expected, files[javaPath])
+            assertEquals("Approved with 3 Java fixes", approval(vm, id).decisionLabel)
+        }
+
+    @Test
+    fun changingBatchSelectionInvalidatesThePreviousApprovalAndKeepsUnsafeCalls() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val draft =
+                """
+                class Names {
+                    Object safe = java.util.List.of(1, 2);
+                    Object unsafe = java.util.Set.of(1, 1);
+                    void f() { var x = 1; var y = 2L; }
+                }
+                """.trimIndent()
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val first = vm.previewTogether(id)
+            assertEquals(4, first.selectedOffsets.size)
+            assertEquals(3, first.fixCount, first.title)
+            assertContains(first.remainingWarning.orEmpty(), "java.util.Set.of")
+            val selected = setOf(draft.indexOf("var x"), draft.indexOf("var y"))
+            val second = vm.previewTogether(id, selected)
+            assertEquals(2, second.fixCount)
+            assertContains(second.remainingWarning.orEmpty(), "java.util.List.of")
+            assertContains(second.remainingWarning.orEmpty(), "java.util.Set.of")
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, first.id))
+            runCurrent()
+            assertFalse(write.isCompleted)
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, second.id))
+            write.await()
+            assertEquals(draft.replace("var x", "int x").replace("var y", "long y"), files[javaPath])
+            val review = vm.state.first { javaPath in it.javaReviewWarnings }
+            assertEquals(second.remainingWarning, review.javaReviewWarnings[javaPath])
+        }
+
+    @Test
+    fun nestedRewritesLeaveTheOuterCallForAnotherReview() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val draft = """class Names { Object a = java.util.List.of((String) "x".repeat(2)); }"""
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewTogether(id)
+            assertEquals(2, preview.selectedOffsets.size)
+            assertEquals(1, preview.fixCount)
+            assertContains(preview.remainingWarning.orEmpty(), "java.util.List.of")
+            val after = preview.diffs.single().after
+            assertContains(after, "java.util.List.of((String) java.lang.String.join")
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            assertEquals(after, files[javaPath])
+        }
+
+    @Test
+    fun oversizedCombinedPreviewRequiresANarrowerSelection() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val padding = " ".repeat(4200)
+            val draft = "class Names { void f() {\n${padding}var n = 1;\n${padding}var m = 2L;\n} }"
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewTogether(id)
+            assertEquals(0, preview.fixCount)
+            assertContains(preview.title, "too large")
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            runCurrent()
+            assertFalse(write.isCompleted)
+            val smaller = vm.previewTogether(id, setOf(draft.indexOf("var m")))
+            assertEquals(1, smaller.fixCount)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, smaller.id))
+            write.await()
+            assertEquals(draft.replace("var m", "long m"), files[javaPath])
+        }
+
+    @Test
+    fun batchWithNoSafeChangesCannotBeWritten() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val draft = "class Names { Object a = java.util.Set.of(1, 1); Object b = java.util.Set.of(2, 2); }"
+            val write =
+                async {
+                    kotlin.test.assertFailsWith<AcpRequestException> {
+                        vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft))
+                    }
+                }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            vm.dispatch(AgentIntent.PreviewApprovalFixes(id, setOf(-1)))
+            runCurrent()
+            assertEquals(null, approval(vm, id).javaFixPreview)
+            val preview = vm.previewTogether(id)
+            assertEquals(0, preview.fixCount)
+            assertContains(preview.title, "No verified fix")
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            runCurrent()
+            assertFalse(write.isCompleted)
+            vm.dispatch(AgentIntent.SelectApproval(id, "reject"))
+            write.await()
+            assertFalse(javaPath in files)
+        }
+
+    @Test
+    fun approvedCorrectionIsTheOnlyWriteAndTheCheckpointRecognizesIt() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val peer = ApprovalTransport()
+            val writes = mutableListOf<String>()
+            val vm = streamingViewModel(peer, onWorkspaceFilesChanged = { writes += files.getValue(javaPath) })
+            val old = "class Names {}"
+            files[javaPath] = old
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, javaDraft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            assertTrue(approval(vm, id).canWriteJavaFix)
+            val preview = vm.previewApproval(id)
+            val diff = preview.diffs.single()
+            assertContains(diff.after, "unmodifiableList")
+            assertEquals(null, preview.remainingWarning)
+            assertEquals(old, files[javaPath])
+            assertTrue(writes.isEmpty())
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            val corrected = javaDraft.replace(diff.before, diff.after)
+            assertEquals(listOf(corrected), writes)
+            assertEquals(corrected, files[javaPath])
+            assertEquals("Approved with Java fix", approval(vm, id).decisionLabel)
+            assertEquals(null, approval(vm, id).javaFixPreview)
+            assertTrue(approval(vm, id).javaFixLocations.isEmpty())
+            assertTrue(
+                vm.state.value.reviewFileHunks
+                    .getValue(javaPath)
+                    .single()
+                    .newLines
+                    .contains(diff.after),
+            )
+            peer.release.complete(Unit)
+            vm.state.first { !it.isStreaming }
+            val user =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .single()
+            vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            assertEquals(old, files[javaPath])
+        }
+
+    @Test
+    fun matchingDiffCardsShowTheSavedCorrectionRegardlessOfNotificationOrder() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+
+            suspend fun report(
+                id: String,
+                proposed: String,
+            ) {
+                vm.sessionUpdate(
+                    SessionNotification(
+                        sessionId = "s1",
+                        update =
+                            SessionUpdate.ToolCallStart(
+                                toolCallId = id,
+                                title = "Write Names.java",
+                                kind = ToolKind.EDIT,
+                                status = ToolCallStatus.IN_PROGRESS,
+                                content = listOf(ToolCallContent(type = "diff", path = javaPath, newText = proposed)),
+                            ),
+                    ),
+                )
+            }
+            report("early", javaDraft)
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, javaDraft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewApproval(id)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            report("late", javaDraft)
+            report("another", "class Other {}")
+            val diffs =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.Agent>()
+                    .flatMap { it.blocks }
+                    .filterIsInstance<Block.Diff>()
+            assertEquals(3, diffs.size)
+            for (diff in diffs.take(2)) {
+                assertEquals(javaDraft, diff.newText)
+                assertTrue(diff.lines.any { "unmodifiableList" in it.text })
+            }
+            assertEquals(
+                "class Other {}",
+                diffs
+                    .last()
+                    .lines
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun correctedDraftShowsRemainingFindingsAndRechecksThemAfterWriting() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val draft = "class Names { void f() { var n = 1; } Object names = java.util.List.of(); }"
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewApproval(id)
+            assertContains(preview.remainingWarning.orEmpty(), "java.util.List.of")
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            assertEquals(draft.replace("var", "int"), files[javaPath])
+            val review = vm.state.first { javaPath in it.javaReviewWarnings }
+            assertEquals(preview.remainingWarning, review.javaReviewWarnings[javaPath])
+        }
+
+    @Test
+    fun cancelledPreviewAndOldClicksCannotChangeAnOriginalApproval() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, javaDraft)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val first = vm.previewApproval(id)
+            vm.dispatch(AgentIntent.CancelApprovalFix(id, first.id))
+            runCurrent()
+            assertEquals(null, approval(vm, id).javaFixPreview)
+            val second = vm.previewApproval(id)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, first.id))
+            runCurrent()
+            assertEquals(second, approval(vm, id).javaFixPreview)
+            assertFalse(write.isCompleted)
+            assertFalse(javaPath in files)
+            vm.dispatch(AgentIntent.SelectApproval(id, "allow"))
+            write.await()
+            assertEquals(javaDraft, files[javaPath])
+        }
+
+    @Test
+    fun externalPermissionCanPreviewButOnlyAnOfferedOptionCanResolveIt() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val input =
+                buildJsonObject {
+                    put("file_path", javaPath)
+                    put("content", javaDraft)
+                }
+            val request =
+                RequestPermissionRequest(
+                    "s1",
+                    PermissionToolCall("external", rawInput = input),
+                    listOf(PermissionOption("reject-one", "Deny", PermissionOptionKind.REJECT_ONCE)),
+                )
+            val response = async { vm.requestPermission(request) }
+            vm.state.first { "external" in approvalIds(vm) }
+            val preview = vm.previewApproval("external")
+            assertFalse(approval(vm, "external").canWriteJavaFix)
+            vm.dispatch(AgentIntent.WriteWithJavaFix("external", preview.id))
+            runCurrent()
+            assertFalse(response.isCompleted)
+            vm.dispatch(AgentIntent.SelectApproval("external", "reject-one"))
+            assertEquals(PermissionOutcome.Selected("reject-one"), response.await().outcome)
+            assertFalse(javaPath in files)
+        }
+
+    @Test
+    fun staleFileLevelOrUnsavedChangesRejectCorrectedWrites() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            var dirty = false
+            val vm = streamingViewModel(isEditorDirty = { dirty })
+            val request = WriteTextFileRequest("s1", javaPath, javaDraft)
+            for (reason in listOf("disk", "level", "dirty")) {
+                dirty = false
+                javaLevel = javaLevel.copy(version = "8")
+                files.remove(javaPath)
+                val previous = approvalIds(vm)
+                val write =
+                    async {
+                        kotlin.test.assertFailsWith<AcpRequestException> { vm.writeTextFile(request) }
+                    }
+                vm.state.first { approvalIds(vm).size > previous.size }
+                val id = (approvalIds(vm) - previous.toSet()).single()
+                val preview = vm.previewApproval(id)
+                when (reason) {
+                    "disk" -> files[javaPath] = "class Manual {}"
+                    "level" -> javaLevel = javaLevel.copy(version = "17")
+                    "dirty" -> dirty = true
+                }
+                vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+                write.await()
+                assertEquals(if (reason == "disk") "class Manual {}" else null, files[javaPath])
+            }
+        }
+
+    @Test
+    fun stopDiscardsAnApprovalPreviewAndDeniesLateConfirmation() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val write =
+                async {
+                    kotlin.test.assertFailsWith<AcpRequestException> {
+                        vm.writeTextFile(WriteTextFileRequest("s1", javaPath, javaDraft))
+                    }
+                }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val id = approvalIds(vm).single()
+            val preview = vm.previewApproval(id)
+            vm.dispatch(AgentIntent.Stop)
+            vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
+            write.await()
+            assertEquals("Cancelled", approval(vm, id).decisionLabel)
+            assertEquals(null, approval(vm, id).javaFixPreview)
+            assertFalse(javaPath in files)
+        }
+
+    private suspend fun TestScope.pendingJavaReview(
+        draft: String = javaDraft,
+        dirty: (String) -> Boolean = { false },
+        reload: (List<String>) -> Unit = {},
+    ): AgentSessionViewModel {
+        javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+        val peer = ApprovalTransport()
+        val vm = streamingViewModel(peer, dirty, reload)
+        vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
+        runCurrent()
+        vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft))
+        vm.state.first { javaPath in it.javaReviewWarnings }
+        vm.dispatch(AgentIntent.ShowReview)
+        runCurrent()
+        val offset =
+            vm.state.value.javaFixLocations
+                .getValue(javaPath)
+                .keys
+                .first()
+        vm.dispatch(AgentIntent.PreviewJavaFix(javaPath, offset))
+        runCurrent()
+        assertEquals(null, vm.state.value.javaFixPreview)
+        peer.release.complete(Unit)
+        vm.state.first { !it.isStreaming }
+        return vm
+    }
+
+    private suspend fun AgentSessionViewModel.previewFix(): JavaFixPreview {
+        val offset =
+            state.value.javaFixLocations
+                .getValue(javaPath)
+                .keys
+                .first()
+        dispatch(AgentIntent.PreviewJavaFix(javaPath, offset))
+        return requireNotNull(state.first { it.javaFixPreview?.diffs?.isNotEmpty() == true }.javaFixPreview)
+    }
+
+    @Test
+    fun reviewFixPreservesThePendingBaselineAndCheckpoint() =
+        runTest {
+            val original = "class Names {}"
+            files[javaPath] = original
+            val reloaded = mutableListOf<String>()
+            val vm = pendingJavaReview(reload = { reloaded.addAll(it) })
+            val preview = vm.previewFix()
+            val diff = preview.diffs.single()
+            assertEquals("    Object names = java.util.List.of(1, 2);", diff.before)
+            assertContains(diff.after, "unmodifiableList(java.util.Arrays.asList(1, 2))")
+            assertEquals(javaDraft, files[javaPath])
+            reloaded.clear()
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            runCurrent()
+            assertEquals(javaDraft.replace(diff.before, diff.after), files[javaPath])
+            assertEquals(listOf(javaPath), reloaded)
+            assertEquals(null, vm.state.value.javaFixPreview)
+            assertTrue(javaPath !in vm.state.value.javaReviewWarnings)
+            val hunk =
+                vm.state.value.reviewFileHunks
+                    .getValue(javaPath)
+                    .single()
+            assertEquals(listOf(original), hunk.oldLines)
+            assertTrue(diff.after in hunk.newLines)
+            val user =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .single()
+            vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            assertEquals(original, files[javaPath])
+        }
+
+    @Test
+    fun cancellationAndStaleClicksCannotApproveAnotherFix() =
+        runTest {
+            val draft = "class Names { void f() { var n = 1; } Object names = java.util.List.of(); }"
+            val vm = pendingJavaReview(draft)
+            val first = vm.previewFix()
+            vm.dispatch(AgentIntent.CancelJavaFix(first.id))
+            runCurrent()
+            assertEquals(null, vm.state.value.javaFixPreview)
+            val second = vm.previewFix()
+            vm.dispatch(AgentIntent.ApplyJavaFix(first.id))
+            runCurrent()
+            assertEquals(draft, files[javaPath])
+            assertEquals(second, vm.state.value.javaFixPreview)
+            vm.dispatch(AgentIntent.ApplyJavaFix(second.id))
+            runCurrent()
+            assertEquals(draft.replace("var", "int"), files[javaPath])
+            val updated = vm.state.first { javaPath in it.javaReviewWarnings }
+            assertEquals(
+                listOf(files.getValue(javaPath).indexOf("of(")),
+                updated.javaFixLocations
+                    .getValue(javaPath)
+                    .keys
+                    .toList(),
+            )
+            val last = vm.previewFix()
+            vm.dispatch(AgentIntent.HideReview)
+            vm.dispatch(AgentIntent.ApplyJavaFix(last.id))
+            runCurrent()
+            assertEquals(null, vm.state.value.javaFixPreview)
+            assertEquals(draft.replace("var", "int"), files[javaPath])
+        }
+
+    @Test
+    fun changedLevelDirtyEditorAndDivergentDiskBlockWrites() =
+        runTest {
+            var dirty = false
+            val vm = pendingJavaReview(dirty = { dirty })
+            val first = vm.previewFix()
+            dirty = true
+            vm.dispatch(AgentIntent.ApplyJavaFix(first.id))
+            runCurrent()
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "unsaved",
+            )
+            assertEquals(javaDraft, files[javaPath])
+            dirty = false
+            val second = vm.previewFix()
+            files[javaPath] = "class Manual {}"
+            vm.dispatch(AgentIntent.ApplyJavaFix(second.id))
+            runCurrent()
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "changed",
+            )
+            assertEquals("class Manual {}", files[javaPath])
+            files[javaPath] = javaDraft
+            val third = vm.previewFix()
+            javaLevel = javaLevel.copy(version = "17", platformApi = PlatformApi(17))
+            vm.dispatch(AgentIntent.ApplyJavaFix(third.id))
+            runCurrent()
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "build level",
+            )
+            assertEquals(javaDraft, files[javaPath])
+            vm.refreshJavaReview()
+            assertEquals(null, vm.state.value.javaFixPreview)
+            assertTrue(
+                vm.state.value.javaFixLocations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun failedWriteLeavesPendingReviewUnchanged() =
+        runTest {
+            val vm = pendingJavaReview()
+            val preview = vm.previewFix()
+            coEvery { fileSystem.writeText(javaPath, any(), any()) } returns
+                Result.failure(IllegalStateException("read only"))
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            runCurrent()
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "read only",
+            )
+            assertEquals(javaDraft, files[javaPath])
+            assertTrue(javaPath in vm.state.value.javaReviewWarnings)
+        }
+
+    @Test
+    fun multilineMapPreviewShowsTheCompleteRewriteAndPreservesLineEndings() =
+        runTest {
+            val draft = "class Names {\r\n    Object m = java.util.Map.of(1, 2,\r\n        3, 4);\r\n}"
+            val vm = pendingJavaReview(draft)
+            val preview = vm.previewFix()
+            val diff = preview.diffs.single()
+            assertEquals("    Object m = java.util.Map.of(1, 2,\r\n        3, 4);", diff.before)
+            assertContains(diff.after, "unmodifiableMap")
+            assertContains(diff.after, "Collectors.toMap")
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            runCurrent()
+            assertEquals(draft.replace(diff.before, diff.after), files[javaPath])
+            assertFalse(files.getValue(javaPath).replace("\r\n", "").contains('\n'))
+        }
+
+    @Test
+    fun unsafeReplacementHasNoApplyAction() =
+        runTest {
+            val draft = "class Names { Object names = java.util.Set.of(1, 1); }"
+            val vm = pendingJavaReview(draft)
+            vm.dispatch(AgentIntent.PreviewJavaFix(javaPath, draft.indexOf("of(")))
+            val state = vm.state.first { it.javaFixPreview?.title?.contains("No verified fix") == true }
+            val preview = requireNotNull(state.javaFixPreview)
+            assertTrue(preview.diffs.isEmpty())
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            runCurrent()
+            assertEquals(draft, files[javaPath])
         }
 
     private fun TestScope.streamingViewModel(

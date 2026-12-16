@@ -486,7 +486,7 @@ internal fun AgentSurfaceContent(
                     IntelliJButton("Hide request", hide, modifier = Modifier.focusRequester(close))
                     Spacer(Modifier.height(Spacing.sm.dp))
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        ApprovalCard(approval) { dispatch(AgentIntent.SelectApproval(approval.id, it)) }
+                        ApprovalCard(approval, dispatch)
                     }
                 }
             }

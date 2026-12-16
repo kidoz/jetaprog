@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.app.agent.AgentGoalStatus
 import su.kidoz.jetaprog.app.agent.AgentHistoryMessage
 import su.kidoz.jetaprog.app.agent.AgentHistoryRole
 import su.kidoz.jetaprog.app.agent.AgentHistoryStore
+import su.kidoz.jetaprog.app.agent.AgentJavaApproval
 import su.kidoz.jetaprog.app.agent.AgentJavaReview
 import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.AgentMessageCheckpoints
@@ -112,6 +113,7 @@ import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
 import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
+import su.kidoz.jetaprog.app.agent.JavaFixCandidate
 import su.kidoz.jetaprog.app.agent.JvmAgentTerminalManager
 import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENTS_PER_MESSAGE
 import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENT_BYTES
@@ -131,6 +133,7 @@ import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
+import su.kidoz.jetaprog.app.agent.prepareJavaFixes
 import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
@@ -172,6 +175,7 @@ import su.kidoz.jetaprog.app.ui.agent.GOAL_FAILED_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_PLAN_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.GOAL_ROUND_LIMIT
 import su.kidoz.jetaprog.app.ui.agent.GoalCommand
+import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.ModeOption
 import su.kidoz.jetaprog.app.ui.agent.ModelOption
@@ -343,6 +347,8 @@ public class AgentSessionViewModel(
     private var conversationSessionId: String? = null
     private var recordId: String? = null
     private var sessionChangeJob: Job? = null
+    private var approvalPreviewId = 0L
+    private val writeMutex = Mutex()
     private val pendingApprovals = mutableMapOf<String, PendingApproval>()
 
     /** Serializes the claim of a new turn without blocking cancellation intents. */
@@ -392,8 +398,14 @@ public class AgentSessionViewModel(
     /** Full-file baselines and expected contents used by Keep and Revert. */
     private val fileReview = AgentFileReview()
     private val javaReview =
-        AgentJavaReview(scope, javaBuildLevel) { warnings ->
-            _state.update { it.copy(javaReviewWarnings = warnings) }
+        AgentJavaReview(scope, javaBuildLevel) { reports, preview ->
+            _state.update { state ->
+                state.copy(
+                    javaReviewWarnings = reports.mapValues { it.value.summary },
+                    javaFixLocations = reports.mapValues { it.value.fixLocations },
+                    javaFixPreview = preview,
+                )
+            }
         }
     private var workspaceReviewEpoch = 0
     private var workspaceRequest = 0
@@ -404,6 +416,9 @@ public class AgentSessionViewModel(
 
     /** Paths whose edit permission was already granted for an upcoming write. */
     private val approvedEditPaths = mutableMapOf<String, Int>()
+
+    /** Full-file diffs can arrive on either side of the write callback during this turn. */
+    private val correctedDrafts = mutableMapOf<String, CorrectedDraft>()
 
     /** Remaining execute permissions already granted via `session/request_permission` for this turn. */
     private var approvedExecuteCount = 0
@@ -502,10 +517,20 @@ public class AgentSessionViewModel(
         ) {
             sessionChangeJob?.cancel()
             sessionChangeJob = scope.launch { sendMutex.withLock { handle(intent) } }
+        } else if (intent.isReviewDecision()) {
+            // Serialize snapshot writes with other review decisions, new turns and session changes.
+            scope.launch { sendMutex.withLock { handle(intent) } }
         } else {
             scope.launch { handle(intent) }
         }
     }
+
+    private fun AgentIntent.isReviewDecision(): Boolean =
+        this is AgentIntent.ApplyJavaFix || this is AgentIntent.RestoreCheckpoint ||
+            this is AgentIntent.AcceptReviewFile || this is AgentIntent.DismissReviewFile ||
+            this is AgentIntent.KeepReviewHunk || this is AgentIntent.RevertReviewHunk ||
+            this is AgentIntent.AcceptDiff || this is AgentIntent.RejectDiff ||
+            this == AgentIntent.AcceptAll || this == AgentIntent.RevertAll
 
     private suspend fun handle(intent: AgentIntent) {
         navigationLoaded.await()
@@ -533,7 +558,24 @@ public class AgentSessionViewModel(
                 showReview(clearComposer = false)
             }
 
+            is AgentIntent.PreviewJavaFix -> {
+                val state = _state.value
+                if (state.reviewVisible && state.reviewScope == ReviewScope.AGENT && !state.isStreaming) {
+                    _state.update { it.copy(reviewNotice = null) }
+                    javaReview.request(intent.path, intent.offset)
+                }
+            }
+
+            is AgentIntent.CancelJavaFix -> {
+                javaReview.cancel(intent.id)
+            }
+
+            is AgentIntent.ApplyJavaFix -> {
+                applyJavaFix(intent.id)
+            }
+
             is AgentIntent.SetReviewScope -> {
+                if (intent.scope != ReviewScope.AGENT) javaReview.cancel()
                 _state.update { it.copy(reviewScope = intent.scope) }
                 if (intent.scope == ReviewScope.WORKSPACE) refreshWorkspaceReview()
             }
@@ -728,6 +770,26 @@ public class AgentSessionViewModel(
                 decideAll(accept = false)
             }
 
+            is AgentIntent.PreviewApprovalFix -> {
+                previewApprovalFix(intent.callId, setOf(intent.offset), together = false)
+            }
+
+            is AgentIntent.PreviewApprovalFixes -> {
+                previewApprovalFix(intent.callId, intent.offsets)
+            }
+
+            is AgentIntent.CancelApprovalFix -> {
+                val draft = pendingApprovals[intent.callId]?.java
+                if (draft?.candidate?.preview?.id == intent.previewId) {
+                    draft.clearPreview()
+                    publishApprovalPreview(intent.callId, null)
+                }
+            }
+
+            is AgentIntent.WriteWithJavaFix -> {
+                approveJavaFix(intent.callId, intent.previewId)
+            }
+
             is AgentIntent.SelectApproval -> {
                 resolveApproval(intent.callId, intent.optionId)
             }
@@ -916,6 +978,7 @@ public class AgentSessionViewModel(
             }
 
             AgentIntent.HideReview -> {
+                javaReview.cancel()
                 _state.update { it.copy(reviewVisible = false) }
             }
 
@@ -936,6 +999,53 @@ public class AgentSessionViewModel(
             }
         }
         rememberDraft()
+    }
+
+    /** Apply only the reviewed replacement while preserving the original Keep/Revert baseline. */
+    private suspend fun applyJavaFix(id: Long) {
+        val state = _state.value
+        val preview = state.javaFixPreview?.takeIf { it.id == id && it.diffs.isNotEmpty() } ?: return
+        if (!state.reviewVisible || state.reviewScope != ReviewScope.AGENT || state.isStreaming) return
+        val path = preview.path
+
+        fun blocked(reason: String) {
+            javaReview.cancel(id)
+            _state.update { it.copy(reviewNotice = "Java fix blocked. $reason") }
+        }
+        if (resolvedPath(path) != path) return blocked("The file is no longer in this project.")
+        val current = currentSnapshot(path)
+        if (_state.value.javaFixPreview != preview) return
+        if (isEditorDirty(path)) return blocked("Save or revert unsaved editor changes first.")
+        if (resolvedPath(path) != path || current?.content == null) return blocked("Cannot verify the current file.")
+        val baseline =
+            fileReview.revertTarget(path, current)
+                ?: return blocked("The file changed outside the pending agent edits.")
+        val updated =
+            javaReview.verifiedReplacement(id, path, current.content)
+                ?: return blocked("The file or build level changed. Review it again.")
+        javaReview.cancel(id)
+        fileSystem.writeText(path, updated).getOrElse {
+            return blocked(it.message ?: "Could not write the file.")
+        }
+        val after = FileSnapshot(existed = true, content = updated)
+        fileReview.record(path, current, after)
+        checkpoints.noteDisk(path, after)
+        invalidateCheckEvidence()
+        if (baseline.existed) {
+            refreshDiffPreview(path)
+        } else {
+            val (lines, added, removed) = computeDiff(null, updated)
+            updateDiffPreview(path, lines, added, removed)
+        }
+        _state.update {
+            it.copy(
+                reviewConflicts = it.reviewConflicts - path,
+                reviewNotice = "Applied ${preview.title}",
+            )
+        }
+        publishReviewCounts()
+        persistReviewDecision()
+        onWorkspaceFilesChanged(listOf(path))
     }
 
     /**
@@ -1592,6 +1702,7 @@ public class AgentSessionViewModel(
             val generation = ++turnGeneration
             if (clearComposer) mentionGeneration++
             val userId = nextId("usr")
+            javaReview.cancel()
             checkpoints.begin(userId)
             val activeId = recordId ?: UUID.randomUUID().toString().also { recordId = it }
             val visibleText =
@@ -1723,6 +1834,7 @@ public class AgentSessionViewModel(
         stopFallbackJob = null
         cancelPendingApprovals()
         approvedEditPaths.clear()
+        correctedDrafts.clear()
         approvedExecuteCount = 0
         releaseTerminals()
     }
@@ -1736,6 +1848,7 @@ public class AgentSessionViewModel(
         stopFallbackJob = null
         cancelPendingApprovals()
         approvedEditPaths.clear()
+        correctedDrafts.clear()
         approvedExecuteCount = 0
         releaseTerminals()
         val state = _state.value
@@ -2904,11 +3017,12 @@ public class AgentSessionViewModel(
         val pending = pendingApprovals.values.toList()
         pendingApprovals.clear()
         pending.forEach { approval ->
+            approval.java?.clearPreview()
             approval.deferred.complete(RequestPermissionResponse(PermissionOutcome.Cancelled))
         }
         mutateBlocks { block ->
             if (block is Block.Approval && !block.resolved) {
-                block.copy(resolved = true, decisionLabel = "Cancelled")
+                block.resolvedAs("Cancelled")
             } else {
                 block
             }
@@ -3564,6 +3678,27 @@ public class AgentSessionViewModel(
         updatePresence(kind, toolStatus, location)
     }
 
+    /** Keep the provider's raw text for update identity. Only the displayed lines track the actual write. */
+    private fun recordCorrectedDraft(
+        path: String,
+        proposed: String,
+        saved: String,
+    ) {
+        correctedDrafts[path] = CorrectedDraft(proposed, saved)
+        mutateAgentTurn { blocks ->
+            blocks.map { block ->
+                if (block is Block.Diff && block.absolutePath == path &&
+                    block.newText == proposed && block.decision == DiffDecision.PROPOSED
+                ) {
+                    val (lines, added, removed) = computeDiff(block.oldText, saved)
+                    block.copy(lines = lines, added = added, removed = removed)
+                } else {
+                    block
+                }
+            }
+        }
+    }
+
     private fun upsertDiff(
         blocks: List<Block>,
         toolCallId: String,
@@ -3573,7 +3708,8 @@ public class AgentSessionViewModel(
         val rawPath = content.path ?: return blocks
         val path = resolvedPath(rawPath) ?: rawPath
         val diffId = "$toolCallId:diff:$index"
-        val (lines, added, removed) = computeDiff(content.oldText, content.newText.orEmpty())
+        val corrected = correctedDrafts[path]?.takeIf { it.proposed == content.newText }
+        val (lines, added, removed) = computeDiff(content.oldText, corrected?.saved ?: content.newText.orEmpty())
         val blockIndex = blocks.indexOfFirst { it is Block.Diff && it.id == diffId }
         val existing = if (blockIndex >= 0) blocks[blockIndex] as Block.Diff else null
         val block =
@@ -3740,6 +3876,15 @@ public class AgentSessionViewModel(
                 }
             }
         }
+        updateDiffPreview(path, lines, added, removed)
+    }
+
+    private fun updateDiffPreview(
+        path: String,
+        lines: List<DiffLine>,
+        added: Int,
+        removed: Int,
+    ) {
         mutateBlocks { block ->
             if (block is Block.Diff && block.decision == DiffDecision.PROPOSED &&
                 resolvedPath(block.absolutePath) == path
@@ -4015,6 +4160,70 @@ public class AgentSessionViewModel(
             .flatMap { turn -> (turn as? Turn.Agent)?.blocks.orEmpty() }
             .filterIsInstance<Block.Diff>()
 
+    private fun previewApprovalFix(
+        callId: String,
+        offsets: Set<Int>,
+        together: Boolean = true,
+    ) {
+        val draft = pendingApprovals[callId]?.java ?: return
+        val locations = draft.report.fixLocations.filterKeys { it in offsets }
+        if (locations.isEmpty() || locations.size != offsets.size) return
+        draft.clearPreview()
+        val title = if (together) "Checking selected fixes…" else "Checking fix at ${locations.values.single()}…"
+        val checking =
+            JavaFixPreview(
+                draft.path,
+                ++approvalPreviewId,
+                title,
+                selectedOffsets = if (together) locations.keys else emptySet(),
+            )
+        draft.candidate = JavaFixCandidate(checking)
+        publishApprovalPreview(callId, checking)
+        draft.job =
+            scope.launch {
+                val result = prepareJavaFixes(checking, draft.source, draft.level, locations)
+                val remaining = result.updated?.let { validateAgentJava(draft.path, it, draft.level).warning }
+                if (pendingApprovals[callId]?.java !== draft || draft.candidate?.preview != checking) return@launch
+                val candidate =
+                    if (javaBuildLevel(draft.path) != draft.level) {
+                        JavaFixCandidate(checking.copy(title = "The build level changed. Request a new proposal."))
+                    } else {
+                        result.copy(preview = result.preview.copy(remainingWarning = remaining))
+                    }
+                draft.candidate = candidate
+                publishApprovalPreview(callId, candidate.preview)
+            }
+    }
+
+    private fun publishApprovalPreview(
+        callId: String,
+        preview: JavaFixPreview?,
+    ) {
+        mutateBlock(callId) { block ->
+            if (block is Block.Approval && !block.resolved) block.copy(javaFixPreview = preview) else block
+        }
+    }
+
+    private fun approveJavaFix(
+        callId: String,
+        previewId: Long,
+    ) {
+        val draft = pendingApprovals[callId]?.java ?: return
+        val candidate = draft.candidate ?: return
+        if (draft.baseline == null || candidate.preview.id != previewId || candidate.updated == null) return
+        draft.approved = candidate.updated
+        resolveApproval(callId, ALLOW_OPTION_ID)
+    }
+
+    private fun Block.Approval.resolvedAs(label: String): Block.Approval =
+        copy(
+            resolved = true,
+            decisionLabel = label,
+            javaFixLocations = emptyMap(),
+            javaFixPreview = null,
+            canWriteJavaFix = false,
+        )
+
     /**
      * Completes the pending permission for [callId] with [optionId].
      *
@@ -4026,14 +4235,23 @@ public class AgentSessionViewModel(
         optionId: String,
     ) {
         val pending = pendingApprovals.remove(callId) ?: return
+        val approvedCount =
+            pending.java
+                ?.takeIf { it.approved != null }
+                ?.candidate
+                ?.preview
+                ?.fixCount
+        pending.java?.clearPreview()
         val choice = pending.choices.firstOrNull { it.optionId == optionId }
         val outcome = if (choice != null) PermissionOutcome.Selected(optionId) else PermissionOutcome.Cancelled
-        mutateBlock(callId) { block ->
-            if (block is Block.Approval && !block.resolved) {
-                block.copy(resolved = true, decisionLabel = choice?.label ?: "Cancelled")
-            } else {
-                block
+        val label =
+            when (approvedCount) {
+                null -> choice?.label ?: "Cancelled"
+                1 -> "Approved with Java fix"
+                else -> "Approved with $approvedCount Java fixes"
             }
+        mutateBlock(callId) { block ->
+            if (block is Block.Approval && !block.resolved) block.resolvedAs(label) else block
         }
         pending.deferred.complete(RequestPermissionResponse(outcome))
     }
@@ -4184,6 +4402,7 @@ public class AgentSessionViewModel(
     }
 
     override suspend fun writeTextFile(request: WriteTextFileRequest) {
+        val generation = turnGeneration
         requireActiveTurn(request.sessionId)
         val path = guardedPath(request.path)
         if (isEditorDirty(path)) {
@@ -4197,27 +4416,41 @@ public class AgentSessionViewModel(
         // A permission request for this edit was already granted, in which case the
         // fs callback must not ask a second time. Otherwise apply the Edit policy as
         // a backstop for agents that write without asking.
-        if (!consumeApprovedEdit(path) && !approveDirectWrite(path, request)) {
-            throw AcpRequestException(
-                code = AcpError.INVALID_REQUEST,
-                message = "The user denied writing ${File(path).name}",
-            )
+        val write = if (consumeApprovedEdit(path)) ApprovedWrite(request.content) else approveDirectWrite(path, request)
+        if (write == null) {
+            throw AcpRequestException(AcpError.INVALID_REQUEST, "The user denied writing ${File(path).name}")
         }
-        requireActiveTurn(request.sessionId)
-        if (isEditorDirty(path)) {
-            throw AcpRequestException(AcpError.INVALID_REQUEST, "The file now has unsaved editor changes.")
+        // Never hold the write lock while the user is deciding. Two approvals can target the same file.
+        writeMutex.withLock {
+            requireActiveTurn(request.sessionId)
+            val before = captureSnapshot(path)
+            requireActiveTurn(request.sessionId)
+            if (generation != turnGeneration || guardedPath(request.path) != path || isEditorDirty(path)) {
+                throw AcpRequestException(
+                    AcpError.INVALID_REQUEST,
+                    "The turn, file path or unsaved editor contents changed.",
+                )
+            }
+            val correction = write.correction
+            if (correction != null && (before != correction.baseline || javaBuildLevel(path) != correction.level)) {
+                val message = "Java fix blocked. The file or build level changed. Request a new write."
+                _state.update { it.copy(reviewNotice = message) }
+                throw AcpRequestException(AcpError.INVALID_REQUEST, message)
+            }
+            fileSystem.writeText(path, write.content).getOrThrow()
+            invalidateCheckEvidence()
+            fileReview.record(path, before, FileSnapshot(existed = true, content = write.content))
+            if (correction != null) {
+                recordCorrectedDraft(path, request.content, write.content)
+            } else {
+                correctedDrafts.remove(path)
+            }
+            publishReviewCounts()
+            checkpoints.noteWrite(path, before, write.content)
+            publishCheckpointFlags()
+            scheduleRecoverySave()
+            onWorkspaceFilesChanged(listOf(path))
         }
-        val before = captureSnapshot(path)
-        fileSystem.writeText(path, request.content).getOrElse { error ->
-            throw error
-        }
-        invalidateCheckEvidence()
-        fileReview.record(path, before, FileSnapshot(existed = true, content = request.content))
-        publishReviewCounts()
-        checkpoints.noteWrite(path, before, request.content)
-        publishCheckpointFlags()
-        scheduleRecoverySave()
-        onWorkspaceFilesChanged(listOf(path))
     }
 
     override suspend fun createTerminal(request: CreateTerminalRequest): CreateTerminalResponse {
@@ -4367,32 +4600,38 @@ public class AgentSessionViewModel(
     private suspend fun approveDirectWrite(
         path: String,
         request: WriteTextFileRequest,
-    ): Boolean {
-        if (_state.value.effectiveFullAccess) return true
-        val fileName = File(path).name
+    ): ApprovedWrite? {
+        val original = ApprovedWrite(request.content)
+        if (_state.value.effectiveFullAccess) return original
         return when (_state.value.permissions[PermissionKind.EDIT] ?: PermissionPolicy.ASK) {
             PermissionPolicy.AUTO -> {
-                true
+                original
             }
 
             PermissionPolicy.NEVER -> {
-                false
+                null
             }
 
             PermissionPolicy.ASK -> {
-                val warning = javaApprovalWarning(path, request.content)
+                val draft = javaApproval(path, request.content, direct = true)
                 requireActiveTurn(request.sessionId)
-                approveDirectAccess(PermissionKind.EDIT, "Write $fileName", path, warning)
+                if (!approveDirectAccess(PermissionKind.EDIT, "Write ${File(path).name}", path, draft)) return null
+                draft?.approved?.let { ApprovedWrite(it, draft) } ?: original
             }
         }
     }
 
-    private suspend fun javaApprovalWarning(
+    private suspend fun javaApproval(
         path: String,
         source: String,
-    ): String? {
+        direct: Boolean,
+    ): AgentJavaApproval? {
         if (!path.endsWith(".java", ignoreCase = true)) return null
-        return validateAgentJava(path, source, javaBuildLevel(path)).warning
+        val level = javaBuildLevel(path) ?: return null
+        val report = validateAgentJava(path, source, level)
+        if (!report.incompatible) return null
+        val before = if (direct && report.fixLocations.isNotEmpty()) captureSnapshot(path) else null
+        return AgentJavaApproval(path, source, level, report, before)
     }
 
     /** Applies the Read permission policy to a direct `fs/read_text_file` call. */
@@ -4492,7 +4731,7 @@ public class AgentSessionViewModel(
         kind: PermissionKind,
         title: String,
         detail: String,
-        javaWarning: String? = null,
+        draft: AgentJavaApproval? = null,
     ): Boolean {
         // Without an active turn there is no card to accept; deny instead of
         // suspending a request that the user can never answer.
@@ -4505,7 +4744,7 @@ public class AgentSessionViewModel(
         val deferred = CompletableDeferred<RequestPermissionResponse>()
         val callId = nextId("permission")
         val choices = directApprovalChoices(kind)
-        pendingApprovals[callId] = PendingApproval(deferred, choices)
+        pendingApprovals[callId] = PendingApproval(deferred, choices, draft)
         mutateAgentTurn { blocks ->
             blocks +
                 Block.Approval(
@@ -4513,7 +4752,9 @@ public class AgentSessionViewModel(
                     title = title,
                     command = detail.takeIf { kind == PermissionKind.RUN },
                     filePath = detail.takeUnless { kind == PermissionKind.RUN },
-                    javaWarning = javaWarning,
+                    javaWarning = draft?.report?.warning,
+                    javaFixLocations = draft?.report?.fixLocations.orEmpty(),
+                    canWriteJavaFix = draft?.baseline != null,
                     kind = kind,
                     choices = choices,
                 )
@@ -4563,22 +4804,22 @@ public class AgentSessionViewModel(
                 val deferred = CompletableDeferred<RequestPermissionResponse>()
                 val callId = request.toolCall.toolCallId
                 val filePath = AgentPermissionPolicy.pathOf(request.toolCall)
-                val warning =
+                val draft =
                     if (kind == PermissionKind.EDIT && filePath != null) {
                         val source = stringField(request.toolCall.rawInput, "content")
                         val path = resolvedPath(filePath)
-                        if (path != null && source != null) javaApprovalWarning(path, source) else null
+                        if (path != null && source != null) javaApproval(path, source, direct = false) else null
                     } else {
                         null
                     }
                 requireActiveTurn(request.sessionId)
                 val choices = approvalChoices(request.options)
-                pendingApprovals
-                    .remove(
-                        callId,
-                    )?.deferred
-                    ?.complete(RequestPermissionResponse(PermissionOutcome.Cancelled))
-                pendingApprovals[callId] = PendingApproval(deferred, choices)
+                pendingApprovals.remove(callId)?.let { earlier ->
+                    earlier.java?.clearPreview()
+                    earlier.deferred.complete(RequestPermissionResponse(PermissionOutcome.Cancelled))
+                    mutateBlock(callId) { if (it is Block.Approval && !it.resolved) it.resolvedAs("Cancelled") else it }
+                }
+                pendingApprovals[callId] = PendingApproval(deferred, choices, draft)
                 mutateAgentTurn { blocks ->
                     blocks +
                         Block.Approval(
@@ -4586,7 +4827,8 @@ public class AgentSessionViewModel(
                             title = request.toolCall.title ?: "Tool call",
                             command = stringField(request.toolCall.rawInput, "command", "cmd"),
                             filePath = filePath,
-                            javaWarning = warning,
+                            javaWarning = draft?.report?.warning,
+                            javaFixLocations = draft?.report?.fixLocations.orEmpty(),
                             kind = kind,
                             choices = choices,
                         )
@@ -5371,6 +5613,17 @@ public class AgentSessionViewModel(
     private data class PendingApproval(
         val deferred: CompletableDeferred<RequestPermissionResponse>,
         val choices: List<ApprovalChoice>,
+        val java: AgentJavaApproval?,
+    )
+
+    private data class CorrectedDraft(
+        val proposed: String,
+        val saved: String,
+    )
+
+    private data class ApprovedWrite(
+        val content: String,
+        val correction: AgentJavaApproval? = null,
     )
 
     private data class TurnClaim(

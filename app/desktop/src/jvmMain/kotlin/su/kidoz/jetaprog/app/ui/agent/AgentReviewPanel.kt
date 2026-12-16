@@ -175,12 +175,68 @@ private fun JavaReviewWarnings(
         ReviewText(warning, colors.warning)
         val feedback = "Use syntax and APIs compatible with this file's build level.\n$warning"
         val added = state.reviewComments.any { it.path == path && it.text == feedback }
-        IntelliJButton(
-            if (added) "Added to feedback" else "Add to feedback",
-            enabled = !added,
-            onClick = { dispatch(AgentIntent.AddReviewComment(path, "", feedback)) },
-        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            for ((offset, location) in state.javaFixLocations[absolute].orEmpty()) {
+                IntelliJButton(
+                    "Preview fix at $location",
+                    enabled = !state.isStreaming,
+                    onClick = { dispatch(AgentIntent.PreviewJavaFix(absolute, offset)) },
+                )
+            }
+            IntelliJButton(
+                if (added) "Added to feedback" else "Add to feedback",
+                enabled = !added,
+                onClick = { dispatch(AgentIntent.AddReviewComment(path, "", feedback)) },
+            )
+        }
+        state.javaFixPreview?.takeIf { it.path == absolute }?.let { preview ->
+            JavaFixDetails(preview)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                if (preview.diffs.isNotEmpty()) {
+                    IntelliJButton(
+                        "Apply fix",
+                        style = ButtonStyle.PRIMARY,
+                        enabled = !state.isStreaming,
+                        onClick = { dispatch(AgentIntent.ApplyJavaFix(preview.id)) },
+                    )
+                }
+                IntelliJButton("Cancel", onClick = { dispatch(AgentIntent.CancelJavaFix(preview.id)) })
+            }
+        }
     }
+}
+
+@Composable
+internal fun JavaFixDetails(preview: JavaFixPreview) {
+    val colors = LocalIntelliJColors.current
+    ReviewText(preview.title)
+    for (diff in preview.diffs) {
+        if (preview.selectedOffsets.isNotEmpty()) ReviewText(diff.labels.joinToString("\n"), colors.textSecondary)
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth()) {
+                for ((added, code) in listOf(false to diff.before, true to diff.after)) {
+                    Text(
+                        text = code.prependIndent(if (added) "+ " else "- "),
+                        color = if (added) colors.diffAddedText else colors.diffRemovedText,
+                        fontFamily = JetaProgFonts.codeFont,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .background(if (added) colors.diffAddedBackground else colors.diffRemovedBackground)
+                                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    )
+                }
+            }
+        }
+    }
+    preview.remainingWarning?.let { ReviewText("Remaining findings\n$it", colors.warning) }
 }
 
 @Composable

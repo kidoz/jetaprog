@@ -241,9 +241,7 @@ internal fun AgentAttentionSection(
                         ).verticalScroll(rememberScrollState())
                         .padding(horizontal = Spacing.sm.dp),
                 ) {
-                    ApprovalCard(approval, Modifier.focusRequester(choices)) {
-                        dispatch(AgentIntent.SelectApproval(approval.id, it))
-                    }
+                    ApprovalCard(approval, dispatch, Modifier.focusRequester(choices))
                 }
             }
         }

@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -19,7 +21,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -60,6 +64,101 @@ class AgentAttentionSectionUiTest {
             runOnIdle { attention.value = attention.value.copy(approval = null) }
             onNodeWithText("Waiting for approval").assertDoesNotExist()
             onNodeWithText("Allow once").assertDoesNotExist()
+        }
+
+    @Test
+    fun darkJavaApprovalOffersTheCorrectedWrite() = javaApproval(dark = true)
+
+    @Test
+    fun lightJavaApprovalOffersTheCorrectedWrite() = javaApproval(dark = false)
+
+    private fun javaApproval(dark: Boolean) =
+        runComposeUiTest {
+            val path = "/proj/Names.java"
+            val card =
+                Block.Approval(
+                    "write",
+                    "Write Names.java",
+                    command = null,
+                    filePath = path,
+                    kind = PermissionKind.EDIT,
+                    choices =
+                        listOf(
+                            ApprovalChoice("allow", "Allow once", ApprovalChoiceRole.ALLOW_ONCE),
+                            ApprovalChoice("reject", "Deny", ApprovalChoiceRole.REJECT),
+                        ),
+                    javaWarning = "Java 8 · main · full file\n2:5  Local variable type inference · Java 10+",
+                    javaFixLocations = mapOf(18 to "2:5"),
+                    canWriteJavaFix = true,
+                )
+            val preview =
+                JavaFixPreview(
+                    path,
+                    9,
+                    "2:5 · Replace var with int",
+                    listOf(JavaFixDiff("    var n = 1;", "    int n = 1;", listOf("2:5 · Replace var with int"))),
+                )
+            val current = mutableStateOf(card)
+            val actions = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.agentTranscriptCompactWidth.dp, Dimensions.bottomPanelMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        AgentAttentionSection(
+                            AgentAttention(AgentExecution.RUNNING, current.value, 0, null),
+                            { actions += it },
+                            detailMaxHeight = Dimensions.agentApprovalMinHeight.dp,
+                            requestExpanded = true,
+                        )
+                    }
+                }
+            }
+            onNodeWithText("Write with fix").assertDoesNotExist()
+            onNodeWithText("Preview fix at 2:5").performClick()
+            assertEquals(AgentIntent.PreviewApprovalFix("write", 18), actions.single())
+            runOnIdle { current.value = card.copy(javaFixPreview = preview) }
+            onNodeWithText("+     int n = 1;").assertIsDisplayed()
+            onNodeWithText("Write original").assertIsDisplayed()
+            onNodeWithText("Deny").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-java-approval-${if (dark) "dark" else "light"}")
+            onNodeWithText("Write with fix").performClick()
+            assertEquals(AgentIntent.WriteWithJavaFix("write", 9), actions.last())
+            val multiple =
+                card.copy(
+                    javaFixLocations = mapOf(18 to "2:5", 36 to "3:5"),
+                    javaWarning = "${card.javaWarning}\n3:5  Local variable type inference · Java 10+",
+                )
+            runOnIdle { current.value = multiple }
+            onNodeWithText("Preview fixes together").performClick()
+            assertEquals(AgentIntent.PreviewApprovalFixes("write", setOf(18, 36)), actions.last())
+            val batch =
+                preview.copy(
+                    id = 10,
+                    title = "2 verified fixes",
+                    selectedOffsets = setOf(18, 36),
+                    diffs =
+                        preview.diffs +
+                            JavaFixDiff("    var m = 2L;", "    long m = 2L;", listOf("3:5 · Replace var with long")),
+                )
+            runOnIdle { current.value = multiple.copy(javaFixPreview = batch) }
+            onNodeWithText("+     int n = 1;").assertIsDisplayed()
+            onNodeWithText("+     long m = 2L;").assertIsDisplayed()
+            onNodeWithText("Write with 2 fixes").assertIsDisplayed().performClick()
+            assertEquals(AgentIntent.WriteWithJavaFix("write", 10), actions.last())
+            onRoot().saveUiArtifacts("agent-java-batch-${if (dark) "dark" else "light"}")
+            onNodeWithContentDescription("Include fix at 3:5").performClick()
+            assertEquals(AgentIntent.PreviewApprovalFixes("write", setOf(18)), actions.last())
+            runOnIdle { current.value = multiple.copy(javaFixPreview = batch, canWriteJavaFix = false) }
+            onNodeWithText("Write with 2 fixes").assertDoesNotExist()
+            runOnIdle { current.value = card.copy(javaFixPreview = preview, canWriteJavaFix = false) }
+            onNodeWithText("Write with fix").assertDoesNotExist()
+            onNodeWithText("Allow once").assertIsDisplayed()
+            onNodeWithText("Preview only.", substring = true).assertIsDisplayed()
+            onNodeWithText("Close preview").performClick()
+            assertEquals(AgentIntent.CancelApprovalFix("write", 9), actions.last())
         }
 
     @Test

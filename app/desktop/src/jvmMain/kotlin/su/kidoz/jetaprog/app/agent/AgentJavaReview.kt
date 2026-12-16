@@ -3,14 +3,16 @@ package su.kidoz.jetaprog.app.agent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
+import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 
 /** Recheck only changed, IDE-observed Java snapshots. Agent diff fragments are not compilation units. */
 internal class AgentJavaReview(
     private val scope: CoroutineScope,
     private val buildLevel: (String) -> LanguageLevel?,
-    private val publish: (Map<String, String>) -> Unit,
+    private val publish: (Map<String, JavaAgentValidation>, JavaFixPreview?) -> Unit,
 ) {
     private data class Input(
         val text: String,
@@ -19,7 +21,11 @@ internal class AgentJavaReview(
 
     private val jobs = mutableMapOf<String, Job>()
     private var inputs = emptyMap<String, Input>()
-    private var warnings = emptyMap<String, String>()
+    private var reports = emptyMap<String, JavaAgentValidation>()
+    private var preview: JavaFixPreview? = null
+    private var previewJob: Job? = null
+    private var nextId = 0L
+    private var replacement: String? = null
 
     fun refresh(contents: Map<String, String>) {
         val next =
@@ -34,10 +40,11 @@ internal class AgentJavaReview(
         for (path in previous.keys) {
             if (next[path] != previous[path]) {
                 jobs.remove(path)?.cancel()
-                warnings = warnings - path
+                reports = reports - path
+                if (preview?.path == path) clearPreview()
             }
         }
-        publish(warnings)
+        publish(reports, preview)
         for ((path, input) in next) {
             if (input == previous[path]) continue
             jobs[path] =
@@ -45,11 +52,59 @@ internal class AgentJavaReview(
                     val result = validateAgentJava(path, input.text, input.level)
                     if (inputs[path] != input) return@launch
                     jobs.remove(path)
-                    result.warning?.let {
-                        warnings = warnings + (path to it)
-                        publish(warnings)
+                    if (result.incompatible) {
+                        reports = reports + (path to result)
+                        publish(reports, preview)
                     }
                 }
         }
+    }
+
+    fun request(
+        path: String,
+        offset: Int,
+    ) {
+        val input = inputs[path] ?: return
+        val location = reports[path]?.fixLocations?.get(offset) ?: return
+        clearPreview()
+        val checking = JavaFixPreview(path, ++nextId, "Checking fix at $location…")
+        preview = checking
+        publish(reports, preview)
+        previewJob =
+            scope.launch {
+                val result = prepareJavaFixes(checking, input.text, input.level, mapOf(offset to location))
+                if (preview != checking) return@launch
+                if (buildLevel(path) != input.level) {
+                    cancel()
+                    return@launch
+                }
+                preview = result.preview
+                replacement = result.updated
+                publish(reports, preview)
+            }
+    }
+
+    /** The UI sends only the preview ID. Never accept replacement text from an intent. */
+    fun verifiedReplacement(
+        id: Long,
+        path: String,
+        current: String,
+    ): String? {
+        val input = inputs[path] ?: return null
+        if (preview?.id != id || preview?.path != path || current != input.text) return null
+        return replacement.takeIf { buildLevel(path) == input.level }
+    }
+
+    fun cancel(id: Long? = preview?.id) {
+        if (id == null || preview?.id != id) return
+        clearPreview()
+        publish(reports, null)
+    }
+
+    private fun clearPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        preview = null
+        replacement = null
     }
 }
