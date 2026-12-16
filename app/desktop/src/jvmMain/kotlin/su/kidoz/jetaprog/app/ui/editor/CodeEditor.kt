@@ -153,7 +153,7 @@ internal val LocalEditorLineCache = staticCompositionLocalOf<EditorLineIndexCach
  * @param focusRequest Incremented by the shell whenever the editor was revealed (a file
  * was opened or navigated to). The editor then takes the keyboard, as IntelliJ does
  * after navigation.
- * @param onClipboardChange Records a clipboard edit as a separate undo step.
+ * @param onClipboardChange Records clipboard edits and confirmed replacements as separate undo steps.
  * @param onFocusRequestHandled Reports that [focusRequest] was served, so the shell can
  * clear it: an editor composed later for unrelated reasons must not take the keyboard.
  */
@@ -252,13 +252,16 @@ public fun CodeEditor(
     val field = remember(state.activeDocumentUri) { mutableStateOf(TextFieldValue()) }
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
+    var preview by remember(field) { mutableStateOf<FoldedReplacement?>(null) }
     val pendingEdits = remember(field) { PendingEditorEdits() }
     val sendContent: (String, (String) -> Unit) -> Unit = { content, send ->
         pendingEdits.sent(content)
         send(content)
     }
     var textFieldValue by remember(field, state.content, state.documentVersion) {
-        if (!pendingEdits.isIntermediate(state) && field.value.text != state.content) {
+        val source = preview?.original ?: field.value
+        if (!pendingEdits.isIntermediate(state) && source.text != state.content) {
+            preview = null
             field.value = TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor))
         }
         field
@@ -344,7 +347,8 @@ public fun CodeEditor(
                 }
         }
 
-    val reportSelection: (String, TextRange, TextRange) -> Unit = { text, previous, current ->
+    val reportSelection: (String, TextRange, TextRange) -> Unit = report@{ text, previous, current ->
+        if (preview != null) return@report
         val lines = lineCache.index(text, current.end)
         val anchor = lines.position(current.start)
         val active = if (current.collapsed) anchor else lines.position(current.end)
@@ -362,8 +366,51 @@ public fun CodeEditor(
         }
     }
 
+    fun cancelPreview() {
+        val draft = preview ?: return
+        textFieldValue = draft.original
+        preview = null
+    }
+
+    // A rapid Enter may belong to the same event batch as the initial input or IME commit.
+    val readyPreview = preview?.takeIf { textFieldValue.composition == null }
+
+    fun acceptPreview() {
+        val draft = preview ?: return
+        if (draft !== readyPreview) return
+        val value = textFieldValue
+        if (value.composition != null || !draft.contains(value)) return
+        preview = null
+        // Like Paste, a confirmed replacement must never coalesce with earlier typing.
+        if (value.text != draft.original.text) sendContent(value.text, onClipboardChange)
+        reportSelection(value.text, draft.original.selection, value.selection)
+    }
+
+    fun previewReplacement(value: TextFieldValue): Boolean {
+        val current = textFieldValue
+        val selection = current.selection
+        val active = preview
+        if (active == null) {
+            if (selection.collapsed || current.text == value.text) return false
+            val hidden = liveProjection.hiddenInRange(selection.min, selection.max)
+            if (hidden.isEmpty()) return false
+            val folds = liveProjection.folds.filter { it.key in hidden }
+            val draft = FoldedReplacement(current, folds)
+            if (!draft.contains(value)) return false
+            expandFolds(hidden)
+            preview = draft
+        } else if (!active.contains(value)) {
+            cancelPreview()
+            return true
+        }
+        textFieldValue = value
+        return true
+    }
+
     // Apply a text-editing operation result to the field and propagate the change
     val applyResult: (EditResult, (String) -> Unit) -> Unit = edit@{ result, send ->
+        // An Enter queued behind Paste must not publish the draft before it has appeared.
+        if (preview != null) return@edit
         revealRange(textFieldValue.selection.min, textFieldValue.selection.max)
         val hidden = projection.hiddenDeletion(result.text)
         if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
@@ -402,7 +449,10 @@ public fun CodeEditor(
         keys.enqueue(paste = key == Key.V) {
             // Resolve Cut after queued navigation, before writing even a single clipboard entry.
             if (key == Key.X && revealBeforeDeletion(key)) return@enqueue
-            clipboard.editSelection(key, { textFieldValue }) { applyResult(it, onClipboardChange) }
+            clipboard.editSelection(key, { textFieldValue }) { result ->
+                val value = TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
+                if (!previewReplacement(value)) applyResult(result, onClipboardChange)
+            }
         }
     }
 
@@ -495,6 +545,7 @@ public fun CodeEditor(
         val newRequest = viewports.lastCaretSync != state.caretSyncVersion
         viewports.lastCaretSync = state.caretSyncVersion
         if (state.caretSyncVersion == 0L || (saved != null && !newRequest)) return@LaunchedEffect
+        cancelPreview()
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
         revealRange(selection.min, selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
@@ -528,6 +579,7 @@ public fun CodeEditor(
     // screen keeps its place; only one out of view is placed a third down, like a jump.
     LaunchedEffect(state.findReplaceState.currentMatchIndex, state.findReplaceState.matches) {
         val match = state.findReplaceState.currentMatch ?: return@LaunchedEffect
+        cancelPreview()
         val length = textFieldValue.text.length
         if (match.start > length || match.end > length) return@LaunchedEffect
 
@@ -792,6 +844,20 @@ public fun CodeEditor(
                 onIntent = onIntent,
             )
         }
+        preview?.let { draft ->
+            FoldedReplacementBar(
+                preview = draft,
+                composing = textFieldValue.composition != null,
+                apply = {
+                    acceptPreview()
+                    focusRequester.requestFocus()
+                },
+                cancel = {
+                    cancelPreview()
+                    focusRequester.requestFocus()
+                },
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // The input must be composed before it can accept the initial focus request.
             LaunchedEffect(focusRequest) {
@@ -828,7 +894,8 @@ public fun CodeEditor(
                                     "${fold.label} (${fold.declarationCount})",
                                 )
                             },
-                        onToggleFold = { region ->
+                        onToggleFold = toggle@{ region ->
+                            if (preview != null) return@toggle
                             val fold = dependencyFolds.first { it.startLine + 1 == region.startLine }
                             expandedByDocument[documentKey] =
                                 if (region.isFolded) expandedFolds + fold.key else expandedFolds - fold.key
@@ -1139,6 +1206,7 @@ public fun CodeEditor(
                                 ) {
                                     Box(
                                         Modifier.contextMenuOpenDetector(key = state) { position ->
+                                            if (preview != null) return@contextMenuOpenDetector
                                             // As in IntelliJ, and on every platform: the click keeps a
                                             // selection it lands in, and otherwise selects the word
                                             // under the pointer. Past the end of a line there is no
@@ -1179,6 +1247,7 @@ public fun CodeEditor(
                                 reportSelection,
                             )
                         val changeValue: (TextFieldValue) -> Unit = change@{ newValue ->
+                            if (previewReplacement(newValue)) return@change
                             revealRange(newValue.selection.min, newValue.selection.max)
                             val hidden = projection.hiddenDeletion(newValue.text)
                             if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
@@ -1270,11 +1339,18 @@ public fun CodeEditor(
                                 val selectionOnly =
                                     stale && value.text == textFieldValue.text &&
                                         !value.isCompositionChangeFrom(textFieldValue)
-                                if (stale && !selectionOnly) {
-                                    val replace =
-                                        value.replacementFrom(previous) ?: value.replacementFrom(composedValue)
+                                val rebased = previous === preview?.rebasedCandidate && previous.text != value.text
+                                if (rebased || (stale && !selectionOnly)) {
+                                    val base = if (rebased) previous.copy(composition = null) else previous
+                                    val replace = value.replacementFrom(base) ?: value.replacementFrom(composedValue)
                                     if (replace != null) {
-                                        keys.edit { changeValue(replace(textFieldValue)) }
+                                        keys.edit {
+                                            val edit = replace(textFieldValue)
+                                            changeValue(edit)
+                                            if (edit.composition != null && edit.text != value.text) {
+                                                preview?.rebasedCandidate = edit
+                                            }
+                                        }
                                     } else if (!keys.waiting) {
                                         changeValue(value)
                                     }
@@ -1337,6 +1413,32 @@ public fun CodeEditor(
                                             !keyEvent.isMetaPressed
                                         ) {
                                             return@onPreviewKeyEvent false
+                                        }
+
+                                        if (preview != null) {
+                                            return@onPreviewKeyEvent when {
+                                                keyEvent.key == Key.Escape -> {
+                                                    cancelPreview()
+                                                    true
+                                                }
+
+                                                keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter -> {
+                                                    acceptPreview()
+                                                    true
+                                                }
+
+                                                keyEvent.isCtrlPressed || keyEvent.isMetaPressed -> {
+                                                    when {
+                                                        keyEvent.key == Key.Z -> cancelPreview()
+                                                        keyEvent.key.isClipboardKey() -> clipboardCommand(keyEvent.key)
+                                                    }
+                                                    true
+                                                }
+
+                                                else -> {
+                                                    handleDeletion(keyEvent, stale)
+                                                }
+                                            }
                                         }
 
                                         // Check for format shortcut: Ctrl+Alt+L (Windows/Linux) or Cmd+Option+L (macOS)
