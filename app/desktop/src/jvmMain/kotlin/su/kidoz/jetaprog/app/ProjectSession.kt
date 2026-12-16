@@ -40,6 +40,7 @@ import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
 import su.kidoz.jetaprog.app.build.java.agentContext
+import su.kidoz.jetaprog.app.build.java.buildLevelFor
 import su.kidoz.jetaprog.app.build.java.isJavaBuildFile
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
@@ -704,6 +705,7 @@ public class ProjectSession(
             ideMcpEndpoint = ideMcpEndpoint,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
             javaContext = ::javaAgentContext,
+            javaBuildLevel = { path -> javaLevels.value.buildLevelFor(path) },
             mentionSearch = agentFileSearch(navigationService),
             openInIdeDiff = { absolutePath ->
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
@@ -902,6 +904,7 @@ public class ProjectSession(
                 levels to choices
             }.distinctUntilChanged().collect {
                 editorViewModel.refreshJavaLanguageLevel()
+                agentSessionViewModel.refreshJavaReview()
             }
         }
         sessionScope.launch { loadGradleModel() }
@@ -1310,6 +1313,7 @@ public class ProjectSession(
             ideMcpEndpoint = { null },
             editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },
             javaContext = { files -> levels.levels.value.agentContext(files, emptyMap()) },
+            javaBuildLevel = { path -> levels.levels.value.buildLevelFor(path) },
             mentionSearch =
                 agentFileSearch(
                     DefaultNavigationService(lspClient = null, fileSystem = fileSystem, workspacePath = tree.path),
@@ -1332,6 +1336,9 @@ public class ProjectSession(
             agent.observeEditorAvailability(editorViewModel.state)
             val watchJob =
                 sessionScope.launch {
+                    launch(Dispatchers.Main) {
+                        levels.levels.collect { agent.refreshJavaReview() }
+                    }
                     levels.refresh()
                     fileSystem.watch(tree.path, recursive = true).collect { event ->
                         if (!event.isDirectory && isJavaBuildFile(event.path)) levels.refresh()

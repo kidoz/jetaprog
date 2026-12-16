@@ -602,6 +602,7 @@ internal fun ApprovalCard(
             ) {
                 block.command?.takeIf { it.isNotBlank() }?.let { CodeBlock("$ $it") }
                 block.filePath?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
+                block.javaWarning?.let { Text(it, color = colors.warning, style = MaterialTheme.typography.bodySmall) }
             }
         }
         if (!block.resolved) {

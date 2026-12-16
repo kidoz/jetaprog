@@ -546,6 +546,8 @@ public sealed interface Block {
         val kind: PermissionKind? = null,
         val filePath: String? = null,
         val decisionLabel: String? = null,
+        /** Build-level findings for a complete proposed Java source file, when supplied. */
+        val javaWarning: String? = null,
     ) : Block {
         /** Most specific detail to preview when the request is collapsed. */
         internal val preview: String
@@ -814,6 +816,8 @@ public data class AgentUiState(
     val workspaceReview: WorkspaceReviewState = WorkspaceReviewState(),
     /** Exact net counts for files with complete IDE-observed baselines. */
     val reviewCounts: Map<String, ReviewDelta> = emptyMap(),
+    /** Compatibility findings for pending full-file Java writes in this checkout. */
+    val javaReviewWarnings: Map<String, String> = emptyMap(),
     /**
      * Per-hunk review for pending files, keyed by absolute path.
      *

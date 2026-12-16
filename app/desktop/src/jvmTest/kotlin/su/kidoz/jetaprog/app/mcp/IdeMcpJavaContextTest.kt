@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.mcp
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,6 +8,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.build.java.JavaLevels
+import su.kidoz.jetaprog.app.build.java.standardScope
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -16,12 +19,68 @@ import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.resources.ResourceContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class IdeMcpJavaContextTest {
+    @Test
+    fun javaPreflightIsReadOnlyAndWriteReportsFindingsWithoutBypassingApproval() =
+        runTest {
+            val root = File("/project").canonicalFile
+            val session = mockk<ProjectSession>()
+            every { session.projectPath } returns root.path
+            val scopes =
+                listOf(standardScope(".", "main").copy(version = 8), standardScope(".", "test").copy(version = 17))
+            every { session.javaLevels } returns MutableStateFlow(JavaLevels(root.invariantSeparatorsPath, scopes))
+            val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
+            val fs = mockk<FileSystem>()
+            val writes = mutableListOf<String>()
+            coEvery { fs.writeText(any(), any(), any()) } answers {
+                writes.add(firstArg())
+                Result.success(Unit)
+            }
+            val prompts = mutableListOf<String>()
+            var allow = false
+            registerIdeTools(server, fs, currentSession = { session }, approve = { _, description ->
+                prompts += description
+                allow
+            })
+
+            suspend fun invoke(
+                path: String,
+                tool: String = "validate_java",
+            ) = server.tools.execute(
+                tool,
+                buildJsonObject {
+                    put("path", path)
+                    put("content", "record R() {}")
+                },
+            )
+
+            fun report(result: ToolResult) =
+                assertIs<ToolContent.Text>(assertIs<ToolResult.Success>(result).content.single()).text
+
+            val main = "src/main/R.java"
+            val warning = report(invoke(main))
+            assertContains(warning, "Records · Java 16+")
+            assertContains(report(invoke("src/test/R.java")), "No unsupported syntax detected")
+            assertIs<ToolResult.Error>(invoke("src/main/R.kt"))
+            assertIs<ToolResult.Error>(invoke("../R.java"))
+            assertTrue(prompts.isEmpty())
+            assertTrue(writes.isEmpty())
+            assertIs<ToolResult.Error>(invoke(main, "write_file"))
+            assertContains(prompts.single(), warning)
+            assertTrue(writes.isEmpty())
+            allow = true
+            assertContains(report(invoke(main, "write_file")), warning)
+            assertEquals(listOf(root.resolve(main).path), writes)
+        }
+
     @Test
     fun projectInfoAndResourceUseTheCurrentCheckoutAndExactFile() =
         runTest {
@@ -47,6 +106,7 @@ class IdeMcpJavaContextTest {
                 return assertIs<ToolContent.Text>(success.content.single()).text
             }
             assertContains(projectInfo(null), "Java project summary")
+            assertContains(projectInfo(null), "validate_java")
             assertContains(projectInfo("src/Example.java"), "Example.java — Java 8")
             val context = server.resources.read("jetaprog://project/context").getOrThrow()
             assertContains(assertIs<ResourceContent.Text>(context).text, "Example.java — Java 8")

@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.app.agent.AgentGoalStatus
 import su.kidoz.jetaprog.app.agent.AgentHistoryMessage
 import su.kidoz.jetaprog.app.agent.AgentHistoryRole
 import su.kidoz.jetaprog.app.agent.AgentHistoryStore
+import su.kidoz.jetaprog.app.agent.AgentJavaReview
 import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.AgentMessageCheckpoints
 import su.kidoz.jetaprog.app.agent.AgentNavigationStore
@@ -133,6 +134,7 @@ import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
+import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.ui.agent.AgentCommand
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentEditorAvailability
@@ -229,6 +231,7 @@ import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
+import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -266,6 +269,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param remembersAgentChoice When true, the selected agent is saved as the project default.
  * @param workspaceReviewSource Read-only Git inspection for this checkout; null reports unavailable.
  * @param terminalRunner Manages ACP terminal commands; defaults to a JVM process runner.
+ * @param javaBuildLevel Compiler source level for generated code in this checkout, excluding editor overrides.
  * @param javaContext Resolves Java levels for checkout-local attachment paths, or the project when empty.
  */
 public class AgentSessionViewModel(
@@ -294,6 +298,7 @@ public class AgentSessionViewModel(
     private val workspaceReviewSource: AgentWorkspaceReviewSource? = null,
     terminalRunner: AgentTerminalRunner? = null,
     private val javaContext: (List<String>) -> String? = { null },
+    private val javaBuildLevel: (String) -> LanguageLevel? = { null },
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -386,6 +391,10 @@ public class AgentSessionViewModel(
 
     /** Full-file baselines and expected contents used by Keep and Revert. */
     private val fileReview = AgentFileReview()
+    private val javaReview =
+        AgentJavaReview(scope, javaBuildLevel) { warnings ->
+            _state.update { it.copy(javaReviewWarnings = warnings) }
+        }
     private var workspaceReviewEpoch = 0
     private var workspaceRequest = 0
     private var workspaceBaselineAttempted = false
@@ -2058,12 +2067,19 @@ public class AgentSessionViewModel(
         _state.update {
             it.copy(
                 reviewVisible = true,
-                reviewScope = if (files.isEmpty()) ReviewScope.WORKSPACE else ReviewScope.AGENT,
+                reviewScope =
+                    if (files.isEmpty() &&
+                        it.javaReviewWarnings.isEmpty()
+                    ) {
+                        ReviewScope.WORKSPACE
+                    } else {
+                        ReviewScope.AGENT
+                    },
                 reviewNotice = null,
                 composerInput = if (clearComposer) "" else it.composerInput,
             )
         }
-        if (files.isEmpty()) refreshWorkspaceReview()
+        if (_state.value.reviewScope == ReviewScope.WORKSPACE) refreshWorkspaceReview()
     }
 
     private suspend fun captureWorkspaceBaseline(): Boolean {
@@ -3800,7 +3816,13 @@ public class AgentSessionViewModel(
         }
     }
 
+    /** Recheck pending agent snapshots after compiler settings change in this checkout. */
+    internal fun refreshJavaReview() {
+        javaReview.refresh(fileReview.pendingJavaSources())
+    }
+
     private fun publishReviewCounts() {
+        refreshJavaReview()
         val counts =
             fileReview
                 .netContents()
@@ -3974,6 +3996,7 @@ public class AgentSessionViewModel(
         workspaceBaselineAttempted = false
         _state.update { it.copy(workspaceReview = WorkspaceReviewState(), reviewScope = ReviewScope.AGENT) }
         fileReview.clear()
+        javaReview.refresh(emptyMap())
         _state.update { it.copy(reviewCounts = emptyMap(), reviewConflicts = emptyMap()) }
         checkpoints.clear()
     }
@@ -4174,11 +4197,15 @@ public class AgentSessionViewModel(
         // A permission request for this edit was already granted, in which case the
         // fs callback must not ask a second time. Otherwise apply the Edit policy as
         // a backstop for agents that write without asking.
-        if (!consumeApprovedEdit(path) && !approveDirectWrite(path)) {
+        if (!consumeApprovedEdit(path) && !approveDirectWrite(path, request)) {
             throw AcpRequestException(
                 code = AcpError.INVALID_REQUEST,
                 message = "The user denied writing ${File(path).name}",
             )
+        }
+        requireActiveTurn(request.sessionId)
+        if (isEditorDirty(path)) {
+            throw AcpRequestException(AcpError.INVALID_REQUEST, "The file now has unsaved editor changes.")
         }
         val before = captureSnapshot(path)
         fileSystem.writeText(path, request.content).getOrElse { error ->
@@ -4337,7 +4364,10 @@ public class AgentSessionViewModel(
      * Applies the Edit permission policy to a direct `fs/write_text_file` call, prompting
      * the user when the policy is [PermissionPolicy.ASK].
      */
-    private suspend fun approveDirectWrite(path: String): Boolean {
+    private suspend fun approveDirectWrite(
+        path: String,
+        request: WriteTextFileRequest,
+    ): Boolean {
         if (_state.value.effectiveFullAccess) return true
         val fileName = File(path).name
         return when (_state.value.permissions[PermissionKind.EDIT] ?: PermissionPolicy.ASK) {
@@ -4350,9 +4380,19 @@ public class AgentSessionViewModel(
             }
 
             PermissionPolicy.ASK -> {
-                approveDirectAccess(PermissionKind.EDIT, "Write $fileName", path)
+                val warning = javaApprovalWarning(path, request.content)
+                requireActiveTurn(request.sessionId)
+                approveDirectAccess(PermissionKind.EDIT, "Write $fileName", path, warning)
             }
         }
+    }
+
+    private suspend fun javaApprovalWarning(
+        path: String,
+        source: String,
+    ): String? {
+        if (!path.endsWith(".java", ignoreCase = true)) return null
+        return validateAgentJava(path, source, javaBuildLevel(path)).warning
     }
 
     /** Applies the Read permission policy to a direct `fs/read_text_file` call. */
@@ -4452,6 +4492,7 @@ public class AgentSessionViewModel(
         kind: PermissionKind,
         title: String,
         detail: String,
+        javaWarning: String? = null,
     ): Boolean {
         // Without an active turn there is no card to accept; deny instead of
         // suspending a request that the user can never answer.
@@ -4472,6 +4513,7 @@ public class AgentSessionViewModel(
                     title = title,
                     command = detail.takeIf { kind == PermissionKind.RUN },
                     filePath = detail.takeUnless { kind == PermissionKind.RUN },
+                    javaWarning = javaWarning,
                     kind = kind,
                     choices = choices,
                 )
@@ -4520,6 +4562,16 @@ public class AgentSessionViewModel(
             PermissionPolicy.ASK -> {
                 val deferred = CompletableDeferred<RequestPermissionResponse>()
                 val callId = request.toolCall.toolCallId
+                val filePath = AgentPermissionPolicy.pathOf(request.toolCall)
+                val warning =
+                    if (kind == PermissionKind.EDIT && filePath != null) {
+                        val source = stringField(request.toolCall.rawInput, "content")
+                        val path = resolvedPath(filePath)
+                        if (path != null && source != null) javaApprovalWarning(path, source) else null
+                    } else {
+                        null
+                    }
+                requireActiveTurn(request.sessionId)
                 val choices = approvalChoices(request.options)
                 pendingApprovals
                     .remove(
@@ -4533,7 +4585,8 @@ public class AgentSessionViewModel(
                             id = callId,
                             title = request.toolCall.title ?: "Tool call",
                             command = stringField(request.toolCall.rawInput, "command", "cmd"),
-                            filePath = AgentPermissionPolicy.pathOf(request.toolCall),
+                            filePath = filePath,
+                            javaWarning = warning,
                             kind = kind,
                             choices = choices,
                         )

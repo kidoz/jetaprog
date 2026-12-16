@@ -10,6 +10,12 @@ import java.io.File
 private const val MAX_SCOPES = 8
 private const val MAX_LABEL = 100
 
+internal fun String.javaContextLabel(): String =
+    takeLast(MAX_LABEL)
+        .map {
+            if (it.isISOControl()) ' ' else it
+        }.joinToString("")
+
 /** Render only version metadata. No file contents, absolute paths or raw compiler arguments. */
 internal fun JavaLevels.agentContext(
     files: List<String>,
@@ -36,8 +42,7 @@ internal fun JavaLevels.agentContext(
         val effective = scope.effective(overrides) ?: continue
         val build = scope.effective(emptyMap())
         val details = scope.details(build, effective)
-        val safeLabel = label.takeLast(MAX_LABEL).map { if (it.isISOControl()) ' ' else it }.joinToString("")
-        rows.add("$safeLabel — $details")
+        rows.add("${label.javaContextLabel()} — $details")
         if (rows.size > MAX_SCOPES) break
         if (build != null && !build.stale) releases.add(build.version.toInt() to build.preview)
     }

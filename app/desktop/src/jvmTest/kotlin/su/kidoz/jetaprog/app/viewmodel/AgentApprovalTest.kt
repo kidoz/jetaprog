@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -39,9 +40,11 @@ import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -347,6 +350,73 @@ class AgentApprovalTest {
             assertEquals(listOf("edit-1"), approvalIds(viewModel))
         }
 
+    private var javaLevel = LanguageLevel("8", false, "Gradle", ".", "main")
+
+    @Test
+    fun onlyFullFilePermissionRequestsShowJavaFindings() =
+        runTest {
+            val vm = streamingViewModel()
+            for (field in listOf("content", "new_string")) {
+                val input =
+                    buildJsonObject {
+                        put("file_path", "/proj/src/R.java")
+                        put(field, "record R() {}")
+                    }
+                val request =
+                    RequestPermissionRequest(
+                        sessionId = "s1",
+                        toolCall = PermissionToolCall(toolCallId = field, title = "Edit R.java", rawInput = input),
+                        options = listOf(PermissionOption("deny", "Deny", PermissionOptionKind.REJECT_ONCE)),
+                    )
+                val response = async { vm.requestPermission(request) }
+                vm.state.first { field in approvalIds(vm) }
+                assertEquals(field == "content", approval(vm, field).javaWarning != null)
+                vm.dispatch(AgentIntent.SelectApproval(field, "deny"))
+                assertEquals(PermissionOutcome.Selected("deny"), response.await().outcome)
+            }
+            assertTrue(
+                vm.state.value.javaReviewWarnings
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun javaWriteWarnsBeforeApprovalAndRechecksPendingSnapshots() =
+        runTest {
+            val vm = streamingViewModel()
+            val path = "/proj/src/Point.java"
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", path, "record Point(int x) {}")) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val card = approval(vm, approvalIds(vm).single())
+            assertContains(card.javaWarning.orEmpty(), "Records · Java 16+")
+            assertFalse(files.containsKey(path))
+            vm.dispatch(AgentIntent.SelectApproval(card.id, "allow"))
+            write.await()
+            val warning =
+                vm.state
+                    .first { path in it.javaReviewWarnings }
+                    .javaReviewWarnings
+                    .getValue(path)
+            assertEquals(card.javaWarning, warning)
+
+            javaLevel = javaLevel.copy(version = "17")
+            vm.refreshJavaReview()
+            assertTrue(
+                vm.state.value.javaReviewWarnings
+                    .isEmpty(),
+            )
+            javaLevel = javaLevel.copy(version = "8")
+            vm.refreshJavaReview()
+            vm.state.first { path in it.javaReviewWarnings }
+            vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
+            runCurrent()
+            vm.writeTextFile(WriteTextFileRequest("s1", path, "class Point {}"))
+            assertTrue(
+                vm.state.value.javaReviewWarnings
+                    .isEmpty(),
+            )
+        }
+
     @Test
     fun directFileAccessKeepsApproveAndDeny() =
         runTest {
@@ -459,6 +529,7 @@ class AgentApprovalTest {
             projectPath = "/proj",
             fileSystem = fileSystem,
             transportFactory = { agent },
+            javaBuildLevel = { javaLevel },
             isEditorDirty = isEditorDirty,
             onWorkspaceFilesChanged = onWorkspaceFilesChanged,
         ).also { viewModels += it }

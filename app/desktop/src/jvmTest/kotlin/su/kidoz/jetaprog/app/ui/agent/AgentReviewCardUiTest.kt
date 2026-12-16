@@ -20,6 +20,30 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class AgentReviewCardUiTest {
     @Test
+    fun javaWarningAddsEditableFeedbackWithoutSendingIt() =
+        runComposeUiTest {
+            val warning = "Java 8 · main · full file\n1:1  Records · Java 16+"
+            val actions = mutableListOf<AgentIntent>()
+            val state = AgentUiState(workspacePath = "/proj", javaReviewWarnings = mapOf("/proj/src/R.java" to warning))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    AgentReviewPanel(state, { actions += it }, emptyList(), emptyList())
+                }
+            }
+            onNodeWithText("src/R.java").assertIsDisplayed()
+            onNodeWithText(warning).assertIsDisplayed()
+            onNodeWithText("Add to feedback").performClick()
+            assertEquals(
+                AgentIntent.AddReviewComment(
+                    "src/R.java",
+                    "",
+                    "Use syntax compatible with this file's build level.\n$warning",
+                ),
+                actions.single(),
+            )
+        }
+
+    @Test
     fun cardGroupsAFileAndKeepsItInDarkTheme() = reviewCard(darkTheme = true)
 
     @Test

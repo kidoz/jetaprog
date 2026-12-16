@@ -7,6 +7,21 @@ import kotlin.test.assertNull
 /** File decisions retain provenance across repeated edits and never consume another write's snapshot. */
 class AgentFileReviewTest {
     @Test
+    fun onlyPendingJavaContentsRemainAvailableForValidation() {
+        val review = AgentFileReview()
+        val missing = FileSnapshot(false, null)
+        review.record("New.java", missing, file("created"))
+        review.record("New.java", file("created"), file("revised"))
+        review.record("Old.java", file("before"), file("after"))
+        review.record("Deleted.java", file("deleted"), missing)
+        review.record("Other.kt", missing, file("other"))
+        assertEquals(mapOf("New.java" to "revised", "Old.java" to "after"), review.pendingJavaSources())
+        review.keep("New.java")
+        review.reverted("Old.java", file("before"))
+        assertEquals(emptyMap(), review.pendingJavaSources())
+    }
+
+    @Test
     fun repeatedWritesRevertToTheFirstPendingBaseline() {
         val review = AgentFileReview()
         review.record("file", file("original"), file("first"))

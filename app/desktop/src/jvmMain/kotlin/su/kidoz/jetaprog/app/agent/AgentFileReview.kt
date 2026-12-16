@@ -152,6 +152,14 @@ internal class AgentFileReview {
     fun reviewableHunks(): Map<String, List<ReviewHunk>> =
         files.keys.mapNotNull { path -> hunks(path).takeIf { it.isNotEmpty() }?.let { path to it } }.toMap()
 
+    /** Full contents of pending Java writes, including newly created files. */
+    fun pendingJavaSources(): Map<String, String> =
+        files
+            .mapNotNull { (path, file) ->
+                if (file.pending == null || !path.endsWith(".java", ignoreCase = true)) return@mapNotNull null
+                file.after.content?.let { path to it }
+            }.toMap()
+
     /** Clears all review data when the conversation changes. */
     fun clear() {
         files.clear()

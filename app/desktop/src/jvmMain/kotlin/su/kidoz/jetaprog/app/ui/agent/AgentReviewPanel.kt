@@ -112,11 +112,14 @@ internal fun AgentReviewPanel(
                 onClick = { dispatch(AgentIntent.HideReview) },
             )
         }
+        if (state.reviewScope == ReviewScope.AGENT && state.javaReviewWarnings.isNotEmpty()) {
+            JavaReviewWarnings(state, dispatch)
+        }
         AgentReviewFeedback(
             state = state,
             paths =
                 if (state.reviewScope == ReviewScope.AGENT) {
-                    files.map { it.key }
+                    (files.map { it.key } + state.javaReviewWarnings.keys).distinct()
                 } else {
                     state.workspaceReview.files.map { it.path }
                 },
@@ -125,7 +128,12 @@ internal fun AgentReviewPanel(
         )
         if (state.reviewScope == ReviewScope.AGENT) {
             if (files.isEmpty()) {
-                ReviewText("No agent-reported changes. Check Workspace changes for other edits.", colors.textSecondary)
+                if (state.javaReviewWarnings.isEmpty()) {
+                    ReviewText(
+                        "No agent-reported changes. Check Workspace changes for other edits.",
+                        colors.textSecondary,
+                    )
+                }
                 AgentChecksSection(checks, state.workspacePath)
             }
             ReviewCard(
@@ -150,6 +158,28 @@ internal fun AgentReviewPanel(
         } else {
             WorkspaceReview(state, dispatch, files, Modifier.weight(1f, fill = false))
         }
+    }
+}
+
+@Composable
+private fun JavaReviewWarnings(
+    state: AgentUiState,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    ReviewText("Java compatibility · pending file snapshots may include earlier issues.", colors.textSecondary)
+    val root = state.workspacePath.replace('\\', '/').trimEnd('/') + "/"
+    state.javaReviewWarnings.forEach { (absolute, warning) ->
+        val path = absolute.replace('\\', '/').removePrefix(root)
+        ReviewText(path, colors.textPrimary)
+        ReviewText(warning, colors.warning)
+        val feedback = "Use syntax compatible with this file's build level.\n$warning"
+        val added = state.reviewComments.any { it.path == path && it.text == feedback }
+        IntelliJButton(
+            if (added) "Added to feedback" else "Add to feedback",
+            enabled = !added,
+            onClick = { dispatch(AgentIntent.AddReviewComment(path, "", feedback)) },
+        )
     }
 }
 

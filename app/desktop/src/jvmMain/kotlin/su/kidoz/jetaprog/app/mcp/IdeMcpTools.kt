@@ -10,6 +10,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.build.java.buildLevelFor
+import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
@@ -47,6 +49,11 @@ import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
+private fun ProjectSession.javaMcpContext(path: String?): String? =
+    javaAgentContext(listOfNotNull(path))?.let {
+        "$it\nUse validate_java with the target path and full proposed content to check syntax before writing."
+    }
+
 /**
  * Registers the IDE's tools on the embedded MCP [server], exposing live workspace
  * context to external agents (a terminal `claude`/`codex`). Handlers read the
@@ -80,6 +87,32 @@ public fun registerIdeTools(
 
     server.tools.register(
         Tool(
+            name = "validate_java",
+            description = "Check Java syntax against the file's build level without writing or compiling.",
+            inputSchema =
+                objectSchema(
+                    "path" to "Project-relative Java source file path",
+                    "content" to "Full proposed Java source, including unchanged lines",
+                    required = listOf("path", "content"),
+                ),
+        ) { args ->
+            val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            val path = args.string("path") ?: return@Tool missing("path")
+            val content = args.string("content") ?: return@Tool missing("content")
+            val resolved =
+                try {
+                    resolve(path)
+                } catch (error: WorkspacePathException) {
+                    return@Tool ToolResult.Error(error.message ?: "Invalid project path")
+                }
+            if (languageOf(resolved) != "java") return@Tool ToolResult.Error("Expected a Java source file.")
+            val level = session.javaLevels.value.buildLevelFor(resolved)
+            text(validateAgentJava(resolved, content, level).summary)
+        },
+    )
+
+    server.tools.register(
+        Tool(
             name = "write_file",
             description = "Write (create or overwrite) a text file in the open project.",
             inputSchema =
@@ -92,14 +125,24 @@ public fun registerIdeTools(
             val path = args.string("path") ?: return@Tool missing("path")
             val content = args.string("content") ?: return@Tool missing("content")
             val resolved = resolve(path)
-            val description = "Write ${File(resolved).name}"
+            val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            val report =
+                if (languageOf(resolved) == "java") {
+                    validateAgentJava(resolved, content, session.javaLevels.value.buildLevelFor(resolved))
+                } else {
+                    null
+                }
+            val description = listOfNotNull("Write ${File(resolved).name}", report?.warning).joinToString("\n")
             if (!approve(McpSensitiveAction.EDIT, description)) return@Tool denied(description)
+            if (currentSession() !== session || resolve(path) != resolved) {
+                return@Tool ToolResult.Error("The write target changed during approval.")
+            }
             fileSystem.writeText(resolved, content).fold(
                 onSuccess = {
                     // Writes arrive from an external agent; make them visible rather than silent.
                     logger.info { "MCP write_file: $resolved (${content.length} chars)" }
                     onDestructiveTool("Agent wrote ${File(resolved).name}")
-                    text("Wrote ${content.length} chars to $path")
+                    text(listOfNotNull("Wrote ${content.length} chars to $path", report?.summary).joinToString("\n"))
                 },
                 onFailure = { ToolResult.Error("Failed to write $path: ${it.message}") },
             )
@@ -137,7 +180,7 @@ public fun registerIdeTools(
                 }
             val branch = session.gitViewModel.state.value.branch ?: "(no branch)"
             val project = "name: ${File(session.projectPath).name}\npath: ${session.projectPath}\nbranch: $branch"
-            val levels = session.javaAgentContext(listOfNotNull(path))
+            val levels = session.javaMcpContext(path)
             text(listOfNotNull(project, levels).joinToString("\n"))
         },
     )
@@ -350,7 +393,7 @@ public fun registerIdeTools(
                     appendLine("branch: ${session.gitViewModel.state.value.branch ?: "(detached)"}")
                     appendLine("open files: ${editor.tabs.joinToString { it.name }}")
                     val activeJava = editorFilePath(session)?.takeIf { languageOf(it) == "java" }
-                    session.javaAgentContext(listOfNotNull(activeJava))?.let { appendLine(it) }
+                    session.javaMcpContext(activeJava)?.let { appendLine(it) }
                     appendLine("problems: ${editor.workspaceDiagnostics.size}")
                     appendLine("build running: ${gradle.isRunning}")
                     gradle.lastBuildResult?.let { appendLine("last build succeeded: ${it.success}") }

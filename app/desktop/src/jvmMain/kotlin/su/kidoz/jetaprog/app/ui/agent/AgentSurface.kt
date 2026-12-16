@@ -358,6 +358,11 @@ internal fun AgentSurfaceContent(
                         listOfNotNull(
                             state.goalNotice?.takeIf { it.isNotBlank() },
                             state.reviewNotice?.takeIf { it.isNotBlank() },
+                            if (!reviewing && state.javaReviewWarnings.isNotEmpty()) {
+                                "Java compatibility issues found. Open /review for details."
+                            } else {
+                                null
+                            },
                             state.worktreeNotice?.takeIf { it.isNotBlank() },
                             state.agentNotice?.takeIf { it.isNotBlank() },
                         )
