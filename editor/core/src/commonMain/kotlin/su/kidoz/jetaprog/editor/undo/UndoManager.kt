@@ -14,6 +14,8 @@ public data class EditSnapshot(
      * The cursor position associated with the snapshot.
      */
     val cursor: TextPosition = TextPosition.Zero,
+    /** Fixed end of a selection, including selections made backwards. */
+    val anchor: TextPosition? = null,
 )
 
 /**

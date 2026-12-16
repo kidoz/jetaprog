@@ -10,8 +10,11 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.editor.editing.EditResult
+import java.text.BreakIterator
+import java.util.Locale
 
 /**
  * Compose's vertical motion can return a display offset when it clamps to a short line.
@@ -43,6 +46,79 @@ internal class EditorViewportNavigation(
         val y = (layout.getLineTop(visual) + layout.getLineBottom(visual)) / 2
         val hit = layout.getOffsetForPosition(Offset(preferredX, y))
         return viewport.transformedToOriginal(hit).coerceIn(start, end.coerceAtLeast(start))
+    }
+
+    /** Arrow commands received before a paste or history change reached the layout. */
+    fun moveArrow(
+        event: KeyEvent,
+        selection: TextRange,
+        viewport: EditorViewport?,
+        projection: FoldProjection,
+        layout: TextLayoutResult?,
+        select: (TextRange) -> Unit,
+    ) {
+        val step = event.verticalStep(1)
+        if (step != 0 && viewport != null &&
+            handle(event, selection, viewport, layout, 1, select, {})
+        ) {
+            return
+        }
+        val mapping = viewport ?: projection
+        val active = selection.end
+        val offset = mapping.originalToTransformed(active)
+        val current = layout?.takeIf { it.layoutInput.text.length == (viewport?.length ?: projection.text.length) }
+        val target =
+            if (step != 0) {
+                val row = current?.getLineForOffset(offset)?.plus(step)
+                if (previous != selection && current != null) preferredX = current.getCursorRect(offset).left
+                when {
+                    row == null -> {
+                        val position = lines.position(active)
+                        val line = (position.line + step).coerceIn(0, lines.lineCount - 1)
+                        lines.offset(position.withLine(line))
+                    }
+
+                    row < 0 -> {
+                        0
+                    }
+
+                    row >= current.lineCount -> {
+                        lines.text.length
+                    }
+
+                    else -> {
+                        val y = (current.getLineTop(row) + current.getLineBottom(row)) / 2
+                        mapping.transformedToOriginal(current.getOffsetForPosition(Offset(preferredX, y)))
+                    }
+                }
+            } else {
+                val rtl = current?.getParagraphDirection(offset) == ResolvedTextDirection.Rtl
+                val left = event.key == Key.DirectionLeft || event.key == Key.NumPadDirectionLeft
+                horizontalTarget(selection, left != rtl, event.isShiftPressed)
+            }
+        val moved = if (event.isShiftPressed) TextRange(selection.start, target) else TextRange(target)
+        previous = moved.takeIf { step != 0 }
+        select(moved)
+    }
+
+    // One stop per grapheme, including CRLF, combining marks and supplementary characters.
+    private fun horizontalTarget(
+        selection: TextRange,
+        backward: Boolean,
+        extend: Boolean,
+    ): Int {
+        if (!extend && !selection.collapsed) return if (backward) selection.min else selection.max
+        val line = lines.lineOfOffset(selection.end)
+        val start = lines.start(line)
+        val end = lines.end(line)
+        if (backward && selection.end == start) return if (line == 0) 0 else lines.end(line - 1)
+        if (!backward && selection.end >= end) return lines.start(line + 1)
+        // Keep the boundary scan local even in a very large document.
+        val breaks = BreakIterator.getCharacterInstance(Locale.ROOT)
+        breaks.setText(lines.text.substring(start, end))
+        val offset = selection.end.coerceAtMost(end) - start
+        val next = if (backward) breaks.preceding(offset) else breaks.following(offset)
+        return if (next == BreakIterator.DONE) selection.end else start + next
     }
 
     fun handle(
@@ -139,3 +215,13 @@ private fun KeyEvent.isForwardWord(): Boolean {
             key == Key.Delete || key == Key.NumPadDelete
     )
 }
+
+internal fun KeyEvent.isSelectionArrow(): Boolean =
+    !isMetaPressed && !isAltPressed && !isCtrlPressed &&
+        when (key) {
+            Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
+            Key.NumPadDirectionLeft, Key.NumPadDirectionRight, Key.NumPadDirectionUp, Key.NumPadDirectionDown,
+            -> true
+
+            else -> false
+        }

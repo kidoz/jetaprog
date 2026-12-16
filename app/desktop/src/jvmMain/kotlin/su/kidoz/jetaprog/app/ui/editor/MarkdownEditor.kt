@@ -62,6 +62,7 @@ public enum class MarkdownViewMode {
  * @param findUsagesShortcut Printed next to the code editor's Find Usages item.
  * @param focusRequest Passed to the code editor it hosts: incremented by the shell
  * whenever the editor was revealed, so the keyboard moves into it.
+ * @param onClipboardChange Records a clipboard edit as a separate undo step.
  * @param onFocusRequestHandled Reports that [focusRequest] was served.
  */
 @Composable
@@ -78,6 +79,7 @@ public fun MarkdownEditor(
     goToDeclarationShortcut: String? = null,
     findUsagesShortcut: String? = null,
     focusRequest: Int = 0,
+    onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
 ) {
     val choices = remember { mutableStateMapOf<String, MarkdownViewMode>() }
@@ -113,6 +115,7 @@ public fun MarkdownEditor(
                         CodeEditor(
                             state = state,
                             onContentChange = onContentChange,
+                            onClipboardChange = onClipboardChange,
                             onCompletionRequest = { triggerKind, triggerCharacter, filterText ->
                                 onIntent(
                                     EditorIntent.RequestCompletion(

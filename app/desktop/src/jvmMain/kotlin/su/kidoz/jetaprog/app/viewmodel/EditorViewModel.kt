@@ -334,7 +334,7 @@ public class EditorViewModel(
             }
 
             is EditorIntent.UpdateContent -> {
-                updateContent(intent.content)
+                updateContent(intent.content, coalesceUndo = intent.coalesceUndo)
             }
 
             is EditorIntent.SetTokens -> {
@@ -770,7 +770,7 @@ public class EditorViewModel(
                 setActiveLanguage(intent.languageId)
             }
             if (intent.replaceContent && currentState.content != intent.content) {
-                applyContent(intent.content, newCursor = Cursor.Zero.position)
+                applyContent(intent.content, newCursor = Cursor.Zero)
             }
             emitEffect(EditorEffect.RevealEditor(intent.requestFocus))
             return
@@ -1135,7 +1135,7 @@ public class EditorViewModel(
             return
         }
         undoManagerFor(uri.value).recordBeforeEdit(
-            before = EditSnapshot(session.content, session.cursor.position),
+            before = EditSnapshot(session.content, session.cursor.position, session.cursor.anchor),
             nowMs = System.currentTimeMillis(),
             coalesce = false,
         )
@@ -1539,7 +1539,7 @@ public class EditorViewModel(
      */
     private fun applyContent(
         content: String,
-        newCursor: TextPosition? = null,
+        newCursor: Cursor? = null,
     ) {
         // Provider edits and documentation belong to the previous buffer. Keep already
         // visible candidates for immediate local filtering on the next character.
@@ -1577,14 +1577,14 @@ public class EditorViewModel(
                     },
                 tokens = tokens,
                 tabs = updatedTabs,
-                cursor = newCursor?.let { cursor.moveTo(it) } ?: cursor,
+                cursor = newCursor ?: cursor,
             )
         }
 
         updateActiveDocumentSession {
             copy(
                 content = content,
-                cursor = newCursor?.let { cursor.moveTo(it) } ?: cursor,
+                cursor = newCursor ?: cursor,
                 version = version + 1,
             )
         }
@@ -1627,18 +1627,21 @@ public class EditorViewModel(
 
     private fun undoManagerFor(uri: String): UndoManager = undoManagers.getOrPut(uri) { UndoManager() }
 
-    private fun currentSnapshot(): EditSnapshot = EditSnapshot(currentState.content, currentState.cursor.position)
+    private fun currentSnapshot(): EditSnapshot =
+        with(currentState) {
+            EditSnapshot(content, cursor.position, cursor.anchor)
+        }
 
     private fun undo() {
         val uri = currentState.activeDocumentUri?.value ?: return
         val restored = undoManagers[uri]?.undo(currentSnapshot()) ?: return
-        applyContent(restored.content, newCursor = restored.cursor)
+        applyContent(restored.content, newCursor = Cursor(restored.cursor, restored.anchor))
     }
 
     private fun redo() {
         val uri = currentState.activeDocumentUri?.value ?: return
         val restored = undoManagers[uri]?.redo(currentSnapshot()) ?: return
-        applyContent(restored.content, newCursor = restored.cursor)
+        applyContent(restored.content, newCursor = Cursor(restored.cursor, restored.anchor))
     }
 
     private fun deleteLine() {
@@ -2318,7 +2321,7 @@ public class EditorViewModel(
     private fun applyOpenWorkspaceEdit(change: PreparedWorkspaceEdit) {
         val session = change.openSession ?: return
         undoManagerFor(change.uri.value).recordBeforeEdit(
-            before = EditSnapshot(change.originalContent, session.cursor.position),
+            before = EditSnapshot(change.originalContent, session.cursor.position, session.cursor.anchor),
             nowMs = System.currentTimeMillis(),
             coalesce = false,
         )

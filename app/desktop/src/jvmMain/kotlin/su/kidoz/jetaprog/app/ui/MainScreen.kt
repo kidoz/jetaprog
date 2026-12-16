@@ -147,8 +147,10 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.JavaSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.javaLabel
 import su.kidoz.jetaprog.app.ui.editor.CodeEditor
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
+import su.kidoz.jetaprog.app.ui.editor.EditorHistory
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
+import su.kidoz.jetaprog.app.ui.editor.LocalEditorHistory
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
@@ -1756,7 +1758,7 @@ private fun MainScreenContent(
                             )
                         }
 
-                        EditorContentBox(lineCache, Modifier.weight(1f)) {
+                        EditorContentBox(session, lineCache, Modifier.weight(1f)) {
                             val editorState = editor.value
 
                             val activeTab = editorState.activeTab
@@ -1766,9 +1768,15 @@ private fun MainScreenContent(
                                         path.endsWith(".md") || path.endsWith(".markdown")
                                     } ?: false
 
+                                val clipboardEdit: (String) -> Unit = { content ->
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.UpdateContent(content, coalesceUndo = false),
+                                    )
+                                }
                                 if (isMarkdown) {
                                     MarkdownEditor(
                                         state = editorState,
+                                        onClipboardChange = clipboardEdit,
                                         onContentChange = { content ->
                                             session.editorViewModel.dispatch(
                                                 EditorIntent.UpdateContent(content),
@@ -1797,6 +1805,7 @@ private fun MainScreenContent(
                                 } else {
                                     CodeEditor(
                                         state = editorState,
+                                        onClipboardChange = clipboardEdit,
                                         onContentChange = { content ->
                                             session.editorViewModel.dispatch(
                                                 EditorIntent.UpdateContent(content),
@@ -2419,11 +2428,19 @@ private fun WorkspaceStatusBar(
 
 @Composable
 private fun EditorContentBox(
+    session: ProjectSession,
     lineCache: EditorLineIndexCache,
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalEditorLineCache provides lineCache) {
+    val history =
+        remember(session) {
+            EditorHistory { document, intent ->
+                val editor = session.editorViewModel
+                if (editor.state.value.activeDocumentUri == document) editor.perform(intent) else null
+            }
+        }
+    CompositionLocalProvider(LocalEditorLineCache provides lineCache, LocalEditorHistory provides history) {
         Box(modifier) { content() }
     }
 }

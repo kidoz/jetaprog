@@ -350,6 +350,8 @@ public sealed interface EditorIntent : Intent {
      */
     public data class UpdateContent(
         val content: String,
+        /** Set to false for a standalone edit such as Cut or Paste. */
+        val coalesceUndo: Boolean = true,
     ) : EditorIntent
 
     // Syntax tokens

@@ -62,6 +62,27 @@ class EditorEditingRegressionTest {
     }
 
     @Test
+    fun undoRestoresTheSelectionDirectionAndSeparatesPasteFromTyping() =
+        testEditor { vm, _ ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            val range = TextRange(TextPosition.Zero, TextPosition(0, 3))
+            for (reversed in listOf(true, false)) {
+                val selected = vm.perform(EditorIntent.Select(range, reversed)).cursor
+                vm.perform(EditorIntent.UpdateContent("東京 cat", coalesceUndo = false))
+                vm.perform(EditorIntent.MoveCursor(TextPosition(0, 2)))
+                vm.perform(EditorIntent.UpdateContent("東京! cat"))
+                assertEquals("東京 cat", vm.perform(EditorIntent.Undo).content)
+                val restored = vm.perform(EditorIntent.Undo)
+                assertEquals("cat cat", restored.content)
+                assertEquals(selected, restored.cursor)
+                val redo = vm.perform(EditorIntent.Redo)
+                assertEquals(TextPosition(0, 2), redo.cursor.position)
+                assertFalse(redo.cursor.hasSelection)
+                vm.perform(EditorIntent.Undo)
+            }
+        }
+
+    @Test
     fun undoAndRedoTrackTheSavedTextAcrossRapidEditsAndTabSwitches() =
         testEditor { vm, disk ->
             vm.perform(EditorIntent.OpenFile("/a.kt"))

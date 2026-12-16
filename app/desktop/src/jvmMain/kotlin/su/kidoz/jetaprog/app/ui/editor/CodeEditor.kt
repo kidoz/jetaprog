@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -52,6 +53,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -66,6 +68,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.AnnotatedString
@@ -130,7 +133,7 @@ internal val LocalEditorLineCache = staticCompositionLocalOf<EditorLineIndexCach
 /**
  * Code editor composable with syntax highlighting support.
  *
- * A right-click opens the context menu: the text field's own Cut, Copy, Paste and
+ * A right-click opens the context menu: Cut, Copy, Paste and
  * Select All, then the editor actions below. The click keeps a selection it lands in
  * and otherwise selects the word under the pointer, as in IntelliJ, so Copy always
  * has something to take.
@@ -150,6 +153,7 @@ internal val LocalEditorLineCache = staticCompositionLocalOf<EditorLineIndexCach
  * @param focusRequest Incremented by the shell whenever the editor was revealed (a file
  * was opened or navigated to). The editor then takes the keyboard, as IntelliJ does
  * after navigation.
+ * @param onClipboardChange Records a clipboard edit as a separate undo step.
  * @param onFocusRequestHandled Reports that [focusRequest] was served, so the shell can
  * clear it: an editor composed later for unrelated reasons must not take the keyboard.
  */
@@ -183,6 +187,7 @@ public fun CodeEditor(
     debug: EditorDebugInfo? = null,
     usageHighlights: EditorUsageHighlights? = null,
     focusRequest: Int = 0,
+    onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
     onRunAction: (() -> Unit)? = null,
 ) {
@@ -248,15 +253,33 @@ public fun CodeEditor(
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
     val pendingEdits = remember(field) { PendingEditorEdits() }
-    val sendContent: (String) -> Unit = { content ->
+    val sendContent: (String, (String) -> Unit) -> Unit = { content, send ->
         pendingEdits.sent(content)
-        onContentChange(content)
+        send(content)
     }
     var textFieldValue by remember(field, state.content, state.documentVersion) {
         if (!pendingEdits.isIntermediate(state) && field.value.text != state.content) {
             field.value = TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor))
         }
         field
+    }
+
+    val scope = rememberCoroutineScope()
+    val keys = remember(field) { EditorKeyQueue(scope) }
+    DisposableEffect(keys) { onDispose(keys::dispose) }
+    val currentEditor by rememberUpdatedState(state)
+    val workspaceHistory = LocalEditorHistory.current
+    val history: (EditorIntent) -> Unit = { intent ->
+        if (workspaceHistory == null) {
+            onIntent(intent)
+        } else {
+            keys.history {
+                val restored = workspaceHistory.perform(state.activeDocumentUri, intent) ?: return@history false
+                if (restored.activeDocumentUri != state.activeDocumentUri) return@history false
+                snapshotFlow { currentEditor.documentVersion }.first { it >= restored.documentVersion }
+                currentEditor.activeDocumentUri == restored.activeDocumentUri
+            }
+        }
     }
 
     val documentKey = state.activeDocumentUri?.value.orEmpty()
@@ -340,7 +363,7 @@ public fun CodeEditor(
     }
 
     // Apply a text-editing operation result to the field and propagate the change
-    val applyEdit: (EditResult) -> Unit = edit@{ result ->
+    val applyResult: (EditResult, (String) -> Unit) -> Unit = edit@{ result, send ->
         revealRange(textFieldValue.selection.min, textFieldValue.selection.max)
         val hidden = projection.hiddenDeletion(result.text)
         if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
@@ -348,13 +371,23 @@ public fun CodeEditor(
             return@edit
         }
         val previousSelection = textFieldValue.selection
+        val changed = result.text != textFieldValue.text
         textFieldValue =
             TextFieldValue(
                 text = result.text,
                 selection = TextRange(result.selectionStart, result.selectionEnd),
             )
+        // Undo snapshots the cursor when it receives the content change.
+        if (changed) sendContent(result.text, send)
         reportSelection(result.text, previousSelection, textFieldValue.selection)
-        sendContent(result.text)
+    }
+
+    val applyEdit: (EditResult) -> Unit = { applyResult(it, onContentChange) }
+    val clipboard = LocalClipboard.current
+    val clipboardCommand: (Key) -> Unit = { key ->
+        keys.enqueue(paste = key == Key.V) {
+            clipboard.editSelection(key, { textFieldValue }) { applyResult(it, onClipboardChange) }
+        }
     }
 
     val commentPrefix = remember(state.languageId) { CommentSyntax.lineCommentPrefix(state.languageId) }
@@ -627,6 +660,18 @@ public fun CodeEditor(
                 x > right -> horizontalScrollState.dispatchRawDelta(x - right)
             }
         }
+    }
+    // Resolve queued arrows against the fresh document and its display mapping. The handler
+    // receiving the physical key can still refer to the layout from before Paste or Undo.
+    val moveArrow by rememberUpdatedState<(KeyEvent) -> Unit> { event ->
+        viewportNavigation.moveArrow(
+            event,
+            textFieldValue.selection,
+            viewport,
+            projection,
+            textLayout.value,
+            selectFromKeyboard,
+        )
     }
     val syntaxTokens = remember(state.tokens) { EditorSyntaxTokens(state.tokens) }
     val highlighted =
@@ -1035,6 +1080,7 @@ public fun CodeEditor(
                     }
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
+                            clipboardCommand = clipboardCommand,
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
                             // Hit-tested the way hover and Ctrl+Click are, on the editor's fixed
                             // character grid. The grid is laid out by text line, so a wrapped
@@ -1110,66 +1156,86 @@ public fun CodeEditor(
                                 field,
                                 reportSelection,
                             )
+                        val changeValue: (TextFieldValue) -> Unit = change@{ newValue ->
+                            revealRange(newValue.selection.min, newValue.selection.max)
+                            val hidden = projection.hiddenDeletion(newValue.text)
+                            if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
+                                expandFolds(hidden)
+                                return@change
+                            }
+                            val oldText = textFieldValue.text
+                            val oldSelection = textFieldValue.selection
+
+                            // Let the input method replace or cancel its text without pairing delimiters
+                            // or triggering completion on intermediate candidates.
+                            val composing = newValue.isCompositionChangeFrom(textFieldValue)
+                            val typedChar = if (composing) null else newValue.singleInsertionInto(oldText)
+
+                            // Auto-close brackets/quotes or skip over an existing closer
+                            val processed =
+                                typedChar
+                                    ?.takeIf { settings.autoCloseBrackets }
+                                    ?.let {
+                                        TextEditingOps.autoCloseAfterInsert(
+                                            newValue.text,
+                                            newValue.selection.start,
+                                            it,
+                                        )
+                                    }?.let {
+                                        TextFieldValue(
+                                            text = it.text,
+                                            selection = TextRange(it.selectionStart, it.selectionEnd),
+                                        )
+                                    } ?: newValue
+
+                            textFieldValue = processed
+                            // Snapshot the pre-edit cursor for Undo, then publish the new selection.
+                            val changed = processed.text != oldText
+                            if (changed) sendContent(processed.text, onContentChange)
+                            if (processed.selection != oldSelection) {
+                                reportSelection(processed.text, oldSelection, processed.selection)
+                            }
+                            if (changed) {
+                                // Check for trigger characters to auto-trigger completion
+                                if (typedChar != null) {
+                                    // The view model decides what a typed character starts:
+                                    // it knows the servers' and plugins' trigger characters.
+                                    onIntent(
+                                        EditorIntent.CharacterTyped(
+                                            typedChar,
+                                            extractIdentifierPrefix(processed.text, processed.selection.end),
+                                        ),
+                                    )
+                                } else if (!composing && processed.text.length < oldText.length) {
+                                    val prefix =
+                                        extractIdentifierPrefix(processed.text, processed.selection.end)
+                                    onCompletionFilterChange(prefix)
+                                }
+                            }
+                        }
+                        // Preview edits such as smart Enter change the local value immediately.
+                        // Compose's keyboard processor still holds its own value until recomposition.
+                        val composedValue = textFieldValue
+                        var processorValue = composedValue
                         BasicTextField(
                             value = textFieldValue,
-                            onValueChange = change@{ newValue ->
-                                revealRange(newValue.selection.min, newValue.selection.max)
-                                val hidden = projection.hiddenDeletion(newValue.text)
-                                if (textFieldValue.selection.collapsed && hidden.isNotEmpty()) {
-                                    expandFolds(hidden)
-                                    return@change
-                                }
-                                val oldText = textFieldValue.text
-                                val oldSelection = textFieldValue.selection
-
-                                // Let the input method replace or cancel its text without pairing delimiters
-                                // or triggering completion on intermediate candidates.
-                                val composing = newValue.isCompositionChangeFrom(textFieldValue)
-                                val typedChar = if (composing) null else newValue.singleInsertionInto(oldText)
-
-                                // Auto-close brackets/quotes or skip over an existing closer
-                                val processed =
-                                    typedChar
-                                        ?.takeIf { settings.autoCloseBrackets }
-                                        ?.let {
-                                            TextEditingOps.autoCloseAfterInsert(
-                                                newValue.text,
-                                                newValue.selection.start,
-                                                it,
-                                            )
-                                        }?.let {
-                                            TextFieldValue(
-                                                text = it.text,
-                                                selection = TextRange(it.selectionStart, it.selectionEnd),
-                                            )
-                                        } ?: newValue
-
-                                textFieldValue = processed
-                                if (processed.selection != oldSelection) {
-                                    reportSelection(processed.text, oldSelection, processed.selection)
-                                }
-                                // Compare against the previous local text, not state.content:
-                                // the ViewModel lags by at least a frame, so typing a character
-                                // and deleting it again could leave the new text equal to the
-                                // stale state.content and the deletion was never propagated.
-                                if (processed.text != oldText) {
-                                    sendContent(processed.text)
-
-                                    // Check for trigger characters to auto-trigger completion
-                                    if (typedChar != null) {
-                                        // The view model decides what a typed character starts:
-                                        // it knows the servers' and plugins' trigger characters.
-                                        onIntent(
-                                            EditorIntent.CharacterTyped(
-                                                typedChar,
-                                                extractIdentifierPrefix(processed.text, processed.selection.end),
-                                            ),
-                                        )
-                                    } else if (!composing && processed.text.length < oldText.length) {
-                                        val prefix =
-                                            extractIdentifierPrefix(processed.text, processed.selection.end)
-                                        onCompletionFilterChange(prefix)
+                            onValueChange = { value ->
+                                val previous = processorValue
+                                processorValue = value
+                                val stale = keys.waiting || previous !== textFieldValue
+                                val selectionOnly =
+                                    stale && value.text == textFieldValue.text &&
+                                        !value.isCompositionChangeFrom(textFieldValue)
+                                if (stale && !selectionOnly) {
+                                    val replace =
+                                        value.replacementFrom(previous) ?: value.replacementFrom(composedValue)
+                                    if (replace != null) {
+                                        keys.edit { changeValue(replace(textFieldValue)) }
+                                    } else if (!keys.waiting) {
+                                        changeValue(value)
                                     }
+                                } else {
+                                    changeValue(value)
                                 }
                             },
                             textStyle = textStyle.copy(color = effectiveSyntaxTheme.defaultForeground.toComposeColor()),
@@ -1199,8 +1265,10 @@ public fun CodeEditor(
                                     .then(sourceSemantics)
                                     // hasFocus, not isFocused: the scroll modifiers below carry a
                                     // focus target of their own, so the field is a descendant here.
-                                    .onFocusChanged { textFieldFocused = it.hasFocus }
-                                    .then(resizeModifier)
+                                    .onFocusChanged {
+                                        if (textFieldFocused && !it.hasFocus) keys.focusLost()
+                                        textFieldFocused = it.hasFocus
+                                    }.then(resizeModifier)
                                     .verticalScroll(verticalScrollState)
                                     .let { scrollModifier ->
                                         if (settings.wordWrap) {
@@ -1211,6 +1279,13 @@ public fun CodeEditor(
                                     }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
                                     .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
+                                        val stale = keys.waiting || processorValue !== textFieldValue
+                                        if (stale && textFieldValue.composition == null) {
+                                            keyEvent.typedCharacter()?.let { char ->
+                                                keys.edit { changeValue(textFieldValue.insertCharacter(char)) }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
                                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
                                         // Leave candidate navigation, acceptance and cancellation to the input method.
@@ -1251,6 +1326,11 @@ public fun CodeEditor(
                                                 true
                                             }
 
+                                            plainCtrlOrMeta && keyEvent.key.isClipboardKey() -> {
+                                                clipboardCommand(keyEvent.key)
+                                                true
+                                            }
+
                                             // Format document shortcut
                                             isFormatShortcut -> {
                                                 formatDocument()
@@ -1259,13 +1339,13 @@ public fun CodeEditor(
 
                                             // Redo: Ctrl+Shift+Z / Cmd+Shift+Z
                                             ctrlOrMeta && keyEvent.isShiftPressed && keyEvent.key == Key.Z -> {
-                                                onIntent(EditorIntent.Redo)
+                                                history(EditorIntent.Redo)
                                                 true
                                             }
 
                                             // Undo: Ctrl+Z / Cmd+Z
                                             plainCtrlOrMeta && keyEvent.key == Key.Z -> {
-                                                onIntent(EditorIntent.Undo)
+                                                history(EditorIntent.Undo)
                                                 true
                                             }
 
@@ -1423,6 +1503,16 @@ public fun CodeEditor(
                                                 }
                                             }
 
+                                            (stale || composedValue.text !== textFieldValue.text) &&
+                                                keyEvent.isSelectionArrow() -> {
+                                                keys.enqueue {
+                                                    snapshotFlow { liveProjection.source == textFieldValue.text }
+                                                        .first { it }
+                                                    moveArrow(keyEvent)
+                                                }
+                                                true
+                                            }
+
                                             viewport != null &&
                                                 viewportNavigation.handle(
                                                     keyEvent,
@@ -1437,7 +1527,7 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Run action (e.g. execute SQL statement at caret/selection): Cmd/Ctrl+Enter
+                                            // Run the current statement with Cmd/Ctrl+Enter.
                                             keyEvent.key == Key.Enter &&
                                                 ctrlOrMeta &&
                                                 !keyEvent.isAltPressed &&
@@ -1447,22 +1537,11 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Compose deletes one code point on Backspace. Never strand a bare CR.
                                             keyEvent.key == Key.Backspace &&
                                                 !ctrlOrMeta &&
                                                 !keyEvent.isAltPressed &&
-                                                textFieldValue.selection.collapsed &&
-                                                textFieldValue.text.startsWith(
-                                                    "\r\n",
-                                                    textFieldValue.selection.end - 2,
-                                                ) -> {
-                                                val end = textFieldValue.selection.end
-                                                applyEdit(
-                                                    EditResult(
-                                                        textFieldValue.text.removeRange(end - 2, end),
-                                                        end - 2,
-                                                    ),
-                                                )
+                                                (stale || textFieldValue.afterCrLf()) -> {
+                                                keys.edit { changeValue(textFieldValue.backspace()) }
                                                 true
                                             }
 
@@ -1471,14 +1550,16 @@ public fun CodeEditor(
                                                 !ctrlOrMeta &&
                                                 !keyEvent.isAltPressed &&
                                                 !keyEvent.isShiftPressed -> {
-                                                applyEdit(
-                                                    TextEditingOps.autoIndentNewline(
-                                                        textFieldValue.text,
-                                                        textFieldValue.selection.min,
-                                                        textFieldValue.selection.max,
-                                                        indentUnit,
-                                                    ),
-                                                )
+                                                keys.edit {
+                                                    applyEdit(
+                                                        TextEditingOps.autoIndentNewline(
+                                                            textFieldValue.text,
+                                                            textFieldValue.selection.min,
+                                                            textFieldValue.selection.max,
+                                                            indentUnit,
+                                                        ),
+                                                    )
+                                                }
                                                 true
                                             }
 
@@ -1681,6 +1762,7 @@ private fun ProvideEditorTextField(
  */
 @OptIn(ExperimentalFoundationApi::class)
 private class EditorMenuActions(
+    private val clipboardCommand: (Key) -> Unit,
     private val caretPosition: () -> TextPosition,
     val onCharacter: (Offset) -> Boolean,
     private val goToDeclaration: ((TextPosition) -> Unit)?,
@@ -1695,9 +1777,9 @@ private class EditorMenuActions(
     /** The menu rows: the text field's own actions, then the editor's. */
     fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> =
         listOfNotNull(
-            textManager.cut?.let { action -> textItem("Cut", Key.X, action) },
-            textManager.copy?.let { action -> textItem("Copy", Key.C, action) },
-            textManager.paste?.let { action -> textItem("Paste", Key.V, action) },
+            textManager.cut?.let { textItem("Cut", Key.X, it) { clipboardCommand(Key.X) } },
+            textManager.copy?.let { textItem("Copy", Key.C, it) { clipboardCommand(Key.C) } },
+            textManager.paste?.let { textItem("Paste", Key.V, it) { clipboardCommand(Key.V) } },
             textManager.selectAll?.let { action -> textItem("Select All", Key.A, action) },
             goToDeclaration?.let { action ->
                 actionItem(
@@ -1720,8 +1802,9 @@ private class EditorMenuActions(
         label: String,
         key: Key,
         action: TextContextMenu.Action,
+        execute: () -> Unit = action.execute,
     ): ContextMenuItem =
-        IdeContextMenuItem(label, onClick = action.execute, enabled = action.enabled, shortcut = shortcutLabel(key))
+        IdeContextMenuItem(label, onClick = execute, enabled = action.enabled, shortcut = shortcutLabel(key))
 
     /** An editor action; [startsGroup] puts its row below a separator. */
     private fun actionItem(
