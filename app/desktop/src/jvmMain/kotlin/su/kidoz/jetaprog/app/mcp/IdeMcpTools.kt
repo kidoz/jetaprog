@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.mcp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -52,9 +53,9 @@ private val logger = KotlinLogging.logger {}
 private fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
         "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
-            "For a finding, request java_quick_fix with the same path, content and one-based line and column. " +
-            "For several findings in one file, use java_quick_fix_batch with the same draft and a locations array " +
-            "of line/column pairs. Match sourceSha256, apply edits in order and revalidate before writing."
+            "Set format to json for diagnostics. Pass nonempty fixLocations as locations to java_quick_fix_batch " +
+            "or one line and column to java_quick_fix with the same draft. " +
+            "Match sourceSha256, apply edits in order and revalidate before writing."
     }
 
 /**
@@ -93,26 +94,43 @@ public fun registerIdeTools(
             name = "validate_java",
             description =
                 "Check Java syntax and platform APIs against the file's build without writing. " +
-                    "Use java_quick_fix at one reported line and column or java_quick_fix_batch for several.",
+                    "Set format to json for diagnostics and fixLocations. Use java_quick_fix at one location " +
+                    "or pass fixLocations as locations to java_quick_fix_batch.",
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",
                     "content" to "Full proposed Java source, including unchanged lines",
                     required = listOf("path", "content"),
-                ),
+                ) {
+                    putJsonObject("format") {
+                        put("type", "string")
+                        put("description", "Choose json for diagnostics, level, sourceSha256 and fixLocations.")
+                        put("default", "text")
+                        putJsonArray("enum") {
+                            add("text")
+                            add("json")
+                        }
+                    }
+                },
         ) { args ->
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
-            val path = args.string("path") ?: return@Tool missing("path")
-            val content = args.string("content") ?: return@Tool missing("content")
+            val path = args.sourceString("path")?.takeIf { it.isNotBlank() } ?: return@Tool missing("path")
+            val content = args.sourceString("content") ?: return@Tool missing("content")
+            val format = if ("format" in args) args.sourceString("format") else "text"
+            if (format != "text" && format != "json") return@Tool ToolResult.Error("Expected format text or json.")
             val resolved =
                 try {
-                    resolve(path)
+                    WorkspacePathGuard { session.projectPath }.resolve(path)
                 } catch (error: WorkspacePathException) {
                     return@Tool ToolResult.Error(error.message ?: "Invalid project path")
                 }
             if (languageOf(resolved) != "java") return@Tool ToolResult.Error("Expected a Java source file.")
             val level = session.javaLevels.value.buildLevelFor(resolved)
-            text(validateAgentJava(resolved, content, level).summary)
+            val report = validateAgentJava(resolved, content, level)
+            if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
+                return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
+            }
+            text(if (format == "json") report.validationJson(content, level).toString() else report.summary)
         },
     )
 
@@ -446,6 +464,7 @@ public fun registerIdeTools(
 private fun objectSchema(
     vararg properties: Pair<String, String>,
     required: List<String>,
+    additionalFields: JsonObjectBuilder.() -> Unit = {},
 ): JsonObject =
     buildJsonObject {
         put("type", "object")
@@ -456,6 +475,7 @@ private fun objectSchema(
                     put("description", description)
                 }
             }
+            additionalFields()
         }
         putJsonArray("required") { required.forEach { add(it) } }
     }

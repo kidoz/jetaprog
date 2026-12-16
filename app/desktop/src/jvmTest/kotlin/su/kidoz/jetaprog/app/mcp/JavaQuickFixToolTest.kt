@@ -126,16 +126,20 @@ class JavaQuickFixToolTest {
             .jsonPrimitive.content
     }
 
-    private fun locations(summary: String): List<JsonObject> =
-        Regex("""^(\d+):(\d+)  """, RegexOption.MULTILINE)
-            .findAll(summary)
-            .map {
-                val (line, column) = it.destructured
-                buildJsonObject {
-                    put("line", line.toInt())
-                    put("column", column.toInt())
-                }
-            }.toList()
+    private suspend fun diagnostics(
+        content: String,
+        file: String = path,
+    ): JsonObject {
+        val arguments =
+            buildJsonObject {
+                put("path", file)
+                put("content", content)
+                put("format", "json")
+            }
+        return Json.parseToJsonElement(call("validate_java", arguments)).jsonObject
+    }
+
+    private fun JsonObject.locations(): List<JsonObject> = getValue("fixLocations").jsonArray.map { it.jsonObject }
 
     private fun batchArgs(
         draft: String,
@@ -149,6 +153,123 @@ class JavaQuickFixToolTest {
 
     private suspend fun batch(arguments: JsonObject): JsonObject =
         Json.parseToJsonElement(call("java_quick_fix_batch", arguments)).jsonObject
+
+    @Test
+    fun jsonDiagnosticsDriveBatchFixesWithoutParsingTextOrExposingTheDraft() =
+        runTest {
+            val draft =
+                "// private note\r\n" +
+                    "class C { String s = \"😀\"; void f() { var n = 1; } Object a = java.util.List.of(1, 2); }"
+            val report = diagnostics(draft)
+            assertEquals(JsonPrimitive("incompatible"), report["status"])
+            val level = report.getValue("level").jsonObject
+            assertEquals(JsonPrimitive(8), level["version"])
+            assertEquals(JsonPrimitive("main"), level["sourceSet"])
+            assertEquals(JsonPrimitive(false), level["preview"])
+            assertEquals(JsonPrimitive(8), level["apiRelease"])
+            assertEquals(JsonPrimitive(true), report["platformApisChecked"])
+            val findings = report.getValue("diagnostics").jsonArray.map { it.jsonObject }
+            assertEquals(2, findings.size)
+            val syntax = findings.first()
+            assertEquals(JsonPrimitive("syntax"), syntax["kind"])
+            assertEquals(JsonPrimitive("VAR"), syntax["feature"])
+            assertEquals(JsonPrimitive(10), syntax["since"])
+            assertEquals(JsonPrimitive(2), syntax["line"])
+            assertEquals(JsonPrimitive(draft.indexOf("var")), syntax["startOffset"])
+            assertEquals(JsonPrimitive(draft.indexOf("var") + 3), syntax["endOffset"])
+            assertEquals(JsonPrimitive(draft.substringAfter('\n').indexOf("var") + 1), syntax["column"])
+            val api = findings.last()
+            assertEquals(JsonPrimitive("platform_api"), api["kind"])
+            assertEquals(JsonPrimitive("java.util.List.of"), api["symbol"])
+            assertTrue(findings.all { it["canRequestFix"] == JsonPrimitive(true) })
+            assertFalse("private note" in report.toString())
+            val result = batch(batchArgs(draft, report.locations()))
+            val updated = applyFix(draft, result)
+            assertContains(updated, "int n = 1")
+            assertContains(updated, "unmodifiableList")
+            val checked = diagnostics(updated)
+            assertEquals(JsonPrimitive("no_findings"), checked["status"])
+            assertTrue(checked.locations().isEmpty())
+            assertEquals(checked["summary"], result["after"])
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun jsonDistinguishesUnavailableChecksAndManualFindingsFromCleanFiles() =
+        runTest {
+            val draft = "record PrivateName() {}"
+            levels.value = levels.value.copy(scopes = listOf(main.copy(version = 15, api = null, estimated = true)))
+            val report = diagnostics(draft)
+            val record =
+                report
+                    .getValue("diagnostics")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals(JsonPrimitive("RECORDS"), record["feature"])
+            assertEquals(JsonPrimitive(true), record["previewAvailable"])
+            assertEquals(JsonPrimitive(false), record["canRequestFix"])
+            assertTrue(report.locations().isEmpty())
+            assertFalse("PrivateName" in report.toString())
+            val level = report.getValue("level").jsonObject
+            assertEquals(JsonPrimitive(true), level["estimated"])
+            assertEquals(JsonPrimitive(true), level["apiInferredFromSource"])
+            val descriptor = diagnostics("module example {}", "src/main/module-info.java")
+            assertEquals(JsonPrimitive(false), descriptor["platformApisChecked"])
+            assertContains(descriptor.getValue("platformApiUncheckedReason").jsonPrimitive.content, "Module")
+            levels.value = levels.value.copy(scopes = listOf(main.copy(stale = true)))
+            val stale = diagnostics(draft)
+            assertEquals(JsonPrimitive("unchecked"), stale["status"])
+            assertEquals(JsonPrimitive("stale_model"), stale["uncheckedReason"])
+            assertTrue(stale.locations().isEmpty())
+            levels.value = JavaLevels(root.invariantSeparatorsPath)
+            val unknown = diagnostics(draft)
+            assertEquals(JsonPrimitive("unknown_level"), unknown["uncheckedReason"])
+            assertTrue(unknown.getValue("diagnostics").jsonArray.isEmpty())
+        }
+
+    @Test
+    fun validateDefaultsToTextAndRejectsBadFormatsOrNonStringDrafts() =
+        runTest {
+            val schema = requireNotNull(server.tools.get("validate_java")).inputSchema
+            val format =
+                schema
+                    .getValue("properties")
+                    .jsonObject
+                    .getValue("format")
+                    .jsonObject
+            assertEquals(JsonPrimitive("text"), format["default"])
+            assertEquals(listOf("text", "json"), format.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
+            val request = JsonObject(args() - "line" - "column")
+            val plain = JsonObject(request + ("format" to JsonPrimitive("text")))
+            assertEquals(validate(source), call("validate_java", plain))
+            for (bad in listOf(JsonPrimitive(false), JsonPrimitive("xml"), JsonArray(emptyList()))) {
+                val invalid = JsonObject(request + ("format" to bad))
+                assertIs<ToolResult.Error>(server.tools.execute("validate_java", invalid))
+            }
+            val invalid = JsonObject(request + ("content" to JsonPrimitive(true)))
+            assertIs<ToolResult.Error>(server.tools.execute("validate_java", invalid))
+            val large = diagnostics(" ".repeat(MAX_JAVA_REVIEW_CHARS + 1))
+            assertEquals(JsonPrimitive("file_too_large"), large["uncheckedReason"])
+            assertTrue(large.locations().isEmpty())
+            verify { fs wasNot Called }
+        }
+
+    @Test
+    fun validationDiscardsFindingsWhenTheBuildLevelChangesDuringInspection() =
+        runTest {
+            val changed = levels.value.copy(scopes = listOf(main.copy(version = 17, api = 17)))
+            every { session.javaLevels } returns levels andThen MutableStateFlow(changed)
+            val request =
+                buildJsonObject {
+                    put("path", path)
+                    put("content", source)
+                    put("format", "json")
+                }
+            val result = server.tools.execute("validate_java", request)
+            assertContains(assertIs<ToolResult.Error>(result).message, "changed")
+            verify { fs wasNot Called }
+        }
 
     @Test
     fun validationCoordinatesRoundTripThroughMcpWithoutWorkspaceAccess() =
@@ -273,12 +394,16 @@ class JavaQuickFixToolTest {
                 "// private note\r\n" +
                     "class C { String s = \"😀\"; void f() { var n = 1; var m = 2L; }\r\n" +
                     "Object names = java.util.List.of(1, 2); }"
-            val before = validate(draft)
-            val found = locations(before)
+            val report = diagnostics(draft)
+            val before = report.getValue("summary").jsonPrimitive.content
+            val found = report.locations()
             assertEquals(3, found.size, before)
+            assertEquals(validate(draft), before)
+            assertFalse("private note" in report.toString())
             val selected = listOf(found[2], found[0])
             val result = batch(batchArgs(draft, selected))
             assertEquals(before, result.getValue("before").jsonPrimitive.content)
+            assertEquals(report["sourceSha256"], result["sourceSha256"])
             assertFalse("private note" in result.toString())
             val results = result.getValue("results").jsonArray.map { it.jsonObject }
             assertEquals(selected, results.map { JsonObject(it - "title" - "status") })
@@ -288,7 +413,7 @@ class JavaQuickFixToolTest {
             assertContains(updated, "unmodifiableList(java.util.Arrays.asList(1, 2))")
             val after = validate(updated)
             assertEquals(after, result.getValue("after").jsonPrimitive.content)
-            assertEquals(1, locations(after).size)
+            assertEquals(1, diagnostics(updated).locations().size)
             verify { fs wasNot Called }
         }
 
@@ -298,7 +423,7 @@ class JavaQuickFixToolTest {
             val draft =
                 """class C { Object a = java.util.List.of((String) "x".repeat(2)); """ +
                     "Object b = java.util.Set.of(1, 1); }"
-            val found = locations(validate(draft))
+            val found = diagnostics(draft).locations()
             assertEquals(3, found.size)
             val result = batch(batchArgs(draft, found))
             val statuses =
@@ -317,7 +442,7 @@ class JavaQuickFixToolTest {
     @Test
     fun batchUsesTheExactFileLevelAndDiscardsResultsAfterAProjectSwitch() =
         runTest {
-            val found = locations(validate(source))
+            val found = diagnostics(source).locations()
             val request = batchArgs(source, found)
             var open = true
             val tool = javaQuickFixTool(batch = true) { if (open) session.also { open = false } else null }
@@ -336,7 +461,7 @@ class JavaQuickFixToolTest {
     @Test
     fun batchRejectsAnInFlightLevelChangeEvenInTheSameSession() =
         runTest {
-            val request = batchArgs(source, locations(validate(source)))
+            val request = batchArgs(source, diagnostics(source).locations())
             var calls = 0
             val tool =
                 javaQuickFixTool(batch = true) {
@@ -355,7 +480,10 @@ class JavaQuickFixToolTest {
         runTest {
             val variables = (1..6).joinToString("\n") { "var n$it = $it;" }
             val draft = "class C { void f() {\n$variables\n} }"
-            val found = locations(validate(draft))
+            val report = diagnostics(draft)
+            val found = report.locations()
+            assertEquals(JsonPrimitive(6), report["totalFindings"])
+            assertEquals(5, report.getValue("diagnostics").jsonArray.size)
             assertEquals(5, found.size)
             val hidden =
                 buildJsonObject {
@@ -365,8 +493,9 @@ class JavaQuickFixToolTest {
             val skipped = batch(batchArgs(draft, listOf(hidden)))
             assertEquals(JsonPrimitive("no_fix"), skipped["status"])
             val visible = batch(batchArgs(draft, found))
-            assertEquals(draft.replace("var", "int").replace("int n6", "var n6"), applyFix(draft, visible))
-            assertEquals(listOf(hidden), locations(visible.getValue("after").jsonPrimitive.content))
+            val updated = applyFix(draft, visible)
+            assertEquals(draft.replace("var", "int").replace("int n6", "var n6"), updated)
+            assertEquals(listOf(hidden), diagnostics(updated).locations())
         }
 
     @Test
@@ -383,7 +512,7 @@ class JavaQuickFixToolTest {
             assertEquals(JsonPrimitive(1), schema["minItems"])
             assertEquals(JsonPrimitive(5), schema["maxItems"])
             assertEquals(JsonPrimitive(true), schema["uniqueItems"])
-            val point = locations(validate(source)).single()
+            val point = diagnostics(source).locations().single()
             val valid = batchArgs(source, listOf(point))
             val invalid =
                 listOf(

@@ -113,11 +113,13 @@ class IdeMcpJavaContextTest {
             assertContains(projectInfo(null), "validate_java")
             assertContains(projectInfo(null), "java_quick_fix")
             assertContains(projectInfo(null), "java_quick_fix_batch")
+            assertContains(projectInfo(null), "fixLocations")
             assertContains(projectInfo("src/Example.java"), "Example.java — Java 8")
             val context = server.resources.read("jetaprog://project/context").getOrThrow()
             assertContains(assertIs<ResourceContent.Text>(context).text, "Example.java — Java 8")
             assertContains(context.text, "java_quick_fix")
             assertContains(context.text, "java_quick_fix_batch")
+            assertContains(context.text, "fixLocations")
             val outside = server.tools.execute("project_info", buildJsonObject { put("path", "../Other.java") })
             assertIs<ToolResult.Error>(outside)
         }

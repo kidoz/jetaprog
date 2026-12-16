@@ -5,9 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.text.OffsetRange
 import su.kidoz.jetaprog.editor.quickfix.QuickFix
 import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
+import su.kidoz.jetaprog.plugins.java.JavaApiIssue
 import su.kidoz.jetaprog.plugins.java.JavaApiReport
 import su.kidoz.jetaprog.plugins.java.JavaLevelIssue
 import su.kidoz.jetaprog.plugins.java.inspectJavaApis
@@ -23,16 +25,69 @@ internal const val MAX_JAVA_REVIEW_CHARS = 512 * 1024
 /** Agent compatibility follows the compiler, including when a native editor override is active. */
 internal fun JavaLevels.buildLevelFor(path: String): LanguageLevel? = forFile(path)?.effective(emptyMap())
 
+/** Keep source text and edit payloads out of diagnostics sent to agents. */
+internal sealed class JavaAgentFinding(
+    val range: OffsetRange,
+    val canRequestFix: Boolean,
+) {
+    abstract val message: String
+
+    class Syntax(
+        issue: JavaLevelIssue,
+        version: Int,
+    ) : JavaAgentFinding(issue.range, issue.fix != null) {
+        val feature = issue.feature
+        val previewAvailable = feature.available(version, true)
+        override val message =
+            "${feature.title} · Java ${feature.since}+" + if (previewAvailable) " or Java $version preview" else ""
+    }
+
+    class PlatformApi(
+        issue: JavaApiIssue,
+        release: Int,
+    ) : JavaAgentFinding(issue.range, canRequestFix = true) {
+        val symbol = issue.symbol
+        override val message = "$symbol unavailable in the Java $release API"
+    }
+}
+
+internal data class JavaAgentDiagnostic(
+    val finding: JavaAgentFinding,
+    val line: Int,
+    val column: Int,
+)
+
+internal enum class JavaCheckSkipped(
+    val description: String,
+) {
+    UNKNOWN_LEVEL("The build language level is unknown."),
+    STALE_MODEL("Refresh the stale build model."),
+    FILE_TOO_LARGE("File too large."),
+    COMPILER_UNAVAILABLE("The JDK compiler is unavailable."),
+    PARSER_FAILURE("The parser could not inspect this file."),
+}
+
+private fun unchecked(reason: JavaCheckSkipped) =
+    JavaAgentValidation("Java compatibility unchecked. ${reason.description}", uncheckedReason = reason)
+
 /** A full-file syntax and platform API check. Only actual incompatibilities need a review action. */
 internal data class JavaAgentValidation(
     val summary: String,
-    val incompatible: Boolean = false,
+    val diagnostics: List<JavaAgentDiagnostic> = emptyList(),
+    val totalFindings: Int = 0,
+    val uncheckedReason: JavaCheckSkipped? = null,
+    val platformApiUncheckedReason: String? = null,
     /** Only populated for an explicit fix request on this exact source buffer. */
     val fix: QuickFix? = null,
-    /** Visible findings for which review can request a rewrite, keyed by source offset. */
-    val fixLocations: Map<Int, String> = emptyMap(),
 ) {
+    val incompatible: Boolean get() = totalFindings > 0
     val warning: String? get() = summary.takeIf { incompatible }
+
+    /** Visible findings for which review can request a rewrite, once per source offset. */
+    val fixCandidates: List<JavaAgentDiagnostic> =
+        diagnostics.filter { it.finding.canRequestFix }.distinctBy { it.finding.range.startOffset }
+    val fixLocations: Map<Int, String> =
+        fixCandidates.associate { it.finding.range.startOffset to "${it.line}:${it.column}" }
 }
 
 /** Inspect bounded in-memory source without loading project code or executing the build. */
@@ -43,15 +98,15 @@ internal suspend fun validateAgentJava(
     fixOffset: Int? = null,
 ): JavaAgentValidation {
     if (level == null || (level.version.toIntOrNull() ?: 0) <= 0) {
-        return JavaAgentValidation("Java compatibility unchecked. The build language level is unknown.")
+        return unchecked(JavaCheckSkipped.UNKNOWN_LEVEL)
     }
-    if (level.stale) return JavaAgentValidation("Java compatibility unchecked. Refresh the stale build model.")
+    if (level.stale) return unchecked(JavaCheckSkipped.STALE_MODEL)
     if (source.length > MAX_JAVA_REVIEW_CHARS) {
-        return JavaAgentValidation("Java compatibility unchecked. File too large.")
+        return unchecked(JavaCheckSkipped.FILE_TOO_LARGE)
     }
     return withContext(validationDispatcher) {
         if (ToolProvider.getSystemJavaCompiler() == null) {
-            return@withContext JavaAgentValidation("Java compatibility unchecked. The JDK compiler is unavailable.")
+            return@withContext unchecked(JavaCheckSkipped.COMPILER_UNAVAILABLE)
         }
         try {
             val descriptor = File(path).name == "module-info.java"
@@ -75,7 +130,7 @@ internal suspend fun validateAgentJava(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
-            JavaAgentValidation("Java compatibility unchecked. The parser could not inspect this file.")
+            unchecked(JavaCheckSkipped.PARSER_FAILURE)
         }
     }
 }
@@ -88,17 +143,22 @@ private fun renderValidation(
 ): JavaAgentValidation {
     val api = level.platformApi
     val version = level.version.toInt()
-    val syntaxFindings =
-        syntax.map { (range, feature) ->
-            val preview = if (feature.available(version, true)) " or Java $version preview" else ""
-            range to "${feature.title} · Java ${feature.since}+$preview"
+    val findings =
+        syntax.map { JavaAgentFinding.Syntax(it, version) } +
+            apis.issues.map { JavaAgentFinding.PlatformApi(it, requireNotNull(api).release) }
+    var line = 1
+    var lineStart = 0
+    val diagnostics =
+        findings.sortedBy { it.range.startOffset }.take(MAX_JAVA_FINDINGS).map { finding ->
+            val offset = finding.range.startOffset
+            var newline = source.indexOf('\n', lineStart)
+            while (newline in lineStart until offset) {
+                line++
+                lineStart = newline + 1
+                newline = source.indexOf('\n', lineStart)
+            }
+            JavaAgentDiagnostic(finding, line, offset - lineStart + 1)
         }
-    val apiFindings =
-        apis.issues.map { (range, symbol) ->
-            range to "$symbol unavailable in the Java ${requireNotNull(api).release} API"
-        }
-    val findings = syntaxFindings + apiFindings
-    val fixLocations = mutableMapOf<Int, String>()
     val summary =
         buildString {
             append("Java ${level.version}")
@@ -116,25 +176,13 @@ private fun renderValidation(
                 if (apis.uncheckedReason == null) append(" No confirmed platform API issues.")
                 append(" Project dependencies were not checked.")
             } else {
-                var line = 1
-                var lineStart = 0
-                for ((range, message) in findings.sortedBy { it.first.startOffset }.take(MAX_JAVA_FINDINGS)) {
-                    var newline = source.indexOf('\n', lineStart)
-                    while (newline in lineStart until range.startOffset) {
-                        line++
-                        lineStart = newline + 1
-                        newline = source.indexOf('\n', lineStart)
-                    }
-                    val column = range.startOffset - lineStart + 1
-                    if (syntax.any { it.range == range && it.fix != null } || apis.issues.any { it.range == range }) {
-                        fixLocations[range.startOffset] = "$line:$column"
-                    }
-                    append("\n$line:$column  $message")
+                for ((finding, row, column) in diagnostics) {
+                    append("\n$row:$column  ${finding.message}")
                 }
-                if (findings.size > MAX_JAVA_FINDINGS) append("\n${findings.size - MAX_JAVA_FINDINGS} more findings")
+                if (findings.size > diagnostics.size) append("\n${findings.size - diagnostics.size} more findings")
             }
         }
-    return JavaAgentValidation(summary, incompatible = findings.isNotEmpty(), fixLocations = fixLocations)
+    return JavaAgentValidation(summary, diagnostics, findings.size, platformApiUncheckedReason = apis.uncheckedReason)
 }
 
 /** Edits keyed by original finding offset, in right-to-left application order. */

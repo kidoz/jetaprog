@@ -23,7 +23,6 @@ import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
-import java.security.MessageDigest
 
 /** Operate exclusively on the caller's proposed content, including files that do not yet exist. */
 internal fun javaQuickFixTool(
@@ -158,7 +157,7 @@ private fun JsonObject.locations(content: String): List<Location>? {
     return locations.takeIf { it.distinct().size == it.size }
 }
 
-private fun JsonObject.sourceString(key: String): String? =
+internal fun JsonObject.sourceString(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 private fun JsonObject.positiveInt(key: String): Int? =
@@ -218,7 +217,7 @@ private fun fixResponse(
     buildJsonObject {
         put("status", if (edits.isEmpty()) "no_fix" else "available")
         put("before", before)
-        put("sourceSha256", MessageDigest.getInstance("SHA-256").digest(content.encodeToByteArray()).toHexString())
+        put("sourceSha256", sourceSha256(content))
         put("offsets", "Zero-based UTF-16 code units, end exclusive. Apply in listed order.")
         details()
         putJsonArray("edits") {

@@ -101,18 +101,37 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 
 ### Java compatibility fixes over MCP
 
-1. Call `validate_java` with the project-relative `path` and full proposed `content`.
+1. Call `validate_java` with the project-relative `path`, full proposed `content`
+   and `"format": "json"`. Omit `format` for the original plain-text summary.
 2. For one finding, call `java_quick_fix` with the same draft and its one-based
-   integer `line` and `column`. For several findings, call `java_quick_fix_batch`
-   with the same draft and a `locations` array of up to five distinct reported
-   positions. Columns count UTF-16 code units.
+   integer `line` and `column`. For several findings, pass the nonempty
+   `fixLocations` array as `locations` to `java_quick_fix_batch` with the same
+   draft. Columns count UTF-16 code units.
 3. For an `available` result, match `sourceSha256` to the UTF-8 draft. Apply each
    item in `edits` in the listed order, replacing the zero-based UTF-16 range
    `[startOffset, endOffset)` with `newText`. Revalidate before requesting another
    fix or using `write_file`. All three inspection tools leave files unchanged.
 
-For example, on a Java 8 source set, pass these arguments to `java_quick_fix_batch`
-to preview two local variable type replacements.
+The JSON response arrives as MCP text. It includes the original `summary`, the
+file's build `level` when known, and `sourceSha256` for drafts within the size
+limit. Check `status` before using the results.
+
+| Status | Meaning |
+|---|---|
+| `incompatible` | At least one unsupported feature or platform API was found. |
+| `no_findings` | The checks that ran found no incompatibilities. |
+| `unchecked` | Validation could not run. See `uncheckedReason`, for example `stale_model`. |
+
+Check `platformApisChecked` separately. Syntax checks can run even when
+`platformApiUncheckedReason` explains why API comparison was skipped.
+`diagnostics` lists the first five findings in source order. `totalFindings`
+counts all findings. Each entry gives a `kind` (`syntax` or `platform_api`),
+a feature or symbol, a message, line and column, and zero-based UTF-16 offsets
+with an exclusive end. `canRequestFix` identifies candidates for verification.
+Some candidates may have no safe replacement.
+
+For example, on a Java 8 source set, these arguments to `java_quick_fix_batch`
+preview two local variable type replacements.
 
 ```json
 {
