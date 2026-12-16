@@ -124,6 +124,11 @@ tasks.matching { it.name == "run" || it.name == "hotRunJvm" }.configureEach {
     if (this is JavaExec) systemProperty("JETAPROG_LOG_LEVEL", "DEBUG")
 }
 
+// IDE launches bypass Compose's jvmArgs. macOS needs the name at JVM startup, before main().
+tasks.withType<JavaExec>().matching { it.name == "jvmRun" || it.name == "hotRunJvm" }.configureEach {
+    systemProperty("apple.awt.application.name", "JetaProg")
+}
+
 compose.desktop {
     application {
         mainClass = "su.kidoz.jetaprog.app.MainKt"
