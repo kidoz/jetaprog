@@ -6,6 +6,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,53 +38,87 @@ internal class EditorKeyQueue(
         val run: suspend () -> Unit,
     )
 
+    // Focus callbacks and the main dispatcher can run on different threads. Protect the
+    // pending commands and worker ownership together, never a suspending editor operation.
+    private val lock = Any()
     private val actions = ArrayDeque<Command>()
     private var worker: Job? = null
     private var readingPaste = false
-    val waiting: Boolean get() = worker != null
+    val waiting: Boolean get() = synchronized(lock) { worker != null }
 
     fun history(restore: suspend () -> Boolean) {
         enqueue {
             // Previously submitted text and caret intents must reach the model first.
             yield()
-            if (!restore()) actions.clear()
+            if (!restore()) finish(currentCoroutineContext().job)
         }
     }
 
     /** Cancel a delayed paste and dependent keys, preserving earlier commands such as Undo. */
     fun focusLost() {
-        if (readingPaste) {
-            dispose()
-            return
-        }
-        val firstPaste = actions.indexOfFirst { it.paste }
-        if (firstPaste >= 0) repeat(actions.size - firstPaste) { actions.removeLast() }
+        val cancelled =
+            synchronized(lock) {
+                if (!readingPaste) {
+                    val firstPaste = actions.indexOfFirst { it.paste }
+                    if (firstPaste >= 0) repeat(actions.size - firstPaste) { actions.removeLast() }
+                    return
+                }
+                detach()
+            }
+        cancelled?.cancel()
     }
 
     fun enqueue(
         paste: Boolean = false,
         action: suspend () -> Unit,
     ) {
-        actions.addLast(Command(paste, action))
-        if (waiting) return
-        worker =
-            scope.launch(Dispatchers.Main) {
-                try {
-                    while (isActive && actions.isNotEmpty()) {
-                        val command = actions.removeFirst()
-                        readingPaste = command.paste
-                        command.run()
-                        readingPaste = false
-                    }
-                } finally {
-                    // A refocused editor may already be processing a fresh batch.
-                    if (worker === currentCoroutineContext().job) {
-                        worker = null
-                        readingPaste = false
-                        actions.clear()
-                    }
-                }
+        val pending =
+            synchronized(lock) {
+                actions.addLast(Command(paste, action))
+                if (worker != null) return
+                val job = scope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) { drain() }
+                worker = job
+                job
             }
+        pending.start()
+    }
+
+    private suspend fun drain() {
+        val context = currentCoroutineContext()
+        try {
+            while (context.isActive) {
+                val command =
+                    synchronized(lock) {
+                        if (worker !== context.job) return
+                        val next = actions.removeFirstOrNull()
+                        if (next == null) {
+                            // Release ownership before a new command can be appended.
+                            detach()
+                            return
+                        }
+                        readingPaste = next.paste
+                        next
+                    }
+                command.run()
+            }
+        } finally {
+            finish(context.job)
+        }
+    }
+
+    private fun finish(job: Job) {
+        synchronized(lock) {
+            if (worker === job) detach()
+        }
+    }
+
+    /** Called with the lock held. Cancellation happens after releasing the lock. */
+    private fun detach(): Job? {
+        val previous = worker
+        worker = null
+        readingPaste = false
+        actions.clear()
+        return previous
     }
 
     fun edit(action: () -> Unit) {
@@ -91,10 +126,7 @@ internal class EditorKeyQueue(
     }
 
     fun dispose() {
-        worker?.cancel()
-        worker = null
-        readingPaste = false
-        actions.clear()
+        synchronized(lock) { detach() }?.cancel()
     }
 }
 
