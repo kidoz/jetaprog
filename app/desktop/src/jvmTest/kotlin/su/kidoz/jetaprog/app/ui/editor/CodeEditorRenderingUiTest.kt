@@ -590,6 +590,46 @@ class CodeEditorRenderingUiTest {
         }
 
     @Test
+    fun wrappedPagesKeepBothSelectionEndsReachableWithoutLayingOutFullSourcePages() =
+        runComposeUiTest {
+            val text = ("a long wrapped line ".repeat(10) + "end\r\n").repeat(2500)
+            val index = EditorLineIndex(text)
+            val screen = 29
+            val syntax = 1100..1120
+            val caret = 2010
+            val anchor = 318
+            setContent {
+                JetaProgTheme {
+                    val style = editorTextStyle()
+                    val height = with(LocalDensity.current) { style.lineHeight.roundToPx().toSp() }
+                    val measurer = rememberTextMeasurer()
+                    val bounds = Constraints(maxWidth = 320)
+
+                    fun layout(paragraphs: EditorParagraphs) =
+                        measurer.measure(paragraphs.highlight(emptyList()), style, constraints = bounds)
+                    val full = layout(assertNotNull(editorParagraphs(index, measureWrap = true)))
+                    val rows = WrappedRows.measure(index, full)
+                    val required = requiredEditorRows(syntax, caret, anchor, screen, rows)
+                    val paragraphs = assertNotNull(editorParagraphs(index, required, height, wraps = rows))
+                    val viewport = assertNotNull(paragraphs.viewport)
+                    val compact = layout(paragraphs)
+                    assertEquals(full.size.height, compact.size.height)
+                    assertTrue(viewport.length < index.start(4 * screen))
+                    for (line in listOf(caret, anchor)) {
+                        val first = rows.row(index.start(line)) - screen
+                        val last = rows.row(index.end(line)) + screen
+                        for (row in first..last) {
+                            val offset = rows.start(row)
+                            val display = viewport.originalToTransformed(offset)
+                            assertEquals(offset, viewport.transformedToOriginal(display))
+                            assertEquals(full.getCursorRect(offset).top, compact.getCursorRect(display).top, 0.5f)
+                        }
+                    }
+                }
+            }
+        }
+
+    @Test
     fun wrappedRowsPreserveDeepSelectionsThroughTypingAndResizing() =
         runComposeUiTest {
             val text =

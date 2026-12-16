@@ -27,6 +27,7 @@ internal class WrappedRows private constructor(
     private val density: Density,
     val provisional: Boolean = false,
     previousGrid: WrapGrid? = null,
+    private val pending: IntRange? = null,
 ) {
     val size: Int get() = starts.size
 
@@ -61,39 +62,96 @@ internal class WrappedRows private constructor(
     fun sourceLines(rows: IntRange): IntRange =
         lines.lineOfOffset(start(rows.first))..lines.lineOfOffset(start(rows.last))
 
-    // Only the edited source line can reflow. Keep all other row boundaries and shift their offsets.
+    // Enter splits a line, sometimes twice between paired braces. Backspace joins
+    // adjacent lines. The caret is a hint only, so verify all unaffected text.
+    fun withLineBreakEdit(
+        next: EditorLineIndex,
+        caret: Int,
+    ): WrappedRows? {
+        val delta = next.lineCount - lines.lineCount
+        if (delta !in -2..2 || delta == 0) return null
+        val active = next.lineOfOffset(caret)
+        // Smart Enter leaves the caret on the middle line of a brace pair.
+        val first = if (delta > 0) (active - 1).coerceAtLeast(0) else active
+        val last = first + delta.coerceAtLeast(0)
+        val oldLast = last - delta
+        if (last >= next.lineCount || oldLast >= lines.lineCount) return null
+        val prefix = lines.start(first)
+        val suffix = lines.start(oldLast + 1)
+        val after = next.start(last + 1)
+        if (prefix != next.start(first) || lines.text.length - suffix != next.text.length - after ||
+            !lines.text.regionMatches(0, next.text, 0, prefix) ||
+            !lines.text.regionMatches(suffix, next.text, after, lines.text.length - suffix)
+        ) {
+            return null
+        }
+
+        // Give each changed line one temporary row. The caret page retains these
+        // lines, so the very next field layout supplies their real wrap points.
+        val from = row(prefix)
+        val to = if (oldLast == lines.lineCount - 1) size else row(suffix)
+        return replaceRows(
+            next,
+            from,
+            to,
+            last - first + 1,
+            pendingLines = first..last,
+            startAt = { next.start(first + it) },
+            heightAt = { tops[from + 1] - tops[from] },
+        )
+    }
+
     fun reflow(
         layout: TextLayoutResult,
         viewport: EditorViewport,
         next: EditorLineIndex,
         line: Int?,
     ): WrappedRows {
-        if (width != layout.layoutInput.constraints.maxWidth || (provisional && line == null)) {
+        if (width != layout.layoutInput.constraints.maxWidth || (provisional && line == null && pending == null)) {
             return resize(layout, viewport, next)
         }
-        if (line == null) return this
-        val from = row(lines.start(line))
-        val to = if (line == lines.lineCount - 1) size else row(lines.start(line + 1))
-        val first = layout.getLineForOffset(viewport.originalToTransformed(next.start(line)))
-        val last = layout.getLineForOffset(viewport.originalToTransformed(next.end(line)))
-        val count = last - first + 1
+        val start = pending?.first ?: line ?: return this
+        val end = pending?.last ?: start
+        val from = row(lines.start(start))
+        val to = if (end == lines.lineCount - 1) size else row(lines.start(end + 1))
+        val first = layout.getLineForOffset(viewport.originalToTransformed(next.start(start)))
+        val last = layout.getLineForOffset(viewport.originalToTransformed(next.end(end)))
+        return replaceRows(
+            next,
+            from,
+            to,
+            last - first + 1,
+            startAt = { viewport.transformedToOriginal(layout.wrapStart(first + it)) },
+            heightAt = { layout.multiParagraph.getLineHeight(first + it).roundToInt() },
+        )
+    }
+
+    private inline fun replaceRows(
+        next: EditorLineIndex,
+        from: Int,
+        to: Int,
+        count: Int,
+        pendingLines: IntRange? = null,
+        startAt: (Int) -> Int,
+        heightAt: (Int) -> Int,
+    ): WrappedRows {
         val shift = next.text.length - lines.text.length
         val updated = IntArray(size + count - (to - from))
         val sameGrid =
-            count == to - from &&
+            pendingLines == null && count == to - from &&
                 (0 until count).all {
                     val height = tops[from + it + 1] - tops[from + it]
-                    layout.multiParagraph.getLineHeight(first + it).roundToInt() == height
+                    heightAt(it) == height
                 }
         val positions = if (sameGrid) tops else IntArray(updated.size + 1)
         starts.copyInto(updated, endIndex = from)
         if (!sameGrid) tops.copyInto(positions, endIndex = from + 1)
         for (i in 0 until count) {
             if (!sameGrid) {
-                val height = layout.multiParagraph.getLineHeight(first + i).roundToInt()
+                val height = heightAt(i)
                 positions[from + i + 1] = positions[from + i] + height
             }
-            updated[from + i] = viewport.transformedToOriginal(layout.getLineStart(first + i))
+            updated[from + i] = startAt(i)
         }
         val dy = positions[from + count] - tops[to]
         for (i in to until size) {
@@ -101,7 +159,8 @@ internal class WrappedRows private constructor(
             updated[dest] = starts[i] + shift
             if (!sameGrid) positions[dest + 1] = tops[i + 1] + dy
         }
-        return WrappedRows(next, width, updated, positions, density, provisional, grid.takeIf { sameGrid })
+        val retained = grid.takeIf { sameGrid }
+        return WrappedRows(next, width, updated, positions, density, provisional, retained, pendingLines)
     }
 
     // A gap occupies two blank layout rows. Copy its old breaks until the width
@@ -126,12 +185,12 @@ internal class WrappedRows private constructor(
         while (visual < layout.lineCount) {
             val gap = gaps[visual]
             if (gap == null) {
-                updated[dest] = viewport.transformedToOriginal(layout.getLineStart(visual))
+                updated[dest] = viewport.transformedToOriginal(layout.wrapStart(visual))
                 positions[dest + 1] = positions[dest] + layout.multiParagraph.getLineHeight(visual).roundToInt()
                 dest++
                 visual++
             } else {
-                val shift = viewport.transformedToOriginal(layout.getLineStart(visual)) - starts[gap.first]
+                val shift = viewport.transformedToOriginal(layout.wrapStart(visual)) - starts[gap.first]
                 for (i in gap) {
                     updated[dest] = starts[i] + shift
                     positions[dest + 1] = positions[dest] + tops[i + 1] - tops[i]
@@ -177,12 +236,20 @@ internal class WrappedRows private constructor(
             return WrappedRows(
                 lines,
                 layout.layoutInput.constraints.maxWidth,
-                IntArray(layout.lineCount, layout::getLineStart),
+                IntArray(layout.lineCount, layout::wrapStart),
                 tops,
                 layout.layoutInput.density,
             )
         }
     }
+}
+
+// Skia can report the final LF as the start of the trailing empty row.
+// The compact viewport maps that offset to the CR in CRLF files. Both
+// layouts must start the empty row after the complete separator.
+private fun TextLayoutResult.wrapStart(index: Int): Int {
+    val text = layoutInput.text.text
+    return if (index == lineCount - 1 && text.endsWith('\n')) text.length else getLineStart(index)
 }
 
 internal interface WrappedGutter {

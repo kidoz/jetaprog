@@ -31,22 +31,25 @@ internal fun requiredEditorRows(
     caretRow: Int,
     anchorRow: Int = caretRow,
     pageLines: Int = syntaxRows.count(),
+    wraps: WrappedRows? = null,
 ): List<IntRange> {
-    fun pages(
-        start: Int,
-        end: Int,
-    ): IntRange {
-        val first = start.coerceAtLeast(0) / FIRST_SECTION
-        val last = end / FIRST_SECTION
-        return first * FIRST_SECTION until (last + 1) * FIRST_SECTION
+    fun pages(line: Int): IntRange {
+        // Page Up and Page Down move by visual rows. Use the whole source line
+        // as the anchor because its wrap points can change during an edit.
+        val start = wraps?.row(wraps.lines.start(line)) ?: line
+        val end = wraps?.row(wraps.lines.end(line)) ?: line
+        val first = (start - pageLines).coerceAtLeast(0) / FIRST_SECTION
+        val last = (end + pageLines) / FIRST_SECTION
+        val rows = first * FIRST_SECTION until (last + 1) * FIRST_SECTION
+        return wraps?.sourceLines(rows) ?: rows
     }
 
     // The syntax range already covers every scroll position in its page. Only the
     // endpoints need a screen of surrounding rows for Page Up and Page Down.
     return buildList {
         add(syntaxRows)
-        add(pages(caretRow - pageLines, caretRow + pageLines))
-        if (anchorRow != caretRow) add(pages(anchorRow - pageLines, anchorRow + pageLines))
+        add(pages(caretRow))
+        if (anchorRow != caretRow) add(pages(anchorRow))
     }
 }
 

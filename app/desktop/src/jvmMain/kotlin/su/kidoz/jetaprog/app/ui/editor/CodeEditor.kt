@@ -378,7 +378,14 @@ public fun CodeEditor(
                 previous?.editedRow(documentLines.text, textFieldValue.selection.end)
             }
         }
-    val wraps = previousWraps?.takeIf { it.lines === documentLines || editedLine != null }
+    val wraps =
+        remember(previousWraps, documentLines, editedLine) {
+            when {
+                previousWraps == null -> null
+                previousWraps.lines === documentLines || editedLine != null -> previousWraps
+                else -> previousWraps.withLineBreakEdit(documentLines, textFieldValue.selection.end)
+            }
+        }
     val resizeModifier =
         remember(wrapAnchor, verticalScrollState) {
             if (wrapEligible) wrapAnchor.modifier(verticalScrollState) else Modifier
@@ -556,6 +563,7 @@ public fun CodeEditor(
                 documentLines.lineOfOffset(textFieldValue.selection.end),
                 documentLines.lineOfOffset(textFieldValue.selection.start),
                 pageLines = ceil(viewportLines).toInt() + 1,
+                wraps = wraps,
             )
         } else {
             null
