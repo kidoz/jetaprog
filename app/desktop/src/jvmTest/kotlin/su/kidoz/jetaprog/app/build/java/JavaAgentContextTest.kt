@@ -26,6 +26,7 @@ class JavaAgentContextTest {
         assertContains(text, "lib / main — Java 8, preview off (Gradle options.release)")
         assertContains(text, "platform API 8, bytecode 8, JDK toolchain 25")
         assertContains(text, "lib / test — Java 15, preview on (pom.xml, estimated)")
+        assertContains(text, "API portability baseline 15 inferred from source")
         assertContains(text, "Module override (editor only): Java 21")
         assertContains(text, "Java 8 features: Diamond operator")
         assertContains(text, "Lambdas and method references")

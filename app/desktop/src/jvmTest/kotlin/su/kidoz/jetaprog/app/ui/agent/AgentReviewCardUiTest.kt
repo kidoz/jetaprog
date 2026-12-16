@@ -37,7 +37,7 @@ class AgentReviewCardUiTest {
                 AgentIntent.AddReviewComment(
                     "src/R.java",
                     "",
-                    "Use syntax compatible with this file's build level.\n$warning",
+                    "Use syntax and APIs compatible with this file's build level.\n$warning",
                 ),
                 actions.single(),
             )

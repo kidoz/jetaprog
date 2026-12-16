@@ -12,12 +12,13 @@ import su.kidoz.jetaprog.lint.provider.AbstractLintProvider
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
 import java.io.File
 
-/** Syntax-only checks against the effective editor level, independent of server configuration. */
+/** Editor syntax and build platform checks, independent of language server configuration. */
 internal class JavaLevelLintProvider(
     build: BuildModelService,
 ) : AbstractLintProvider(id = "java", name = "Java language level", languages = listOf("java")) {
     init {
         registerRule(JavaLevelRule(build))
+        registerRule(JavaPlatformApiRule(build))
     }
 }
 
@@ -46,6 +47,40 @@ private class JavaLevelRule(
                     "${feature.title} · use Java ${feature.since}+$preview. " +
                         "Current level is Java ${level.version} from ${level.origin}$evidence.",
                 severity = if (level.estimated) LintSeverity.WARNING else LintSeverity.ERROR,
+                range = context.rangeFromOffsets(range.startOffset, range.endOffset),
+            )
+        }
+    }
+}
+
+private class JavaPlatformApiRule(
+    private val build: BuildModelService,
+) : AbstractLintRule(
+        LintRuleDescriptor(
+            id = LintRuleId.of("java", "platform-api"),
+            name = "Java platform API compatibility",
+            description = "Standard library symbols unavailable at the file's Java release",
+            category = LintCategory.CORRECTNESS,
+            defaultSeverity = LintSeverity.WARNING,
+            languages = listOf("java"),
+        ),
+    ) {
+    override suspend fun check(context: LintContext): List<LintResult> {
+        val path = context.uri.filePath()
+        if (File(path).name == "module-info.java") return emptyList()
+        val level = build.languageLevel(path, "java") ?: return emptyList()
+        val api = level.platformApi ?: return emptyList()
+        val evidence =
+            when {
+                api.inferredFromSource -> "Portability check inferred from the source level."
+                api.estimated -> "Estimated build release."
+                else -> "Build release ${api.release}."
+            }
+        val advisory = api.inferredFromSource || api.estimated
+        return inspectJavaApis(context.content, level).issues.map { (range, symbol) ->
+            createResult(
+                message = "$symbol is unavailable in the Java ${api.release} API. $evidence",
+                severity = if (advisory) LintSeverity.WARNING else LintSeverity.ERROR,
                 range = context.rangeFromOffsets(range.startOffset, range.endOffset),
             )
         }

@@ -51,7 +51,7 @@ private val logger = KotlinLogging.logger {}
 
 private fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
-        "$it\nUse validate_java with the target path and full proposed content to check syntax before writing."
+        "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs."
     }
 
 /**
@@ -88,7 +88,7 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "validate_java",
-            description = "Check Java syntax against the file's build level without writing or compiling.",
+            description = "Check Java syntax and platform APIs against the file's build without writing.",
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",

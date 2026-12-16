@@ -35,7 +35,10 @@ class IdeMcpJavaContextTest {
             val session = mockk<ProjectSession>()
             every { session.projectPath } returns root.path
             val scopes =
-                listOf(standardScope(".", "main").copy(version = 8), standardScope(".", "test").copy(version = 17))
+                listOf(
+                    standardScope(".", "main").copy(version = 8, api = 8),
+                    standardScope(".", "test").copy(version = 17, api = 17),
+                )
             every { session.javaLevels } returns MutableStateFlow(JavaLevels(root.invariantSeparatorsPath, scopes))
             val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
             val fs = mockk<FileSystem>()
@@ -58,7 +61,7 @@ class IdeMcpJavaContextTest {
                 tool,
                 buildJsonObject {
                     put("path", path)
-                    put("content", "record R() {}")
+                    put("content", "record R() { Object values() { return java.util.List.of(); } }")
                 },
             )
 
@@ -68,7 +71,8 @@ class IdeMcpJavaContextTest {
             val main = "src/main/R.java"
             val warning = report(invoke(main))
             assertContains(warning, "Records · Java 16+")
-            assertContains(report(invoke("src/test/R.java")), "No unsupported syntax detected")
+            assertContains(warning, "java.util.List.of unavailable in the Java 8 API")
+            assertContains(report(invoke("src/test/R.java")), "No confirmed platform API issues")
             assertIs<ToolResult.Error>(invoke("src/main/R.kt"))
             assertIs<ToolResult.Error>(invoke("../R.java"))
             assertTrue(prompts.isEmpty())

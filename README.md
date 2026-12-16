@@ -33,6 +33,9 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   Completion filters unsupported keywords and snippets from native and LSP providers.
   Press Alt+Enter on highlighted syntax to see compatible rewrites or review a
   module override in Java settings. Overrides only affect editor assistance.
+- Java platform inspections flag standard library calls such as `List.of()` under
+  `--release 8`. When only a source level is known, the IDE uses it as a suggested
+  portability baseline and issues warnings. An editor override leaves that baseline intact.
 - Per-language code formatting (format on demand)
 
 ### Language intelligence
@@ -60,10 +63,11 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - ACP agent workspace with session history, recovery, approvals, queues, checkpoints,
   Git worktrees, and change review
 - Java agent edits use the target source set’s build level. Full-file approval prompts
-  flag unsupported syntax. In ACP, open `/review` and choose **Add to feedback** to
+  flag unsupported syntax and platform APIs. In ACP, open `/review` and choose **Add to feedback** to
   include findings in an editable revision request. MCP clients can call `validate_java`
-  with `path` and full `content` before writing. These checks cover selected syntax
-  features and may include existing issues. They do not compile code or verify APIs.
+  with `path` and full `content` before writing. Checks cover selected syntax features
+  and standard library symbols resolvable by the IDE's JDK. They may include existing
+  issues. They do not run the project build or load project dependencies.
 - ACP Stop cancels pending approvals/questions immediately and pauses queued work;
   steering redirects after the current tool, with bounded cancellation and visible delivery progress
 - Agent-reported session titles, context usage/cost, notices, and compaction details;

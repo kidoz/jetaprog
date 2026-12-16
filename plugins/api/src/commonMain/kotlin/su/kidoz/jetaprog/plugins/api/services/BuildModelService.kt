@@ -70,4 +70,16 @@ public data class LanguageLevel(
     val estimated: Boolean = false,
     /** True when a previously synced compilation needs a fresh import. */
     val stale: Boolean = false,
+    /** Build-derived library compatibility, independent of editor syntax overrides. */
+    val platformApi: PlatformApi? = null,
+)
+
+/** Platform libraries available to one compilation, or a suggested portability baseline. */
+public data class PlatformApi(
+    /** Java SE release used for platform symbol checks. */
+    val release: Int,
+    /** True when the build setting was read from passive hints. */
+    val estimated: Boolean = false,
+    /** A source level alone suggests portability but does not restrict platform symbols. */
+    val inferredFromSource: Boolean = false,
 )

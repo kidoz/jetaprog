@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.build.java
 
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
+import su.kidoz.jetaprog.plugins.api.services.PlatformApi
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import java.io.File
 
@@ -49,6 +50,14 @@ internal data class JavaScope(
             sourceSet = name,
             estimated = choice == null && estimated,
             stale = choice == null && stale,
+            platformApi =
+                if (stale) {
+                    null
+                } else {
+                    (api ?: version)?.let {
+                        PlatformApi(it, estimated, inferredFromSource = api == null)
+                    }
+                },
         )
     }
 }

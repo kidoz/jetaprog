@@ -173,7 +173,7 @@ private fun JavaReviewWarnings(
         val path = absolute.replace('\\', '/').removePrefix(root)
         ReviewText(path, colors.textPrimary)
         ReviewText(warning, colors.warning)
-        val feedback = "Use syntax compatible with this file's build level.\n$warning"
+        val feedback = "Use syntax and APIs compatible with this file's build level.\n$warning"
         val added = state.reviewComments.any { it.path == path && it.text == feedback }
         IntelliJButton(
             if (added) "Added to feedback" else "Add to feedback",

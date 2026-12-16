@@ -11,6 +11,21 @@ class JavaAgentValidationTest {
     private val level = LanguageLevel("8", false, "Gradle", ".", "main")
 
     @Test
+    fun mergesApiAndSyntaxFindingsInSourceOrderWithoutEchoingTheBuffer() =
+        runTest {
+            val source = "class C {\n Object x = java.util.List.of(1234);\n record R() {}\n}"
+            val scope = standardScope(".", "main").copy(version = 8, api = 8, estimated = false)
+            val result = validateAgentJava("C.java", source, scope.effective(emptyMap()))
+            val warning = requireNotNull(result.warning)
+            assertContains(warning, "2:28  java.util.List.of unavailable in the Java 8 API")
+            assertContains(warning, "3:2  Records · Java 16+")
+            assertFalse("1234" in warning)
+            val sourceOnly = scope.copy(api = null).effective(emptyMap())
+            assertContains(validateAgentJava("C.java", source, sourceOnly).summary, "portability inferred from source")
+            assertContains(validateAgentJava("C.java", source, level).summary, "Platform APIs unchecked")
+        }
+
+    @Test
     fun fullFileFindingsAreBoundedLocatedAndDoNotIncludeSource() =
         runTest {
             val source = "// record Ignore() {}\r\n" + (1..7).joinToString("\r\n") { "  record PrivateName$it() {}" }

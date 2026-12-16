@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.importer.GradleJavaCompilation
 import su.kidoz.jetaprog.build.gradle.importer.GradleModuleModel
+import su.kidoz.jetaprog.plugins.api.services.PlatformApi
 import su.kidoz.jetaprog.project.config.ModuleConfig
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import java.io.File
@@ -16,6 +17,17 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class JavaLevelsTest {
+    @Test
+    fun editorOverridesDoNotChangeOrInventPlatformApis() {
+        val scope = standardScope(".", "main").copy(version = 8, api = 8, toolchain = 25, estimated = false)
+        val overrides = mapOf(PROJECT_LEVEL to JavaLevelOverride(21, preview = true))
+        assertEquals(PlatformApi(8), scope.effective(overrides)?.platformApi)
+        assertNull(scope.copy(stale = true).effective(overrides)?.platformApi)
+        assertNull(standardScope(".", "main").effective(overrides)?.platformApi)
+        val sourceOnly = scope.copy(api = null, target = 7)
+        assertEquals(PlatformApi(8, inferredFromSource = true), sourceOnly.effective(overrides)?.platformApi)
+    }
+
     @Test
     fun projectAndModuleOverridesAreScopedToTheFile() {
         val root = standardScope(".", "main").copy(version = 21)
@@ -96,6 +108,7 @@ class JavaLevelsTest {
             val model = GradleImportModel("app", listOf(module), languageLevel = "JDK_25")
             index.imported(Result.success(model))
             assertEquals(8, scope("src/main/java/A.java").version)
+            assertEquals(PlatformApi(8), scope("src/main/java/A.java").effective(emptyMap())?.platformApi)
             assertEquals(17, scope("spec/Test.java").version)
             assertTrue(scope("spec/Test.java").preview)
             assertFalse(scope("spec/Test.java").estimated)
@@ -133,6 +146,7 @@ class JavaLevelsTest {
             )
             val scopes = readJavaBuildFiles(dir).filter { it.module == "child" }
             assertEquals(listOf(8, 17), scopes.map { it.version })
+            assertEquals(listOf(8, 17), scopes.map { it.effective(emptyMap())?.platformApi?.release })
             assertEquals(listOf(false, true), scopes.map { it.preview })
             assertTrue(scopes.all { it.estimated })
         }

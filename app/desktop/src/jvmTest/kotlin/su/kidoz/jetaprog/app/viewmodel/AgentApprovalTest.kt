@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
+import su.kidoz.jetaprog.plugins.api.services.PlatformApi
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -378,6 +379,26 @@ class AgentApprovalTest {
                 vm.state.value.javaReviewWarnings
                     .isEmpty(),
             )
+        }
+
+    @Test
+    fun apiOnlyFindingAppearsInApprovalAndPendingReview() =
+        runTest {
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
+            val vm = streamingViewModel()
+            val path = "/proj/src/Names.java"
+            val source = "class Names { Object names = java.util.List.of(); }"
+            val write = async { vm.writeTextFile(WriteTextFileRequest("s1", path, source)) }
+            vm.state.first { approvalIds(vm).isNotEmpty() }
+            val card = approval(vm, approvalIds(vm).single())
+            assertContains(card.javaWarning.orEmpty(), "java.util.List.of unavailable in the Java 8 API")
+            vm.dispatch(AgentIntent.SelectApproval(card.id, "allow"))
+            write.await()
+            val review = vm.state.first { path in it.javaReviewWarnings }
+            assertEquals(card.javaWarning, review.javaReviewWarnings[path])
+            javaLevel = javaLevel.copy(platformApi = PlatformApi(11))
+            vm.refreshJavaReview()
+            assertTrue(path !in vm.state.value.javaReviewWarnings)
         }
 
     @Test

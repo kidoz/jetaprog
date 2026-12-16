@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.lint.config.LintConfiguration
 import su.kidoz.jetaprog.lint.engine.DefaultLintContext
+import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
@@ -24,7 +25,11 @@ class JavaLevelInspectionTest {
             val build = mockk<BuildModelService>()
             val code = """@A("record") public /* record */ record Point(int x) {}"""
             val context = DefaultLintContext("file:///lib/Point.java", "java", code, LintConfiguration.DEFAULT)
-            val rule = JavaLevelLintProvider(build).getRules().single()
+            val rule =
+                JavaLevelLintProvider(build).getRules().single {
+                    it.descriptor.id ==
+                        LintRuleId.of("java", "language-level")
+                }
             every { build.languageLevel(any(), "java") } returns level.copy(estimated = true)
             val issue = rule.check(context).single()
             assertEquals(code.lastIndexOf("record"), issue.range.start.column)

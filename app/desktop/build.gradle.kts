@@ -144,6 +144,8 @@ compose.desktop {
             // Include modules used by the tooling APIs and dynamically loaded plugins.
             // Keep this list aligned with :app:desktop:suggestRuntimeModules.
             modules(
+                // The Java API inspection resolves references against the full Java SE platform.
+                "java.se",
                 "java.instrument",
                 "java.management",
                 "java.naming",

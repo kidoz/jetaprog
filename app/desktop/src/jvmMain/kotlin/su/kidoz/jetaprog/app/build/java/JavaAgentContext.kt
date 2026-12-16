@@ -88,6 +88,9 @@ private fun JavaScope.details(
                 }
             add("${build.description()} (${build.origin}$status)")
             api?.let { add("platform API $it") }
+            if (build.platformApi?.inferredFromSource == true) {
+                add("API portability baseline ${build.version} inferred from source")
+            }
             target?.let { add("bytecode $it") }
             toolchain?.let { add("JDK toolchain $it") }
         } else {
