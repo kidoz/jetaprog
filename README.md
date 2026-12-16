@@ -78,10 +78,12 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   proposal and **Deny** rejects the write. **Close preview**
   leaves the request pending. External tools that only ask for permission can
   show a preview, but approving them authorizes their original request.
-- Once the agent finishes, open `/review` and choose **Preview fix** beside a
-  Java finding in **Agent changes**. **Apply fix**
-  writes the displayed correction and rechecks the file. The file stays pending
-  for Keep or Revert. **Cancel** leaves it unchanged. Use **Add to feedback** to
+- Once the agent finishes, open `/review` and select **Agent changes**. Choose
+  **Preview fix** for one Java finding or **Preview fixes together** for several
+  in the same file. Use the location checkboxes to adjust the preview and review
+  any remaining findings. **Apply 2 fixes**, for example, writes both corrections
+  at once and rechecks the file. The file stays pending for Keep or Revert.
+  **Cancel** leaves it unchanged. Use **Add to feedback** to
   request a revision, including when a fix cannot be verified or the affected
   lines exceed 8,192 characters. MCP clients can call `validate_java`
   with `path` and full `content` before writing. Checks cover selected syntax features

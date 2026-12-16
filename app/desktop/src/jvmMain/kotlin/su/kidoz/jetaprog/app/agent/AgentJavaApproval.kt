@@ -1,13 +1,11 @@
 package su.kidoz.jetaprog.app.agent
 
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
+import su.kidoz.jetaprog.app.build.java.verifyJavaFixes
 import su.kidoz.jetaprog.app.ui.agent.JavaFixDiff
 import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
-import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 
 /** Private draft for a single pending request. Never put full source in the transcript. */
@@ -30,38 +28,55 @@ internal class AgentJavaApproval(
     }
 }
 
+/** Accept only findings shown for this snapshot, in their original source order. */
+internal fun JavaAgentValidation.selectJavaFixes(
+    offsets: Set<Int>,
+    together: Boolean,
+): JavaFixSelection? {
+    val locations = fixLocations.filterKeys { it in offsets }
+    if (locations.isEmpty() || locations.size != offsets.size) return null
+    if (!together && locations.size != 1) return null
+    return JavaFixSelection(locations, together)
+}
+
+internal class JavaFixSelection(
+    val locations: Map<Int, String>,
+    private val together: Boolean,
+) {
+    fun checking(
+        path: String,
+        id: Long,
+    ): JavaFixPreview =
+        JavaFixPreview(
+            path,
+            id,
+            if (together) "Checking selected fixes…" else "Checking fix at ${locations.values.single()}…",
+            selectedOffsets = if (together) locations.keys else emptySet(),
+        )
+}
+
 /** Keep the complete replacement private and expose only the affected lines to the UI. */
 internal data class JavaFixCandidate(
     val preview: JavaFixPreview,
     val updated: String? = null,
 )
 
-/**
- * Work from right to left so earlier locations still address the original source.
- * Each compiler check sees every already accepted change. Skip nested edits that
- * would touch an accepted range, including insertions at the same boundary.
- */
 internal suspend fun prepareJavaFixes(
     checking: JavaFixPreview,
     source: String,
     level: LanguageLevel,
     locations: Map<Int, String>,
 ): JavaFixCandidate {
-    var updated = source
-    var boundary = Int.MAX_VALUE
+    val batch = verifyJavaFixes(checking.path, source, level, locations.keys)
+    val updated = batch.updated
     val groups = mutableListOf<ChangedLines>()
-    for ((offset, location) in locations.entries.sortedByDescending { it.key }) {
-        currentCoroutineContext().ensureActive()
-        if (offset >= boundary) continue
-        val report = validateAgentJava(checking.path, updated, level, fixOffset = offset)
-        val fix = report.fix ?: continue
+    for ((offset, fix) in batch.fixes) {
+        val location = locations.getValue(offset)
         val first = fix.edits.minOf { it.startOffset }
         val last = fix.edits.maxOf { it.endOffset }
-        if (last >= boundary) continue
-        val next = applyReplacements(updated, fix.edits)
         val start = source.lastIndexOf('\n', first - 1) + 1
         val end = source.indexOf('\n', last).let { if (it < 0) source.length else it }
-        val delta = next.length - updated.length
+        val delta = fix.edits.sumOf { it.newText.length - (it.endOffset - it.startOffset) }
         val label = "$location · ${fix.title}"
         // Two edits on one line must show the final text only once.
         val right = groups.lastOrNull()
@@ -70,8 +85,6 @@ internal suspend fun prepareJavaFixes(
         } else {
             groups += ChangedLines(start, end, delta, listOf(label))
         }
-        boundary = first
-        updated = next
     }
     if (groups.isEmpty()) {
         val target = locations.values.singleOrNull()?.let { "at $it" } ?: "for the selected findings"
@@ -89,7 +102,8 @@ internal suspend fun prepareJavaFixes(
             count == locations.size -> if (count == 1) "1 verified fix" else "$count verified fixes"
             else -> "$count of ${locations.size} selected fixes verified together"
         }
-    return JavaFixCandidate(checking.copy(title = title, diffs = diffs), updated)
+    val remaining = validateAgentJava(checking.path, updated, level).warning
+    return JavaFixCandidate(checking.copy(title = title, diffs = diffs, remainingWarning = remaining), updated)
 }
 
 private data class ChangedLines(

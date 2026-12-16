@@ -904,7 +904,7 @@ public data class JavaFixPreview(
     val id: Long,
     val title: String,
     val diffs: List<JavaFixDiff> = emptyList(),
-    /** Other compatibility findings after the previewed changes, if checked before approval. */
+    /** Other compatibility findings in the corrected draft. */
     val remainingWarning: String? = null,
     /** Original source offsets selected for a combined preview. Empty for individual previews. */
     val selectedOffsets: Set<Int> = emptySet(),
@@ -928,6 +928,12 @@ public sealed interface AgentIntent {
     public data class PreviewJavaFix(
         val path: String,
         val offset: Int,
+    ) : AgentIntent
+
+    /** Check the selected findings together against one pending Java file. */
+    public data class PreviewJavaFixes(
+        val path: String,
+        val offsets: Set<Int>,
     ) : AgentIntent
 
     /** Apply exactly the preview the user approved. */

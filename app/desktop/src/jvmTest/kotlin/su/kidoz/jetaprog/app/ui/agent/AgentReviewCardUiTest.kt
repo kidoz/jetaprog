@@ -119,6 +119,70 @@ class AgentReviewCardUiTest {
         }
 
     @Test
+    fun reviewBatchInDarkTheme() = reviewBatch(dark = true)
+
+    @Test
+    fun reviewBatchInLightTheme() = reviewBatch(dark = false)
+
+    private fun reviewBatch(dark: Boolean) =
+        runComposeUiTest {
+            val path = "/proj/src/Names.java"
+            val locations = mapOf(18 to "2:5", 36 to "3:5", 54 to "4:5")
+            val warning =
+                "Java 8 · main · full file\n" +
+                    locations.values.joinToString("\n") { "$it  Local variable type inference · Java 10+" }
+            val state =
+                AgentUiState(
+                    workspacePath = "/proj",
+                    javaReviewWarnings = mapOf(path to warning),
+                    javaFixLocations = mapOf(path to locations),
+                )
+            val preview =
+                JavaFixPreview(
+                    path,
+                    12,
+                    "2 verified fixes",
+                    diffs =
+                        listOf(
+                            JavaFixDiff("    var n = 1;", "    int n = 1;", listOf("2:5 · Replace var with int")),
+                            JavaFixDiff("    var m = 2L;", "    long m = 2L;", listOf("3:5 · Replace var with long")),
+                        ),
+                    remainingWarning = "4:5  Local variable type inference · Java 10+",
+                    selectedOffsets = setOf(18, 36),
+                )
+            val current = mutableStateOf(state)
+            val actions = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.agentTranscriptCompactWidth.dp, Dimensions.bottomPanelMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        AgentReviewPanel(current.value, { actions += it }, emptyList(), emptyList())
+                    }
+                }
+            }
+            onNodeWithText("Preview fixes together").performClick()
+            assertEquals(AgentIntent.PreviewJavaFixes(path, locations.keys), actions.single())
+            val checking = JavaFixPreview(path, 11, "Checking selected fixes…", selectedOffsets = locations.keys)
+            runOnIdle { current.value = state.copy(javaFixPreview = checking) }
+            onNodeWithText("Apply 2 fixes").assertDoesNotExist()
+            onNodeWithContentDescription("Include fix at 4:5").performClick()
+            assertEquals(AgentIntent.PreviewJavaFixes(path, setOf(18, 36)), actions.last())
+            runOnIdle { current.value = state.copy(javaFixPreview = preview) }
+            onNodeWithText("+     int n = 1;").assertIsDisplayed()
+            onNodeWithText("+     long m = 2L;").assertIsDisplayed()
+            onNodeWithText("Remaining findings\n${preview.remainingWarning}").assertIsDisplayed()
+            onNodeWithText("Apply 2 fixes").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-review-batch-${if (dark) "dark" else "light"}")
+            onNodeWithText("Apply 2 fixes").performClick()
+            assertEquals(AgentIntent.ApplyJavaFix(preview.id), actions.last())
+            onNodeWithText("Cancel").performClick()
+            assertEquals(AgentIntent.CancelJavaFix(preview.id), actions.last())
+        }
+
+    @Test
     fun cardGroupsAFileAndKeepsItInDarkTheme() = reviewCard(darkTheme = true)
 
     @Test

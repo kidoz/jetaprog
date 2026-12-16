@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoice
 import su.kidoz.jetaprog.app.ui.agent.ApprovalChoiceRole
 import su.kidoz.jetaprog.app.ui.agent.Block
+import su.kidoz.jetaprog.app.ui.agent.DiffDecision
 import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
@@ -747,39 +748,42 @@ class AgentApprovalTest {
             assertEquals(old, files[javaPath])
         }
 
+    private suspend fun AgentSessionViewModel.reportJavaDiff(
+        id: String,
+        proposed: String,
+        original: String? = null,
+    ) {
+        val diff = ToolCallContent(type = "diff", path = javaPath, oldText = original, newText = proposed)
+        sessionUpdate(
+            SessionNotification(
+                sessionId = "s1",
+                update =
+                    SessionUpdate.ToolCallStart(
+                        toolCallId = id,
+                        title = "Write Names.java",
+                        kind = ToolKind.EDIT,
+                        status = ToolCallStatus.IN_PROGRESS,
+                        content = listOf(diff),
+                    ),
+            ),
+        )
+    }
+
     @Test
     fun matchingDiffCardsShowTheSavedCorrectionRegardlessOfNotificationOrder() =
         runTest {
             javaLevel = javaLevel.copy(platformApi = PlatformApi(8))
             val vm = streamingViewModel()
 
-            suspend fun report(
-                id: String,
-                proposed: String,
-            ) {
-                vm.sessionUpdate(
-                    SessionNotification(
-                        sessionId = "s1",
-                        update =
-                            SessionUpdate.ToolCallStart(
-                                toolCallId = id,
-                                title = "Write Names.java",
-                                kind = ToolKind.EDIT,
-                                status = ToolCallStatus.IN_PROGRESS,
-                                content = listOf(ToolCallContent(type = "diff", path = javaPath, newText = proposed)),
-                            ),
-                    ),
-                )
-            }
-            report("early", javaDraft)
+            vm.reportJavaDiff("early", javaDraft)
             val write = async { vm.writeTextFile(WriteTextFileRequest("s1", javaPath, javaDraft)) }
             vm.state.first { approvalIds(vm).isNotEmpty() }
             val id = approvalIds(vm).single()
             val preview = vm.previewApproval(id)
             vm.dispatch(AgentIntent.WriteWithJavaFix(id, preview.id))
             write.await()
-            report("late", javaDraft)
-            report("another", "class Other {}")
+            vm.reportJavaDiff("late", javaDraft)
+            vm.reportJavaDiff("another", "class Other {}")
             val diffs =
                 vm.state.value.turns
                     .filterIsInstance<Turn.Agent>()
@@ -924,6 +928,7 @@ class AgentApprovalTest {
 
     private suspend fun TestScope.pendingJavaReview(
         draft: String = javaDraft,
+        reportDiff: Boolean = false,
         dirty: (String) -> Boolean = { false },
         reload: (List<String>) -> Unit = {},
     ): AgentSessionViewModel {
@@ -932,6 +937,7 @@ class AgentApprovalTest {
         val vm = streamingViewModel(peer, dirty, reload)
         vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
         runCurrent()
+        if (reportDiff) vm.reportJavaDiff("edit", draft, files[javaPath])
         vm.writeTextFile(WriteTextFileRequest("s1", javaPath, draft))
         vm.state.first { javaPath in it.javaReviewWarnings }
         vm.dispatch(AgentIntent.ShowReview)
@@ -942,6 +948,14 @@ class AgentApprovalTest {
                 .keys
                 .first()
         vm.dispatch(AgentIntent.PreviewJavaFix(javaPath, offset))
+        vm.dispatch(
+            AgentIntent.PreviewJavaFixes(
+                javaPath,
+                vm.state.value.javaFixLocations
+                    .getValue(javaPath)
+                    .keys,
+            ),
+        )
         runCurrent()
         assertEquals(null, vm.state.value.javaFixPreview)
         peer.release.complete(Unit)
@@ -958,6 +972,136 @@ class AgentApprovalTest {
         dispatch(AgentIntent.PreviewJavaFix(javaPath, offset))
         return requireNotNull(state.first { it.javaFixPreview?.diffs?.isNotEmpty() == true }.javaFixPreview)
     }
+
+    private val reviewDraft =
+        """
+        class Names {
+            void f() { var x = 1; var y = 2L; }
+            Object values = java.util.List.of(1, 2);
+        }
+        """.trimIndent().replace("\n", "\r\n")
+
+    private suspend fun AgentSessionViewModel.previewReviewBatch(
+        offsets: Set<Int> =
+            state.value.javaFixLocations
+                .getValue(javaPath)
+                .keys,
+    ): JavaFixPreview {
+        val previous = state.value.javaFixPreview?.id
+        dispatch(AgentIntent.PreviewJavaFixes(javaPath, offsets))
+        val checked =
+            state.first {
+                val preview = it.javaFixPreview
+                preview != null && preview.id != previous && preview.diffs.isNotEmpty()
+            }
+        return requireNotNull(checked.javaFixPreview)
+    }
+
+    @Test
+    fun reviewBatchWritesOnlyTheLatestSelectionAndPreservesTheCheckpoint() =
+        runTest {
+            val original = "class Names {}"
+            files[javaPath] = original
+            val reloads = mutableListOf<String>()
+            val vm = pendingJavaReview(reviewDraft, reload = { reloads.addAll(it) })
+            reloads.clear()
+            val all = vm.previewReviewBatch()
+            assertEquals(3, all.fixCount)
+            assertEquals(2, all.diffs.size)
+            assertEquals(null, all.remainingWarning)
+            val chosen = setOf(reviewDraft.indexOf("var x"), reviewDraft.indexOf("var y"))
+            val selected = vm.previewReviewBatch(chosen)
+            assertEquals(2, selected.fixCount)
+            assertEquals(chosen, selected.selectedOffsets)
+            assertContains(selected.remainingWarning.orEmpty(), "java.util.List.of")
+            vm.dispatch(AgentIntent.ApplyJavaFix(all.id))
+            runCurrent()
+            assertEquals(reviewDraft, files[javaPath])
+            assertTrue(reloads.isEmpty())
+            vm.dispatch(AgentIntent.ApplyJavaFix(selected.id))
+            vm.dispatch(AgentIntent.ApplyJavaFix(selected.id))
+            runCurrent()
+            val corrected = reviewDraft.replace("var x", "int x").replace("var y", "long y")
+            assertEquals(corrected, files[javaPath])
+            assertEquals(listOf(javaPath), reloads)
+            val review = vm.state.first { javaPath in it.javaReviewWarnings }
+            assertEquals(null, review.javaFixPreview)
+            assertEquals(selected.remainingWarning, review.javaReviewWarnings[javaPath])
+            assertEquals("Applied 2 Java fixes to Names.java.", review.reviewNotice)
+            assertEquals(
+                listOf(original),
+                review.reviewFileHunks
+                    .getValue(javaPath)
+                    .single()
+                    .oldLines,
+            )
+            val turn = review.turns.filterIsInstance<Turn.User>().single()
+            vm.dispatch(AgentIntent.RestoreCheckpoint(turn.id))
+            runCurrent()
+            assertEquals(original, files[javaPath])
+        }
+
+    @Test
+    fun keepAfterBatchRetainsTheCorrections() = reviewBatchDecision(keep = true)
+
+    @Test
+    fun revertAfterBatchRestoresThePreAgentFile() = reviewBatchDecision(keep = false)
+
+    private fun reviewBatchDecision(keep: Boolean) =
+        runTest {
+            val original = "class Names {}"
+            files[javaPath] = original
+            val vm = pendingJavaReview(reviewDraft, reportDiff = true)
+
+            fun card() =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.Agent>()
+                    .flatMap { it.blocks }
+                    .filterIsInstance<Block.Diff>()
+                    .single()
+            val preview = vm.previewReviewBatch()
+            vm.dispatch(AgentIntent.ApplyJavaFix(preview.id))
+            runCurrent()
+            val corrected = files.getValue(javaPath)
+            assertContains(corrected, "long y")
+            assertContains(corrected, "unmodifiableList")
+            assertEquals(DiffDecision.PROPOSED, card().decision)
+            assertTrue(card().lines.any { "unmodifiableList" in it.text })
+            vm.dispatch(if (keep) AgentIntent.AcceptReviewFile(javaPath) else AgentIntent.DismissReviewFile(javaPath))
+            runCurrent()
+            assertEquals(if (keep) corrected else original, files[javaPath])
+            assertEquals(if (keep) DiffDecision.ACCEPTED else DiffDecision.REJECTED, card().decision)
+            assertTrue(javaPath !in vm.state.value.reviewFileHunks)
+        }
+
+    @Test
+    fun reviewBatchRejectsUnknownOffsetsCancelledPreviewsAndChangedFiles() =
+        runTest {
+            val vm = pendingJavaReview(reviewDraft)
+            val offsets =
+                vm.state.value.javaFixLocations
+                    .getValue(javaPath)
+                    .keys
+            vm.dispatch(AgentIntent.PreviewJavaFixes(javaPath, offsets + -1))
+            runCurrent()
+            assertEquals(null, vm.state.value.javaFixPreview)
+            val first = vm.previewReviewBatch()
+            vm.dispatch(AgentIntent.CancelJavaFix(first.id))
+            vm.dispatch(AgentIntent.ApplyJavaFix(first.id))
+            runCurrent()
+            assertEquals(null, vm.state.value.javaFixPreview)
+            assertEquals(reviewDraft, files[javaPath])
+            val second = vm.previewReviewBatch()
+            files[javaPath] = "class Manual {}"
+            vm.dispatch(AgentIntent.ApplyJavaFix(second.id))
+            runCurrent()
+            assertEquals("class Manual {}", files[javaPath])
+            assertContains(
+                vm.state.value.reviewNotice
+                    .orEmpty(),
+                "changed",
+            )
+        }
 
     @Test
     fun reviewFixPreservesThePendingBaselineAndCheckpoint() =

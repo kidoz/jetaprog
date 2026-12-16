@@ -2,8 +2,11 @@ package su.kidoz.jetaprog.app.build.java
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.editor.quickfix.QuickFix
+import su.kidoz.jetaprog.editor.quickfix.applyReplacements
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import su.kidoz.jetaprog.plugins.java.JavaApiReport
 import su.kidoz.jetaprog.plugins.java.JavaLevelIssue
@@ -13,7 +16,7 @@ import su.kidoz.jetaprog.plugins.java.verifiedJavaSyntaxFix
 import java.io.File
 import javax.tools.ToolProvider
 
-private const val MAX_FINDINGS = 5
+internal const val MAX_JAVA_FINDINGS = 5
 private val validationDispatcher = Dispatchers.Default.limitedParallelism(2)
 internal const val MAX_JAVA_REVIEW_CHARS = 512 * 1024
 
@@ -115,7 +118,7 @@ private fun renderValidation(
             } else {
                 var line = 1
                 var lineStart = 0
-                for ((range, message) in findings.sortedBy { it.first.startOffset }.take(MAX_FINDINGS)) {
+                for ((range, message) in findings.sortedBy { it.first.startOffset }.take(MAX_JAVA_FINDINGS)) {
                     var newline = source.indexOf('\n', lineStart)
                     while (newline in lineStart until range.startOffset) {
                         line++
@@ -128,8 +131,39 @@ private fun renderValidation(
                     }
                     append("\n$line:$column  $message")
                 }
-                if (findings.size > MAX_FINDINGS) append("\n${findings.size - MAX_FINDINGS} more findings")
+                if (findings.size > MAX_JAVA_FINDINGS) append("\n${findings.size - MAX_JAVA_FINDINGS} more findings")
             }
         }
     return JavaAgentValidation(summary, incompatible = findings.isNotEmpty(), fixLocations = fixLocations)
+}
+
+/** Edits keyed by original finding offset, in right-to-left application order. */
+internal class JavaFixBatch(
+    val updated: String,
+    val fixes: Map<Int, QuickFix>,
+)
+
+/**
+ * Check each candidate against the draft including all previously accepted changes.
+ * Reject nested or touching edits so every accepted range still addresses the original source.
+ */
+internal suspend fun verifyJavaFixes(
+    path: String,
+    source: String,
+    level: LanguageLevel?,
+    offsets: Set<Int>,
+): JavaFixBatch {
+    var updated = source
+    var boundary = Int.MAX_VALUE
+    val fixes = mutableMapOf<Int, QuickFix>()
+    for (offset in offsets.sortedDescending()) {
+        currentCoroutineContext().ensureActive()
+        if (offset >= boundary) continue
+        val fix = validateAgentJava(path, updated, level, fixOffset = offset).fix ?: continue
+        if (fix.edits.any { it.endOffset >= boundary }) continue
+        updated = applyReplacements(updated, fix.edits)
+        fixes[offset] = fix
+        boundary = fix.edits.minOf { it.startOffset }
+    }
+    return JavaFixBatch(updated, fixes)
 }

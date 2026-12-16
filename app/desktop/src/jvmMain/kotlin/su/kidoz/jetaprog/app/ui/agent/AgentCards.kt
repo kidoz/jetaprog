@@ -86,7 +86,6 @@ import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentGoalStatus
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
-import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -697,34 +696,12 @@ private fun JavaApprovalActions(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            val selected = block.javaFixPreview?.selectedOffsets.orEmpty()
-            if (selected.isEmpty()) {
-                if (block.javaFixLocations.size > 1) {
-                    IntelliJButton(
-                        "Preview fixes together",
-                        onClick = { dispatch(AgentIntent.PreviewApprovalFixes(block.id, block.javaFixLocations.keys)) },
-                    )
-                }
-                for ((offset, location) in block.javaFixLocations) {
-                    IntelliJButton(
-                        "Preview fix at $location",
-                        onClick = { dispatch(AgentIntent.PreviewApprovalFix(block.id, offset)) },
-                    )
-                }
-            } else {
-                for ((offset, location) in block.javaFixLocations) {
-                    IntelliJCheckbox(
-                        label = location,
-                        accessibleLabel = "Include fix at $location",
-                        checked = offset in selected,
-                        enabled = offset !in selected || selected.size > 1,
-                        onCheckedChange = { checked ->
-                            val offsets = if (checked) selected + offset else selected - offset
-                            dispatch(AgentIntent.PreviewApprovalFixes(block.id, offsets))
-                        },
-                    )
-                }
-            }
+            JavaFixSelector(
+                locations = block.javaFixLocations,
+                selected = block.javaFixPreview?.selectedOffsets.orEmpty(),
+                onSingle = { dispatch(AgentIntent.PreviewApprovalFix(block.id, it)) },
+                onBatch = { dispatch(AgentIntent.PreviewApprovalFixes(block.id, it)) },
+            )
             block.javaFixPreview?.let { preview ->
                 IntelliJButton(
                     "Close preview",

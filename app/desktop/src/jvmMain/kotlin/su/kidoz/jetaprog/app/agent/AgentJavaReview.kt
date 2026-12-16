@@ -62,17 +62,18 @@ internal class AgentJavaReview(
 
     fun request(
         path: String,
-        offset: Int,
+        offsets: Set<Int>,
+        together: Boolean,
     ) {
         val input = inputs[path] ?: return
-        val location = reports[path]?.fixLocations?.get(offset) ?: return
+        val selection = reports[path]?.selectJavaFixes(offsets, together) ?: return
         clearPreview()
-        val checking = JavaFixPreview(path, ++nextId, "Checking fix at $location…")
+        val checking = selection.checking(path, ++nextId)
         preview = checking
         publish(reports, preview)
         previewJob =
             scope.launch {
-                val result = prepareJavaFixes(checking, input.text, input.level, mapOf(offset to location))
+                val result = prepareJavaFixes(checking, input.text, input.level, selection.locations)
                 if (preview != checking) return@launch
                 if (buildLevel(path) != input.level) {
                     cancel()

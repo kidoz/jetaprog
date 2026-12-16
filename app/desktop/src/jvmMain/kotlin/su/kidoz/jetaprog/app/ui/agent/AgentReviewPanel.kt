@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -175,24 +176,25 @@ private fun JavaReviewWarnings(
         ReviewText(warning, colors.warning)
         val feedback = "Use syntax and APIs compatible with this file's build level.\n$warning"
         val added = state.reviewComments.any { it.path == path && it.text == feedback }
+        val preview = state.javaFixPreview?.takeIf { it.path == absolute }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            for ((offset, location) in state.javaFixLocations[absolute].orEmpty()) {
-                IntelliJButton(
-                    "Preview fix at $location",
-                    enabled = !state.isStreaming,
-                    onClick = { dispatch(AgentIntent.PreviewJavaFix(absolute, offset)) },
-                )
-            }
+            JavaFixSelector(
+                locations = state.javaFixLocations[absolute].orEmpty(),
+                selected = preview?.selectedOffsets.orEmpty(),
+                enabled = !state.isStreaming,
+                onSingle = { dispatch(AgentIntent.PreviewJavaFix(absolute, it)) },
+                onBatch = { dispatch(AgentIntent.PreviewJavaFixes(absolute, it)) },
+            )
             IntelliJButton(
                 if (added) "Added to feedback" else "Add to feedback",
                 enabled = !added,
                 onClick = { dispatch(AgentIntent.AddReviewComment(path, "", feedback)) },
             )
         }
-        state.javaFixPreview?.takeIf { it.path == absolute }?.let { preview ->
+        if (preview != null) {
             JavaFixDetails(preview)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -200,7 +202,7 @@ private fun JavaReviewWarnings(
             ) {
                 if (preview.diffs.isNotEmpty()) {
                     IntelliJButton(
-                        "Apply fix",
+                        if (preview.fixCount == 1) "Apply fix" else "Apply ${preview.fixCount} fixes",
                         style = ButtonStyle.PRIMARY,
                         enabled = !state.isStreaming,
                         onClick = { dispatch(AgentIntent.ApplyJavaFix(preview.id)) },
@@ -208,6 +210,33 @@ private fun JavaReviewWarnings(
                 }
                 IntelliJButton("Cancel", onClick = { dispatch(AgentIntent.CancelJavaFix(preview.id)) })
             }
+        }
+    }
+}
+
+/** Shared by the approval card and the pending file review, inside their action rows. */
+@Composable
+internal fun JavaFixSelector(
+    locations: Map<Int, String>,
+    selected: Set<Int>,
+    enabled: Boolean = true,
+    onSingle: (Int) -> Unit,
+    onBatch: (Set<Int>) -> Unit,
+) {
+    if (selected.isEmpty() && locations.size > 1) {
+        IntelliJButton("Preview fixes together", enabled = enabled, onClick = { onBatch(locations.keys) })
+    }
+    for ((offset, location) in locations) {
+        if (selected.isEmpty()) {
+            IntelliJButton("Preview fix at $location", enabled = enabled, onClick = { onSingle(offset) })
+        } else {
+            IntelliJCheckbox(
+                label = location,
+                accessibleLabel = "Include fix at $location",
+                checked = offset in selected,
+                enabled = enabled && (offset !in selected || selected.size > 1),
+                onCheckedChange = { checked -> onBatch(if (checked) selected + offset else selected - offset) },
+            )
         }
     }
 }

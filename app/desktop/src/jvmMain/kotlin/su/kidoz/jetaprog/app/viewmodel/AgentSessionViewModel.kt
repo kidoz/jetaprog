@@ -135,6 +135,7 @@ import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.prepareJavaFixes
 import su.kidoz.jetaprog.app.agent.restoredLaunch
+import su.kidoz.jetaprog.app.agent.selectJavaFixes
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
@@ -559,11 +560,11 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.PreviewJavaFix -> {
-                val state = _state.value
-                if (state.reviewVisible && state.reviewScope == ReviewScope.AGENT && !state.isStreaming) {
-                    _state.update { it.copy(reviewNotice = null) }
-                    javaReview.request(intent.path, intent.offset)
-                }
+                previewReviewFixes(intent.path, setOf(intent.offset), together = false)
+            }
+
+            is AgentIntent.PreviewJavaFixes -> {
+                previewReviewFixes(intent.path, intent.offsets, together = true)
             }
 
             is AgentIntent.CancelJavaFix -> {
@@ -1001,6 +1002,17 @@ public class AgentSessionViewModel(
         rememberDraft()
     }
 
+    private fun previewReviewFixes(
+        path: String,
+        offsets: Set<Int>,
+        together: Boolean,
+    ) {
+        val state = _state.value
+        if (!state.reviewVisible || state.reviewScope != ReviewScope.AGENT || state.isStreaming) return
+        _state.update { it.copy(reviewNotice = null) }
+        javaReview.request(path, offsets, together)
+    }
+
     /** Apply only the reviewed replacement while preserving the original Keep/Revert baseline. */
     private suspend fun applyJavaFix(id: Long) {
         val state = _state.value
@@ -1040,7 +1052,13 @@ public class AgentSessionViewModel(
         _state.update {
             it.copy(
                 reviewConflicts = it.reviewConflicts - path,
-                reviewNotice = "Applied ${preview.title}",
+                reviewNotice =
+                    if (preview.selectedOffsets.isEmpty()) {
+                        "Applied ${preview.title}"
+                    } else {
+                        val changes = if (preview.fixCount == 1) "1 Java fix" else "${preview.fixCount} Java fixes"
+                        "Applied $changes to ${File(path).name}."
+                    },
             )
         }
         publishReviewCounts()
@@ -4166,29 +4184,20 @@ public class AgentSessionViewModel(
         together: Boolean = true,
     ) {
         val draft = pendingApprovals[callId]?.java ?: return
-        val locations = draft.report.fixLocations.filterKeys { it in offsets }
-        if (locations.isEmpty() || locations.size != offsets.size) return
+        val selection = draft.report.selectJavaFixes(offsets, together) ?: return
         draft.clearPreview()
-        val title = if (together) "Checking selected fixes…" else "Checking fix at ${locations.values.single()}…"
-        val checking =
-            JavaFixPreview(
-                draft.path,
-                ++approvalPreviewId,
-                title,
-                selectedOffsets = if (together) locations.keys else emptySet(),
-            )
+        val checking = selection.checking(draft.path, ++approvalPreviewId)
         draft.candidate = JavaFixCandidate(checking)
         publishApprovalPreview(callId, checking)
         draft.job =
             scope.launch {
-                val result = prepareJavaFixes(checking, draft.source, draft.level, locations)
-                val remaining = result.updated?.let { validateAgentJava(draft.path, it, draft.level).warning }
+                val result = prepareJavaFixes(checking, draft.source, draft.level, selection.locations)
                 if (pendingApprovals[callId]?.java !== draft || draft.candidate?.preview != checking) return@launch
                 val candidate =
                     if (javaBuildLevel(draft.path) != draft.level) {
                         JavaFixCandidate(checking.copy(title = "The build level changed. Request a new proposal."))
                     } else {
-                        result.copy(preview = result.preview.copy(remainingWarning = remaining))
+                        result
                     }
                 draft.candidate = candidate
                 publishApprovalPreview(callId, candidate.preview)
