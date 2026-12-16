@@ -48,18 +48,19 @@ internal class EditorViewportNavigation(
         return viewport.transformedToOriginal(hit).coerceIn(start, end.coerceAtLeast(start))
     }
 
-    /** Arrow commands received before a paste or history change reached the layout. */
-    fun moveArrow(
+    /** Use the current visual layout even when the key was received during a pending edit. */
+    fun move(
         event: KeyEvent,
+        pageLines: Int,
         selection: TextRange,
         viewport: EditorViewport?,
         projection: FoldProjection,
         layout: TextLayoutResult?,
         select: (TextRange) -> Unit,
     ) {
-        val step = event.verticalStep(1)
+        val step = event.verticalStep(pageLines)
         if (step != 0 && viewport != null &&
-            handle(event, selection, viewport, layout, 1, select, {})
+            handle(event, selection, viewport, layout, pageLines, select, {})
         ) {
             return
         }
@@ -67,8 +68,11 @@ internal class EditorViewportNavigation(
         val active = selection.end
         val offset = mapping.originalToTransformed(active)
         val current = layout?.takeIf { it.layoutInput.text.length == (viewport?.length ?: projection.text.length) }
+        val boundary = event.editorBoundary()
         val target =
-            if (step != 0) {
+            if (boundary != null) {
+                boundary.target(active, projection, mapping, current)
+            } else if (step != 0) {
                 val row = current?.getLineForOffset(offset)?.plus(step)
                 if (previous != selection && current != null) preferredX = current.getCursorRect(offset).left
                 when {
@@ -185,11 +189,11 @@ private fun KeyEvent.verticalStep(pageLines: Int): Int =
             }
         }
 
-        key == Key.PageUp -> {
+        key == Key.PageUp || key == Key.NumPadPageUp -> {
             -pageLines
         }
 
-        key == Key.PageDown -> {
+        key == Key.PageDown || key == Key.NumPadPageDown -> {
             pageLines
         }
 
@@ -225,3 +229,7 @@ internal fun KeyEvent.isSelectionArrow(): Boolean =
 
             else -> false
         }
+
+internal fun KeyEvent.isPageMovement(): Boolean =
+    !isMetaPressed && !isAltPressed && !isCtrlPressed &&
+        (key == Key.PageUp || key == Key.PageDown || key == Key.NumPadPageUp || key == Key.NumPadPageDown)

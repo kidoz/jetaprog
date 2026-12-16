@@ -661,11 +661,12 @@ public fun CodeEditor(
             }
         }
     }
-    // Resolve queued arrows against the fresh document and its display mapping. The handler
+    // Resolve navigation against the fresh document and its display mapping. The handler
     // receiving the physical key can still refer to the layout from before Paste or Undo.
-    val moveArrow by rememberUpdatedState<(KeyEvent) -> Unit> { event ->
-        viewportNavigation.moveArrow(
+    val navigate by rememberUpdatedState<(KeyEvent) -> Unit> { event ->
+        viewportNavigation.move(
             event,
+            viewportLines.toInt().coerceAtLeast(1),
             textFieldValue.selection,
             viewport,
             projection,
@@ -761,6 +762,11 @@ public fun CodeEditor(
     val wordWrapEnabled = settings.wordWrap
     val liveLines by rememberUpdatedState(documentLines)
     val liveViewport by rememberUpdatedState(viewport)
+    // An edited line can keep its old wrap table until the first layout measures the new breaks.
+    val navigationReady = {
+        val measured = liveViewport?.wraps?.lines?.text ?: liveProjection.source
+        measured == textFieldValue.text && liveProjection.source == textFieldValue.text
+    }
     val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
 
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
@@ -1503,12 +1509,15 @@ public fun CodeEditor(
                                                 }
                                             }
 
-                                            (stale || composedValue.text !== textFieldValue.text) &&
-                                                keyEvent.isSelectionArrow() -> {
-                                                keys.enqueue {
-                                                    snapshotFlow { liveProjection.source == textFieldValue.text }
-                                                        .first { it }
-                                                    moveArrow(keyEvent)
+                                            keyEvent.editorBoundary() != null || keyEvent.isPageMovement() ||
+                                                (keyEvent.isSelectionArrow() && (stale || !navigationReady())) -> {
+                                                if (keys.waiting || !navigationReady()) {
+                                                    keys.enqueue {
+                                                        snapshotFlow(navigationReady).first { it }
+                                                        navigate(keyEvent)
+                                                    }
+                                                } else {
+                                                    navigate(keyEvent)
                                                 }
                                                 true
                                             }
