@@ -41,6 +41,8 @@ class RenameDialogUiTest {
             showRename()
             onNode(hasSetTextAction()).performTextReplacement("NewName")
             onNodeWithText("Rename", substring = false).assertIsEnabled().performClick()
+            onNodeWithText("Renaming…").assertIsNotEnabled().performClick()
+            onNodeWithText("Cancel").assertIsNotEnabled().performClick()
             runOnIdle {
                 assertEquals(listOf("NewName"), renamed)
                 assertEquals(0, dismissals)

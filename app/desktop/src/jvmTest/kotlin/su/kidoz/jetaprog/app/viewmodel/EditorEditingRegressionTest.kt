@@ -18,6 +18,9 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.app.refactoring.RenameOccurrence
+import su.kidoz.jetaprog.app.refactoring.RenameOutcome
+import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.TextEditData
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -65,6 +68,70 @@ class EditorEditingRegressionTest {
     }
 
     private val draft = ReplacementPreview(3, 0, "draft", 2, 2)
+
+    private val rename =
+        RenamePlan(
+            symbolName = "cat",
+            originPath = "/a.kt",
+            originContent = "cat cat",
+            occurrences = listOf("/a.kt", "/b.kt").associateWith { listOf(RenameOccurrence(0, 3)) },
+        )
+
+    @Test
+    fun renameRechecksBackgroundPreviewsBeforeWritingAndRefreshesOnlyAffectedTabs() =
+        testEditor { vm, disk ->
+            disk["/b.kt"] = "cat dog"
+            disk["/c.kt"] = "unrelated"
+            vm.perform(EditorIntent.OpenFile("/c.kt"))
+            vm.perform(EditorIntent.SetReplacementPreview(DocumentUri.file("/c.kt"), 1, draft))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            val other = DocumentUri.file("/b.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            assertTrue(vm.canShowRename(rename))
+            vm.perform(EditorIntent.SetReplacementPreview(other, 1, draft))
+            assertEquals(null, vm.applyRename(rename) { error("A pending target must block every write") })
+            assertEquals(other, vm.state.value.activeDocumentUri)
+            val active = vm.state.value.activeTab
+            assertEquals(draft, active?.replacementPreview)
+            assertEquals(null, vm.renameSource())
+            vm.perform(EditorIntent.SetReplacementPreview(other, 1, null))
+            vm.perform(EditorIntent.SwitchTab(2))
+            val outcome = RenameOutcome.Applied(2, 2, "fox cat")
+            assertEquals(
+                outcome,
+                vm.applyRename(rename) {
+                    disk["/a.kt"] = "fox cat"
+                    disk["/b.kt"] = "fox dog"
+                    outcome
+                },
+            )
+            assertEquals("fox cat", vm.state.value.content)
+            assertFalse(checkNotNull(vm.state.value.activeTab).isDirty)
+            assertEquals("fox dog", vm.openDocumentContent("/b.kt"))
+            val unrelated = vm.state.value.tabs[0]
+            assertEquals(draft, unrelated.replacementPreview)
+            assertEquals("cat cat", vm.perform(EditorIntent.Undo).content)
+            assertTrue(checkNotNull(vm.state.value.activeTab).isDirty)
+            assertEquals("fox cat", disk["/a.kt"])
+        }
+
+    @Test
+    fun renameStopsWhenAnalysisBecomesStaleOrATargetIsDirty() =
+        testEditor { vm, _ ->
+            val uri = DocumentUri.file("/a.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            assertEquals("cat cat", vm.renameSource()?.content)
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            assertFalse(vm.canShowRename(rename))
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, null))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            assertEquals(null, vm.applyRename(rename) { error("The active tab changed") })
+            vm.perform(EditorIntent.UpdateContent("edited elsewhere"))
+            vm.perform(EditorIntent.SwitchTab(0))
+            assertFalse(vm.canShowRename(rename))
+            vm.perform(EditorIntent.UpdateContent("new source"))
+            assertEquals(null, vm.applyRename(rename) { error("The source changed") })
+        }
 
     @Test
     fun pendingPreviewPausesSearchAndRetainsInputsForRetry() =

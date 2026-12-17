@@ -50,9 +50,17 @@ public fun RenameDialog(
 
     var newName by remember(plan) { mutableStateOf(plan.symbolName) }
     val focusRequester = remember { FocusRequester() }
-    val submit = { if (newName.isNotBlank() && newName != plan.symbolName) onRename(newName) }
+    var applying by remember(plan) { mutableStateOf(false) }
+    val valid = newName.isNotBlank() && newName != plan.symbolName
+    val submit = {
+        if (!applying && valid) {
+            applying = true
+            onRename(newName)
+        }
+    }
+    val dismiss = { if (!applying) onDismiss() }
 
-    DialogOverlay(isVisible = true, onDismiss = onDismiss) {
+    DialogOverlay(isVisible = true, onDismiss = dismiss) {
         LaunchedEffect(plan) { focusRequester.requestFocus() }
         DialogContainer(
             modifier =
@@ -69,7 +77,7 @@ public fun RenameDialog(
                                 }
 
                                 Key.Escape -> {
-                                    onDismiss()
+                                    dismiss()
                                     true
                                 }
 
@@ -92,6 +100,7 @@ public fun RenameDialog(
                 value = newName,
                 onValueChange = { newName = it },
                 label = "New name",
+                enabled = !applying,
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
             )
             Spacer(modifier = Modifier.height(Spacing.sm.dp))
@@ -109,14 +118,15 @@ public fun RenameDialog(
             ) {
                 IntelliJButton(
                     text = "Cancel",
-                    onClick = onDismiss,
+                    onClick = dismiss,
+                    enabled = !applying,
                     style = ButtonStyle.SECONDARY,
                 )
                 IntelliJButton(
-                    text = "Rename",
+                    text = if (applying) "Renaming…" else "Rename",
                     onClick = submit,
                     style = ButtonStyle.PRIMARY,
-                    enabled = newName.isNotBlank() && newName != plan.symbolName,
+                    enabled = !applying && valid,
                 )
             }
         }

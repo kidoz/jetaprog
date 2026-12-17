@@ -423,6 +423,7 @@ public class ProjectSession(
             workspacePath = projectPath,
         )
 
+    private var renameJob: Job? = null
     private val _renamePlan = MutableStateFlow<RenamePlan?>(null)
 
     /** The pending rename, shown in the rename dialog; null when no rename is in progress. */
@@ -438,60 +439,60 @@ public class ProjectSession(
      * success and reporting why not otherwise.
      */
     public fun startRename() {
-        sessionScope.launch {
-            val state = editorViewModel.state.value
-            val path = state.activeDocumentUri?.value?.filePath()
-            if (path == null) {
-                notify("Open a file to rename a symbol in it.")
-                return@launch
-            }
-            when (val preparation = renameService.prepare(path, state.cursor.position, state.content)) {
-                is RenamePreparation.Ready -> {
-                    val dirtyOthers =
-                        preparation.plan.affectedFiles
-                            .filter { it != path }
-                            .filter { affected -> isDirty(affected) }
-                    if (dirtyOthers.isNotEmpty()) {
-                        // Rename rewrites files on disk; unsaved buffers elsewhere would be lost.
-                        notify("Save ${dirtyOthers.joinToString { it.substringAfterLast('/') }} before renaming.")
-                        return@launch
+        if (_renamePlan.value != null || renameJob?.isActive == true) return
+        renameJob =
+            sessionScope.launch(Dispatchers.Main) {
+                val state = editorViewModel.renameSource() ?: return@launch
+                val path = state.activeDocumentUri?.value?.filePath()
+                if (path == null) {
+                    notify("Open a file to rename a symbol in it.")
+                    return@launch
+                }
+                val preparation =
+                    withContext(Dispatchers.Default) {
+                        renameService.prepare(path, state.cursor.position, state.content)
                     }
-                    _renamePlan.value = preparation.plan
-                }
+                when (preparation) {
+                    is RenamePreparation.Ready -> {
+                        if (editorViewModel.canShowRename(preparation.plan)) _renamePlan.value = preparation.plan
+                    }
 
-                is RenamePreparation.Unavailable -> {
-                    notify(preparation.reason)
+                    is RenamePreparation.Unavailable -> {
+                        notify(preparation.reason)
+                    }
                 }
             }
-        }
     }
 
     /** Applies the pending rename, rewriting every affected file. */
     public fun applyRename(newName: String) {
         val plan = _renamePlan.value ?: return
-        _renamePlan.value = null
-        sessionScope.launch {
-            when (val outcome = renameService.apply(plan, newName)) {
-                is RenameOutcome.Applied -> {
-                    // Only the active document is held in memory; other tabs
-                    // re-read from disk when switched to.
-                    editorViewModel.dispatch(EditorIntent.UpdateContent(outcome.updatedOriginContent))
-                    editorViewModel.dispatch(EditorIntent.Save)
-                    notify(
-                        "Renamed ${outcome.occurrencesReplaced} occurrences in ${outcome.filesChanged} files.",
-                    )
-                }
+        if (renameJob?.isActive == true) return
+        // Keep the dialog over the source until the disk writes and buffer updates have finished.
+        renameJob =
+            sessionScope.launch(Dispatchers.Main) {
+                val outcome =
+                    try {
+                        editorViewModel.applyRename(plan) { renameService.apply(plan, newName) }
+                    } finally {
+                        _renamePlan.value = null
+                    } ?: return@launch
+                when (outcome) {
+                    is RenameOutcome.Applied -> {
+                        val count = outcome.occurrencesReplaced
+                        notify("Renamed $count occurrences in ${outcome.filesChanged} files.")
+                    }
 
-                is RenameOutcome.Failed -> {
-                    notify(outcome.reason)
+                    is RenameOutcome.Failed -> {
+                        notify(outcome.reason)
+                    }
                 }
             }
-        }
     }
 
-    /** Dismisses the rename dialog without changing anything. */
+    /** Dismisses the rename dialog before the rewrite starts. */
     public fun cancelRename() {
-        _renamePlan.value = null
+        if (renameJob?.isActive != true) _renamePlan.value = null
     }
 
     /**
@@ -505,11 +506,6 @@ public class ProjectSession(
             }
         if (index >= 0) editorViewModel.dispatch(EditorIntent.CloseTab(index))
     }
-
-    private fun isDirty(path: String): Boolean =
-        editorViewModel.state.value.tabs.any { tab ->
-            tab.uri.value.filePath() == path && tab.isDirty
-        }
 
     private suspend fun notify(message: String) {
         _renameMessages.send(message)

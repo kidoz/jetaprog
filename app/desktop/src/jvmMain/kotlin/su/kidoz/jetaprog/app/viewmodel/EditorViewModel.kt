@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
+import su.kidoz.jetaprog.app.refactoring.RenameOutcome
+import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.common.completion.CompletionContext
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
@@ -1132,6 +1134,54 @@ public class EditorViewModel(
         )
         return true
     }
+
+    /** Capture the source after earlier editor intents, before starting symbol analysis. */
+    internal suspend fun renameSource(): EditorState? =
+        withIntentLock {
+            if (reviewPreview(currentState.activeTab, "renaming a symbol")) null else currentState
+        }
+
+    internal suspend fun canShowRename(plan: RenamePlan): Boolean = withIntentLock { checkRenameTargets(plan) }
+
+    private suspend fun checkRenameTargets(plan: RenamePlan): Boolean {
+        val origin = DocumentUri.file(plan.originPath)
+        val affected = plan.affectedFiles.mapTo(mutableSetOf(origin)) { DocumentUri.file(it) }
+        val targets = currentState.tabs.filter { it.uri in affected }
+        val pending = targets.firstOrNull { it.replacementPreview != null }
+        if (reviewPreview(pending, "renaming a symbol")) return false
+        if (currentState.activeDocumentUri != origin || currentState.content != plan.originContent) {
+            val message = "The rename source changed. Start Rename again."
+            emitEffect(EditorEffect.ShowNotification(message, NotificationType.WARNING))
+            return false
+        }
+        val dirty = targets.filter { it.uri != origin && it.isDirty }
+        if (dirty.isNotEmpty()) {
+            val names = dirty.joinToString { it.name }
+            emitEffect(EditorEffect.ShowNotification("Save $names before renaming.", NotificationType.WARNING))
+            return false
+        }
+        return true
+    }
+
+    /** Recheck the plan under the same lock as editor changes and publish the result to its own tabs. */
+    internal suspend fun applyRename(
+        plan: RenamePlan,
+        rewrite: suspend () -> RenameOutcome,
+    ): RenameOutcome? =
+        withIntentLock {
+            if (!checkRenameTargets(plan)) return@withIntentLock null
+            val outcome = withContext(Dispatchers.Default) { rewrite() }
+            if (outcome is RenameOutcome.Applied) {
+                // The service already wrote the files. A second Save would see an external change.
+                val uri = DocumentUri.file(plan.originPath)
+                updateActiveDocumentSession { copy(diskContent = outcome.updatedOriginContent, saveFailed = false) }
+                updateContent(outcome.updatedOriginContent, coalesceUndo = false)
+                syncDocumentSaved(uri, currentState.languageId, outcome.updatedOriginContent)
+                emitEffect(EditorEffect.FileSaved(plan.originPath))
+                for (path in plan.affectedFiles - plan.originPath) reloadFile(path, discardChanges = false)
+            }
+            outcome
+        }
 
     private suspend fun saveCurrentFile() {
         saveDocument(currentState.activeDocumentUri ?: return)
