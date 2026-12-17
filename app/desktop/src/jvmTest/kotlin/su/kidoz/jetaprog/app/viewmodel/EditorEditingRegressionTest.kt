@@ -25,6 +25,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.FindToggle
 import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
@@ -64,6 +65,74 @@ class EditorEditingRegressionTest {
     }
 
     private val draft = ReplacementPreview(3, 0, "draft", 2, 2)
+
+    @Test
+    fun pendingPreviewPausesSearchAndRetainsInputsForRetry() =
+        testEditor { vm, disk ->
+            val uri = DocumentUri.file("/a.kt")
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.OpenFindBar(withReplace = true))
+            vm.perform(EditorIntent.UpdateFindQuery("cat"))
+            vm.perform(EditorIntent.UpdateReplaceText("fox"))
+            val pending = vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            assertFalse(pending.findReplaceState.isVisible)
+            assertTrue(pending.findReplaceState.matches.isEmpty())
+            val commands =
+                listOf(
+                    EditorIntent.OpenFindBar(),
+                    EditorIntent.UpdateFindQuery("a"),
+                    EditorIntent.UpdateReplaceText("b"),
+                    EditorIntent.ToggleFindOption(FindToggle.WHOLE_WORD),
+                    EditorIntent.FindNext,
+                    EditorIntent.FindPrevious,
+                    EditorIntent.ReplaceCurrent,
+                    EditorIntent.ReplaceAll,
+                    EditorIntent.Find("cat"),
+                    EditorIntent.Replace("cat", "dog", all = true),
+                )
+            for (command in commands) {
+                val state = vm.perform(command)
+                assertEquals(pending.findReplaceState, state.findReplaceState)
+                assertEquals(draft, state.activeTab?.replacementPreview)
+                assertEquals(pending.documentVersion, state.documentVersion)
+                assertEquals("cat cat", state.content)
+            }
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, null))
+            val resumed = vm.perform(EditorIntent.OpenFindBar(withReplace = true)).findReplaceState
+            assertEquals("cat", resumed.query)
+            assertEquals("fox", resumed.replaceText)
+            assertEquals(2, resumed.matches.size)
+            assertEquals("fox fox", vm.perform(EditorIntent.ReplaceAll).content)
+            assertEquals("cat cat", vm.perform(EditorIntent.Undo).content)
+            assertEquals("cat cat", disk["/a.kt"])
+        }
+
+    @Test
+    fun jumpingIntoAPreviewRequestsReviewBeforeMovingTheCaret() =
+        testEditor { vm, _ ->
+            val uri = DocumentUri.file("/a.kt")
+            val warnings = mutableListOf<String>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.effects.collect { if (it is EditorEffect.ShowNotification) warnings += it.message }
+            }
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.Select(TextRange(TextPosition(0, 0), TextPosition(0, 3)), reversed = true))
+            val pending = vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            vm.perform(EditorIntent.GoToDefinition)
+            assertTrue(warnings.last().contains("before going to a definition"))
+            val target = TextPosition(0, 5)
+            val jump = EditorIntent.NavigateTo("/a.kt", target)
+            vm.perform(EditorIntent.NavigateTo("/b.kt", target))
+            assertEquals("fox fox", vm.perform(EditorIntent.Replace("dog", "fox", all = true)).content)
+            val reviewed = vm.perform(jump)
+            assertEquals(uri, reviewed.activeDocumentUri)
+            assertEquals(pending.cursor, reviewed.cursor)
+            assertEquals(draft, reviewed.activeTab?.replacementPreview)
+            assertFalse(reviewed.findReplaceState.isVisible)
+            assertTrue(warnings.last().contains("before jumping to a location"))
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, null))
+            assertEquals(target, vm.perform(jump).cursor.position)
+        }
 
     @Test
     fun replacementPausesPendingAutosaveUntilCancellation() =

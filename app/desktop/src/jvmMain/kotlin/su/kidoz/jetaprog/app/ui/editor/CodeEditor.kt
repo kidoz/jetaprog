@@ -628,8 +628,8 @@ public fun CodeEditor(
     // Select the current find match. As in the find bar of IntelliJ IDEA, a match that is on
     // screen keeps its place; only one out of view is placed a third down, like a jump.
     LaunchedEffect(state.findReplaceState.currentMatchIndex, state.findReplaceState.matches) {
+        if (preview != null) return@LaunchedEffect
         val match = state.findReplaceState.currentMatch ?: return@LaunchedEffect
-        cancelPreview()
         val length = textFieldValue.text.length
         if (match.start > length || match.end > length) return@LaunchedEffect
 
@@ -792,6 +792,7 @@ public fun CodeEditor(
             selectFromKeyboard,
         )
     }
+    val findMatches = if (preview == null) state.findReplaceState.matches else emptyList()
     val syntaxTokens = remember(state.tokens) { EditorSyntaxTokens(state.tokens) }
     val navigation = state.navigationHighlight?.takeIf { textFieldValue.text == state.content }
     val highlighted =
@@ -801,7 +802,7 @@ public fun CodeEditor(
             state.tokens,
             tokenStyles,
             palette,
-            state.findReplaceState.matches,
+            findMatches,
             state.findReplaceState.currentMatchIndex,
             diagnosticSpans,
             usageMatches,
@@ -813,7 +814,7 @@ public fun CodeEditor(
                 syntaxTokens,
                 tokenStyles,
                 palette,
-                state.findReplaceState.matches,
+                findMatches,
                 state.findReplaceState.currentMatchIndex,
                 diagnosticSpans,
                 usageMatches,
@@ -891,7 +892,7 @@ public fun CodeEditor(
     val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
 
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
-        if (state.findReplaceState.isVisible) {
+        if (preview == null && state.findReplaceState.isVisible) {
             FindReplaceBar(
                 state = state.findReplaceState,
                 onIntent = onIntent,
@@ -1090,7 +1091,11 @@ public fun CodeEditor(
                                                 val position = pointerSource(pointer) ?: continue
                                                 event.changes.forEach { it.consume() }
                                                 swallowRelease = true
-                                                onGoToDefinition?.invoke(position)
+                                                if (preview != null) {
+                                                    onIntent(EditorIntent.GoToDefinition)
+                                                } else {
+                                                    onGoToDefinition?.invoke(position)
+                                                }
                                             }
                                         }
                                     }
@@ -1549,6 +1554,37 @@ public fun CodeEditor(
                                             return@onPreviewKeyEvent false
                                         }
 
+                                        val ctrlOrMeta = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                                        val plainCtrlOrMeta =
+                                            ctrlOrMeta && !keyEvent.isAltPressed && !keyEvent.isShiftPressed
+
+                                        // Route shortcuts through the same preview check as the Edit menu.
+                                        if (plainCtrlOrMeta && (keyEvent.key == Key.F || keyEvent.key == Key.R)) {
+                                            onIntent(EditorIntent.OpenFindBar(withReplace = keyEvent.key == Key.R))
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        val canStep = preview != null || state.findReplaceState.isVisible
+                                        if (keyEvent.key == Key.F3 && canStep) {
+                                            val step =
+                                                if (keyEvent.isShiftPressed) {
+                                                    EditorIntent.FindPrevious
+                                                } else {
+                                                    EditorIntent.FindNext
+                                                }
+                                            onIntent(step)
+                                            return@onPreviewKeyEvent true
+                                        }
+
+                                        val enter = keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter
+                                        if (enter && keyEvent.isAltPressed) {
+                                            onIntent(EditorIntent.RequestQuickFixes)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (ctrlOrMeta && keyEvent.isAltPressed && keyEvent.key == Key.L) {
+                                            formatDocument()
+                                            return@onPreviewKeyEvent true
+                                        }
+
                                         if (preview != null) {
                                             return@onPreviewKeyEvent when {
                                                 keyEvent.key == Key.Escape -> {
@@ -1556,12 +1592,12 @@ public fun CodeEditor(
                                                     true
                                                 }
 
-                                                keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter -> {
-                                                    acceptPreview()
+                                                enter -> {
+                                                    if (!ctrlOrMeta && !keyEvent.isShiftPressed) acceptPreview()
                                                     true
                                                 }
 
-                                                keyEvent.isCtrlPressed || keyEvent.isMetaPressed -> {
+                                                ctrlOrMeta -> {
                                                     when {
                                                         keyEvent.key == Key.Z -> cancelPreview()
                                                         keyEvent.key.isClipboardKey() -> clipboardCommand(keyEvent.key)
@@ -1574,15 +1610,6 @@ public fun CodeEditor(
                                                 }
                                             }
                                         }
-
-                                        // Check for format shortcut: Ctrl+Alt+L (Windows/Linux) or Cmd+Option+L (macOS)
-                                        val isFormatShortcut =
-                                            keyEvent.key == Key.L &&
-                                                keyEvent.isAltPressed &&
-                                                (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
-                                        val ctrlOrMeta = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
-                                        val plainCtrlOrMeta =
-                                            ctrlOrMeta && !keyEvent.isAltPressed && !keyEvent.isShiftPressed
 
                                         when {
                                             ctrlOrMeta && keyEvent.isShiftPressed &&
@@ -1611,12 +1638,6 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Format document shortcut
-                                            isFormatShortcut -> {
-                                                formatDocument()
-                                                true
-                                            }
-
                                             // Redo: Ctrl+Shift+Z / Cmd+Shift+Z
                                             ctrlOrMeta && keyEvent.isShiftPressed && keyEvent.key == Key.Z -> {
                                                 history(EditorIntent.Redo)
@@ -1626,12 +1647,6 @@ public fun CodeEditor(
                                             // Undo: Ctrl+Z / Cmd+Z
                                             plainCtrlOrMeta && keyEvent.key == Key.Z -> {
                                                 history(EditorIntent.Undo)
-                                                true
-                                            }
-
-                                            // Quick fixes: Alt+Enter
-                                            keyEvent.isAltPressed && keyEvent.key == Key.Enter -> {
-                                                onIntent(EditorIntent.RequestQuickFixes)
                                                 true
                                             }
 
@@ -1657,30 +1672,6 @@ public fun CodeEditor(
 
                                             state.quickFixState.isVisible && keyEvent.key == Key.Escape -> {
                                                 onIntent(EditorIntent.DismissQuickFixes)
-                                                true
-                                            }
-
-                                            // Find: Ctrl+F / Cmd+F
-                                            plainCtrlOrMeta && keyEvent.key == Key.F -> {
-                                                onIntent(EditorIntent.OpenFindBar(withReplace = false))
-                                                true
-                                            }
-
-                                            // Replace: Ctrl+R / Cmd+R
-                                            plainCtrlOrMeta && keyEvent.key == Key.R -> {
-                                                onIntent(EditorIntent.OpenFindBar(withReplace = true))
-                                                true
-                                            }
-
-                                            // Next/previous match: F3 / Shift+F3
-                                            keyEvent.key == Key.F3 && state.findReplaceState.isVisible -> {
-                                                onIntent(
-                                                    if (keyEvent.isShiftPressed) {
-                                                        EditorIntent.FindPrevious
-                                                    } else {
-                                                        EditorIntent.FindNext
-                                                    },
-                                                )
                                                 true
                                             }
 
@@ -1901,7 +1892,7 @@ public fun CodeEditor(
                         )
                     }
 
-                    if (state.quickFixState.isVisible) {
+                    if (preview == null && state.quickFixState.isVisible) {
                         QuickFixPopup(
                             state = state.quickFixState,
                             onSelect = { index -> onIntent(EditorIntent.ApplyQuickFix(index)) },
@@ -1936,7 +1927,7 @@ public fun CodeEditor(
                     viewport = viewport,
                     diagnostics = state.diagnostics,
                     changes = state.lineChangeMarkers,
-                    matches = state.findReplaceState.matches,
+                    matches = findMatches,
                 )
             }
         }

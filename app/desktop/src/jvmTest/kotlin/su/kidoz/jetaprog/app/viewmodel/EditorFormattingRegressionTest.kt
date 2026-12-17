@@ -18,8 +18,10 @@ import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.cursor.Cursor
+import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.support.formatters.CodeFormatter
@@ -124,6 +126,36 @@ class EditorFormattingRegressionTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun previewInvalidatesPendingDocumentFormatting() =
+        formattingTest(
+            intent = EditorIntent.FormatDocument,
+            whileFormatting = {
+                it.perform(EditorIntent.SetReplacementPreview(DocumentUri.file("/a.kt"), 1, draft))
+            },
+        ) { vm, caretVersion ->
+            val active = vm.state.value.activeTab
+            assertEquals(draft, active?.replacementPreview)
+            assertEquals(1, vm.state.value.documentVersion)
+            assertEquals(caretVersion, vm.state.value.caretSyncVersion)
+        }
+
+    private val draft = ReplacementPreview(3, 0, "x", 1, 1)
+
+    @Test
+    fun cancellingAPreviewDoesNotReplayPendingSelectionFormatting() =
+        formattingTest(
+            intent = EditorIntent.FormatSelection(TextRange(TextPosition.Zero, TextPosition(0, 3))),
+            whileFormatting = {
+                val uri = DocumentUri.file("/a.kt")
+                it.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+                it.perform(EditorIntent.SetReplacementPreview(uri, 1, null))
+            },
+        ) { vm, caretVersion ->
+            assertEquals(1, vm.state.value.documentVersion)
+            assertEquals(caretVersion, vm.state.value.caretSyncVersion)
+        }
 
     @Test
     fun documentResultDoesNotOverwriteNewerTyping() =

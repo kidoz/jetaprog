@@ -1020,6 +1020,14 @@ public class ProjectSession(
 
         if (event.type == KeyEventType.KeyDown) {
             when (keymapManager.findAction(event)) {
+                NavigationActions.GOTO_DECLARATION -> {
+                    val active = editorViewModel.state.value.activeTab
+                    if (active?.replacementPreview != null) {
+                        editorViewModel.dispatch(EditorIntent.GoToDefinition)
+                        return true
+                    }
+                }
+
                 NavigationActions.NEXT_ERROR -> {
                     editorViewModel.dispatch(EditorIntent.GoToNextDiagnostic)
                     return true

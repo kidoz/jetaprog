@@ -173,6 +173,7 @@ public class EditorViewModel(
     private var suppliedJavaItems: List<CompletionItem>? = null
     private var smartCompletionRequested = false
     private var activeSmartExpectedType: ExpectedTypeContext? = null
+    private var formattingJob: Job? = null
     private var completionJob: Job? = null
     private var resolveJob: Job? = null
     private var completionSelectionMoved = false
@@ -393,11 +394,11 @@ public class EditorViewModel(
 
             // Navigation intents (will be implemented later)
             is EditorIntent.RequestQuickFixes -> {
-                requestQuickFixes()
+                if (!reviewPreview(currentState.activeTab, "requesting quick fixes")) requestQuickFixes()
             }
 
             is EditorIntent.ApplyQuickFix -> {
-                applyQuickFix(intent.index)
+                if (!reviewPreview(currentState.activeTab, "applying a quick fix")) applyQuickFix(intent.index)
             }
 
             is EditorIntent.MoveQuickFixSelection -> {
@@ -409,7 +410,7 @@ public class EditorViewModel(
             }
 
             is EditorIntent.GoToDefinition -> {
-                handleGoToDefinition()
+                if (!reviewPreview(currentState.activeTab, "going to a definition")) handleGoToDefinition()
             }
 
             is EditorIntent.FindReferences -> {
@@ -421,6 +422,8 @@ public class EditorViewModel(
             }
 
             is EditorIntent.NavigateTo -> {
+                val target = DocumentUri.file(intent.path)
+                if (reviewPreview(currentState.tabs.firstOrNull { it.uri == target }, "jumping to a location")) return
                 navigateTo(intent)
                 revealEditor(intent.path)
             }
@@ -566,11 +569,11 @@ public class EditorViewModel(
 
             // Formatting intents
             is EditorIntent.FormatDocument -> {
-                viewModelScope.launch { formatDocument() }
+                startFormatting()
             }
 
             is EditorIntent.FormatSelection -> {
-                viewModelScope.launch { formatSelection(intent.range) }
+                startFormatting(intent.range)
             }
 
             // Hover intents
@@ -635,7 +638,7 @@ public class EditorViewModel(
 
             // Find/replace intents
             is EditorIntent.OpenFindBar -> {
-                openFindBar(intent.withReplace)
+                if (!reviewFindPreview()) openFindBar(intent.withReplace)
             }
 
             is EditorIntent.CloseFindBar -> {
@@ -643,39 +646,39 @@ public class EditorViewModel(
             }
 
             is EditorIntent.UpdateFindQuery -> {
-                updateFindQuery(intent.query)
+                if (!reviewFindPreview()) updateFindQuery(intent.query)
             }
 
             is EditorIntent.UpdateReplaceText -> {
-                updateReplaceText(intent.text)
+                if (!reviewFindPreview()) updateReplaceText(intent.text)
             }
 
             is EditorIntent.ToggleFindOption -> {
-                toggleFindOption(intent.option)
+                if (!reviewFindPreview()) toggleFindOption(intent.option)
             }
 
             is EditorIntent.FindNext -> {
-                findNext()
+                if (!reviewFindPreview()) findNext()
             }
 
             is EditorIntent.FindPrevious -> {
-                findPrevious()
+                if (!reviewFindPreview()) findPrevious()
             }
 
             is EditorIntent.ReplaceCurrent -> {
-                replaceCurrent()
+                if (!reviewFindPreview()) replaceCurrent()
             }
 
             is EditorIntent.ReplaceAll -> {
-                replaceAll()
+                if (!reviewFindPreview()) replaceAll()
             }
 
             is EditorIntent.Find -> {
-                handleLegacyFind(intent)
+                if (!reviewFindPreview()) handleLegacyFind(intent)
             }
 
             is EditorIntent.Replace -> {
-                handleLegacyReplace(intent)
+                if (!reviewFindPreview()) handleLegacyReplace(intent)
             }
         }
     }
@@ -1102,6 +1105,11 @@ public class EditorViewModel(
             copy(tabs = tabs.map { if (it.uri == uri) it.copy(replacementPreview = intent.preview) else it })
         }
         if (intent.preview != null) {
+            if (uri == currentState.activeDocumentUri && tab.replacementPreview == null) {
+                formattingJob?.cancel()
+                if (currentState.findReplaceState.isVisible) closeFindBar()
+                if (currentState.quickFixState.isVisible) updateState { copy(quickFixState = QuickFixState()) }
+            }
             autoSaveJobs.remove(uri)?.cancel()
         } else if (tab.isDirty) {
             scheduleAutoSave(uri)
@@ -1109,13 +1117,16 @@ public class EditorViewModel(
     }
 
     /** Show the affected tab before asking the user to resolve its pending input. */
-    private suspend fun reviewPreview(tab: EditorTab?): Boolean {
+    private suspend fun reviewPreview(
+        tab: EditorTab?,
+        action: String = "saving or closing it",
+    ): Boolean {
         if (tab?.replacementPreview == null) return false
         switchTab(currentState.tabs.indexOfFirst { it.uri == tab.uri })
         emitEffect(EditorEffect.RevealEditor(requestFocus = true))
         emitEffect(
             EditorEffect.ShowNotification(
-                "Choose Replace or Cancel in ${tab.name} before saving or closing it.",
+                "Choose Replace or Cancel in ${tab.name} before $action.",
                 NotificationType.WARNING,
             ),
         )
@@ -1742,6 +1753,8 @@ public class EditorViewModel(
     private fun refreshFindMatches(anchorOffset: Int? = null) {
         val findState = currentState.findReplaceState
         if (!findState.isVisible) return
+        // Returning to a preview from a tab with Find open must not select a source match in the draft.
+        if (currentState.activeTab?.replacementPreview != null) return closeFindBar()
 
         val matches = FindMatcher.findMatches(currentState.content, findState.query, findState.options)
         val anchor =
@@ -1754,6 +1767,8 @@ public class EditorViewModel(
             copy(findReplaceState = findReplaceState.copy(matches = matches, currentMatchIndex = index))
         }
     }
+
+    private suspend fun reviewFindPreview(): Boolean = reviewPreview(currentState.activeTab, "using Find and Replace")
 
     private fun openFindBar(withReplace: Boolean) {
         updateState {
@@ -2263,7 +2278,12 @@ public class EditorViewModel(
                 }
                 editsByUri.getOrPut(uri, ::mutableListOf).addAll(documentEdit.edits)
             }
+            editsByUri.entries.removeIf { it.value.isEmpty() }
             if (editsByUri.isEmpty()) return@runCatching true
+            // Check every target before the first write, including a preview in a background tab.
+            val pending =
+                currentState.tabs.firstOrNull { it.replacementPreview != null && it.uri.value in editsByUri }
+            if (reviewPreview(pending, "applying the workspace edit")) return@runCatching false
 
             val prepared =
                 editsByUri.map { (uri, edits) ->
@@ -3402,6 +3422,8 @@ public class EditorViewModel(
         scroll: CaretScroll,
         highlight: NavigationHighlight? = null,
     ) {
+        // A pending replacement owns the directed selection until it is resolved.
+        if (currentState.activeTab?.replacementPreview != null) return
         updateState {
             copy(
                 cursor = next,
@@ -3698,119 +3720,60 @@ public class EditorViewModel(
     // Formatting Methods
     // ========================================================================
 
-    private suspend fun formatDocument() {
-        val documentUri = currentState.activeDocumentUri ?: return
-        val documentVersion = currentState.documentVersion
+    private suspend fun startFormatting(range: TextRange? = null) {
+        val uri = currentState.activeDocumentUri ?: return
+        if (reviewPreview(currentState.activeTab, "formatting")) return
+        val version = currentState.documentVersion
         val content = currentState.content
-        val languageId = currentState.languageId
-
-        val formatter = FormatterRegistry.getFormatter(languageId)
+        val language = currentState.languageId
+        val formatter = FormatterRegistry.getFormatter(language)
         if (formatter == null) {
-            emitEffect(
-                EditorEffect.FormattingFailed("No formatter available for ${languageId.displayName}"),
-            )
+            emitEffect(EditorEffect.FormattingFailed("No formatter available for ${language.displayName}"))
             return
         }
-
         val options =
             FormattingOptions(
                 tabSize = 4,
                 insertSpaces = true,
                 trimTrailingWhitespace = true,
-                insertFinalNewline = true,
+                insertFinalNewline = range == null,
             )
-
-        val result =
-            withContext(Dispatchers.Default) {
-                formatter.format(content, options)
-            }
-        if (currentState.activeDocumentUri != documentUri || currentState.documentVersion != documentVersion) return
-
-        when (result) {
-            is FormattingResult.Success -> {
-                if (result.formattedText != content) {
-                    applyFormattedContent(result.formattedText)
-                    emitEffect(
-                        EditorEffect.FormattingApplied(
-                            originalLength = content.length,
-                            newLength = result.formattedText.length,
-                        ),
-                    )
-                    emitEffect(
-                        EditorEffect.ShowNotification(
-                            "Document formatted",
-                            NotificationType.SUCCESS,
-                        ),
-                    )
-                } else {
-                    emitEffect(
-                        EditorEffect.ShowNotification(
-                            "Document already formatted",
-                            NotificationType.INFO,
-                        ),
-                    )
+        formattingJob?.cancel()
+        formattingJob =
+            viewModelScope.launch {
+                val result =
+                    withContext(Dispatchers.Default) {
+                        if (range == null) {
+                            formatter.format(content, options)
+                        } else {
+                            formatter.formatRange(content, range, options)
+                        }
+                    }
+                withIntentLock {
+                    if (currentState.activeDocumentUri != uri || currentState.documentVersion != version ||
+                        currentState.activeTab?.replacementPreview != null || currentState.content != content
+                    ) {
+                        return@withIntentLock
+                    }
+                    finishFormatting(result, if (range == null) "Document" else "Selection")
                 }
             }
-
-            is FormattingResult.Failure -> {
-                emitEffect(EditorEffect.FormattingFailed(result.error))
-                emitEffect(EditorEffect.ShowError("Formatting failed: ${result.error}"))
-            }
-        }
     }
 
-    private suspend fun formatSelection(range: su.kidoz.jetaprog.common.text.TextRange) {
-        val documentUri = currentState.activeDocumentUri ?: return
-        val documentVersion = currentState.documentVersion
-        val content = currentState.content
-        val languageId = currentState.languageId
-
-        val formatter = FormatterRegistry.getFormatter(languageId)
-        if (formatter == null) {
-            emitEffect(
-                EditorEffect.FormattingFailed("No formatter available for ${languageId.displayName}"),
-            )
-            return
-        }
-
-        val options =
-            FormattingOptions(
-                tabSize = 4,
-                insertSpaces = true,
-                trimTrailingWhitespace = true,
-                insertFinalNewline = false,
-            )
-
-        val result =
-            withContext(Dispatchers.Default) {
-                formatter.formatRange(content, range, options)
-            }
-        if (currentState.activeDocumentUri != documentUri || currentState.documentVersion != documentVersion) return
-
+    private suspend fun finishFormatting(
+        result: FormattingResult,
+        subject: String,
+    ) {
         when (result) {
             is FormattingResult.Success -> {
-                if (result.formattedText != content) {
-                    applyFormattedContent(result.formattedText)
-                    emitEffect(
-                        EditorEffect.FormattingApplied(
-                            originalLength = content.length,
-                            newLength = result.formattedText.length,
-                        ),
-                    )
-                    emitEffect(
-                        EditorEffect.ShowNotification(
-                            "Selection formatted",
-                            NotificationType.SUCCESS,
-                        ),
-                    )
-                } else {
-                    emitEffect(
-                        EditorEffect.ShowNotification(
-                            "Selection already formatted",
-                            NotificationType.INFO,
-                        ),
-                    )
+                val content = currentState.content
+                if (result.formattedText == content) {
+                    emitEffect(EditorEffect.ShowNotification("$subject already formatted", NotificationType.INFO))
+                    return
                 }
+                applyFormattedContent(result.formattedText)
+                emitEffect(EditorEffect.FormattingApplied(content.length, result.formattedText.length))
+                emitEffect(EditorEffect.ShowNotification("$subject formatted", NotificationType.SUCCESS))
             }
 
             is FormattingResult.Failure -> {

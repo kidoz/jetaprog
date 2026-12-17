@@ -18,6 +18,7 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
@@ -201,6 +202,61 @@ class EditorViewModelQuickFixTest {
             level = level.copy(preview = true)
             assertFalse(editor.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
             editor.dispose()
+        }
+
+    @Test
+    fun startingAPreviewDismissesOldFixesAndAllowsFreshOnesAfterCancel() =
+        runTest {
+            val vm = openEditor()
+            try {
+                val uri = checkNotNull(vm.state.value.activeDocumentUri)
+                val edit = TextEdit(TextRange(TextPosition.Zero, TextPosition(0, 3)), "val")
+                val action = CodeAction("Update", edit = WorkspaceEdit(changes = mapOf(uri.value to listOf(edit))))
+                coEvery { languageRegistry.provideCodeActions(any(), any(), any()) } returns listOf(action)
+                assertTrue(vm.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+                val draft = ReplacementPreview(3, 0, "x", 1, 1)
+                val pending = vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+                assertFalse(pending.quickFixState.isVisible)
+                assertFalse(vm.perform(EditorIntent.RequestQuickFixes).quickFixState.isVisible)
+                assertEquals(draft, vm.perform(EditorIntent.ApplyQuickFix(0)).activeTab?.replacementPreview)
+                vm.perform(EditorIntent.SetReplacementPreview(uri, 1, null))
+                assertEquals(pending.content, vm.perform(EditorIntent.ApplyQuickFix(0)).content)
+                vm.perform(EditorIntent.RequestQuickFixes)
+                assertEquals("val main() {}\n", vm.perform(EditorIntent.ApplyQuickFix(0)).content)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun pendingBackgroundPreviewRejectsTheEntireWorkspaceEditBeforeAnyWrite() =
+        runTest {
+            val listener = slot<WorkspaceEditListener>()
+            every { languageRegistry.onWorkspaceEdit(capture(listener)) } returns mockk()
+            val vm = openEditor()
+            try {
+                val uri = checkNotNull(vm.state.value.activeDocumentUri)
+                val draft = ReplacementPreview(3, 0, "x", 1, 1)
+                vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+                vm.perform(EditorIntent.OpenFile("/second.kt"))
+                val edit =
+                    LspWorkspaceEdit(
+                        changes =
+                            mapOf(
+                                "file:///closed.kt" to listOf(replaceFirst),
+                                "file:///second.kt" to listOf(replaceFirst),
+                                uri.value to listOf(replaceFirst),
+                            ),
+                    )
+                assertFalse(listener.captured("Rename", edit))
+                assertEquals(uri, vm.state.value.activeDocumentUri)
+                val active = vm.state.value.activeTab
+                assertEquals(draft, active?.replacementPreview)
+                assertEquals("fun main() {}\n", vm.openDocumentContent("/second.kt"))
+                coVerify(exactly = 0) { fileSystem.writeText(any(), any(), any()) }
+            } finally {
+                vm.dispose()
+            }
         }
 
     @Test
