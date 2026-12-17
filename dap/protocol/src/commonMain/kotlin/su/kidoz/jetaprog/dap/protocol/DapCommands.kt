@@ -84,6 +84,15 @@ public data class LaunchRequestArguments(
     /** Extra compiler flags Delve forwards to `go build`. Omitted when unset. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val buildFlags: String? = null,
+    /** Python interpreter and interpreter arguments for debugpy. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val python: List<String>? = null,
+    /** Python module launched in place of a script. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val module: String? = null,
+    /** Python code used to dispatch installed entry points. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val code: String? = null,
 )
 
 /**

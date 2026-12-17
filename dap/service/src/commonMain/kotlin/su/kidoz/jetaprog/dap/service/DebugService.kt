@@ -8,7 +8,9 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JavaCommand
+import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.launchEnvironment
 import su.kidoz.jetaprog.dap.client.DapClient
 import su.kidoz.jetaprog.dap.protocol.InitializeRequestArguments
 import su.kidoz.jetaprog.dap.protocol.LaunchRequestArguments
@@ -149,7 +151,7 @@ public class DebugService(
         workspacePath: String,
     ): DebugAdapterConfig? =
         when (val settings = configuration.settings) {
-            is ConfigurationSettings.Python -> getPythonDebugAdapter(workspacePath)
+            is ConfigurationSettings.Python -> getPythonDebugAdapter(settings, workspacePath)
 
             is ConfigurationSettings.CargoRun,
             is ConfigurationSettings.CargoBuild,
@@ -187,10 +189,32 @@ public class DebugService(
         )
     }
 
-    private fun getPythonDebugAdapter(workspacePath: String): DebugAdapterConfig =
+    internal fun buildPythonLaunchArgs(
+        settings: ConfigurationSettings.Python,
+        workspacePath: String,
+    ): LaunchRequestArguments {
+        val script = settings.consoleScript?.takeIf { it.isNotBlank() }
+        val module = settings.module?.takeIf { it.isNotBlank() && script == null }
+        return LaunchRequestArguments(
+            python = listOf(settings.pythonInterpreter) + settings.interpreterArguments,
+            module = module,
+            code = PYTHON_ENTRY_POINT.takeIf { script != null },
+            program = settings.scriptPath.takeIf { module == null && script == null },
+            args = listOfNotNull(script) + settings.scriptArguments,
+            cwd = settings.workingDirectory ?: workspacePath,
+            env = settings.launchEnvironment(),
+            console = "internalConsole",
+        )
+    }
+
+    private fun getPythonDebugAdapter(
+        settings: ConfigurationSettings.Python,
+        workspacePath: String,
+    ): DebugAdapterConfig =
         DebugAdapterConfig(
-            command = listOf("python", "-m", "debugpy.adapter"),
-            workingDirectory = workspacePath,
+            command = listOf(settings.pythonInterpreter, "-m", "debugpy.adapter"),
+            workingDirectory = settings.workingDirectory ?: workspacePath,
+            environment = settings.launchEnvironment(),
         )
 
     private fun getRustDebugAdapter(workspacePath: String): DebugAdapterConfig =
@@ -261,15 +285,7 @@ public class DebugService(
             }
 
             is ConfigurationSettings.Python -> {
-                Result.success(
-                    LaunchRequestArguments(
-                        program = settings.scriptPath,
-                        args = settings.scriptArguments,
-                        cwd = settings.workingDirectory ?: workspacePath,
-                        env = settings.environment,
-                        stopOnEntry = false,
-                    ),
-                )
+                Result.success(buildPythonLaunchArgs(settings, workspacePath))
             }
 
             is ConfigurationSettings.CargoRun -> {

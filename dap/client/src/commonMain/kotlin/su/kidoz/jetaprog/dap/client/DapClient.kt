@@ -63,6 +63,7 @@ public class DapClient(
         Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+            explicitNulls = false
         }
 
     private val transport = DapTransport(inputStream, outputStream, scope)
