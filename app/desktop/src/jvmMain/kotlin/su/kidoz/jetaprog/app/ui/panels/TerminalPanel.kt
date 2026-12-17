@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -59,7 +60,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -70,7 +73,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.awtClipboard
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -114,8 +120,8 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
-import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.text.BreakIterator
 import java.util.Locale
 
@@ -576,6 +582,7 @@ private fun TerminalContent(
     }
 
     val totalItems = lines.size + errors.size
+    val clipboard = LocalClipboard.current
     // Diagnostic rows follow the grid and use a separate, higher range of stable keys.
     val selection =
         listState.rememberOutputSelection(totalItems, saved?.following != false) { index ->
@@ -594,12 +601,32 @@ private fun TerminalContent(
                     if (columns != tab.columns || rows != tab.rows) {
                         onViewportResize(columns, rows)
                     }
+                }.onPreviewKeyEvent { event ->
+                    // The output selection and input field can each hold keyboard focus.
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (event.key == Key.C && event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed) {
+                        val text = selection.selectedTexts.joinToString("\n") { it.text }
+                        if (text.isNotEmpty()) clipboard.copyText(text)
+                        return@onPreviewKeyEvent true
+                    }
+
+                    val input =
+                        when {
+                            event.isTerminalPasteShortcut() -> clipboard.readClipboardText()?.let(inputMode::paste)
+                            event.isTerminalControlV() -> event.toTerminalInput(inputMode)
+                            else -> return@onPreviewKeyEvent false
+                        }
+                    if (input != null) {
+                        focusRequester.requestFocus()
+                        onInput(input)
+                    }
+                    true
                 }.clickable(interactionSource = null, indication = null) { focusRequester.requestFocus() },
     ) {
         // The selection container brings the menu's Copy row; these complete the menu.
         ContextMenuDataProvider(
             items = {
-                val clipboardText = readClipboardText()
+                val clipboardText = clipboard.readClipboardText()
                 listOf(
                     if (clipboardText == null) {
                         IdeContextMenuItem("Paste", onClick = {}, enabled = false)
@@ -745,11 +772,7 @@ private fun TerminalInputCapture(
                         inputMode.focusChanged(focusState.isFocused)?.let(onInput)
                     }
                 }.onPreviewKeyEvent { keyEvent ->
-                    val clipboardText =
-                        if (keyEvent.isTerminalPasteShortcut()) readClipboardText() else null
-                    val input =
-                        clipboardText?.let(inputMode::paste)
-                            ?: keyEvent.toTerminalInput(inputMode, includePlainText = false)
+                    val input = keyEvent.toTerminalInput(inputMode, includePlainText = false)
                     if (input != null) {
                         onInput(input)
                         true
@@ -913,16 +936,22 @@ private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
 
 private fun TerminalColor.toComposeColor(): Color = Color(red, green, blue)
 
-private fun androidx.compose.ui.input.key.KeyEvent.isTerminalPasteShortcut(): Boolean =
-    type == KeyEventType.KeyDown &&
-        (
-            (key == Key.V && (isMetaPressed || (isCtrlPressed && isShiftPressed))) ||
-                (key == Key.Insert && isShiftPressed)
-        )
+private fun KeyEvent.isTerminalControlV(): Boolean =
+    key == Key.V && isCtrlPressed && !isShiftPressed && !isMetaPressed && !isAltPressed
 
-private fun readClipboardText(): String? =
+private fun KeyEvent.isTerminalPasteShortcut(): Boolean =
+    (key == Key.V && (isMetaPressed || (isCtrlPressed && isShiftPressed))) ||
+        (key == Key.Insert && isShiftPressed)
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Clipboard.copyText(text: String) {
+    runCatching { awtClipboard?.setContents(StringSelection(text), null) }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Clipboard.readClipboardText(): String? =
     runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
+        awtClipboard?.getData(DataFlavor.stringFlavor) as? String
     }.getOrNull()
 
 private data class TerminalCellSize(

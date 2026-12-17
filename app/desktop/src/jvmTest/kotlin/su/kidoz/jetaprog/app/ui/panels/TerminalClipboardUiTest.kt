@@ -1,0 +1,123 @@
+package su.kidoz.jetaprog.app.ui.panels
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.asAwtTransferable
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
+import su.kidoz.jetaprog.app.terminal.TerminalEmulator
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.app.viewmodel.TerminalState
+import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+class TerminalClipboardUiTest {
+    private class TestClipboard : Clipboard {
+        private val contents =
+            java.awt.datatransfer.Clipboard("terminal").apply {
+                setContents(StringSelection("existing"), null)
+            }
+
+        @Deprecated("Use awtClipboard")
+        override val nativeClipboard: Any = contents
+
+        override suspend fun getClipEntry(): ClipEntry? = contents.getContents(null)?.let { ClipEntry(it) }
+
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+            contents.setContents(checkNotNull(clipEntry?.asAwtTransferable), null)
+        }
+
+        val text: String?
+            get() = contents.getContents(null)?.getTransferData(DataFlavor.stringFlavor) as? String
+    }
+
+    private fun ComposeUiTest.showTerminal(board: TestClipboard): List<String> {
+        val inputs = mutableListOf<String>()
+        val frame = TerminalEmulator().accept("hello world\r\nshell % ")
+        val tab =
+            TerminalTab(1, "Shell", ".", lines = frame.lines, styledLines = frame.styledLines, bracketedPaste = true)
+        setContent {
+            JetaProgTheme {
+                CompositionLocalProvider(LocalClipboard provides board) {
+                    TerminalPanel(
+                        state = TerminalState(listOf(tab), 0),
+                        onIntent = { if (it is TerminalIntent.SendInput) inputs.add(it.text) },
+                        embedded = true,
+                    )
+                }
+            }
+        }
+        return inputs
+    }
+
+    private fun ComposeUiTest.selectOutput() {
+        onNodeWithText("hello world", useUnmergedTree = true).performMouseInput {
+            updatePointerTo(Offset(1f, center.y))
+            press()
+            moveTo(Offset(2f, center.y))
+            moveTo(Offset(width - 1f, center.y))
+            release()
+        }
+    }
+
+    @Test
+    fun commandCCopiesSelectedOutputAndCommandVPastesOnceWithoutClickingThePrompt() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board)
+            selectOutput()
+            onRoot().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.C) } }
+            waitForIdle()
+            assertEquals("hello world", board.text)
+            onRoot().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.V) } }
+            waitForIdle()
+            assertEquals(listOf("\u001b[200~hello world\u001b[201~"), inputs)
+            onNodeWithContentDescription("Terminal input", useUnmergedTree = true).assertIsFocused()
+        }
+
+    @Test
+    fun controlVAfterSelectionReachesTheProgramEvenWithClipboardText() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board)
+            selectOutput()
+            onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.V) } }
+            waitForIdle()
+            assertEquals(listOf("\u0016"), inputs)
+            onNodeWithContentDescription("Terminal input", useUnmergedTree = true).assertIsFocused()
+        }
+
+    @Test
+    fun copyWithoutSelectionKeepsClipboardAndControlCStillInterrupts() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board)
+            onRoot().performKeyInput {
+                withKeyDown(Key.MetaLeft) { pressKey(Key.C) }
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.C) }
+                withKeyDown(Key.MetaLeft) { pressKey(Key.V) }
+            }
+            waitForIdle()
+            assertEquals("existing", board.text)
+            assertEquals(listOf("\u0003", "\u001b[200~existing\u001b[201~"), inputs)
+        }
+}

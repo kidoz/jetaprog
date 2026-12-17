@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,9 +19,12 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.height
 import su.kidoz.jetaprog.app.terminal.TerminalEmulator
@@ -63,6 +67,29 @@ class TerminalCursorUiTest {
                 assertEquals(footer.getBoundsInRoot().height, header.getBoundsInRoot().height)
                 assertCursor("› ", if (output == typed) 3 else 2)
             }
+        }
+
+    @Test
+    fun ctrlVReachesTheTerminalApplicationAsOneControlCharacter() =
+        runComposeUiTest {
+            val frame = TerminalEmulator().accept("\u001b[?2004h› Ask Codex to do anything")
+            val inputs = mutableListOf<String>()
+            lateinit var focus: FocusManager
+            setContent {
+                focus = LocalFocusManager.current
+                Terminal(frame) {
+                    if (it is TerminalIntent.SendInput) inputs.add(it.text)
+                }
+            }
+
+            runOnIdle { focus.clearFocus(force = true) }
+            onNodeWithText("Ask Codex", substring = true, useUnmergedTree = true).performMouseInput { click(center) }
+            onNodeWithContentDescription("Terminal input", useUnmergedTree = true)
+                .assertIsFocused()
+                .performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.V) } }
+            waitForIdle()
+
+            assertEquals(listOf("\u0016"), inputs)
         }
 
     @Test
@@ -159,6 +186,7 @@ class TerminalCursorUiTest {
                 cursorColumn = frame.cursorColumn,
                 cursorLineIndex = frame.cursorLineIndex,
                 isCursorVisible = frame.isCursorVisible,
+                bracketedPaste = frame.inputMode.bracketedPaste,
             )
         JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
     }
