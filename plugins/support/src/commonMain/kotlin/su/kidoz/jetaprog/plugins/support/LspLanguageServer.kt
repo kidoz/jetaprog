@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.support
 
+import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.resolvedWith
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -76,6 +77,10 @@ public class LspLanguageServer(
     public val config: LspServerConfig,
     private val client: LspClient,
 ) : Disposable {
+    internal suspend fun updateSettings(settings: JsonObject) {
+        client.updateSettings(settings)
+    }
+
     private val documentVersions = mutableMapOf<String, Int>()
 
     /** Last text sent per document, so a change can be sent as the edited span only. */

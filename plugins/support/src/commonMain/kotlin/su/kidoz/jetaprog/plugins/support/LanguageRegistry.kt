@@ -53,6 +53,17 @@ public class LanguageRegistry(
 ) {
     private val providers = mutableMapOf<String, HybridLanguageProvider>()
     private val lspServers = mutableMapOf<String, LspLanguageServer>()
+    private val serverSettings = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+
+    /** Retain settings across lazy activation and notify an already running server. */
+    public suspend fun configureServer(
+        name: String,
+        settings: Map<String, Any?>,
+    ) {
+        val json = settings.toJsonObject()
+        if (serverSettings.put(name, json) != json) lspServers[name]?.updateSettings(json)
+    }
+
     private val diagnosticsListeners = mutableListOf<SourcedDiagnosticsListener>()
     private val workspaceEditListeners = mutableListOf<WorkspaceEditListener>()
     private val documentSyncListeners = mutableListOf<DocumentSyncListener>()
@@ -203,6 +214,7 @@ public class LanguageRegistry(
         val clientConfig =
             LspClientConfig(
                 serverName = config.name,
+                settings = serverSettings[config.name],
                 rootUri = rootUri,
                 workspaceFolders =
                     workspaceFolders.map { path ->
@@ -216,6 +228,7 @@ public class LanguageRegistry(
 
         val server = serverManager.startServer(config, clientConfig)
         lspServers[config.name] = server
+        serverSettings[config.name]?.takeIf { it != clientConfig.settings }?.let { server.updateSettings(it) }
 
         val disposables = mutableListOf<Disposable>()
 

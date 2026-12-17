@@ -16,7 +16,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditParams
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditResult
@@ -99,6 +103,8 @@ public data class LspClientConfig(
      * as having no result. A wedged server otherwise held the caller forever.
      */
     val requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
+    /** Workspace configuration exposed to this language server. */
+    val settings: JsonObject? = null,
 ) {
     public companion object {
         /** Default request timeout; generous enough for a cold index on a large workspace. */
@@ -307,6 +313,7 @@ public class LspClient(
                 ),
             workspace =
                 WorkspaceClientCapabilities(
+                    configuration = true.takeIf { config.settings != null },
                     applyEdit = true,
                     workspaceEdit =
                         WorkspaceEditClientCapabilities(
@@ -338,10 +345,24 @@ public class LspClient(
         }
     }
 
+    @Volatile
+    private var workspaceSettings = config.settings
+
+    /** Refresh analysis after an interpreter or project setting changes. */
+    public suspend fun updateSettings(settings: JsonObject) {
+        workspaceSettings = settings
+        send(JsonRpcNotification("workspace/didChangeConfiguration", JsonObject(mapOf("settings" to settings))))
+    }
+
     private fun handleRequest(request: JsonRpcRequest) {
         // Handle server-to-client requests
         scope.launch {
             when (request.method) {
+                "workspace/configuration" -> {
+                    val items = (request.params as? JsonObject)?.get("items") as? JsonArray
+                    send(JsonRpcResponse(request.id, configurationSections(workspaceSettings, items.orEmpty())))
+                }
+
                 "workspace/applyEdit" -> {
                     handleWorkspaceApplyEdit(request)
                 }
@@ -767,3 +788,18 @@ public class LspException(
     public val code: Int,
     override val message: String,
 ) : Exception(message)
+
+internal fun configurationSections(
+    settings: JsonObject?,
+    items: List<JsonElement>,
+): JsonArray =
+    JsonArray(
+        items.map { item ->
+            val section = ((item as? JsonObject)?.get("section") as? JsonPrimitive)?.content
+            var result: JsonElement? = settings
+            if (!section.isNullOrEmpty()) {
+                for (key in section.split('.')) result = (result as? JsonObject)?.get(key)
+            }
+            result ?: JsonNull
+        },
+    )

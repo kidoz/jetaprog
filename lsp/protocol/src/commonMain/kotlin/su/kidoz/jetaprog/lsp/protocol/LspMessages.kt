@@ -237,6 +237,8 @@ public data class SemanticTokensFullRequests(
 
 @Serializable
 public data class WorkspaceClientCapabilities(
+    /** Whether the client supports workspace/configuration requests. */
+    val configuration: Boolean? = null,
     val applyEdit: Boolean? = null,
     val workspaceEdit: WorkspaceEditClientCapabilities? = null,
     val workspaceFolders: Boolean? = null,
