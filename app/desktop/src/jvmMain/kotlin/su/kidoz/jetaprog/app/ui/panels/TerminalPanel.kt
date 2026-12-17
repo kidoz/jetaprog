@@ -86,6 +86,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -561,6 +562,7 @@ private fun TerminalContent(
                 height = measurement.size.height.coerceAtLeast(1),
             )
         }
+    val rowHeight = with(density) { cellSize.height.toDp() }
     val inputMode =
         TerminalInputMode(
             applicationCursorKeys = tab.applicationCursorKeys,
@@ -622,6 +624,7 @@ private fun TerminalContent(
                     items(lines.size, key = { lines.lineId(it) }) { index ->
                         TerminalOutputLine(
                             line = lines[index],
+                            rowHeight = rowHeight,
                             cursorColumn = if (showCursor && index == tab.cursorLineIndex) tab.cursorColumn else -1,
                         )
                     }
@@ -769,6 +772,7 @@ private fun TerminalInputCapture(
 @Composable
 private fun TerminalOutputLine(
     line: TerminalStyledLine,
+    rowHeight: Dp,
     cursorColumn: Int,
 ) {
     val colors = LocalIntelliJColors.current
@@ -777,7 +781,8 @@ private fun TerminalOutputLine(
     // Skia measures trailing spaces but omits their span backgrounds.
     val blankCursor = cursor?.takeIf { it.start >= line.plainText.length }
     val bounds = if (blankCursor != null) remember { mutableStateOf(Rect.Zero) } else null
-    val lineModifier = Modifier.padding(vertical = Spacing.xxs.dp / 2)
+    // A full PTY screen must fit exactly. Extra padding per row scrolls the top of the grid out of view.
+    val lineModifier = Modifier.height(rowHeight)
     Text(
         text = annotated,
         color = LocalIntelliJColors.current.terminalForeground,

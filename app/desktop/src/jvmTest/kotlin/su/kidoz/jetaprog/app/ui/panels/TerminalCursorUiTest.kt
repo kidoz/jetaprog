@@ -9,10 +9,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,11 +22,13 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.height
 import su.kidoz.jetaprog.app.terminal.TerminalEmulator
 import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import kotlin.test.Test
@@ -32,6 +36,35 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalCursorUiTest {
+    @Test
+    fun codexHeaderStaysVisibleWhenTypingAndClearingThePrompt() =
+        runComposeUiTest {
+            var rows = 0
+            val emulator = TerminalEmulator()
+            val frame = mutableStateOf(emulator.snapshot())
+            setContent {
+                Terminal(frame.value) {
+                    if (it is TerminalIntent.ResizeTerminal) rows = it.rows
+                }
+            }
+            runOnIdle { emulator.resize(100, rows) }
+
+            // Codex paints the header on row two and the shortcuts on the last reported row.
+            val header = onNodeWithText("  >_ OpenAI Codex", useUnmergedTree = true)
+            val footer = onNodeWithText("shortcuts", useUnmergedTree = true)
+            val promptRow = rows - 3
+            val start = "\u001b[?1049h\u001b[2;1H  >_ \u001b[1mOpenAI Codex\u001b[0m\u001b[$rows;1Hshortcuts"
+            val empty = "\u001b[$promptRow;1H› \u001b[2mAsk Codex\u001b[0m\u001b[$promptRow;3H"
+            val typed = "\u001b[$promptRow;4H\u001b[K\u001b[$promptRow;3Hx"
+            for (output in listOf(start + empty, typed, empty)) {
+                runOnIdle { frame.value = emulator.accept(output) }
+                header.assertIsDisplayed()
+                footer.assertIsDisplayed()
+                assertEquals(footer.getBoundsInRoot().height, header.getBoundsInRoot().height)
+                assertCursor("› ", if (output == typed) 3 else 2)
+            }
+        }
+
     @Test
     fun clickingOutputRestoresInputFocusWithoutARipple() =
         runComposeUiTest {
@@ -112,7 +145,10 @@ class TerminalCursorUiTest {
         }
 
     @Composable
-    private fun Terminal(frame: TerminalScreenSnapshot) {
+    private fun Terminal(
+        frame: TerminalScreenSnapshot,
+        onIntent: (TerminalIntent) -> Unit = {},
+    ) {
         val tab =
             TerminalTab(
                 1,
@@ -124,7 +160,7 @@ class TerminalCursorUiTest {
                 cursorLineIndex = frame.cursorLineIndex,
                 isCursorVisible = frame.isCursorVisible,
             )
-        JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), {}, embedded = true) }
+        JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
     }
 
     private fun ComposeUiTest.assertCursor(
