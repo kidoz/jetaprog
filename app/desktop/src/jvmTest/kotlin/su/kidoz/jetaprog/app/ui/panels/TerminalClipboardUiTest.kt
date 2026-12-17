@@ -14,9 +14,11 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import su.kidoz.jetaprog.app.terminal.TerminalEmulator
@@ -26,15 +28,19 @@ import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
+import java.awt.image.BufferedImage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class TerminalClipboardUiTest {
-    private class TestClipboard : Clipboard {
+    private class TestClipboard(
+        initial: Transferable = StringSelection("existing"),
+    ) : Clipboard {
         private val contents =
             java.awt.datatransfer.Clipboard("terminal").apply {
-                setContents(StringSelection("existing"), null)
+                setContents(initial, null)
             }
 
         @Deprecated("Use awtClipboard")
@@ -49,6 +55,18 @@ class TerminalClipboardUiTest {
         val text: String?
             get() = contents.getContents(null)?.getTransferData(DataFlavor.stringFlavor) as? String
     }
+
+    private val screenshot =
+        object : Transferable {
+            override fun getTransferDataFlavors() = arrayOf(DataFlavor.imageFlavor)
+
+            override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.imageFlavor
+
+            override fun getTransferData(flavor: DataFlavor): Any {
+                require(isDataFlavorSupported(flavor))
+                return BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+            }
+        }
 
     private fun ComposeUiTest.showTerminal(board: TestClipboard): List<String> {
         val inputs = mutableListOf<String>()
@@ -92,6 +110,25 @@ class TerminalClipboardUiTest {
             waitForIdle()
             assertEquals(listOf("\u001b[200~hello world\u001b[201~"), inputs)
             onNodeWithContentDescription("Terminal input", useUnmergedTree = true).assertIsFocused()
+        }
+
+    @Test
+    fun commandVWithScreenshotRequestsImagePasteFromTheCliOnce() =
+        runComposeUiTest {
+            val inputs = showTerminal(TestClipboard(screenshot))
+            onRoot().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.V) } }
+            waitForIdle()
+            assertEquals(listOf("\u0016"), inputs)
+        }
+
+    @Test
+    fun contextMenuPasteWithScreenshotRequestsImagePasteFromTheCliOnce() =
+        runComposeUiTest {
+            val inputs = showTerminal(TestClipboard(screenshot))
+            onNodeWithText("hello world", useUnmergedTree = true).performMouseInput { rightClick(center) }
+            onNodeWithText("Paste").performClick()
+            waitForIdle()
+            assertEquals(listOf("\u0016"), inputs)
         }
 
     @Test

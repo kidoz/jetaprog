@@ -106,6 +106,7 @@ import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
+import su.kidoz.jetaprog.app.terminal.terminalInputForKey
 import su.kidoz.jetaprog.app.terminal.terminalWheelInput
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
@@ -516,7 +517,7 @@ private fun SearchBar(
  *
  * A right-click opens the context menu: the selection container's own Copy, then
  * Paste and Clear. The rows are built when the menu opens, so Paste knows whether
- * the clipboard holds text and both act on the tab as it is then.
+ * the clipboard holds text or an image and both act on the tab as it is then.
  *
  * @param onClear Clears the output, the tab-bar button's action.
  */
@@ -632,7 +633,7 @@ private fun TerminalContent(
 
                     val input =
                         when {
-                            event.isTerminalPasteShortcut() -> clipboard.readClipboardText()?.let(inputMode::paste)
+                            event.isTerminalPasteShortcut() -> clipboard.terminalPasteInput(inputMode)
                             event.isTerminalControlV() -> event.toTerminalInput(inputMode)
                             else -> return@onPreviewKeyEvent false
                         }
@@ -646,13 +647,12 @@ private fun TerminalContent(
         // The selection container brings the menu's Copy row; these complete the menu.
         ContextMenuDataProvider(
             items = {
-                val clipboardText = clipboard.readClipboardText()
+                val pasteInput = clipboard.terminalPasteInput(inputMode)
                 listOf(
-                    if (clipboardText == null) {
+                    if (pasteInput == null) {
                         IdeContextMenuItem("Paste", onClick = {}, enabled = false)
                     } else {
-                        // Bracketed when the program asked for it, as the paste shortcut does.
-                        IdeContextMenuItem("Paste", onClick = { onInput(inputMode.paste(clipboardText)) })
+                        IdeContextMenuItem("Paste", onClick = { onInput(pasteInput) })
                     },
                     IdeContextMenuItem("Clear", onClick = onClear, startsGroup = true),
                 )
@@ -989,9 +989,17 @@ private fun Clipboard.copyText(text: String) {
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-private fun Clipboard.readClipboardText(): String? =
+private fun Clipboard.terminalPasteInput(mode: TerminalInputMode): String? =
     runCatching {
-        awtClipboard?.getData(DataFlavor.stringFlavor) as? String
+        val board = awtClipboard ?: return null
+        if (board.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
+            (board.getData(DataFlavor.stringFlavor) as? String)?.let(mode::paste)
+        } else if (board.isDataFlavorAvailable(DataFlavor.imageFlavor)) {
+            // Image-aware CLIs read the clipboard themselves on Ctrl+V, outside bracketed paste.
+            terminalInputForKey(Key.V, KeyEventType.KeyDown, isCtrlPressed = true)
+        } else {
+            null
+        }
     }.getOrNull()
 
 private data class TerminalCellSize(
