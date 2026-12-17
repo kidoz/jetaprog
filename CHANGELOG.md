@@ -4,6 +4,9 @@
 
 ### Added
 
+- In Version Control, right-click a selected file or use its revert icon to
+  review and revert all selected files together. Staging checkboxes are separate
+  from the selection.
 - In the Project tree, Ctrl-click or Command-click to toggle files and folders.
   Shift-click or use Shift with the arrow keys to select a range. Press Delete
   or Command-Backspace to review the selection before permanently deleting it.

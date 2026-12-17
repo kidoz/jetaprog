@@ -265,6 +265,31 @@ class GitWorkflowRegressionTest {
         }
 
     @Test
+    fun revertingSelectedFilesPreservesOtherIndexAndWorkingTreeEdits() =
+        runBlocking {
+            val dir = repo()
+            val keep = dir.resolve("keep.txt")
+            keep.writeText("base\n")
+            git(dir, "add", "keep.txt")
+            git(dir, "commit", "-m", "Add a file outside the selection")
+
+            val svc = service(dir)
+            keep.writeText("staged\n")
+            dir.resolve("tracked.txt").writeText("selected edit\n")
+            svc.stage(listOf("keep.txt", "tracked.txt")).getOrThrow()
+            keep.writeText("unstaged\n")
+            dir.resolve("added.txt").writeText("selected addition\n")
+            dir.resolve("other.txt").writeText("unselected addition\n")
+
+            svc.discard(listOf("tracked.txt", "added.txt")).getOrThrow()
+            assertEquals("original\n", dir.resolve("tracked.txt").readText())
+            assertTrue(!dir.resolve("added.txt").exists())
+            assertEquals("staged\n", git(dir, "show", ":keep.txt"))
+            assertEquals("unstaged\n", keep.readText())
+            assertEquals("unselected addition\n", dir.resolve("other.txt").readText())
+        }
+
+    @Test
     fun revertStagedAndUnstagedEditsAndNewFiles() =
         runBlocking {
             val dir = repo()

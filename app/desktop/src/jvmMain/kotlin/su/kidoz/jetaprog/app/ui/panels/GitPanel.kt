@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -95,6 +96,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.opensContextMenu
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -235,7 +237,10 @@ public fun GitPanel(
         if (!extend) selectionAnchor = key
         viewModel.select(change)
     }
-    val hasSelectedChanges = selectedKeys.any { it in currentKeys }
+    val selection = remember(changes, selectedKeys) { GitChangeSelection(selectedKeys, changes) }
+    val requestRollback: (List<GitChange>) -> Unit = { targets ->
+        if (!state.isBusy && targets.isNotEmpty()) pendingRollback = targets
+    }
     val toggleDirectory: (String) -> Unit = { path ->
         collapsedDirectories =
             if (path in collapsedDirectories) {
@@ -249,9 +254,6 @@ public fun GitPanel(
     }
     val ignoreDirectory: (GitChangeTreeItem.Directory) -> Unit = { directory ->
         viewModel.addToGitignore(listOf("${directory.path}/")) { onGitignoreUpdated?.invoke() }
-    }
-    val rollbackDirectory: (GitChangeTreeItem.Directory) -> Unit = { directory ->
-        pendingRollback = directory.changes
     }
     BoxWithConstraints(modifier.fillMaxSize().background(LocalIntelliJColors.current.toolWindowBackground)) {
         // Allow one full indent at minimum width, then share extra space with the filename.
@@ -269,13 +271,11 @@ public fun GitPanel(
             if (!compact || !composing) {
                 CommitHeader(
                     isBusy = state.isBusy,
-                    canRevertSelected = !state.isBusy && hasSelectedChanges,
+                    canRevertSelected = !state.isBusy && selection.files.isNotEmpty(),
                     viewMode = state.changesViewMode,
                     hasDirectories = allDirectoryPaths.isNotEmpty(),
                     onRefresh = viewModel::refresh,
-                    onRevertSelected = {
-                        pendingRollback = changes.filter { it.selectionKey() in selectedKeys }
-                    },
+                    onRevertSelected = { requestRollback(selection.files) },
                     onToggleViewMode = {
                         viewModel.setChangesViewMode(
                             if (state.changesViewMode == GitChangesViewMode.FLAT) {
@@ -337,7 +337,7 @@ public fun GitPanel(
                                     treeItems = stagedTree,
                                     indentStep = indentStep,
                                     viewMode = state.changesViewMode,
-                                    selectedKeys = selectedKeys,
+                                    selection = selection,
                                     collapsedDirectories = collapsedDirectories,
                                     isBusy = state.isBusy,
                                     onToggleStage = viewModel::toggleStage,
@@ -347,12 +347,9 @@ public fun GitPanel(
                                     },
                                     onToggleDirectory = toggleDirectory,
                                     onSelectFile = selectFile,
-                                    onRollback = { target ->
-                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                                    },
+                                    onRollback = requestRollback,
                                     onIgnore = ignoreChange,
                                     onIgnoreDirectory = ignoreDirectory,
-                                    onRollbackDirectory = rollbackDirectory,
                                     onOpenFile = onOpenFile,
                                 )
                             }
@@ -379,7 +376,7 @@ public fun GitPanel(
                                     treeItems = unstagedTree,
                                     indentStep = indentStep,
                                     viewMode = state.changesViewMode,
-                                    selectedKeys = selectedKeys,
+                                    selection = selection,
                                     collapsedDirectories = collapsedDirectories,
                                     isBusy = state.isBusy,
                                     onToggleStage = viewModel::toggleStage,
@@ -389,12 +386,9 @@ public fun GitPanel(
                                     },
                                     onToggleDirectory = toggleDirectory,
                                     onSelectFile = selectFile,
-                                    onRollback = { target ->
-                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                                    },
+                                    onRollback = requestRollback,
                                     onIgnore = ignoreChange,
                                     onIgnoreDirectory = ignoreDirectory,
-                                    onRollbackDirectory = rollbackDirectory,
                                     onOpenFile = onOpenFile,
                                 )
                             }
@@ -420,7 +414,7 @@ public fun GitPanel(
                                     treeItems = unversionedTree,
                                     indentStep = indentStep,
                                     viewMode = state.changesViewMode,
-                                    selectedKeys = selectedKeys,
+                                    selection = selection,
                                     collapsedDirectories = collapsedDirectories,
                                     isBusy = state.isBusy,
                                     onToggleStage = viewModel::toggleStage,
@@ -430,12 +424,9 @@ public fun GitPanel(
                                     },
                                     onToggleDirectory = toggleDirectory,
                                     onSelectFile = selectFile,
-                                    onRollback = { target ->
-                                        pendingRollback = changes.filter { it.selectionKey() == target.selectionKey() }
-                                    },
+                                    onRollback = requestRollback,
                                     onIgnore = ignoreChange,
                                     onIgnoreDirectory = ignoreDirectory,
-                                    onRollbackDirectory = rollbackDirectory,
                                     onOpenFile = onOpenFile,
                                 )
                             }
@@ -546,28 +537,27 @@ private fun LazyListScope.changeEntries(
     treeItems: List<GitChangeTreeItem>,
     indentStep: Dp,
     viewMode: GitChangesViewMode,
-    selectedKeys: Set<GitChangeKey>,
+    selection: GitChangeSelection,
     collapsedDirectories: Set<String>,
     isBusy: Boolean,
     onToggleStage: (GitChange) -> Unit,
     onStageDirectory: (GitChangeTreeItem.Directory) -> Unit,
     onToggleDirectory: (String) -> Unit,
     onSelectFile: (GitChange, Boolean, Boolean) -> Unit,
-    onRollback: (GitChange) -> Unit,
+    onRollback: (List<GitChange>) -> Unit,
     onIgnore: (GitChange) -> Unit,
     onIgnoreDirectory: (GitChangeTreeItem.Directory) -> Unit,
-    onRollbackDirectory: (GitChangeTreeItem.Directory) -> Unit,
     onOpenFile: ((String) -> Unit)?,
 ) {
     if (viewMode == GitChangesViewMode.FLAT) {
         items(changes, key = { "$sectionPrefix:${it.staged}:${it.path}" }) { change ->
             ChangeRow(
                 change = change,
-                isSelected = change.selectionKey() in selectedKeys,
+                selection = selection,
                 showParentPath = true,
                 onToggle = { onToggleStage(change) },
                 onClick = { toggle, extend -> onSelectFile(change, toggle, extend) },
-                onRollback = { onRollback(change) },
+                onRollback = onRollback,
                 onIgnore = { onIgnore(change) },
                 onOpenFile = onOpenFile?.let { open -> { open(change.path) } },
                 canRevert = !isBusy,
@@ -587,19 +577,19 @@ private fun LazyListScope.changeEntries(
                         onToggleExpanded = { onToggleDirectory(item.path) },
                         onToggleStage = { onStageDirectory(item) },
                         onIgnore = { onIgnoreDirectory(item) },
-                        onRollback = { onRollbackDirectory(item) },
+                        onRollback = { onRollback(item.changes) },
                     )
                 }
 
                 is GitChangeTreeItem.File -> {
                     ChangeRow(
                         change = item.change,
-                        isSelected = item.change.selectionKey() in selectedKeys,
+                        selection = selection,
                         indent = indentStep * item.depth,
                         showParentPath = false,
                         onToggle = { onToggleStage(item.change) },
                         onClick = { toggle, extend -> onSelectFile(item.change, toggle, extend) },
-                        onRollback = { onRollback(item.change) },
+                        onRollback = onRollback,
                         onIgnore = { onIgnore(item.change) },
                         onOpenFile = onOpenFile?.let { open -> { open(item.change.path) } },
                         canRevert = !isBusy,
@@ -777,6 +767,15 @@ private data class GitChangeKey(
 
 private fun GitChange.selectionKey(): GitChangeKey = GitChangeKey(path, staged)
 
+/** Staged and unstaged rows are selected separately, but a revert restores the whole path. */
+private class GitChangeSelection(
+    val keys: Set<GitChangeKey>,
+    changes: List<GitChange>,
+) {
+    val files = changes.filter { it.selectionKey() in keys }.distinctBy { it.path }
+    val deleteOnly = files.all { it.type == GitChangeType.UNTRACKED && !it.staged }
+}
+
 internal fun List<GitChange>.stageSelection(): StageSelection =
     when {
         isEmpty() || none { it.staged } -> StageSelection.UNCHECKED
@@ -855,12 +854,12 @@ private fun EmptyChanges() {
 @Suppress("LongParameterList", "LongMethod")
 private fun ChangeRow(
     change: GitChange,
-    isSelected: Boolean,
+    selection: GitChangeSelection,
     indent: Dp = Spacing.none.dp,
     showParentPath: Boolean,
     onToggle: () -> Unit,
     onClick: (toggle: Boolean, extend: Boolean) -> Unit,
-    onRollback: () -> Unit,
+    onRollback: (List<GitChange>) -> Unit,
     onIgnore: () -> Unit,
     onOpenFile: (() -> Unit)?,
     canRevert: Boolean,
@@ -870,7 +869,17 @@ private fun ChangeRow(
     val isHovered by interactionSource.collectIsHoveredAsState()
     var clickModifiers by remember { mutableStateOf(PointerKeyboardModifiers()) }
     var menuOffset by remember { mutableStateOf<IntOffset?>(null) }
+    val menuAnchor =
+        with(LocalDensity.current) {
+            IntOffset(Spacing.lg.dp.roundToPx(), Dimensions.gitChangeRowHeight.dp.roundToPx())
+        }
+    val isSelected = change.selectionKey() in selection.keys
     val isUntracked = change.type == GitChangeType.UNTRACKED && !change.staged
+    val deleteOnly = if (isSelected) selection.deleteOnly else isUntracked
+    val verb = if (deleteOnly) "Delete" else "Revert"
+    val multiple = isSelected && selection.files.size > 1
+    val actionLabel = if (multiple) "$verb ${selection.files.size} selected files" else verb
+    val rollback = { onRollback(if (isSelected) selection.files else listOf(change)) }
     val backgroundColor =
         when {
             isSelected -> LocalIntelliJColors.current.treeSelectionBackground
@@ -888,7 +897,11 @@ private fun ChangeRow(
                     .focusOutline()
                     .semantics { selected = isSelected }
                     .hoverable(interactionSource)
-                    .pointerInput(change) {
+                    .onPreviewKeyEvent { event ->
+                        if (!event.opensContextMenu()) return@onPreviewKeyEvent false
+                        menuOffset = menuAnchor
+                        true
+                    }.pointerInput(change) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -932,22 +945,22 @@ private fun ChangeRow(
             Box(modifier = Modifier.size(Dimensions.iconLg.dp)) {
                 if (isHovered || isSelected) {
                     IconButton(
-                        onClick = onRollback,
+                        onClick = rollback,
                         enabled = canRevert,
                         modifier = Modifier.size(Dimensions.iconLg.dp),
                     ) {
                         Icon(
                             imageVector =
-                                if (isUntracked) {
+                                if (deleteOnly) {
                                     Icons.Default.DeleteOutline
                                 } else {
                                     Icons.AutoMirrored.Filled.Undo
                                 },
                             contentDescription =
-                                if (isUntracked) {
-                                    "Delete unversioned file ${change.path}"
-                                } else {
-                                    "Revert uncommitted changes in ${change.path}"
+                                when {
+                                    multiple -> actionLabel
+                                    deleteOnly -> "Delete unversioned file ${change.path}"
+                                    else -> "Revert uncommitted changes in ${change.path}"
                                 },
                             tint = LocalIntelliJColors.current.textSecondary,
                             modifier = Modifier.size(Dimensions.iconSm.dp),
@@ -974,7 +987,8 @@ private fun ChangeRow(
                         onToggle = onToggle,
                         onIgnore = onIgnore,
                         onOpenFile = onOpenFile,
-                        onRollback = onRollback,
+                        rollbackLabel = actionLabel,
+                        onRollback = rollback,
                     ),
                 onDismiss = { menuOffset = null },
             )
@@ -1000,6 +1014,7 @@ private fun buildChangeRowMenu(
     onToggle: () -> Unit,
     onIgnore: () -> Unit,
     onOpenFile: (() -> Unit)?,
+    rollbackLabel: String,
     onRollback: () -> Unit,
 ): List<IdeContextMenuItem> {
     val isUntracked = change.type == GitChangeType.UNTRACKED && !change.staged
@@ -1036,7 +1051,7 @@ private fun buildChangeRowMenu(
         }
         add(
             IdeContextMenuItem(
-                label = if (isUntracked) "Delete…" else "Revert…",
+                label = "$rollbackLabel…",
                 onClick = onRollback,
                 enabled = canRevert,
                 isDestructive = true,

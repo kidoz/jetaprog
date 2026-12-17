@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +26,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
@@ -157,6 +161,84 @@ class GitRevertUiTest {
             }
         }
     }
+
+    @Test
+    fun selectedRowMenuRevertsTheSelectionAcrossSectionsInBothLayouts() {
+        for (mode in GitChangesViewMode.entries) {
+            runComposeUiTest {
+                val keep = GitChange("keep.txt", GitChangeType.MODIFIED, staged = false)
+                val vm = mockk<GitViewModel>(relaxed = true)
+                every { vm.state } returns
+                    MutableStateFlow(
+                        GitState(staged = listOf(staged), unstaged = listOf(keep, untracked), changesViewMode = mode),
+                    )
+                setContent { JetaProgTheme { GitPanel(vm) } }
+                onNodeWithText("Main.kt").performClick()
+                onRoot().performKeyInput {
+                    withKeyDown(Key.MetaLeft) { onNodeWithText("new.txt").performMouseInput { click() } }
+                }
+                onNodeWithText("new.txt").performMouseInput { click(button = MouseButton.Secondary) }
+                onNodeWithText("Revert 2 selected files…").performClick()
+                onNodeWithText("src/Main.kt\nnew.txt", substring = true).assertIsDisplayed()
+                onNodeWithText("Cancel").performClick()
+                verify(exactly = 0) { vm.discardChanges(any()) }
+
+                onNodeWithText("Main.kt").assertIsSelected().requestFocus()
+                onNodeWithText("Main.kt").performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+                onNodeWithText("Revert 2 selected files…").performClick()
+                onNodeWithText("Revert changes").performClick()
+                verify(exactly = 1) { vm.discardChanges(listOf(staged, untracked)) }
+                verify(exactly = 0) { vm.toggleStage(any()) }
+            }
+        }
+    }
+
+    @Test
+    fun selectedRowIconRevertsDistinctPathsAndUnselectedMenuRemainsLocal() =
+        runComposeUiTest {
+            val second = unstaged.copy(path = "Second.kt")
+            val outside = unstaged.copy(path = "outside.txt")
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns
+                MutableStateFlow(GitState(staged = listOf(staged), unstaged = listOf(unstaged, second, outside)))
+            setContent { JetaProgTheme { GitPanel(vm) } }
+            onAllNodesWithText("Main.kt")[0].performClick()
+            onRoot().performKeyInput {
+                withKeyDown(Key.ShiftLeft) { onNodeWithText("Second.kt").performMouseInput { click() } }
+            }
+            onAllNodesWithContentDescription("Revert 2 selected files").assertCountEquals(3)[1].performClick()
+            onNodeWithText("Discard staged and unstaged changes in 2 file(s)?", substring = true).assertIsDisplayed()
+            onNodeWithText("Revert changes").performClick()
+            verify(exactly = 1) { vm.discardChanges(listOf(staged, second)) }
+
+            onNodeWithText("outside.txt").performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Revert…").performClick()
+            onNodeWithText("Discard staged and unstaged changes in 1 file(s)?", substring = true).assertIsDisplayed()
+            onNodeWithText("Revert changes").performClick()
+            verify(exactly = 1) { vm.discardChanges(listOf(outside)) }
+        }
+
+    @Test
+    fun unversionedSelectionUsesDeleteAndRespectsBusyState() =
+        runComposeUiTest {
+            val second = untracked.copy(path = "another.txt")
+            val state = MutableStateFlow(GitState(unstaged = listOf(untracked, second)))
+            val vm = mockk<GitViewModel>(relaxed = true)
+            every { vm.state } returns state
+            setContent { JetaProgTheme { GitPanel(vm) } }
+            onNodeWithText("new.txt").performClick()
+            onRoot().performKeyInput {
+                withKeyDown(Key.CtrlLeft) { onNodeWithText("another.txt").performMouseInput { click() } }
+            }
+            runOnIdle { state.value = state.value.copy(isBusy = true) }
+            onAllNodesWithContentDescription("Delete 2 selected files")[0].assertIsNotEnabled()
+            runOnIdle { state.value = state.value.copy(isBusy = false) }
+            onNodeWithText("new.txt").performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Delete 2 selected files…").performClick()
+            onNodeWithText("Delete 2 unversioned file(s)?", substring = true).assertIsDisplayed()
+            onNodeWithText("Delete").performClick()
+            verify(exactly = 1) { vm.discardChanges(listOf(untracked, second)) }
+        }
 
     @Test
     fun shiftClickSelectsRangeAndCommandClickTogglesAFile() =
