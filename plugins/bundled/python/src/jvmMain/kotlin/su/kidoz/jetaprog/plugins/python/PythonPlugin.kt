@@ -22,8 +22,9 @@ private val logger = KotlinLogging.logger {}
  * - Ruff linting
  * - Code formatting
  */
-public class PythonPlugin :
-    BasePlugin(
+public class PythonPlugin(
+    private val ruffForDocument: (String) -> String? = { null },
+) : BasePlugin(
         manifest =
             PluginManifest(
                 id = "su.kidoz.jetaprog.python",
@@ -61,14 +62,18 @@ public class PythonPlugin :
 
         // Register formatting provider using PythonFormatter
         val selector = DocumentSelector(languages = listOf(LanguageId.PYTHON))
-        val formatter = PythonFormatter()
-        FormatterRegistry.register(formatter)
+        val formatter = PythonFormatter(ruffForDocument = ruffForDocument)
+        context.subscriptions.add(FormatterRegistry.register(formatter))
 
         context.languages
             .registerDocumentFormattingProvider(
                 selector = selector,
                 provider = { document, options ->
-                    val result = formatter.format(document.getText(), options)
+                    val result =
+                        formatter.formatDocument(
+                            document.getText(),
+                            options.copy(documentUri = document.uri.value),
+                        )
                     when (result) {
                         is su.kidoz.jetaprog.plugins.support.formatters.FormattingResult.Success -> result.edits
                         is su.kidoz.jetaprog.plugins.support.formatters.FormattingResult.Failure -> emptyList()
@@ -77,7 +82,7 @@ public class PythonPlugin :
             ).also { context.subscriptions.add(it) }
 
         // Register Ruff lint provider
-        val ruffProvider = RuffLintProvider()
+        val ruffProvider = RuffLintProvider(ruffForDocument = ruffForDocument)
         context.lint.registerProvider(ruffProvider).also { context.subscriptions.add(it) }
 
         // Try to start Pyright language server if available

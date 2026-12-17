@@ -3836,6 +3836,7 @@ public class EditorViewModel(
                 insertSpaces = true,
                 trimTrailingWhitespace = true,
                 insertFinalNewline = range == null,
+                documentUri = uri.value,
             )
         formattingJob?.cancel()
         formattingJob =
@@ -3843,7 +3844,7 @@ public class EditorViewModel(
                 val result =
                     withContext(Dispatchers.Default) {
                         if (range == null) {
-                            formatter.format(content, options)
+                            formatter.formatDocument(content, options)
                         } else {
                             formatter.formatRange(content, range, options)
                         }

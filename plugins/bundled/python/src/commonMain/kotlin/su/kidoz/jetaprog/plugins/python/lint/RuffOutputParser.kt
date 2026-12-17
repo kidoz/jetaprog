@@ -298,7 +298,7 @@ public data class RuffDiagnostic(
                 buildMap {
                     put("code", ruleCode)
                     url?.let { put("url", it) }
-                    if (fix != null) put("hasFix", "true")
+                    if (fix?.applicability == "safe" && !fix.edits.isNullOrEmpty()) put("hasFix", "true")
                 },
         )
     }

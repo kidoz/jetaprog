@@ -146,7 +146,9 @@ public class DefaultLintEngine : LintEngine {
         result: LintResult,
         configuration: LintConfiguration,
     ): LintFix? {
-        val rule = rules[result.ruleId] ?: return null
+        val rule =
+            rules[result.ruleId] ?: rules.values.find { it.descriptor.id.value == result.data["fixRule"] }
+                ?: return null
 
         val context =
             DefaultLintContext(

@@ -1,5 +1,9 @@
 package su.kidoz.jetaprog.plugins.python.lint
 
+import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.lint.engine.LintContext
 import su.kidoz.jetaprog.lint.model.AbstractLintRule
 import su.kidoz.jetaprog.lint.model.LintCategory
@@ -10,8 +14,9 @@ import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
 import su.kidoz.jetaprog.lint.provider.AbstractLintProvider
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
-import su.kidoz.jetaprog.platform.process.ProcessResult
+import java.io.File
 
 /**
  * Lint provider that integrates with the ruff Python linter.
@@ -23,6 +28,7 @@ public class RuffLintProvider(
     processExecutor: ProcessExecutor = JvmProcessExecutor(),
     ruffPath: String = "ruff",
     extraArgs: List<String> = emptyList(),
+    ruffForDocument: (String) -> String? = { null },
 ) : AbstractLintProvider(
         id = "python-ruff",
         name = "Ruff",
@@ -30,7 +36,7 @@ public class RuffLintProvider(
     ) {
     init {
         registerRules(
-            RuffExternalRule(processExecutor, ruffPath, extraArgs),
+            RuffExternalRule(processExecutor, ruffPath, extraArgs, ruffForDocument),
         )
     }
 }
@@ -42,6 +48,7 @@ public class RuffExternalRule(
     private val processExecutor: ProcessExecutor,
     private val ruffPath: String,
     private val extraArgs: List<String>,
+    private val ruffForDocument: (String) -> String? = { null },
 ) : AbstractLintRule(
         LintRuleDescriptor(
             id = LintRuleId.of("ruff", "check"),
@@ -53,86 +60,75 @@ public class RuffExternalRule(
             languages = listOf("python"),
         ),
     ) {
-    override suspend fun check(context: LintContext): List<LintResult> {
-        // Build ruff command
-        val command =
-            buildList {
-                add(ruffPath)
-                add("check")
-                add("--output-format")
-                add("json")
-                add("--stdin-filename")
-                add(context.uri)
-                add("-") // Read from stdin
-                addAll(extraArgs)
-            }
+    private val json = Json { ignoreUnknownKeys = true }
 
-        // Execute ruff
-        val result =
-            processExecutor.execute(
-                command = command,
+    private suspend fun diagnostics(context: LintContext): List<RuffDiagnostic> {
+        val path = context.uri.filePath()
+        val executable = ruffForDocument(path) ?: ruffPath
+        val config =
+            ProcessConfig(
+                command =
+                    listOf(executable, "check", "--output-format", "json", "--stdin-filename", path) + extraArgs + "-",
+                workingDirectory = File(path).parentFile?.takeIf { it.isDirectory }?.path,
                 timeoutMillis = 30000,
+                standardInput = context.content,
             )
-
-        return result.fold(
-            onSuccess = { processResult ->
-                parseRuffOutput(processResult, context.uri)
-            },
-            onFailure = {
-                emptyList() // Ruff not available or failed
-            },
-        )
+        val result = processExecutor.executeRaw(config).getOrNull() ?: return emptyList()
+        if (result.exitCode !in 0..1) return emptyList()
+        return runCatching { json.decodeFromString<List<RuffDiagnostic>>(result.stdout) }.getOrDefault(emptyList())
     }
 
-    private fun parseRuffOutput(
-        result: ProcessResult,
-        uri: String,
-    ): List<LintResult> {
-        // Ruff outputs to stdout even on exit code 1 (when issues found)
-        val output = result.stdout.ifBlank { result.stderr }
-        return RuffOutputParser.parse(output, uri)
-    }
+    override suspend fun check(context: LintContext): List<LintResult> =
+        diagnostics(context).map { diagnostic ->
+            val result = diagnostic.toLintResult(context.uri)
+            result.copy(
+                range = context.range(diagnostic.location, diagnostic.endLocation),
+                data = result.data + ("fixRule" to descriptor.id.value),
+            )
+        }
 
     override suspend fun fix(
         context: LintContext,
         result: LintResult,
     ): LintFix? {
-        // Check if this result has fix information
-        val hasFix = result.data["hasFix"] == "true"
-        if (!hasFix) return null
-
-        // Run ruff with --fix-only to get the fixed content
-        val command =
-            buildList {
-                add(ruffPath)
-                add("check")
-                add("--fix-only")
-                add("--stdin-filename")
-                add(context.uri)
-                add("-") // Read from stdin
-                addAll(extraArgs)
-            }
-
-        val fixResult =
-            processExecutor.execute(
-                command = command,
-                timeoutMillis = 30000,
-            )
-
-        return fixResult.fold(
-            onSuccess = { processResult ->
-                if (processResult.isSuccess && processResult.stdout.isNotBlank()) {
+        if (result.data["hasFix"] != "true") return null
+        // Recheck the current document so stale coordinates cannot apply an unrelated fix.
+        val diagnostic =
+            diagnostics(context).singleOrNull {
+                it.code == result.data["code"] && it.message == result.message &&
+                    context.range(it.location, it.endLocation) == result.range
+            } ?: return null
+        val fix = diagnostic.fix?.takeIf { it.applicability == "safe" } ?: return null
+        val edits =
+            fix.edits
+                .orEmpty()
+                .map {
                     LintFix.Replace(
-                        description = "Apply ruff fix",
+                        description = fix.message ?: result.message,
                         uri = context.uri,
-                        range = result.range,
-                        newText = processResult.stdout,
+                        range = context.range(it.location, it.endLocation),
+                        newText = it.content,
                     )
-                } else {
-                    null
-                }
-            },
-            onFailure = { null },
-        )
+                }.sortedWith(
+                    compareByDescending<LintFix.Replace> {
+                        it.range.start.line
+                    }.thenByDescending { it.range.start.column },
+                )
+        return when (edits.size) {
+            0 -> null
+            1 -> edits.single()
+            else -> LintFix.Composite(fix.message ?: result.message, edits)
+        }
+    }
+
+    private fun LintContext.range(
+        start: RuffLocation,
+        end: RuffLocation,
+    ): TextRange = TextRange(position(start), position(end))
+
+    private fun LintContext.position(location: RuffLocation): TextPosition {
+        val line = lines.getOrNull(location.row - 1).orEmpty()
+        val offset = line.offsetByCodePoints(0, (location.column - 1).coerceIn(0, line.codePointCount(0, line.length)))
+        return TextPosition(location.row - 1, offset)
     }
 }

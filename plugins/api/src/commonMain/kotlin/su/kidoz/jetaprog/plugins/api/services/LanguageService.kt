@@ -226,6 +226,8 @@ public data class FormattingOptions(
     val insertSpaces: Boolean = true,
     val trimTrailingWhitespace: Boolean = true,
     val insertFinalNewline: Boolean = true,
+    /** Document location for formatters with directory-specific settings. */
+    val documentUri: String? = null,
 )
 
 /**

@@ -46,6 +46,12 @@ public interface CodeFormatter {
         options: FormattingOptions,
     ): FormattingResult
 
+    /** Formats a document with cancellation support for external tools. */
+    public suspend fun formatDocument(
+        content: String,
+        options: FormattingOptions,
+    ): FormattingResult = format(content, options)
+
     /**
      * Formats a range within the document.
      * @param content The document content
