@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.agent
 
+import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import java.io.File
 
 /** Id stored for a Claude chat. Older records leave this blank and still launch Claude. */
@@ -58,6 +59,7 @@ private const val CLAUDE_ACP_PACKAGE: String = "@agentclientprotocol/claude-agen
 private const val CLAUDE_ALLOW_BYPASS_ENV: String = "ALLOW_BYPASS"
 private const val CODEX_ACP_PACKAGE: String = "@agentclientprotocol/codex-acp"
 private const val ZCODE_BUNDLE: String = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
+private val EXTRA_AGENT_DIRECTORIES = listOf("/opt/homebrew/bin", "/usr/local/bin")
 
 /**
  * One installed agent the panel can launch over ACP.
@@ -128,7 +130,7 @@ public data class AgentCatalogEntry(
 internal fun discoverInstalledAgents(
     path: String? = System.getenv("PATH"),
     pathSeparator: String = File.pathSeparator,
-    extraDirectories: List<String> = listOf("/opt/homebrew/bin", "/usr/local/bin"),
+    extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
     zcodeBin: String? = System.getenv("ZCODE_BIN"),
 ): List<AgentLaunch> =
@@ -145,7 +147,7 @@ internal fun discoverInstalledAgents(
 internal fun discoverAgentCatalog(
     path: String? = System.getenv("PATH"),
     pathSeparator: String = File.pathSeparator,
-    extraDirectories: List<String> = listOf("/opt/homebrew/bin", "/usr/local/bin"),
+    extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
     zcodeBin: String? = System.getenv("ZCODE_BIN"),
 ): List<AgentCatalogEntry> {
@@ -324,6 +326,25 @@ internal fun agentLabel(agentId: String?): String =
 
 /** Notice shown when a saved chat's agent is no longer installed. */
 internal fun agentUnavailableNotice(label: String): String = "$label is not installed."
+
+/**
+ * A Finder launch can omit Homebrew from PATH. Even an absolute npx needs
+ * the discovery directories on its PATH for the `#!/usr/bin/env node` shebang.
+ */
+internal fun StdioAgentConfig.withAgentSearchPath(
+    path: String? = System.getenv("PATH"),
+    extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
+): StdioAgentConfig {
+    if (File.pathSeparatorChar != ':' || "PATH" in environment) return this
+    val directories = agentSearchDirectories(path, File.pathSeparator, extraDirectories)
+    // ProcessBuilder looks up the bare npx in the Claude fallback using the parent's PATH.
+    val executable =
+        if (command.firstOrNull() == "npx") resolveExecutable("npx", directories) { File(it).isFile } else null
+    return copy(
+        command = if (executable == null) command else listOf(executable) + command.drop(1),
+        environment = environment + ("PATH" to directories.joinToString(File.pathSeparator)),
+    )
+}
 
 internal fun agentSearchDirectories(
     path: String?,

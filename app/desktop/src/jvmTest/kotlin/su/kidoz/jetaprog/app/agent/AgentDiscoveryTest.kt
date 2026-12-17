@@ -1,6 +1,12 @@
 package su.kidoz.jetaprog.app.agent
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import su.kidoz.jetaprog.acp.client.StdioAcpTransport
+import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import java.io.File
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,6 +14,46 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AgentDiscoveryTest {
+    @Test
+    fun agentScriptsCanFindTheirInterpreterOutsideTheGuiPath() {
+        if (File.pathSeparatorChar != ':') return
+        val bin = createTempDirectory("agent-bin").toFile()
+        try {
+            val npx = File(bin, "npx")
+            npx.writeText("#!/usr/bin/env test-agent-node\n")
+            assertTrue(npx.setExecutable(true))
+            val node = File(bin, "test-agent-node")
+            node.writeText("#!/bin/sh\necho ready\n")
+            assertTrue(node.setExecutable(true))
+            val guiPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+            for (program in listOf(npx.absolutePath, "npx")) {
+                val config =
+                    StdioAgentConfig(listOf(program, "-y", "adapter"), environment = mapOf("CODEX_PATH" to "codex"))
+                        .withAgentSearchPath(guiPath, listOf(bin.path, "/usr/bin"))
+                assertEquals("$guiPath:${bin.path}", config.environment["PATH"])
+                assertEquals("codex", config.environment["CODEX_PATH"])
+                assertEquals(listOf(npx.absolutePath, "-y", "adapter"), config.command)
+                runBlocking {
+                    val transport = StdioAcpTransport(config)
+                    try {
+                        transport.start()
+                        assertEquals("ready", withTimeout(5_000) { transport.incoming.first() })
+                    } finally {
+                        transport.close()
+                    }
+                }
+            }
+        } finally {
+            bin.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicitAgentPathTakesPrecedenceOverDiscovery() {
+        val config = StdioAgentConfig(listOf("/custom/agent"), environment = mapOf("PATH" to "/custom"))
+        assertEquals(config, config.withAgentSearchPath("/usr/bin"))
+    }
+
     @Test
     fun installedAgentsKeepTheRecipeOrderAndAbsolutePaths() {
         val files =

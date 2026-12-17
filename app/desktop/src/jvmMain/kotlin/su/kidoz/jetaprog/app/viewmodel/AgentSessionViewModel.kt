@@ -138,6 +138,7 @@ import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
+import su.kidoz.jetaprog.app.agent.withAgentSearchPath
 import su.kidoz.jetaprog.app.build.java.JavaAgentDiagnostic
 import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
@@ -296,7 +297,7 @@ public class AgentSessionViewModel(
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
     defaultAgentCommand: String = DEFAULT_CLAUDE_CODE_COMMAND,
     private val transportFactory: suspend (StdioAgentConfig) -> AcpTransport = { config ->
-        StdioAcpTransport(config).also { it.start() }
+        StdioAcpTransport(config.withAgentSearchPath()).also { it.start() }
     },
     private val editorContext: () -> EditorSnippet? = { null },
     private val mentionSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
