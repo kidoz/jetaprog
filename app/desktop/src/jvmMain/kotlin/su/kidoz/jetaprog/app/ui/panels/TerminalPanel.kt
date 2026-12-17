@@ -800,12 +800,14 @@ private fun TerminalOutputLine(
 ) {
     val colors = LocalIntelliJColors.current
     val cursor = remember(line, cursorColumn) { if (cursorColumn >= 0) line.cursorTextRange(cursorColumn) else null }
-    val annotated = remember(line, cursor, colors) { line.toAnnotatedString(cursor, colors) }
+    // Paint a solid ANSI row once, including line spacing and gaps between differently colored runs.
+    val fill = remember(line, cursorColumn) { line.uniformBackground(cursorColumn) }
+    val annotated = remember(line, cursor, colors, fill) { line.toAnnotatedString(cursor, colors, fill) }
     // Skia measures trailing spaces but omits their span backgrounds.
     val blankCursor = cursor?.takeIf { it.start >= line.plainText.length }
     val bounds = if (blankCursor != null) remember { mutableStateOf(Rect.Zero) } else null
     // A full PTY screen must fit exactly. Extra padding per row scrolls the top of the grid out of view.
-    val lineModifier = Modifier.height(rowHeight)
+    val lineModifier = Modifier.height(rowHeight).then(if (fill == null) Modifier else Modifier.background(fill))
     Text(
         text = annotated,
         color = LocalIntelliJColors.current.terminalForeground,
@@ -845,9 +847,18 @@ private fun TerminalErrorLine(text: String) {
     )
 }
 
+private fun TerminalStyledLine.uniformBackground(cursorColumn: Int): Color? {
+    val color = segments.firstOrNull()?.style?.background ?: return null
+    // The cursor may pad the text with unstyled cells past the last printed character.
+    val last = segments.last()
+    if (cursorColumn >= last.cellStart + last.cellWidth) return null
+    return if (segments.all { it.style.background == color && !it.style.isInverse }) color.toComposeColor() else null
+}
+
 private fun TerminalStyledLine.toAnnotatedString(
     cursor: TextRange?,
     colors: IntelliJPalette,
+    fill: Color?,
 ): AnnotatedString =
     buildAnnotatedString {
         segments.forEach { segment ->
@@ -863,10 +874,10 @@ private fun TerminalStyledLine.toAnnotatedString(
                     foreground
                 }
             val effectiveBackground =
-                if (segment.style.isInverse) {
-                    foreground
-                } else {
-                    background
+                when {
+                    fill != null -> Color.Unspecified
+                    segment.style.isInverse -> foreground
+                    else -> background ?: Color.Unspecified
                 }
             val decorations =
                 buildList {
@@ -883,7 +894,7 @@ private fun TerminalStyledLine.toAnnotatedString(
                         } else {
                             effectiveForeground
                         },
-                    background = effectiveBackground ?: Color.Unspecified,
+                    background = effectiveBackground,
                     fontWeight = if (segment.style.isBold) FontWeight.Bold else FontWeight.Normal,
                     fontStyle = if (segment.style.isItalic) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = if (decorations.isEmpty()) null else TextDecoration.combine(decorations),
