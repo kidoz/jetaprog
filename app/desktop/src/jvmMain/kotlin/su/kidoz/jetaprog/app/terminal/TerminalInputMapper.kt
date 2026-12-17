@@ -22,6 +22,12 @@ internal data class TerminalInputMode(
     val reportWheel: Boolean = false,
 )
 
+/** A completed primary click sends the SGR press and release for the same cell. */
+internal fun terminalClickInput(
+    column: Int,
+    row: Int,
+): String = "\u001b[<0;$column;${row}M\u001b[<0;$column;${row}m"
+
 /** SGR wheel events are button presses with one-based cell coordinates and no release. */
 internal fun terminalWheelInput(
     steps: Int,

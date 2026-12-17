@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -69,8 +70,10 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.Clipboard
@@ -100,12 +103,14 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.terminal.TerminalColor
 import su.kidoz.jetaprog.app.terminal.TerminalInputMode
+import su.kidoz.jetaprog.app.terminal.TerminalLines
 import su.kidoz.jetaprog.app.terminal.TerminalRowFilter
 import su.kidoz.jetaprog.app.terminal.TerminalRows
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
+import su.kidoz.jetaprog.app.terminal.terminalClickInput
 import su.kidoz.jetaprog.app.terminal.terminalInputForKey
 import su.kidoz.jetaprog.app.terminal.terminalWheelInput
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
@@ -585,7 +590,8 @@ private fun TerminalContent(
         remember(terminalTextStyle, textMeasurer) {
             val measurement = textMeasurer.measure(AnnotatedString("M"), style = terminalTextStyle)
             TerminalCellSize(
-                width = measurement.size.width.coerceAtLeast(1),
+                // Keep the fractional advance so hit testing stays aligned on long rows.
+                width = measurement.getBoundingBox(0).width.coerceAtLeast(1f),
                 height = measurement.size.height.coerceAtLeast(1),
             )
         }
@@ -617,7 +623,7 @@ private fun TerminalContent(
                 .onSizeChanged { size ->
                     val horizontalPadding = with(density) { (Spacing.sm * 2).dp.roundToPx() }
                     val verticalPadding = with(density) { (Spacing.sm * 2).dp.roundToPx() }
-                    val columns = ((size.width - horizontalPadding) / cellSize.width).coerceAtLeast(1)
+                    val columns = ((size.width - horizontalPadding) / cellSize.width).toInt().coerceAtLeast(1)
                     val rows = ((size.height - verticalPadding) / cellSize.height).coerceAtLeast(1)
                     if (columns != tab.columns || rows != tab.rows) {
                         onViewportResize(columns, rows)
@@ -664,8 +670,8 @@ private fun TerminalContent(
                         Modifier
                             .fillMaxSize()
                             .padding(Spacing.sm.dp)
-                            .terminalWheel(tab, cellSize, searching, onInput)
-                            .horizontalScroll(horizontalScrollState),
+                            .horizontalScroll(horizontalScrollState)
+                            .terminalMouse(tab, cellSize, listState, searching, onInput),
                     state = listState,
                 ) {
                     items(lines.size, key = { lines.lineId(it) }) { index ->
@@ -713,10 +719,12 @@ private fun TerminalContent(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Modifier.terminalWheel(
+private fun Modifier.terminalMouse(
     tab: TerminalTab,
     cellSize: TerminalCellSize,
+    listState: LazyListState,
     searching: Boolean,
     onInput: (String) -> Unit,
 ): Modifier {
@@ -724,14 +732,42 @@ private fun Modifier.terminalWheel(
     val send by rememberUpdatedState(onInput)
     val columns = tab.columns
     val rows = tab.rows
-    return pointerInput(tab.id, cellSize, columns, rows) {
+    val historySize = (tab.styledLines as? TerminalLines)?.history?.size ?: 0
+    return pointerInput(tab.id, cellSize, columns, rows, historySize, listState) {
         awaitPointerEventScope {
+            // The default touch threshold can span several characters on a desktop.
+            val dragThreshold = minOf(viewConfiguration.touchSlop, cellSize.width / 2)
+            var press: Offset? = null
             var remainder = 0f
             while (true) {
                 // Intercept before the list can scroll into the shell history behind the application.
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.type != PointerEventType.Scroll) continue
                 val change = event.changes.firstOrNull() ?: continue
+                val position = change.position
+                val column = (position.x / cellSize.width).toInt() + 1
+                // Wait for a completed click so a text selection drag never activates a control.
+                val start = press
+                if (start != null && (position - start).getDistance() > dragThreshold) press = null
+                when (event.type) {
+                    PointerEventType.Press -> {
+                        val primary = event.button == PointerButton.Primary && !event.keyboardModifiers.isShiftPressed
+                        press = if (primary && !change.isConsumed) position else null
+                        continue
+                    }
+
+                    PointerEventType.Release -> {
+                        if (press == null) continue
+                        press = null
+                        if (event.button != PointerButton.Primary || column !in 1..columns) continue
+                        // Shell history can appear above a partially filled application screen.
+                        val offset = position.y.toInt() + listState.firstVisibleItemScrollOffset
+                        val index = listState.firstVisibleItemIndex + offset / cellSize.height
+                        val row = index - historySize + 1
+                        if (row in 1..rows) send(terminalClickInput(column, row))
+                        continue
+                    }
+                }
+                if (event.type != PointerEventType.Scroll) continue
                 val delta = change.scrollDelta.y
                 if (change.isConsumed || delta == 0f) continue
                 change.consume()
@@ -742,9 +778,8 @@ private fun Modifier.terminalWheel(
                 val steps = remainder.toInt()
                 if (steps == 0) continue
                 remainder -= steps
-                val column = (change.position.x.toInt() / cellSize.width + 1).coerceIn(1, columns)
                 val row = (change.position.y.toInt() / cellSize.height + 1).coerceIn(1, rows)
-                send(terminalWheelInput(steps, column, row))
+                send(terminalWheelInput(steps, column.coerceIn(1, columns), row))
             }
         }
     }
@@ -1003,7 +1038,7 @@ private fun Clipboard.terminalPasteInput(mode: TerminalInputMode): String? =
     }.getOrNull()
 
 private data class TerminalCellSize(
-    val width: Int,
+    val width: Float,
     val height: Int,
 )
 
