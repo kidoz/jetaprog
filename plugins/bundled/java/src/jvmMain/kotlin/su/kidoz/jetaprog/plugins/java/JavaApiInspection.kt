@@ -4,6 +4,7 @@ import com.sun.source.tree.CompilationUnitTree
 import com.sun.source.tree.IdentifierTree
 import com.sun.source.tree.MemberReferenceTree
 import com.sun.source.tree.MemberSelectTree
+import com.sun.source.tree.MethodInvocationTree
 import com.sun.source.tree.NewClassTree
 import com.sun.source.tree.Tree
 import com.sun.source.util.JavacTask
@@ -41,6 +42,8 @@ public data class JavaApiIssue(
     val symbol: String,
     /** Local replacement verified against the requested release when the editor asks for one. */
     val fix: QuickFix? = null,
+    /** Complete source reference or call, independent of the member name used for fixes. */
+    val highlightRange: OffsetRange = range,
 )
 
 /** An unavailable check is distinct from a check with no confirmed incompatibilities. */
@@ -250,7 +253,10 @@ private class PlatformScanner(
                 else -> "${owner.qualifiedName}.${element.simpleName}"
             }
         val offset = if (nameLength == null) start else maxOf(start, end - nameLength)
-        val issue = JavaApiIssue(OffsetRange(offset, end), symbol)
+        val call = currentPath.parentPath?.leaf as? MethodInvocationTree
+        val callEnd = if (call?.methodSelect === node) positions.getEndPosition(unit, call).toInt() else end
+        val highlight = OffsetRange(start, callEnd.takeIf { it in end..content.length } ?: end)
+        val issue = JavaApiIssue(OffsetRange(offset, end), symbol, highlightRange = highlight)
         val fix =
             if (fixOffset != null && fixOffset in offset..end) {
                 javaApiEdit(content, currentPath, trees, issue)

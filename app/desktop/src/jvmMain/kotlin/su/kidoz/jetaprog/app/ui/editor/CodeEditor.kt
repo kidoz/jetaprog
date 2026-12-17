@@ -102,6 +102,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
+import su.kidoz.jetaprog.common.text.OffsetRange
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -257,7 +258,6 @@ public fun CodeEditor(
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
     var preview by remember(field) { mutableStateOf(state.activeTab?.replacementPreview?.restore(state)) }
-    val initialCaretSync = remember(field) { state.caretSyncVersion }
     val pendingEdits = remember(field) { PendingEditorEdits() }
     val sendContent: (String, (String) -> Unit) -> Unit = { content, send ->
         pendingEdits.sent(content)
@@ -589,15 +589,15 @@ public fun CodeEditor(
         syncedDocument = state.activeDocumentUri
         val newRequest = viewports.lastCaretSync != state.caretSyncVersion
         viewports.lastCaretSync = state.caretSyncVersion
-        // Returning from another tab (including Markdown) must not replay its caret request.
-        if (preview != null && state.caretSyncVersion == initialCaretSync) {
+        // Source offsets, including late navigation results, do not address the draft.
+        if (preview != null) {
             expandFolds(preview?.keys.orEmpty())
             return@LaunchedEffect
         }
         if (state.caretSyncVersion == 0L || (saved != null && !newRequest)) return@LaunchedEffect
-        cancelPreview()
         val selection = selectionOfCursor(textFieldValue.text, state.cursor)
-        revealRange(selection.min, selection.max)
+        val target = state.navigationHighlight?.range
+        revealRange(target?.startOffset ?: selection.min, target?.endOffset ?: selection.max)
         textFieldValue = textFieldValue.copy(selection = selection)
         scrollToPosition(state.cursor.position, if (switched) CaretScroll.Center else state.caretSyncScroll)
     }
@@ -793,6 +793,7 @@ public fun CodeEditor(
         )
     }
     val syntaxTokens = remember(state.tokens) { EditorSyntaxTokens(state.tokens) }
+    val navigation = state.navigationHighlight?.takeIf { textFieldValue.text == state.content }
     val highlighted =
         remember(
             projection,
@@ -804,6 +805,7 @@ public fun CodeEditor(
             state.findReplaceState.currentMatchIndex,
             diagnosticSpans,
             usageMatches,
+            navigation?.range,
         ) {
             buildHighlightedText(
                 projection.source,
@@ -815,6 +817,7 @@ public fun CodeEditor(
                 state.findReplaceState.currentMatchIndex,
                 diagnosticSpans,
                 usageMatches,
+                navigation?.range,
             )
         }
     if (wraps?.provisional == true && wraps.lines === documentLines) {
@@ -893,6 +896,12 @@ public fun CodeEditor(
                 state = state.findReplaceState,
                 onIntent = onIntent,
             )
+        }
+        navigation?.let {
+            NavigationHintBar(it.message) {
+                onIntent(EditorIntent.DismissNavigationHighlight)
+                focusRequester.requestFocus()
+            }
         }
         preview?.let { draft ->
             FoldedReplacementBar(
@@ -1851,6 +1860,11 @@ public fun CodeEditor(
                                                 true
                                             }
 
+                                            keyEvent.key == Key.Escape && navigation != null -> {
+                                                onIntent(EditorIntent.DismissNavigationHighlight)
+                                                true
+                                            }
+
                                             // Drop highlighted usages with Escape, as IntelliJ does
                                             keyEvent.key == Key.Escape && usageHighlights != null -> {
                                                 usageHighlights.onCleared()
@@ -2247,6 +2261,7 @@ private fun buildHighlightedText(
     currentMatchIndex: Int,
     diagnostics: List<DiagnosticSpan>,
     usages: List<FindMatch>,
+    navigation: OffsetRange?,
 ): AnnotatedString {
     val spans =
         buildList {
@@ -2282,6 +2297,13 @@ private fun buildHighlightedText(
                 span(SpanStyle(background = background), match.start, match.end)
             }
             for (usage in usages) span(SpanStyle(background = palette.accentMuted), usage.start, usage.end)
+            if (navigation != null) {
+                span(
+                    SpanStyle(background = palette.warningMuted, textDecoration = TextDecoration.Underline),
+                    navigation.startOffset,
+                    navigation.endOffset,
+                )
+            }
         }
     return AnnotatedString(text, spanStyles = spans)
 }

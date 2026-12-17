@@ -47,6 +47,7 @@ import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.common.text.OffsetRange
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
@@ -592,7 +593,14 @@ class AgentApprovalTest {
             vm.dispatch(AgentIntent.OpenJavaApprovalFinding(id, link.offset))
             vm.dispatch(last)
             runCurrent()
-            assertEquals(listOf<EditorIntent>(tab, tab.copy(position = TextPosition(6, 11))), opened)
+            val firstMark = requireNotNull(tab.highlight)
+            assertEquals(OffsetRange(link.offset, link.offset + "record".length), firstMark.range)
+            assertContains(firstMark.message, "Requires Java 16+")
+            val lastMark = firstMark.copy(range = OffsetRange(last.offset, last.offset + "record".length))
+            assertEquals(
+                listOf<EditorIntent>(tab, tab.copy(position = TextPosition(6, 11), highlight = lastMark)),
+                opened,
+            )
             assertFalse(write.isCompleted)
             assertFalse(javaPath in files)
             vm.dispatch(AgentIntent.SelectApproval(id, "allow"))
@@ -1133,7 +1141,13 @@ class AgentApprovalTest {
             vm.dispatch(jump.copy(offset = offset + 1))
             vm.dispatch(jump)
             runCurrent()
-            assertEquals(EditorIntent.NavigateTo(javaPath, TextPosition(7, 4)), opened.single())
+            val intent = assertIs<EditorIntent.NavigateTo>(opened.single())
+            assertEquals(javaPath, intent.path)
+            assertEquals(TextPosition(7, 4), intent.position)
+            val mark = requireNotNull(intent.highlight)
+            assertEquals(OffsetRange(offset, offset + 3), mark.range)
+            assertContains(mark.message, "Requires Java 10+")
+            assertContains(mark.message, "Build level Java 8")
             openBuffer = "unsaved"
             vm.dispatch(jump)
             runCurrent()

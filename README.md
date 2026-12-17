@@ -71,7 +71,10 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   flag unsupported syntax and platform APIs. In approvals and `/review`, use the
   arrows beside the finding count to browse five findings at a time. Pages are
   independent for each file. Click a finding to jump to its line and column,
-  including when no fix is available. Pending approvals open a separate **Proposed**
+  including when no fix is available. The editor highlights the expression or
+  feature token and shows the required Java version, including applicable preview
+  options. For platform APIs it shows which target lacks the symbol. Press **Esc**
+  or move the caret to clear the hint. Pending approvals open a separate **Proposed**
   editor tab. Edits there do not change the proposal or grant permission.
   After the agent finishes, links in `/review` open the matching project file.
   Changing pages closes that file's fix preview without

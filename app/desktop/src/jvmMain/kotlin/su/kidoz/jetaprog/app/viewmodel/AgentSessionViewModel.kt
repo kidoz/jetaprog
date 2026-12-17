@@ -138,6 +138,7 @@ import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
+import su.kidoz.jetaprog.app.build.java.JavaAgentDiagnostic
 import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
@@ -242,6 +243,7 @@ import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.NavigationHighlight
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
@@ -797,14 +799,15 @@ public class AgentSessionViewModel(
 
             is AgentIntent.OpenJavaApprovalFinding -> {
                 val draft = pendingApprovals[intent.callId]?.java ?: return
-                val position = draft.report.positionAt(intent.offset) ?: return
+                val target = draft.report.diagnosticAt(intent.offset) ?: return
                 openJavaFinding(
                     EditorIntent.OpenVirtualDocument(
                         uri = DocumentUri("agent-proposal://${draft.previewId}"),
                         name = "Proposed ${draft.path.substringAfterLast('/').substringAfterLast('\\')}",
                         content = draft.source,
                         languageId = LanguageId.JAVA,
-                        position = position,
+                        position = target.position,
+                        highlight = target.highlight,
                     ),
                 )
             }
@@ -4241,10 +4244,14 @@ public class AgentSessionViewModel(
             },
         )
 
-    private fun JavaAgentValidation.positionAt(offset: Int): TextPosition? =
-        diagnostics.firstOrNull { it.finding.range.startOffset == offset }?.let {
-            TextPosition(it.line - 1, it.column - 1)
-        }
+    private fun JavaAgentValidation.diagnosticAt(offset: Int): JavaAgentDiagnostic? =
+        diagnostics.firstOrNull { it.finding.range.startOffset == offset }
+
+    private val JavaAgentDiagnostic.position: TextPosition
+        get() = TextPosition(line - 1, column - 1)
+
+    private val JavaAgentDiagnostic.highlight: NavigationHighlight
+        get() = NavigationHighlight(finding.highlightRange, finding.editorHint)
 
     private fun canNavigateJavaReview(): Boolean {
         val state = _state.value
@@ -4257,7 +4264,7 @@ public class AgentSessionViewModel(
     ) {
         if (!canNavigateJavaReview()) return
         val report = javaReview.report(path) ?: return
-        val position = report.positionAt(offset) ?: return
+        val target = report.diagnosticAt(offset) ?: return
         if (resolvedPath(path) != path) return
         val source = currentSnapshot(path)?.content
         if (!canNavigateJavaReview() || javaReview.report(path) !== report) return
@@ -4271,7 +4278,7 @@ public class AgentSessionViewModel(
             }
             return
         }
-        openJavaFinding(EditorIntent.NavigateTo(path, position))
+        openJavaFinding(EditorIntent.NavigateTo(path, target.position, highlight = target.highlight))
     }
 
     private fun JavaAgentValidation.findingPage(): JavaFindingPage? =

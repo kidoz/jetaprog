@@ -56,6 +56,7 @@ import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.editor.state.FindToggle
 import su.kidoz.jetaprog.editor.state.HoverState
 import su.kidoz.jetaprog.editor.state.LineChangeMarker
+import su.kidoz.jetaprog.editor.state.NavigationHighlight
 import su.kidoz.jetaprog.editor.state.NotificationType
 import su.kidoz.jetaprog.editor.state.QuickFixState
 import su.kidoz.jetaprog.editor.state.SignatureHelpState
@@ -420,8 +421,12 @@ public class EditorViewModel(
             }
 
             is EditorIntent.NavigateTo -> {
-                navigateTo(intent.path, intent.position, intent.scroll, intent.fromHistory)
+                navigateTo(intent)
                 revealEditor(intent.path)
+            }
+
+            EditorIntent.DismissNavigationHighlight -> {
+                clearNavigationHighlight()
             }
 
             // Completion intents
@@ -832,7 +837,7 @@ public class EditorViewModel(
             emitEffect(EditorEffect.ShowError("This tab has changed. Close it to reopen the original preview."))
             return
         }
-        moveCursor(position, synchronizeUi = true, scroll = CaretScroll.Center)
+        showNavigationTarget(position, CaretScroll.Center, intent.highlight)
     }
 
     private fun setActiveLanguage(languageId: LanguageId) {
@@ -1502,6 +1507,7 @@ public class EditorViewModel(
 
     /** A new buffer or language invalidates both semantic tokens and pending completion results. */
     private fun resetDocumentContext() {
+        clearNavigationHighlight()
         dismissCompletion()
         layeredHighlighter.clearSemanticTokens()
     }
@@ -1639,6 +1645,7 @@ public class EditorViewModel(
             copy(
                 content = content,
                 documentVersion = documentVersion + 1,
+                navigationHighlight = null,
                 quickFixState = QuickFixState(),
                 completionState =
                     if (completionState.isLoading) {
@@ -2524,24 +2531,38 @@ public class EditorViewModel(
         emitEffect(EditorEffect.ShowSymbolSearch)
     }
 
-    private suspend fun navigateTo(
-        path: String,
-        position: TextPosition,
-        scroll: CaretScroll,
-        fromHistory: Boolean,
-    ) {
+    private suspend fun navigateTo(intent: EditorIntent.NavigateTo) {
+        val path = intent.path
+        val position = intent.position
         val origin = currentState.activeTab?.uri?.toPath()
         val caret = currentState.cursor.position
         openFile(path, recordInHistory = false)
         if (currentState.activeDocumentUri != DocumentUri.file(path)) return
 
-        if (!fromHistory) {
+        if (!intent.fromHistory) {
             if (origin != null && (origin != path || caret != position)) {
                 navigationService?.recordNavigation(origin, caret)
             }
             navigationService?.recordNavigation(path, position)
         }
-        moveCursor(position, synchronizeUi = true, scroll = scroll)
+        showNavigationTarget(position, intent.scroll, intent.highlight)
+    }
+
+    private fun showNavigationTarget(
+        position: TextPosition,
+        scroll: CaretScroll,
+        highlight: NavigationHighlight?,
+    ) {
+        val content = currentState.content
+        val valid =
+            highlight?.takeIf {
+                it.range.endOffset <= content.length && positionToOffset(content, position) in it.range
+            }
+        syncCursor(currentState.cursor.moveTo(position), scroll, valid)
+    }
+
+    private fun clearNavigationHighlight() {
+        if (currentState.navigationHighlight != null) updateState { copy(navigationHighlight = null) }
     }
 
     /**
@@ -3371,7 +3392,7 @@ public class EditorViewModel(
 
     /** Records a caret without asking the text field to follow it. */
     private fun recordCursor(next: Cursor) {
-        updateState { copy(cursor = next) }
+        updateState { copy(cursor = next, navigationHighlight = navigationHighlight.takeIf { cursor == next }) }
         updateActiveDocumentSession { copy(cursor = currentState.cursor) }
     }
 
@@ -3379,9 +3400,15 @@ public class EditorViewModel(
     private fun syncCursor(
         next: Cursor,
         scroll: CaretScroll,
+        highlight: NavigationHighlight? = null,
     ) {
         updateState {
-            copy(cursor = next, caretSyncVersion = caretSyncVersion + 1, caretSyncScroll = scroll)
+            copy(
+                cursor = next,
+                caretSyncVersion = caretSyncVersion + 1,
+                caretSyncScroll = scroll,
+                navigationHighlight = highlight,
+            )
         }
         updateActiveDocumentSession { copy(cursor = currentState.cursor) }
     }

@@ -51,6 +51,8 @@ public sealed interface EditorIntent : Intent {
         val replaceContent: Boolean = false,
         /** Center this caret only if the open buffer matches [content]. */
         val position: TextPosition? = null,
+        /** Optional source emphasis for [position] in the original proposal. */
+        val highlight: NavigationHighlight? = null,
     ) : EditorIntent
 
     /**
@@ -587,7 +589,12 @@ public sealed interface EditorIntent : Intent {
         val scroll: CaretScroll = CaretScroll.Center,
         /** Back and Forward already moved the history pointer. */
         val fromHistory: Boolean = false,
+        /** Optional source emphasis independent of the caret and selection. */
+        val highlight: NavigationHighlight? = null,
     ) : EditorIntent
+
+    /** Clear the current navigation hint without moving the caret. */
+    public data object DismissNavigationHighlight : EditorIntent
 
     // Formatting
 

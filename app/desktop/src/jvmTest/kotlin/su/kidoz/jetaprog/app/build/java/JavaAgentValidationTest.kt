@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
@@ -20,6 +21,13 @@ class JavaAgentValidationTest {
             assertContains(warning, "2:28  java.util.List.of unavailable in the Java 8 API")
             assertContains(warning, "3:2  Records · Java 16+")
             assertFalse("1234" in warning)
+            val api = result.diagnostics.first().finding
+            assertEquals(
+                "java.util.List.of(1234)",
+                source.substring(api.highlightRange.startOffset, api.highlightRange.endOffset),
+            )
+            assertEquals("of", source.substring(api.range.startOffset, api.range.endOffset))
+            assertEquals("java.util.List.of unavailable in the Java 8 API", api.editorHint)
             val sourceOnly = scope.copy(api = null).effective(emptyMap())
             assertContains(validateAgentJava("C.java", source, sourceOnly).summary, "portability inferred from source")
             assertContains(validateAgentJava("C.java", source, level).summary, "Platform APIs unchecked")
@@ -49,6 +57,32 @@ class JavaAgentValidationTest {
                 "Java modules · Java 9+",
             )
             assertNull(validateAgentJava("R.java", "class R { String s = \"record A() {}\"; }", level).warning)
+        }
+
+    @Test
+    fun fullExpressionHighlightsKeepQuickFixOffsetsAndPreviewAlternatives() =
+        runTest {
+            val source = "class C { Runnable r = () -> { work(); }; Object a = new Box<>(); }"
+            val result = validateAgentJava("C.java", source, level.copy(version = "6"))
+            val lambda = result.diagnostics.first().finding
+            assertEquals("->", source.substring(lambda.range.startOffset, lambda.range.endOffset))
+            assertEquals(
+                "() -> { work(); }",
+                source.substring(lambda.highlightRange.startOffset, lambda.highlightRange.endOffset),
+            )
+            assertContains(lambda.editorHint, "Requires Java 8+")
+            val diamond =
+                result.diagnostics
+                    .last()
+                    .finding.highlightRange
+            assertEquals("<>", source.substring(diamond.startOffset, diamond.endOffset))
+            val preview = validateAgentJava("R.java", "record R() {}", level.copy(version = "15", estimated = true))
+            val hint =
+                preview.diagnostics
+                    .single()
+                    .finding.editorHint
+            assertContains(hint, "Requires Java 16+ or Java 15 preview")
+            assertContains(hint, "Build level Java 15 (estimated)")
         }
 
     @Test

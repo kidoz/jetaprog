@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.mvi.State
 import su.kidoz.jetaprog.common.text.MarkedString
+import su.kidoz.jetaprog.common.text.OffsetRange
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -55,6 +56,14 @@ public data class ReplacementPreview(
     val anchor: Int,
     /** Caret in the preview field. */
     val caret: Int,
+)
+
+/** Temporary emphasis for a navigation target. It never changes the text selection. */
+public data class NavigationHighlight(
+    /** Half-open UTF-16 offsets in the destination buffer. */
+    val range: OffsetRange,
+    /** Explanation shown above the highlighted source. */
+    val message: String,
 )
 
 /** A diagnostic associated with a document in the current workspace. */
@@ -107,6 +116,9 @@ public data class EditorState(
      * How the viewport receives the caret announced by [caretSyncVersion].
      */
     val caretSyncScroll: CaretScroll = CaretScroll.Keep,
+    /** Transient explanation tied to the last navigation in this document. */
+    @Transient
+    val navigationHighlight: NavigationHighlight? = null,
     /**
      * Whether the editor is loading a file.
      */

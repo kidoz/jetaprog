@@ -24,6 +24,7 @@ import su.kidoz.jetaprog.app.ui.agent.JavaFindingRows
 import su.kidoz.jetaprog.app.ui.agent.JavaFindings
 import su.kidoz.jetaprog.app.ui.agent.ReviewComment
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.editor.NavigationHintBar
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 
@@ -56,11 +57,15 @@ internal fun AgentCommunicationSpecimen() {
         }, Dimensions.popupCompletionMaxHeight.dp)
         var findings by remember { mutableStateOf(JavaFindingPage(1, 12)) }
         JavaFindingPager(findings, "src/Names.java") { findings = findings.copy(number = it) }
+        var showHint by remember { mutableStateOf(true) }
         val line = (findings.number - 1) * MAX_JAVA_FINDINGS + 2
         JavaFindingRows(
             JavaFindings("Java 8 · main · full file", listOf(JavaFindingLink(18, line, 5, "Records · Java 16+"))),
             "src/Names.java",
-        ) {}
+        ) { showHint = true }
+        if (showHint) {
+            NavigationHintBar("Records · Requires Java 16+ · Build level Java 8") { showHint = false }
+        }
         AgentReviewFeedback(
             AgentUiState(
                 reviewComments =

@@ -33,6 +33,8 @@ public data class JavaLevelIssue(
     public val feature: JavaFeature,
     /** Optional local rewrite for the editor undo stack. */
     public val fix: QuickFix? = null,
+    /** Complete expression to highlight, or the feature token for declarations and operators. */
+    public val highlightRange: OffsetRange = range,
 )
 
 /** Parse only. No symbol resolution, user classpath, annotation processing or code generation. */
@@ -84,7 +86,15 @@ private class LevelScanner(
             val range = tokenRange(node, feature)
             if (range != null) {
                 val fix = compatibleEdit(source, range, node, parent, feature, ::start, ::end)
-                findings.add(JavaLevelIssue(range, feature, fix))
+                val highlight =
+                    when (node.kind) {
+                        Tree.Kind.LAMBDA_EXPRESSION, Tree.Kind.MEMBER_REFERENCE, Tree.Kind.STRING_LITERAL,
+                        Tree.Kind.SWITCH_EXPRESSION, Tree.Kind.INSTANCE_OF,
+                        -> OffsetRange(start(node), end(node))
+
+                        else -> range
+                    }
+                findings.add(JavaLevelIssue(range, feature, fix, highlight))
             }
         }
         super.scan(node, node)

@@ -29,25 +29,38 @@ internal fun JavaLevels.buildLevelFor(path: String): LanguageLevel? = forFile(pa
 internal sealed class JavaAgentFinding(
     val range: OffsetRange,
     val canRequestFix: Boolean,
+    val highlightRange: OffsetRange,
 ) {
     abstract val message: String
+    abstract val editorHint: String
 
     class Syntax(
         issue: JavaLevelIssue,
-        version: Int,
-    ) : JavaAgentFinding(issue.range, issue.fix != null) {
+        level: LanguageLevel,
+    ) : JavaAgentFinding(issue.range, issue.fix != null, issue.highlightRange) {
+        private val version = level.version.toInt()
         val feature = issue.feature
         val previewAvailable = feature.available(version, true)
         override val message =
             "${feature.title} · Java ${feature.since}+" + if (previewAvailable) " or Java $version preview" else ""
+        override val editorHint =
+            buildString {
+                append("${feature.title} · Requires Java ${feature.since}+")
+                if (previewAvailable) append(" or Java $version preview")
+                append(" · Build level Java $version")
+                if (level.preview) append(" preview")
+                if (level.estimated) append(" (estimated)")
+            }
     }
 
     class PlatformApi(
         issue: JavaApiIssue,
         release: Int,
-    ) : JavaAgentFinding(issue.range, canRequestFix = true) {
+        inferred: Boolean,
+    ) : JavaAgentFinding(issue.range, canRequestFix = true, highlightRange = issue.highlightRange) {
         val symbol = issue.symbol
         override val message = "$symbol unavailable in the Java $release API"
+        override val editorHint = message + if (inferred) " (target inferred from source)" else ""
     }
 }
 
@@ -179,10 +192,12 @@ private fun renderValidation(
     page: Int,
 ): JavaAgentValidation {
     val api = level.platformApi
-    val version = level.version.toInt()
     val findings =
-        syntax.map { JavaAgentFinding.Syntax(it, version) } +
-            apis.issues.map { JavaAgentFinding.PlatformApi(it, requireNotNull(api).release) }
+        syntax.map { JavaAgentFinding.Syntax(it, level) } +
+            apis.issues.map {
+                requireNotNull(api)
+                JavaAgentFinding.PlatformApi(it, api.release, api.inferredFromSource)
+            }
     var line = 1
     var lineStart = 0
     var newline = source.indexOf('\n')
