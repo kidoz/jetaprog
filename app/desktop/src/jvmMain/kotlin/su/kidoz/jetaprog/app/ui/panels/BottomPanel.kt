@@ -129,7 +129,9 @@ public fun BottomPanel(
                 BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
                 else -> Dimensions.bottomPanelMinHeight.dp
             }
-        val limit = (available - editorMinimum).coerceIn(Spacing.none.dp, Dimensions.bottomPanelMaxHeight.dp)
+        // Full-screen terminal applications adapt to the actual PTY rows. Allow a taller user resize.
+        val room = (available - editorMinimum).coerceAtLeast(Spacing.none.dp)
+        val limit = if (selectedTab == BottomTab.TERMINAL) room else minOf(room, Dimensions.bottomPanelMaxHeight.dp)
         val minimum = minOf(preferredMinimum, limit)
         val automatic =
             if (selectedTab == BottomTab.DATABASE && constraints.hasBoundedHeight) {

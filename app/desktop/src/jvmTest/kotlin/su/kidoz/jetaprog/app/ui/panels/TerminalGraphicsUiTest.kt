@@ -70,6 +70,26 @@ class TerminalGraphicsUiTest {
             }
         }
 
+    @Test
+    fun tallTerminalRestoresEnoughRowsForFullScreenGraphics() =
+        runComposeUiTest {
+            var rows = 0
+            setContent {
+                Box(Modifier.requiredSize(900.dp, 900.dp)) {
+                    BottomPanel(
+                        selectedTab = BottomTab.TERMINAL,
+                        initialHeight = 720,
+                        problemsCount = 0,
+                        onSelectTab = {},
+                        onClose = {},
+                    ) {
+                        Terminal("shell") { if (it is TerminalIntent.ResizeTerminal) rows = it.rows }
+                    }
+                }
+            }
+            runOnIdle { assertTrue(rows >= 36, "Expected at least 36 PTY rows, got $rows") }
+        }
+
     @Composable
     private fun Terminal(
         output: String,
