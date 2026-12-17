@@ -16,11 +16,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
+import su.kidoz.jetaprog.app.project.gitignorePathAt
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
 import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.common.completion.CompletionContext
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.completion.CompletionSource
 import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.completion.usageKey
@@ -2758,6 +2760,10 @@ public class EditorViewModel(
                 requestCompletion(CompletionTriggerKind.TriggerCharacter, character, prefix)
             }
 
+            currentState.languageId == LanguageId.GITIGNORE && !character.isISOControl() -> {
+                requestCompletion(CompletionTriggerKind.Invoked, null, null, automatic = true)
+            }
+
             character.isLetterOrDigit() || character == '_' -> {
                 val previous = currentState.completionState
                 // requestCompletion already narrows the visible list. Filtering here too ranked
@@ -2814,12 +2820,19 @@ public class EditorViewModel(
             activeSmartExpectedType = null
         }
 
-        // Prefer override from UI to avoid stale content during async updates
+        // The text field supplies an identifier prefix, which stops at dots and hyphens.
         val filterText =
-            filterTextOverride
-                ?: currentState.completionState.filterText.ifEmpty {
-                    extractCurrentIdentifierPrefix()
-                }
+            if (currentState.languageId == LanguageId.GITIGNORE) {
+                val offset = positionToOffset(currentState.content, currentState.cursor.position)
+                val path = gitignorePathAt(currentState.content, offset) ?: return dismissCompletion()
+                if (automatic && path.prefix.isEmpty()) return dismissCompletion()
+                path.prefix
+            } else {
+                filterTextOverride
+                    ?: currentState.completionState.filterText.ifEmpty {
+                        extractCurrentIdentifierPrefix()
+                    }
+            }
 
         // Typing is debounced so a burst of keystrokes costs one provider round trip;
         // an explicit request (Ctrl+Space) goes out at once.
@@ -2911,7 +2924,7 @@ public class EditorViewModel(
                 // Apply latest filter to the items (may have updated while request was in flight)
                 val activeFilter = currentState.completionState.filterText
                 val filteredItems =
-                    if (activeFilter.isNotEmpty()) {
+                    if (activeFilter.isNotEmpty() || currentState.languageId == LanguageId.GITIGNORE) {
                         completionController.filterItems(completionItems, activeFilter)
                     } else {
                         // Nothing typed: every item stays available, only ranked.
@@ -3228,7 +3241,16 @@ public class EditorViewModel(
             serverRange?.let { range ->
                 positionToOffset(content, range.start.line, range.start.column) to
                     positionToOffset(content, range.end.line, range.end.column)
-            } ?: completionController.getReplacementRange(content, cursorOffset, includeSuffix = replaceSuffix)
+            } ?: if (currentState.languageId == LanguageId.GITIGNORE && item.source == CompletionSource.FilePaths) {
+                // A locally filtered match may have been produced before the latest keystroke.
+                val path = gitignorePathAt(content, cursorOffset) ?: return dismissCompletion()
+                var end = cursorOffset
+                while (replaceSuffix && end < content.length && content[end] !in "/\r\n") end++
+                if (item.insertText.endsWith('/') && content.getOrNull(end) == '/') end++
+                cursorOffset - path.prefix.length to end
+            } else {
+                completionController.getReplacementRange(content, cursorOffset, includeSuffix = replaceSuffix)
+            }
 
         // Get current line's indentation
         val currentLineStart = content.lastIndexOf('\n', replaceStart - 1) + 1
@@ -3425,6 +3447,15 @@ public class EditorViewModel(
     }
 
     private fun updateCompletionFilter(filterText: String) {
+        if (currentState.languageId == LanguageId.GITIGNORE) {
+            // Backspace can cross a directory separator, invalidating the old list.
+            val popup = currentState.completionState
+            if (popup.isVisible || popup.filterText.isNotEmpty()) {
+                dismissCompletion()
+                requestCompletion(CompletionTriggerKind.Invoked, null, null, automatic = true)
+            }
+            return
+        }
         completionSelectionMoved = false
         val smartExpected = activeSmartExpectedType
         // The server truncated its answer, so the items it withheld can only be obtained by

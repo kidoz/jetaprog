@@ -65,6 +65,7 @@ import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.project.ProjectFileActions
+import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
 import su.kidoz.jetaprog.app.quickfix.KotlinQuickFixService
 import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
@@ -824,6 +825,7 @@ public class ProjectSession(
         }
         // Keep embedded servers in step with the editor, as the external ones already are.
         languageRegistry.addDocumentSyncListener(EmbeddedServerDocumentSync(embeddedServerRegistry))
+        languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
 
         // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
         val sqlCompletionProvider = SqlDatabaseCompletionProvider { databaseViewModel.state.value }

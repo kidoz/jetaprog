@@ -22,6 +22,8 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 ### Code editor
 - Syntax highlighting with incremental hand-written lexers and LSP semantic overlays
 - Code completion, signature help, and hover information
+- In `.gitignore`, type a filename or press Ctrl+Space to suggest files and folders,
+  including hidden and untracked entries. Type `/` after a folder name to see its contents.
 - Find & replace with case / whole-word / regex options and live match highlighting
 - Project-wide find in files, plus replace in files with a confirmation dialog
   (files open with unsaved changes are skipped and clean buffers reload automatically)
