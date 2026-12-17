@@ -12,13 +12,16 @@ import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.DockerComposeSettings
 import su.kidoz.jetaprog.configuration.DockerRunSettings
+import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.SpringBootDevServerSettings
 import su.kidoz.jetaprog.configuration.SpringBootSettings
 import su.kidoz.jetaprog.configuration.TomcatLocalSettings
 import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.configuration.gradleCommand
+import su.kidoz.jetaprog.configuration.launchEnvironment
 import su.kidoz.jetaprog.configuration.mavenCommand
+import su.kidoz.jetaprog.configuration.pythonProblem
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
@@ -99,6 +102,10 @@ public class ExecutionOrchestrator(
         workspacePath: String,
     ) {
         try {
+            session.configuration.settings.pythonProblem?.let {
+                session.setResult(ExecutionResult.Failure(it))
+                return
+            }
             // Execute before-launch tasks
             val beforeLaunchTasks = session.configuration.beforeLaunch
             if (beforeLaunchTasks.isNotEmpty()) {
@@ -399,8 +406,13 @@ public class ExecutionOrchestrator(
             buildList {
                 add(settings.pythonInterpreter)
                 addAll(settings.interpreterArguments)
-                val module = settings.module
-                if (module != null) {
+                val module = settings.module?.takeIf { it.isNotBlank() }
+                val script = settings.consoleScript
+                if (!script.isNullOrBlank()) {
+                    add("-c")
+                    add(PYTHON_ENTRY_POINT)
+                    add(script)
+                } else if (module != null) {
                     add("-m")
                     add(module)
                 } else {
@@ -409,22 +421,10 @@ public class ExecutionOrchestrator(
                 addAll(settings.scriptArguments)
             }
 
-        val environment = settings.environment.toMutableMap()
-        if (settings.pythonPath.isNotEmpty()) {
-            val pythonPath = settings.pythonPath.joinToString(System.getProperty("path.separator"))
-            val existingPythonPath = environment["PYTHONPATH"]
-            environment["PYTHONPATH"] =
-                if (existingPythonPath != null) {
-                    "$pythonPath${System.getProperty("path.separator")}$existingPythonPath"
-                } else {
-                    pythonPath
-                }
-        }
-
         return ProcessConfig(
             command = command,
             workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = environment,
+            environment = settings.launchEnvironment(),
         )
     }
 
@@ -443,6 +443,7 @@ public class ExecutionOrchestrator(
             command = command,
             workingDirectory = settings.workingDirectory ?: workspacePath,
             environment = settings.environment,
+            unsetEnvironment = setOf("VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "POETRY_ACTIVE"),
         )
     }
 

@@ -9,7 +9,23 @@ package su.kidoz.jetaprog.configuration
 public class ConfigurationManager(
     private val storage: ConfigurationStorage,
 ) {
+    private var generated = emptySet<ConfigurationId>()
     private var projectPath: String = ""
+
+    /** Rebuilds the transient Python entries while preserving saved and user-edited targets. */
+    public fun refreshPython(targets: List<RunConfiguration>): ConfigurationState {
+        val saved = state.configurations.filterNot { it.id in generated }
+        val fresh = targets.filter { target -> saved.none { it.id == target.id || it.name == target.name } }
+        generated = fresh.mapTo(mutableSetOf()) { it.id }
+        val all = saved + fresh
+        state =
+            state.copy(
+                configurations = all,
+                activeConfigurationId = state.activeConfigurationId?.takeIf { id -> all.any { it.id == id } },
+            )
+        return state
+    }
+
     private var state: ConfigurationState = ConfigurationState()
 
     /**
@@ -17,6 +33,7 @@ public class ConfigurationManager(
      */
     public suspend fun initialize(projectPath: String): Result<ConfigurationState> {
         this.projectPath = projectPath
+        generated = emptySet()
 
         return storage
             .load(projectPath)
@@ -96,7 +113,7 @@ public class ConfigurationManager(
                 set(index, configuration)
             }
 
-        return saveState(state.copy(configurations = newConfigurations))
+        return saveState(state.copy(configurations = newConfigurations), configuration.id)
     }
 
     /**
@@ -269,16 +286,25 @@ public class ConfigurationManager(
             settings = ConfigurationSettings.Application(executablePath = executablePath),
         )
 
-    private suspend fun saveState(candidate: ConfigurationState): Result<ConfigurationState> {
+    private suspend fun saveState(
+        candidate: ConfigurationState,
+        edited: ConfigurationId? = null,
+    ): Result<ConfigurationState> {
+        val transient = generated.filterNot { it == edited }.toSet()
         val data =
             ConfigurationStorageData(
-                configurations = candidate.configurations.filter { !it.isTemporary || it.storeAsProjectFile },
+                configurations =
+                    candidate.configurations.filter {
+                        it.id !in transient &&
+                            (!it.isTemporary || it.storeAsProjectFile)
+                    },
                 activeConfigurationId = candidate.activeConfigurationId,
                 recentConfigurationIds = candidate.recentConfigurationIds,
             )
 
         // A failed write must leave the previous list intact so the same draft can be retried.
         return storage.save(projectPath, data).map {
+            generated = transient
             state = candidate
             candidate
         }

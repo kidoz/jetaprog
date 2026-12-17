@@ -1,4 +1,5 @@
 package su.kidoz.jetaprog.configuration.discovery
+import su.kidoz.jetaprog.build.python.PythonManifest
 
 /**
  * Detected project type based on project files.
@@ -60,6 +61,8 @@ public data class DetectedProject(
     val mainEntry: String? = null,
     /** Additional metadata about the project. */
     val metadata: Map<String, String> = emptyMap(),
+    /** Python metadata used to construct runnable targets. */
+    val python: PythonManifest? = null,
 )
 
 internal const val NODE_PACKAGE_MANAGER_METADATA_KEY: String = "node.packageManager"

@@ -68,18 +68,12 @@ public class ConfigurationDiscovery(
                 createMesonConfigurations(project, existingNames)
             }
 
-            ProjectType.POETRY -> {
-                createPoetryConfigurations(project, existingNames)
-            }
-
-            ProjectType.UV -> {
-                createUvConfigurations(project, existingNames)
-            }
-
             ProjectType.DOTNET -> {
                 createDotNetConfigurations(project, existingNames)
             }
 
+            ProjectType.UV,
+            ProjectType.POETRY,
             ProjectType.PYTHON_PYPROJECT,
             ProjectType.PYTHON_SETUP,
             -> {
@@ -552,98 +546,6 @@ public class ConfigurationDiscovery(
         return configs
     }
 
-    private fun createPoetryConfigurations(
-        project: DetectedProject,
-        existingNames: Set<String>,
-    ): List<RunConfiguration> {
-        val configs = mutableListOf<RunConfiguration>()
-        val baseName = project.projectName ?: "Poetry"
-
-        // Create poetry run configuration
-        val runName = "$baseName Run"
-        if (runName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = runName,
-                    type = ConfigurationType.POETRY,
-                    isTemporary = false,
-                    settings =
-                        ConfigurationSettings.Poetry(
-                            command = PoetryCommand.RUN,
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        // Create poetry install configuration
-        val installName = "$baseName Install"
-        if (installName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = installName,
-                    type = ConfigurationType.POETRY,
-                    isTemporary = true,
-                    settings =
-                        ConfigurationSettings.Poetry(
-                            command = PoetryCommand.INSTALL,
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        return configs
-    }
-
-    private fun createUvConfigurations(
-        project: DetectedProject,
-        existingNames: Set<String>,
-    ): List<RunConfiguration> {
-        val configs = mutableListOf<RunConfiguration>()
-        val baseName = project.projectName ?: "UV"
-
-        // Create uv run configuration
-        val runName = "$baseName Run"
-        if (runName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = runName,
-                    type = ConfigurationType.UV,
-                    isTemporary = false,
-                    settings =
-                        ConfigurationSettings.Uv(
-                            command = UvCommand.RUN,
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        // Create uv sync configuration
-        val syncName = "$baseName Sync"
-        if (syncName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = syncName,
-                    type = ConfigurationType.UV,
-                    isTemporary = true,
-                    settings =
-                        ConfigurationSettings.Uv(
-                            command = UvCommand.SYNC,
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        return configs
-    }
-
     private fun createDotNetConfigurations(
         project: DetectedProject,
         existingNames: Set<String>,
@@ -757,33 +659,113 @@ public class ConfigurationDiscovery(
         return configs
     }
 
+    /** Refreshes only Python targets, leaving other project types unchanged. */
+    public suspend fun pythonConfigurations(
+        root: String,
+        existing: Set<String> = emptySet(),
+    ): List<RunConfiguration> = projectDetector.detectPython(root).flatMap { createPythonConfigurations(it, existing) }
+
     private fun createPythonConfigurations(
         project: DetectedProject,
         existingNames: Set<String>,
-    ): List<RunConfiguration> {
-        val configs = mutableListOf<RunConfiguration>()
-        val baseName = project.projectName ?: "Python"
+    ): List<RunConfiguration> =
+        buildList {
+            val root = project.rootPath
+            val manifest = project.python
+            val base = project.projectName ?: "Python"
+            val options =
+                buildList {
+                    if (manifest?.locked == true) add("--locked")
+                    manifest?.member?.let { addAll(listOf("--package", it)) }
+                }
 
-        // Create run configuration if main entry found
-        if (project.mainEntry != null) {
-            val runName = "$baseName Run"
-            if (runName !in existingNames) {
-                configs.add(
+            fun target(
+                label: String,
+                settings: ConfigurationSettings,
+            ) {
+                val name = "$base $label"
+                if (name in existingNames || any { it.name == name }) return
+                val type =
+                    when (settings) {
+                        is ConfigurationSettings.Uv -> ConfigurationType.UV
+                        is ConfigurationSettings.Poetry -> ConfigurationType.POETRY
+                        else -> ConfigurationType.PYTHON
+                    }
+                add(
                     RunConfiguration(
-                        id = ConfigurationId.generate(),
-                        name = runName,
-                        type = ConfigurationType.PYTHON,
-                        isTemporary = false,
-                        settings =
-                            ConfigurationSettings.Python(
-                                scriptPath = project.mainEntry,
-                                workingDirectory = project.rootPath,
-                            ),
+                        id = ConfigurationId("python:$root:$label"),
+                        name = name,
+                        type = type,
+                        settings = settings,
+                        storeAsProjectFile = false,
                     ),
                 )
             }
-        }
 
-        return configs
-    }
+            fun run(
+                label: String,
+                args: List<String>,
+                direct: ConfigurationSettings.Python,
+            ) {
+                val settings =
+                    when (project.type) {
+                        ProjectType.UV -> {
+                            ConfigurationSettings.Uv(
+                                UvCommand.RUN,
+                                options + args,
+                                workingDirectory = root,
+                            )
+                        }
+
+                        ProjectType.POETRY -> {
+                            ConfigurationSettings.Poetry(
+                                PoetryCommand.RUN,
+                                args,
+                                workingDirectory = root,
+                            )
+                        }
+
+                        else -> {
+                            direct
+                        }
+                    }
+                target(label, settings)
+            }
+
+            project.mainEntry?.let { path ->
+                run("Run", listOf("python", path), ConfigurationSettings.Python(path, workingDirectory = root))
+            }
+            project.metadata["module"]?.let { module ->
+                target(
+                    "Run -m $module",
+                    ConfigurationSettings.Python(
+                        scriptPath = "",
+                        module = module,
+                        workingDirectory = root,
+                        pythonPath = listOfNotNull(project.metadata["source"]),
+                    ),
+                )
+            }
+            for (script in manifest?.project?.scripts.orEmpty()) {
+                if (script.name.startsWith("-") || script.name.isBlank() || manifest?.packageMode == false) continue
+                run(
+                    "Run ${script.name}",
+                    listOf(script.name),
+                    ConfigurationSettings.Python(
+                        scriptPath = "",
+                        consoleScript = script.name,
+                        workingDirectory = root,
+                    ),
+                )
+            }
+            if ("pytest" in project.metadata) {
+                target("pytest", ConfigurationSettings.Python("", module = "pytest", workingDirectory = root))
+            }
+            if (project.type == ProjectType.UV) {
+                target("Sync", ConfigurationSettings.Uv(UvCommand.SYNC, options, workingDirectory = root))
+            }
+            if (project.type == ProjectType.POETRY) {
+                target("Install", ConfigurationSettings.Poetry(PoetryCommand.INSTALL, workingDirectory = root))
+            }
+        }
 }

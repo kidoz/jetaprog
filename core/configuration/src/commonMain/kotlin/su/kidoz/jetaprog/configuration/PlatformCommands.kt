@@ -38,7 +38,7 @@ internal fun mavenCommand(
 }
 
 /** Default Python interpreter for the host platform. */
-internal fun defaultPythonInterpreter(osName: String = System.getProperty("os.name").orEmpty()): String =
+public fun defaultPythonInterpreter(osName: String = System.getProperty("os.name").orEmpty()): String =
     if (isWindowsOs(osName)) WINDOWS_PYTHON_INTERPRETER else UNIX_PYTHON_INTERPRETER
 
 /** True when [osName] names Windows (and never the macOS `Darwin` kernel). */

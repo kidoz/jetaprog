@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import su.kidoz.jetaprog.build.python.PythonBuildTool
+import su.kidoz.jetaprog.build.python.PythonProjects
 import su.kidoz.jetaprog.configuration.NodePackageManager
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
@@ -13,6 +15,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  */
 public class ProjectDetector(
     private val fileSystem: FileSystem,
+    private val pythonProjects: PythonProjects = PythonProjects(fileSystem),
 ) {
     /**
      * Detect all project types in the given directory.
@@ -36,7 +39,7 @@ public class ProjectDetector(
         detectMeson(projectPath)?.let { detected.add(it) }
 
         // Check for Python projects (Poetry, UV, pyproject.toml, setup.py)
-        detectPython(projectPath)?.let { detected.add(it) }
+        detected.addAll(detectPython(projectPath))
 
         // Check for .NET projects (solution or project file)
         detectDotNet(projectPath)?.let { detected.add(it) }
@@ -172,80 +175,69 @@ public class ProjectDetector(
         )
     }
 
-    private suspend fun detectPython(projectPath: String): DetectedProject? {
-        val pyprojectToml = "$projectPath/pyproject.toml"
-        val setupPy = "$projectPath/setup.py"
-        val poetryLock = "$projectPath/poetry.lock"
-        val uvLock = "$projectPath/uv.lock"
+    /** Python discovery is also used by the desktop recommendation and refresh actions. */
+    public suspend fun detectPython(projectPath: String): List<DetectedProject> =
+        pythonProjects.workspace(projectPath).mapNotNull { manifest ->
+            if (manifest.errors.isNotEmpty()) return@mapNotNull null
+            val root = manifest.project.rootPath
+            val setup = fileSystem.exists("$root/setup.py")
+            val main = findPythonMainEntry(root)
+            if (!manifest.isProject && !setup && main == null) return@mapNotNull null
+            val type =
+                when (manifest.project.buildTool) {
+                    PythonBuildTool.UV -> ProjectType.UV
+                    PythonBuildTool.POETRY -> ProjectType.POETRY
+                    else -> if (setup && !manifest.isProject) ProjectType.PYTHON_SETUP else ProjectType.PYTHON_PYPROJECT
+                }
+            val module = manifest.project.name.replace('-', '_')
+            val metadata =
+                buildMap {
+                    if (module.matches(Regex("[a-zA-Z_][a-zA-Z_0-9]*"))) {
+                        if (fileSystem.exists("$root/$module/__main__.py")) put("module", module)
+                        if (fileSystem.exists("$root/src/$module/__main__.py")) {
+                            put("module", module)
+                            put("source", "$root/src")
+                        }
+                    }
+                    if (fileSystem.exists("$root/tests") || fileSystem.exists("$root/pytest.ini") ||
+                        (manifest.project.dependencies + manifest.project.devDependencies).any { it.name == "pytest" }
+                    ) {
+                        put("pytest", "true")
+                    }
+                }
+            DetectedProject(
+                type = type,
+                rootPath = root,
+                detectionFile =
+                    when {
+                        manifest.locked -> {
+                            if (type ==
+                                ProjectType.UV
+                            ) {
+                                "${manifest.workspaceRoot}/uv.lock"
+                            } else {
+                                "$root/poetry.lock"
+                            }
+                        }
 
-        // Check for Poetry first (has poetry.lock or [tool.poetry] in pyproject.toml)
-        if (fileSystem.exists(poetryLock)) {
-            return DetectedProject(
-                type = ProjectType.POETRY,
-                rootPath = projectPath,
-                detectionFile = poetryLock,
-                projectName = extractPythonProjectName(projectPath),
+                        manifest.isProject -> {
+                            "$root/pyproject.toml"
+                        }
+
+                        setup -> {
+                            "$root/setup.py"
+                        }
+
+                        else -> {
+                            main.orEmpty()
+                        }
+                    },
+                projectName = manifest.project.name.ifBlank { null },
+                mainEntry = main,
+                python = manifest,
+                metadata = metadata,
             )
         }
-
-        // Check for UV
-        if (fileSystem.exists(uvLock)) {
-            return DetectedProject(
-                type = ProjectType.UV,
-                rootPath = projectPath,
-                detectionFile = uvLock,
-                projectName = extractPythonProjectName(projectPath),
-            )
-        }
-
-        // Check for pyproject.toml
-        if (fileSystem.exists(pyprojectToml)) {
-            val content = fileSystem.readText(pyprojectToml).getOrNull() ?: ""
-
-            // Detect Poetry by [tool.poetry] section
-            if (content.contains("[tool.poetry]")) {
-                return DetectedProject(
-                    type = ProjectType.POETRY,
-                    rootPath = projectPath,
-                    detectionFile = pyprojectToml,
-                    projectName = extractPythonProjectName(projectPath),
-                )
-            }
-
-            // Detect UV by [tool.uv] section
-            if (content.contains("[tool.uv]")) {
-                return DetectedProject(
-                    type = ProjectType.UV,
-                    rootPath = projectPath,
-                    detectionFile = pyprojectToml,
-                    projectName = extractPythonProjectName(projectPath),
-                )
-            }
-
-            // Generic Python project with pyproject.toml
-            val mainEntry = findPythonMainEntry(projectPath)
-            return DetectedProject(
-                type = ProjectType.PYTHON_PYPROJECT,
-                rootPath = projectPath,
-                detectionFile = pyprojectToml,
-                projectName = extractPythonProjectName(projectPath),
-                mainEntry = mainEntry,
-            )
-        }
-
-        // Check for setup.py (legacy Python)
-        if (fileSystem.exists(setupPy)) {
-            val mainEntry = findPythonMainEntry(projectPath)
-            return DetectedProject(
-                type = ProjectType.PYTHON_SETUP,
-                rootPath = projectPath,
-                detectionFile = setupPy,
-                mainEntry = mainEntry,
-            )
-        }
-
-        return null
-    }
 
     private suspend fun detectDotNet(projectPath: String): DetectedProject? {
         val solutionFiles = findDescendantFiles(projectPath, DOTNET_SCAN_DEPTH, ".sln", ".slnx")
@@ -519,24 +511,6 @@ public class ProjectDetector(
         // Match project('name', ...) or project("name", ...)
         val pattern = """project\s*\(\s*['"]([^'"]+)['"]""".toRegex()
         return pattern.find(content)?.groupValues?.get(1)
-    }
-
-    private suspend fun extractPythonProjectName(projectPath: String): String? {
-        val pyprojectToml = "$projectPath/pyproject.toml"
-        val content = fileSystem.readText(pyprojectToml).getOrNull() ?: return null
-
-        // Try [project] name first
-        val projectPattern = """\[project\][^\[]*name\s*=\s*["']([^"']+)["']""".toRegex(RegexOption.DOT_MATCHES_ALL)
-        projectPattern
-            .find(content)
-            ?.groupValues
-            ?.get(1)
-            ?.let { return it }
-
-        // Try [tool.poetry] name
-        val poetryPattern =
-            """\[tool\.poetry\][^\[]*name\s*=\s*["']([^"']+)["']""".toRegex(RegexOption.DOT_MATCHES_ALL)
-        return poetryPattern.find(content)?.groupValues?.get(1)
     }
 
     private suspend fun findPythonMainEntry(projectPath: String): String? {

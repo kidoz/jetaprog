@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.configuration.execution
 import su.kidoz.jetaprog.configuration.BeforeLaunchTask
 import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.gradleCommand
+import su.kidoz.jetaprog.configuration.managerProblem
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 
 /**
@@ -44,11 +45,13 @@ public class TaskExecutor(
             }
 
             is BeforeLaunchTask.PoetryTask -> {
-                executePoetryTask(task, workspacePath)
+                managerProblem(task.command.value, task.arguments)?.let { TaskResult.Failure(it) }
+                    ?: executePoetryTask(task, workspacePath)
             }
 
             is BeforeLaunchTask.UvTask -> {
-                executeUvTask(task, workspacePath)
+                managerProblem(task.command.value, task.arguments)?.let { TaskResult.Failure(it) }
+                    ?: executeUvTask(task, workspacePath)
             }
 
             is BeforeLaunchTask.RunConfiguration -> {

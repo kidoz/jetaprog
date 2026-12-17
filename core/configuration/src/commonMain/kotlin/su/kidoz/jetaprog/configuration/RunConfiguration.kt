@@ -306,6 +306,8 @@ public sealed interface ConfigurationSettings {
         val pythonPath: List<String> = emptyList(),
         /** Module run mode (-m module). */
         val module: String? = null,
+        /** Installed console entry point, resolved inside the selected environment. */
+        val consoleScript: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -857,6 +859,14 @@ public enum class PoetryCommand(
     /** Export to requirements.txt. */
     @SerialName("export")
     EXPORT("export", "Export"),
+
+    /** Synchronize the environment to the lock. */
+    @SerialName("sync")
+    SYNC("sync", "Sync"),
+
+    /** Validate the manifest and lock. */
+    @SerialName("check")
+    CHECK("check", "Check"),
 
     /** Open shell in virtual environment. */
     @SerialName("shell")

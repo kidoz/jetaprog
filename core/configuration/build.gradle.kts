@@ -9,6 +9,7 @@ kotlin {
             dependencies {
                 api(project(":core:common"))
                 api(project(":core:platform"))
+                api(projects.buildSystem.python)
                 implementation(libs.coroutines.core)
                 implementation(libs.serialization.json)
             }
