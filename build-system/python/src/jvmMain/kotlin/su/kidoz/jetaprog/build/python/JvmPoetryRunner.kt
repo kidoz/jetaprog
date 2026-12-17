@@ -27,7 +27,7 @@ public class JvmPoetryRunner(
     ): Result<Flow<PythonOutput>> =
         runCommand(project) {
             add("install")
-            if (!withDev) add("--no-dev")
+            if (!withDev) addAll(listOf("--only", "main"))
             extras.forEach { add("--extras=$it") }
             if (noRoot) add("--no-root")
         }
@@ -40,8 +40,7 @@ public class JvmPoetryRunner(
     ): Result<Flow<PythonOutput>> =
         runCommand(project) {
             add("add")
-            if (dev) add("--dev")
-            group?.let { add("--group=$it") }
+            (group ?: "dev".takeIf { dev })?.let { add("--group=$it") }
             addAll(packages)
         }
 
@@ -53,8 +52,7 @@ public class JvmPoetryRunner(
     ): Result<Flow<PythonOutput>> =
         runCommand(project) {
             add("remove")
-            if (dev) add("--dev")
-            group?.let { add("--group=$it") }
+            (group ?: "dev".takeIf { dev })?.let { add("--group=$it") }
             addAll(packages)
         }
 
@@ -109,7 +107,7 @@ public class JvmPoetryRunner(
     ): Result<Flow<PythonOutput>> =
         runCommand(project) {
             add("lock")
-            if (noUpdate) add("--no-update")
+            if (!noUpdate) add("--regenerate")
         }
 
     override suspend fun export(
@@ -124,7 +122,7 @@ public class JvmPoetryRunner(
             add(format)
             add("-o")
             add(outputPath)
-            if (withDev) add("--dev")
+            if (withDev) add("--with=dev")
         }
 
     override suspend fun envInfo(project: PythonProject): Result<Flow<PythonOutput>> =

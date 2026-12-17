@@ -146,12 +146,12 @@ public interface PoetryRunner {
      * Equivalent to: `poetry lock`
      *
      * @param project The Python project.
-     * @param noUpdate Whether to skip updating dependencies (just regenerate lock).
+     * @param noUpdate Keep locked versions unless regeneration is explicitly requested.
      * @return A flow of output from the lock operation.
      */
     public suspend fun lock(
         project: PythonProject,
-        noUpdate: Boolean = false,
+        noUpdate: Boolean = true,
     ): Result<Flow<PythonOutput>>
 
     /**

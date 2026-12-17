@@ -201,7 +201,7 @@ public interface UvRunner {
     /**
      * Runs a Python script.
      *
-     * Equivalent to: `uv run python <script>`
+     * Equivalent to: `uv run --script <script>`
      *
      * @param project The Python project.
      * @param script Path to the Python script.

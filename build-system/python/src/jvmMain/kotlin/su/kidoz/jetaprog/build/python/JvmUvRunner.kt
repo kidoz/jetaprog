@@ -157,7 +157,7 @@ public class JvmUvRunner(
     ): Result<Flow<PythonOutput>> =
         runCommand(project) {
             add("run")
-            add("python")
+            add("--script")
             add(script)
             addAll(args)
         }
