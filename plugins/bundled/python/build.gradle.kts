@@ -20,6 +20,7 @@ kotlin {
             dependencies {
                 // Platform-specific process execution
                 implementation(projects.core.platform)
+                implementation(projects.buildSystem.python)
                 implementation(libs.kotlin.logging)
             }
         }
