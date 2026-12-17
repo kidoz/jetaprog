@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.RunOutputType
+import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
@@ -84,13 +85,17 @@ class ConfigurationAvailabilityTest {
                     settings = DockerBuildSettings(imageName = "app"),
                 )
             val manager = mockk<ConfigurationManager>()
+            val discovery = mockk<ConfigurationDiscovery>()
+            coEvery { discovery.pythonConfigurations("/project") } returns emptyList()
+            every { manager.refreshPython(emptyList()) } returns
+                ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
             coEvery { manager.initialize(any()) } returns
                 Result.success(
                     ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id),
                 )
             val executor = mockk<ProcessExecutor>()
             val debugger = mockk<DebugService>()
-            val vm = ConfigurationViewModel(manager, executor, mockk(), mockk(), mockk(), debugger)
+            val vm = ConfigurationViewModel(manager, executor, mockk(), discovery, mockk(), debugger)
             try {
                 vm.perform(ConfigurationIntent.Initialize("/project"))
                 vm.perform(ConfigurationIntent.RunActive)
@@ -129,11 +134,15 @@ class ConfigurationAvailabilityTest {
                 )
             val state = ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
             val manager = mockk<ConfigurationManager>()
+            val discovery = mockk<ConfigurationDiscovery>()
+            coEvery { discovery.pythonConfigurations("/project") } returns emptyList()
+            every { manager.refreshPython(emptyList()) } returns
+                ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
             coEvery { manager.initialize(any()) } returns Result.success(state)
             coEvery { manager.selectConfiguration(config.id) } returns Result.success(state)
             val executor = mockk<ProcessExecutor>()
             coEvery { executor.start(any()) } returns Result.failure(IllegalStateException("Executable missing"))
-            val vm = ConfigurationViewModel(manager, executor, mockk(), mockk(), mockk(), mockk())
+            val vm = ConfigurationViewModel(manager, executor, mockk(), discovery, mockk(), mockk())
             try {
                 vm.perform(ConfigurationIntent.Initialize("/project"))
                 vm.perform(ConfigurationIntent.RunActive)

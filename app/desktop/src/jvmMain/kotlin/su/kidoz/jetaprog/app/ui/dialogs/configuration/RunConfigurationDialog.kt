@@ -96,7 +96,10 @@ import su.kidoz.jetaprog.configuration.GoDebugMode
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JavaCommand
 import su.kidoz.jetaprog.configuration.NodePackageManager
+import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.UvCommand
+import su.kidoz.jetaprog.configuration.pythonProblem
 
 /**
  * Dialog for editing run configurations.
@@ -215,6 +218,7 @@ public fun RunConfigurationDialog(
                         key(editingConfig?.id) {
                             ConfigurationEditorPanel(
                                 configuration = editingConfig,
+                                poetryPlugins = state.poetryPlugins,
                                 nameError = nameError,
                                 onRecommended = onCreateRecommended,
                                 onCreateNew = onCreateNew,
@@ -563,6 +567,7 @@ private fun ConfigurationTypeChooser(
 @Composable
 private fun ConfigurationEditorPanel(
     configuration: RunConfiguration?,
+    poetryPlugins: Set<PoetryCommand>,
     nameError: String?,
     onRecommended: () -> Unit,
     onCreateNew: (ConfigurationType) -> Unit,
@@ -661,6 +666,7 @@ private fun ConfigurationEditorPanel(
 
             is ConfigurationSettings.Poetry -> {
                 PoetrySettingsEditor(
+                    plugins = poetryPlugins,
                     settings = settings,
                     onSettingsChange = { onConfigurationChange(configuration.copy(settings = it)) },
                 )
@@ -1072,6 +1078,26 @@ private fun CompoundSettingsEditor(
 }
 
 @Composable
+private fun PythonArguments(
+    arguments: List<String>,
+    problem: String?,
+    onChange: (List<String>) -> Unit,
+) {
+    var draft by remember { mutableStateOf(renderPythonArguments(arguments)) }
+    IntelliJTextField(
+        value = draft,
+        onValueChange = {
+            draft = it
+            onChange(parsePythonArguments(it))
+        },
+        label = "Arguments",
+        error = problem,
+        placeholder = "Quote arguments containing spaces",
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 private fun PythonSettingsEditor(
     settings: ConfigurationSettings.Python,
     onSettingsChange: (ConfigurationSettings.Python) -> Unit,
@@ -1093,22 +1119,9 @@ private fun PythonSettingsEditor(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        IntelliJTextField(
-            value = settings.scriptArguments.joinToString(" "),
-            onValueChange = {
-                onSettingsChange(
-                    settings.copy(
-                        scriptArguments =
-                            it.split(" ").filter { arg ->
-                                arg.isNotBlank()
-                            },
-                    ),
-                )
-            },
-            label = "Script arguments:",
-            placeholder = "--arg1 value1 --arg2 value2",
-            modifier = Modifier.fillMaxWidth(),
-        )
+        PythonArguments(settings.scriptArguments, settings.pythonProblem) {
+            onSettingsChange(settings.copy(scriptArguments = it))
+        }
 
         IntelliJTextField(
             value = settings.workingDirectory ?: "",
@@ -1125,37 +1138,37 @@ private fun PythonSettingsEditor(
             placeholder = "Optional: module name (e.g., pytest)",
             modifier = Modifier.fillMaxWidth(),
         )
+        IntelliJTextField(
+            value = settings.consoleScript.orEmpty(),
+            onValueChange = { onSettingsChange(settings.copy(consoleScript = it.ifBlank { null })) },
+            label = "Installed entry point",
+            placeholder = "Optional command from project.scripts",
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
 @Composable
 private fun PoetrySettingsEditor(
+    plugins: Set<PoetryCommand>,
     settings: ConfigurationSettings.Poetry,
     onSettingsChange: (ConfigurationSettings.Poetry) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        Text(
-            text = "Command: ${settings.command.displayName}",
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-        )
-
-        IntelliJTextField(
-            value = settings.arguments.joinToString(" "),
-            onValueChange = {
-                onSettingsChange(
-                    settings.copy(
-                        arguments =
-                            it.split(" ").filter { arg ->
-                                arg.isNotBlank()
-                            },
-                    ),
-                )
-            },
-            label = "Arguments:",
-            placeholder = "Additional arguments",
+        IntelliJDropdown(
+            selectedItem = settings.command,
+            items =
+                PoetryCommand.entries.filter {
+                    it == settings.command || it in plugins || (it != PoetryCommand.SHELL && it != PoetryCommand.EXPORT)
+                },
+            onItemSelected = { onSettingsChange(settings.copy(command = it)) },
+            itemToString = { it.displayName },
+            label = "Command",
             modifier = Modifier.fillMaxWidth(),
         )
+        PythonArguments(settings.arguments, settings.pythonProblem) {
+            onSettingsChange(settings.copy(arguments = it))
+        }
 
         IntelliJTextField(
             value = settings.workingDirectory ?: "",
@@ -1173,28 +1186,17 @@ private fun UvSettingsEditor(
     onSettingsChange: (ConfigurationSettings.Uv) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        Text(
-            text = "Command: ${settings.command.displayName}",
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
-        )
-
-        IntelliJTextField(
-            value = settings.arguments.joinToString(" "),
-            onValueChange = {
-                onSettingsChange(
-                    settings.copy(
-                        arguments =
-                            it.split(" ").filter { arg ->
-                                arg.isNotBlank()
-                            },
-                    ),
-                )
-            },
-            label = "Arguments:",
-            placeholder = "Additional arguments",
+        IntelliJDropdown(
+            selectedItem = settings.command,
+            items = UvCommand.entries.toList(),
+            onItemSelected = { onSettingsChange(settings.copy(command = it)) },
+            itemToString = { it.displayName },
+            label = "Command",
             modifier = Modifier.fillMaxWidth(),
         )
+        PythonArguments(settings.arguments, settings.pythonProblem) {
+            onSettingsChange(settings.copy(arguments = it))
+        }
 
         IntelliJTextField(
             value = settings.workingDirectory ?: "",

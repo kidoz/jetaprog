@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.EXECUTION_OUTPUT_LIMIT
 import su.kidoz.jetaprog.app.appendOutputLine
 import su.kidoz.jetaprog.app.launchProblem
 import su.kidoz.jetaprog.app.nameProblem
+import su.kidoz.jetaprog.app.python.poetryPlugins
 import su.kidoz.jetaprog.app.validationProblem
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
@@ -35,6 +36,7 @@ import su.kidoz.jetaprog.configuration.GoCommand
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JavaCommand
 import su.kidoz.jetaprog.configuration.NodePackageManager
+import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.RunOutputLine
 import su.kidoz.jetaprog.configuration.RunOutputType
@@ -64,6 +66,7 @@ public class ConfigurationViewModel(
     private val configurationDiscovery: ConfigurationDiscovery,
     private val executionOrchestrator: ExecutionOrchestrator,
     private val debugService: DebugService,
+    private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration = { config, _ -> config },
 ) : MviViewModel<ConfigurationIntent, ConfigurationState, ConfigurationEffect>(ConfigurationState()) {
     private var projectPath: String = ""
     private var debugSessionId: String? = null
@@ -72,6 +75,20 @@ public class ConfigurationViewModel(
 
     override suspend fun handleIntent(intent: ConfigurationIntent) {
         when (intent) {
+            ConfigurationIntent.RefreshPython -> {
+                refreshPython()
+            }
+
+            is ConfigurationIntent.PythonTarget -> {
+                if (currentState.isRunning || executionJob?.isActive == true) return
+                if (intent.debug) {
+                    debugActiveConfiguration(intent.target)
+                } else {
+                    updateState { copy(editorTarget = intent.target) }
+                    executionJob = viewModelScope.launch { runConfiguration(intent.target.id, intent.target) }
+                }
+            }
+
             is ConfigurationIntent.Initialize -> {
                 initialize(intent.projectPath)
             }
@@ -89,7 +106,12 @@ public class ConfigurationViewModel(
             }
 
             is ConfigurationIntent.Run -> {
-                startConfiguration(intent.id)
+                val target = currentState.editorTarget?.takeIf { it.id == intent.id }
+                if (target != null) {
+                    dispatch(ConfigurationIntent.PythonTarget(target))
+                } else {
+                    startConfiguration(intent.id)
+                }
             }
 
             is ConfigurationIntent.Stop -> {
@@ -181,6 +203,8 @@ public class ConfigurationViewModel(
                 // Auto-discover configurations if none exist
                 if (state.configurations.isEmpty()) {
                     discoverConfigurations(projectPath)
+                } else {
+                    refreshPython()
                 }
 
                 emitEffect(ConfigurationEffect.ConfigurationsLoaded(state.configurations.size))
@@ -215,13 +239,21 @@ public class ConfigurationViewModel(
         executionJob = viewModelScope.launch { runConfiguration(id) }
     }
 
-    private suspend fun debugActiveConfiguration() {
-        val activeConfig = currentState.activeConfiguration ?: return
-        val config = currentState.configurations.find { it.id == activeConfig.id } ?: return
+    private suspend fun debugActiveConfiguration(target: RunConfiguration? = null) {
+        val config = target ?: currentState.activeConfiguration ?: return
 
         if (rejectUnavailableConfiguration(config)) return
 
-        selectConfiguration(config.id)
+        val debugTarget =
+            try {
+                prepareTarget(config, true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                emitEffect(ConfigurationEffect.ShowError(error.message ?: "Cannot resolve debug target"))
+                return
+            }
+        if (target == null) selectConfiguration(config.id)
 
         updateState {
             copy(
@@ -234,7 +266,7 @@ public class ConfigurationViewModel(
 
         debugService
             .startDebugSession(
-                configuration = config,
+                configuration = debugTarget,
                 workspacePath = projectPath,
             ).onSuccess { session ->
                 debugSessionId = session.id
@@ -282,18 +314,21 @@ public class ConfigurationViewModel(
     private suspend fun rejectUnavailableConfiguration(config: RunConfiguration): Boolean {
         val reason = config.launchProblem ?: return false
         updateState { copy(error = reason) }
-        if (config.settings is ConfigurationSettings.Application) editConfiguration(config.id)
+        if (config.validationProblem != null) editConfiguration(config.id)
         emitEffect(ConfigurationEffect.ShowError(reason))
         return true
     }
 
-    private suspend fun runConfiguration(id: ConfigurationId) {
-        val config = currentState.configurations.find { it.id == id } ?: return
+    private suspend fun runConfiguration(
+        id: ConfigurationId,
+        target: RunConfiguration? = null,
+    ) {
+        val config = target ?: currentState.configurations.find { it.id == id } ?: return
 
         if (rejectUnavailableConfiguration(config)) return
 
         // Update to recent
-        selectConfiguration(id)
+        if (target == null) selectConfiguration(id)
 
         updateState {
             copy(
@@ -307,7 +342,7 @@ public class ConfigurationViewModel(
 
             val result =
                 try {
-                    executeConfiguration(config)
+                    executeConfiguration(prepareTarget(config, false))
                 } catch (failure: Exception) {
                     Result.failure(failure)
                 }
@@ -376,16 +411,11 @@ public class ConfigurationViewModel(
                 executeMesonRun(settings)
             }
 
-            is ConfigurationSettings.Python -> {
-                executePython(settings)
-            }
-
-            is ConfigurationSettings.Poetry -> {
-                executePoetry(settings)
-            }
-
-            is ConfigurationSettings.Uv -> {
-                executeUv(settings)
+            is ConfigurationSettings.Python,
+            is ConfigurationSettings.Poetry,
+            is ConfigurationSettings.Uv,
+            -> {
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.CargoBuild -> {
@@ -855,75 +885,6 @@ public class ConfigurationViewModel(
         return Result.success(0)
     }
 
-    private suspend fun executePython(settings: ConfigurationSettings.Python): Result<Int> {
-        val command =
-            buildList {
-                add(settings.pythonInterpreter)
-                addAll(settings.interpreterArguments)
-                if (settings.module != null) {
-                    add("-m")
-                    add(settings.module!!)
-                } else {
-                    add(settings.scriptPath)
-                }
-                addAll(settings.scriptArguments)
-            }
-
-        val environment = settings.environment.toMutableMap()
-        if (settings.pythonPath.isNotEmpty()) {
-            val pythonPath = settings.pythonPath.joinToString(System.getProperty("path.separator"))
-            val existingPythonPath = environment["PYTHONPATH"]
-            environment["PYTHONPATH"] =
-                if (existingPythonPath != null) {
-                    "$pythonPath${System.getProperty("path.separator")}$existingPythonPath"
-                } else {
-                    pythonPath
-                }
-        }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executePoetry(settings: ConfigurationSettings.Poetry): Result<Int> {
-        val command =
-            buildList {
-                add("poetry")
-                add(settings.command.value)
-                addAll(settings.arguments)
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeUv(settings: ConfigurationSettings.Uv): Result<Int> {
-        val command =
-            buildList {
-                add("uv")
-                // Handle compound commands like "pip install"
-                settings.command.value
-                    .split(" ")
-                    .forEach { add(it) }
-                addAll(settings.arguments)
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
     private suspend fun executeCargoBuild(settings: ConfigurationSettings.CargoBuild): Result<Int> {
         val command =
             buildList {
@@ -1169,7 +1130,30 @@ public class ConfigurationViewModel(
     }
 
     private fun openDialog(configuration: RunConfiguration? = null) {
-        updateState { copy(isDialogOpen = true, dialogError = null, editingConfiguration = configuration) }
+        updateState {
+            copy(
+                isDialogOpen = true,
+                dialogError = null,
+                editingConfiguration = configuration,
+                poetryPlugins = emptySet(),
+            )
+        }
+        val settings = configuration?.settings as? ConfigurationSettings.Poetry ?: return
+        viewModelScope.launch {
+            val result =
+                processExecutor
+                    .executeRaw(
+                        ProcessConfig(
+                            listOf("poetry", "--no-ansi", "--no-interaction", "list"),
+                            settings.workingDirectory ?: projectPath,
+                            timeoutMillis = 5000,
+                        ),
+                    ).getOrNull()
+            val plugins = poetryPlugins(result?.takeIf { it.isSuccess }?.stdout.orEmpty())
+            updateState {
+                if (editingConfiguration?.id == configuration.id) copy(poetryPlugins = plugins) else this
+            }
+        }
     }
 
     private fun editConfiguration(id: ConfigurationId) {
@@ -1182,8 +1166,16 @@ public class ConfigurationViewModel(
         openDialog(newConfig)
     }
 
-    private fun createRecommendedConfiguration() {
-        val recommendedType = detectRecommendedType() ?: return openDialog()
+    private suspend fun createRecommendedConfiguration() {
+        val recommendedType = detectRecommendedType()
+        if (recommendedType == null) {
+            val suggested = configurationDiscovery.pythonConfigurations(projectPath).firstOrNull()
+            if (suggested != null) {
+                val existing = currentState.configurations.firstOrNull { it.id == suggested.id }
+                return openDialog(existing ?: suggested.copy(id = ConfigurationId.generate()))
+            }
+            return openDialog()
+        }
         val recommendedConfig = createConfigurationForType(recommendedType, recommendedNameForType(recommendedType))
         openDialog(recommendedConfig)
     }
@@ -1206,9 +1198,6 @@ public class ConfigurationViewModel(
         if (hasDotNetProject(root)) return ConfigurationType.DOTNET_RUN
         if (exists("meson.build")) return ConfigurationType.MESON_BUILD
         if (exists("CMakeLists.txt")) return ConfigurationType.CMAKE_BUILD
-        if (exists("uv.lock") || hasPyprojectSection(root, "tool.uv")) return ConfigurationType.UV
-        if (exists("poetry.lock") || hasPyprojectSection(root, "tool.poetry")) return ConfigurationType.POETRY
-
         return null
     }
 
@@ -1226,15 +1215,6 @@ public class ConfigurationViewModel(
                             file.name.endsWith(".dplproj")
                     )
             } ?: false
-
-    private fun hasPyprojectSection(
-        root: File,
-        section: String,
-    ): Boolean {
-        val pyproject = File(root, "pyproject.toml")
-        if (!pyproject.exists()) return false
-        return runCatching { pyproject.readText().contains("[$section]") }.getOrDefault(false)
-    }
 
     private fun createConfigurationForType(
         type: ConfigurationType,
@@ -1311,7 +1291,7 @@ public class ConfigurationViewModel(
                     type = ConfigurationType.POETRY,
                     settings =
                         ConfigurationSettings.Poetry(
-                            command = su.kidoz.jetaprog.configuration.PoetryCommand.RUN,
+                            command = PoetryCommand.RUN,
                         ),
                 )
             }
@@ -1905,6 +1885,14 @@ public class ConfigurationViewModel(
             }
         }
 
+    private suspend fun refreshPython() {
+        if (projectPath.isBlank()) return
+        val newState = configurationManager.refreshPython(configurationDiscovery.pythonConfigurations(projectPath))
+        updateState {
+            copy(configurations = newState.configurations, activeConfigurationId = newState.activeConfigurationId)
+        }
+    }
+
     private suspend fun discoverConfigurations(projectPath: String) {
         val existingNames = currentState.configurations.map { it.name }.toSet()
 
@@ -1917,8 +1905,9 @@ public class ConfigurationViewModel(
 
         // Add all discovered configurations
         for (config in discoveredConfigs) {
-            configurationManager.addConfiguration(config)
+            if (!config.id.value.startsWith("python:")) configurationManager.addConfiguration(config)
         }
+        refreshPython()
 
         // Update state with new configurations
         val newState = configurationManager.getState()
