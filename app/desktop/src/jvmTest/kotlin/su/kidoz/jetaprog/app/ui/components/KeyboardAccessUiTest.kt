@@ -108,9 +108,9 @@ class KeyboardAccessUiTest {
             onNodeWithText("New Window").performClick()
             onNodeWithText("File").performClick()
             onNodeWithText("Recent Projects").performClick()
-            onNodeWithText("/work/atlas", substring = true).assertIsSelected()
+            onNodeWithContentDescription("/work/atlas").assertIsSelected()
             onNode(isPopup()).saveUiArtifacts("file-recent-projects")
-            onNodeWithText("/other/atlas", substring = true).performClick()
+            onNodeWithContentDescription("/other/atlas").performClick()
             runOnIdle { assertEquals(listOf("new", "/other/atlas"), actions) }
         }
 

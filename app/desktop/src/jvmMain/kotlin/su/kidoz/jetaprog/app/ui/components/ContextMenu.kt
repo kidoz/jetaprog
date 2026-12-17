@@ -5,6 +5,7 @@ import androidx.compose.foundation.ContextMenuRepresentation
 import androidx.compose.foundation.ContextMenuState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -48,6 +50,11 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +65,7 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -155,11 +163,33 @@ internal fun CommandPopup(
     modifier: Modifier = Modifier.width(IntrinsicSize.Max),
     initialIndex: Int = NO_SELECTION,
     checkedIndex: Int? = null,
+    submenus: Map<Int, MenuContent> = emptyMap(),
 ) {
     val palette = LocalIntelliJColors.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     var selectedIndex by remember(entries.map { it.label to it.enabled }) { mutableIntStateOf(initialIndex) }
     var keyboard by remember { mutableStateOf(initialIndex != NO_SELECTION) }
+
+    var expanded by remember(entries.map { it.enabled }) { mutableIntStateOf(NO_SELECTION) }
+    var anchorY by remember { mutableIntStateOf(0) }
+    val child = submenus[expanded]
+
+    fun back() {
+        expanded = NO_SELECTION
+        keyboard = true
+    }
+
+    fun activate(index: Int) {
+        val entry = entries.getOrNull(index) ?: return
+        if (!entry.enabled) return
+        if (index in submenus) {
+            selectedIndex = index
+            expanded = index
+        } else {
+            currentOnDismiss()
+            entry.onClick()
+        }
+    }
 
     fun select(index: Int): Boolean {
         keyboard = true
@@ -173,10 +203,19 @@ internal fun CommandPopup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
-            val entry = entries.getOrNull(selectedIndex)
             when {
                 event.type != KeyEventType.KeyDown -> {
                     false
+                }
+
+                child != null -> {
+                    // The focused submenu owns navigation until the user returns to this level.
+                    false
+                }
+
+                event.key == Key.DirectionRight && selectedIndex in submenus -> {
+                    activate(selectedIndex)
+                    true
                 }
 
                 event.key == Key.DirectionDown -> {
@@ -201,10 +240,7 @@ internal fun CommandPopup(
                 }
 
                 event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar -> {
-                    if (entry != null && entry.enabled) {
-                        currentOnDismiss()
-                        entry.onClick()
-                    }
+                    activate(selectedIndex)
                     true
                 }
 
@@ -214,40 +250,67 @@ internal fun CommandPopup(
             }
         },
     ) {
-        Column(
-            modifier =
-                modifier
-                    .popupChrome(Dimensions.cornerRadius.dp)
-                    .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = Spacing.xs.dp),
-        ) {
-            entries.forEachIndexed { index, entry ->
-                if (index > 0 && entry is IdeContextMenuItem && entry.startsGroup) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = Spacing.xs.dp),
-                        thickness = Dimensions.splitterThickness.dp,
-                        color = palette.divider,
-                    )
+        Box {
+            if (child != null) {
+                // Transparent space around the two panels behaves like the rest of the backdrop.
+                Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { currentOnDismiss() } })
+            }
+            Row {
+                Column(
+                    modifier =
+                        modifier
+                            .popupChrome(Dimensions.cornerRadius.dp)
+                            .heightIn(max = Dimensions.popupListMaxHeight.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = Spacing.xs.dp),
+                ) {
+                    entries.forEachIndexed { index, entry ->
+                        if (index > 0 && entry is IdeContextMenuItem && entry.startsGroup) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = Spacing.xs.dp),
+                                thickness = Dimensions.splitterThickness.dp,
+                                color = palette.divider,
+                            )
+                        }
+                        ContextMenuRow(
+                            entry = entry,
+                            highlighted = index == selectedIndex,
+                            keyboard = keyboard && child == null,
+                            submenu = index in submenus,
+                            expanded = expanded == index,
+                            onAnchor = { anchorY = it },
+                            onHover = {
+                                if (expanded != NO_SELECTION && expanded != index) delay(SUBMENU_DELAY_MS)
+                                keyboard = false
+                                selectedIndex = index
+                                if (index in submenus) {
+                                    if (expanded != index) delay(SUBMENU_DELAY_MS)
+                                    // Keyboard navigation can move on while the pointer is stationary.
+                                    if (selectedIndex == index && !keyboard) expanded = index
+                                } else {
+                                    expanded = NO_SELECTION
+                                }
+                            },
+                            checked = checkedIndex?.let { it == index },
+                            onClick = { activate(index) },
+                        )
+                    }
                 }
-                ContextMenuRow(
-                    entry = entry,
-                    highlighted = index == selectedIndex,
-                    keyboard = keyboard,
-                    checked = checkedIndex?.let { it == index },
-                    onHighlight = {
-                        keyboard = false
-                        selectedIndex = index
-                    },
-                    onClick = {
-                        currentOnDismiss()
-                        entry.onClick()
-                    },
-                )
+                if (child != null) {
+                    val top = with(LocalDensity.current) { anchorY.toDp() }
+                    // Keep the parent still when a tall child opens in a short desktop window.
+                    val windowHeight = LocalWindowInfo.current.containerSize.height
+                    val height = with(LocalDensity.current) { windowHeight.toDp() }
+                    val chrome = (Dimensions.titleBarHeight + Dimensions.menuBarHeight).dp
+                    val available = (height - chrome).coerceAtLeast(top + Dimensions.buttonHeight.dp)
+                    Box(Modifier.heightIn(max = available).padding(top = top)) { child(::back, currentOnDismiss) }
+                }
             }
         }
     }
 }
+
+private const val SUBMENU_DELAY_MS = 180L
 
 @Composable
 private fun ContextMenuRow(
@@ -255,7 +318,10 @@ private fun ContextMenuRow(
     highlighted: Boolean,
     keyboard: Boolean,
     checked: Boolean?,
-    onHighlight: () -> Unit,
+    submenu: Boolean,
+    expanded: Boolean,
+    onAnchor: (Int) -> Unit,
+    onHover: suspend () -> Unit,
     onClick: () -> Unit,
 ) {
     val palette = LocalIntelliJColors.current
@@ -263,7 +329,7 @@ private fun ContextMenuRow(
     val isHovered by interactionSource.collectIsHoveredAsState()
     // The pointer moves the highlight too, so the arrows continue from the row under it.
     LaunchedEffect(isHovered) {
-        if (isHovered && entry.enabled) onHighlight()
+        if (isHovered && entry.enabled) onHover()
     }
     val ideEntry = entry as? IdeContextMenuItem
     val focus = remember { FocusRequester() }
@@ -273,7 +339,7 @@ private fun ContextMenuRow(
     val background =
         when {
             !highlighted || !entry.enabled -> Color.Transparent
-            keyboard -> palette.treeSelectionBackground
+            keyboard || expanded -> palette.treeSelectionBackground
             else -> palette.menuItemHover
         }
 
@@ -282,7 +348,21 @@ private fun ContextMenuRow(
             Modifier
                 .fillMaxWidth()
                 .height(Dimensions.popupRowHeight.dp)
-                .background(background)
+                .then(
+                    if (submenu) {
+                        Modifier.onGloballyPositioned {
+                            onAnchor(
+                                it
+                                    .positionInParent()
+                                    .y
+                                    .toInt()
+                                    .coerceAtLeast(0),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ).background(background)
                 .focusRequester(focus)
                 // Published for assistive technology and UI tests.
                 .semantics { selected = checked ?: (highlighted && entry.enabled) }
@@ -310,6 +390,14 @@ private fun ContextMenuRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (submenu) {
+            Icon(
+                Icons.Default.ChevronRight,
+                if (expanded) "Submenu expanded" else "Submenu collapsed",
+                modifier = Modifier.size(Dimensions.iconMd.dp),
+                tint = if (entry.enabled) palette.textPrimary else palette.textDisabled,
+            )
+        }
         ideEntry?.shortcut?.let { shortcut ->
             Text(
                 text = shortcut,

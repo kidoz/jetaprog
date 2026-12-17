@@ -58,11 +58,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
@@ -106,10 +108,12 @@ import su.kidoz.jetaprog.app.ui.components.FileMenu
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
+import su.kidoz.jetaprog.app.ui.components.ManageRecentProjects
 import su.kidoz.jetaprog.app.ui.components.MenuBarItem
 import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
+import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
 import su.kidoz.jetaprog.app.ui.components.ResizableSidebar
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
@@ -184,6 +188,7 @@ import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.app.ui.toolbar.BranchSelector
 import su.kidoz.jetaprog.app.ui.toolbar.RunConfigurationSelector
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeEffect
+import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
 import su.kidoz.jetaprog.app.viewmodel.AgentAttentionLink
 import su.kidoz.jetaprog.app.viewmodel.GitState
@@ -216,6 +221,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.vcs.GitChangeType
+import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -1137,6 +1143,31 @@ private fun MainScreenContent(
 
     val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
     val modals = LocalModalFocus.current
+    var managingRecents by remember(session) { mutableStateOf(false) }
+    val recentActions =
+        RecentProjectActions(
+            refresh = { app.welcomeViewModel.dispatch(WelcomeIntent.CheckFolders) },
+            newWindow = window::openNewWindow,
+            reveal = { path ->
+                coroutineScope.launch {
+                    val revealed =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val desktop = Desktop.getDesktop()
+                                if (desktop.isSupported(Desktop.Action.BROWSE_FILE_DIR)) {
+                                    desktop.browseFileDirectory(File(path))
+                                } else {
+                                    desktop.open(File(path))
+                                }
+                            }.isSuccess
+                        }
+                    if (!revealed) notificationCenter.warning(title = "Could not show project folder", message = path)
+                }
+            },
+            pin = { path, pinned -> app.welcomeViewModel.dispatch(WelcomeIntent.SetPinned(path, pinned)) },
+            remove = { app.welcomeViewModel.dispatch(WelcomeIntent.Remove(it)) },
+            manage = { managingRecents = true },
+        )
     val menuFocus = remember(session) { MenuFocus(app.keymapManager, modals) { editorFocusRequest++ } }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1144,6 +1175,7 @@ private fun MainScreenContent(
         ) {
             // Top menu bar
             IntelliJMenuBar(
+                recentActions = recentActions,
                 menuFocus = menuFocus,
                 lineCommands = lineCommands,
                 gradleState = gradleState,
@@ -2272,6 +2304,13 @@ private fun MainScreenContent(
             )
         }
 
+        if (managingRecents) {
+            val history by app.welcomeViewModel.state.collectAsState()
+            ManageRecentProjects(history.recents.filterNot { it.path == session.projectPath }, recentActions) {
+                managingRecents = false
+            }
+        }
+
         // Rename refactoring (Shift+F6)
         val renamePlan by session.renamePlan.collectAsState()
         RenameDialog(
@@ -2541,6 +2580,7 @@ internal fun ProjectTransitionDialog(
 @Composable
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun IntelliJMenuBar(
+    recentActions: RecentProjectActions,
     menuFocus: MenuFocus,
     lineCommands: EditorLineCommands,
     gradleState: WorkspaceBuild,
@@ -2593,6 +2633,7 @@ private fun IntelliJMenuBar(
         FileMenu(
             modifier = menuFocus.fileModifier,
             shortcut = ::keymapShortcut,
+            recentActions = recentActions,
             recentProjects = welcome.recents.filterNot { it.path == session.projectPath },
             onOpenRecent = { path -> scope.launch { window.requestOpen(path) } },
             onNewWindow = { window.openNewWindow() },

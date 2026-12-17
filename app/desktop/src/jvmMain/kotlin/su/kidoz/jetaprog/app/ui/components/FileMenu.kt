@@ -65,53 +65,44 @@ public fun FileMenu(
     recentProjects: List<RecentProject>,
     onOpenRecent: (String) -> Unit,
     modifier: Modifier = Modifier,
+    recentActions: RecentProjectActions? = null,
     shortcut: (String) -> String? = { DefaultKeymap.getShortcut(it)?.toDisplayString(DefaultKeymap.isMac) },
 ) {
-    var showRecents by remember { mutableStateOf(false) }
-    var height by remember { mutableIntStateOf(0) }
-    Box {
-        MenuBarItem(
-            text = "File",
-            modifier = modifier.onSizeChanged { height = it.height },
-            entries =
-                listOf(
-                    MenuEntry("New Project...", onClick = onNewProject),
-                    MenuEntry("New Window", onClick = onNewWindow),
-                    MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
-                    MenuEntry("Recent Projects", "›", enabled = recentProjects.isNotEmpty()) { showRecents = true },
-                    null,
-                    MenuEntry("Open File...", shortcut(FileActions.OPEN_FILE), onClick = onOpenFile),
-                    null,
-                    MenuEntry("Save", shortcut(FileActions.SAVE), onClick = onSave),
-                    MenuEntry("Save As...", shortcut(FileActions.SAVE_AS), onClick = onSaveAs),
-                    null,
-                    MenuEntry("Settings...", shortcut(FileActions.SETTINGS), onClick = onSettings),
-                    null,
-                    MenuEntry("Close Project", onClick = onCloseProject),
-                ),
-        )
-        if (showRecents) {
-            CommandPopup(
-                offset = IntOffset(0, height),
-                modifier = Modifier.width(Dimensions.dialogMinWidth.dp),
-                entries =
-                    recentProjects.map { project ->
-                        IdeContextMenuItem(
-                            label = "${project.name}  —  ${project.path}",
-                            onClick = { onOpenRecent(project.path) },
-                        )
+    MenuBarItem(
+        text = "File",
+        modifier = modifier,
+        entries =
+            listOf(
+                MenuEntry("New Project...", onClick = onNewProject),
+                MenuEntry("New Window", onClick = onNewWindow),
+                MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
+                MenuEntry(
+                    "Recent Projects",
+                    enabled = recentProjects.isNotEmpty(),
+                    submenu = { back, dismiss ->
+                        RecentProjectsMenu(recentProjects, onOpenRecent, recentActions, back, dismiss)
                     },
-                initialIndex = 0,
-                onDismiss = { showRecents = false },
-            )
-        }
-    }
+                ),
+                null,
+                MenuEntry("Open File...", shortcut(FileActions.OPEN_FILE), onClick = onOpenFile),
+                null,
+                MenuEntry("Save", shortcut(FileActions.SAVE), onClick = onSave),
+                MenuEntry("Save As...", shortcut(FileActions.SAVE_AS), onClick = onSaveAs),
+                null,
+                MenuEntry("Settings...", shortcut(FileActions.SETTINGS), onClick = onSettings),
+                null,
+                MenuEntry("Close Project", onClick = onCloseProject),
+            ),
+    )
 }
+
+internal typealias MenuContent = @Composable (back: () -> Unit, dismiss: () -> Unit) -> Unit
 
 internal data class MenuEntry(
     val label: String,
     val shortcut: String? = null,
     val enabled: Boolean = true,
+    val submenu: MenuContent? = null,
     val onClick: () -> Unit = {},
 )
 
@@ -182,6 +173,12 @@ internal fun MenuBarItem(
             CommandPopup(
                 offset = IntOffset(0, height),
                 entries = commands,
+                submenus =
+                    entries
+                        .filterNotNull()
+                        .mapIndexedNotNull { index, entry ->
+                            entry.submenu?.let { index to it }
+                        }.toMap(),
                 onDismiss = { expanded = false },
                 modifier = Modifier.width(Dimensions.menuWidth.dp),
                 initialIndex =
