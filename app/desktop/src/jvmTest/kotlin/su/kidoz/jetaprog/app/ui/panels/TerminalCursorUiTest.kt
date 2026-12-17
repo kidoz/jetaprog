@@ -1,0 +1,122 @@
+package su.kidoz.jetaprog.app.ui.panels
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import su.kidoz.jetaprog.app.terminal.TerminalEmulator
+import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.TerminalState
+import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class TerminalCursorUiTest {
+    @Test
+    fun cursorFollowsTypingAndMovingLeftOnLongCommands() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val command = "developer@localhost project % ./gradlew :app:desktop:uiTest --tests TerminalCursorUiTest"
+            val frame = mutableStateOf(emulator.accept(command))
+            setContent { Terminal(frame.value) }
+            onRoot().saveUiArtifacts("terminal-long-command")
+            assertCursor(command, command.length)
+            runOnIdle { frame.value = emulator.accept("s") }
+            assertCursor(command, command.length + 1)
+            runOnIdle { frame.value = emulator.accept("\u001b[4D") }
+            assertCursor(command, command.length - 3)
+        }
+
+    @Test
+    fun cursorCoversWholeCellsAndPreservesEmptyColumnsAfterUnicode() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val prefix = "界e\u0301"
+            val emoji = "🧑\u200d💻"
+            val frame = mutableStateOf(emulator.accept("\u001b[32m$prefix\u001b[0m$emoji\u001b[2D"))
+            setContent { Terminal(frame.value) }
+            assertCursor(prefix, prefix.length, emoji.length)
+            runOnIdle { frame.value = emulator.accept("\u001b[5C") }
+            assertCursor(prefix, prefix.length + emoji.length + 3)
+        }
+
+    @Test
+    fun cursorFollowsBackspaceAndRespectsShellVisibility() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val frame = mutableStateOf(emulator.accept("shell % ab"))
+            setContent { Terminal(frame.value) }
+            runOnIdle { frame.value = emulator.accept("\b \b") }
+            assertCursor("shell %", 9)
+            runOnIdle { frame.value = emulator.accept("\b \b") }
+            assertCursor("shell %", 8)
+            runOnIdle { frame.value = emulator.accept("\u001b[?25l") }
+            val row = onNodeWithText("shell %", substring = true, useUnmergedTree = true)
+            val text = row.fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            assertEquals(0, text.spanStyles.count { it.item.background == IntelliJColors.terminalForeground })
+            runOnIdle { frame.value = emulator.accept("\u001b[?25h") }
+            assertCursor("shell %", 8)
+        }
+
+    @Test
+    fun cursorStaysInLastCellUntilNextCharacterWraps() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator(columns = 8)
+            val frame = mutableStateOf(emulator.accept("12345678"))
+            setContent { Terminal(frame.value) }
+            assertCursor("12345678", 7)
+            runOnIdle { frame.value = emulator.accept("9") }
+            assertCursor("9", 1)
+        }
+
+    @Composable
+    private fun Terminal(frame: TerminalScreenSnapshot) {
+        val tab =
+            TerminalTab(
+                1,
+                "Shell",
+                ".",
+                lines = frame.lines,
+                styledLines = frame.styledLines,
+                cursorColumn = frame.cursorColumn,
+                cursorLineIndex = frame.cursorLineIndex,
+                isCursorVisible = frame.isCursorVisible,
+            )
+        JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), {}, embedded = true) }
+    }
+
+    private fun ComposeUiTest.assertCursor(
+        line: String,
+        offset: Int,
+        length: Int = 1,
+    ) {
+        val row = onNodeWithText(line, substring = true, useUnmergedTree = true)
+        val text = row.fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val cursor = text.spanStyles.single { it.item.background == IntelliJColors.terminalForeground }
+        assertEquals(offset until offset + length, cursor.start until cursor.end)
+        if (text[offset] == ' ') {
+            val layouts = mutableListOf<TextLayoutResult>()
+            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val cell = layouts.single().getBoundingBox(offset)
+            val pixels = row.captureToImage().toPixelMap()
+            assertEquals(
+                IntelliJColors.terminalForeground,
+                pixels[cell.center.x.toInt(), pixels.height / 2],
+                "Expected a visible block cursor in blank cell $cell",
+            )
+        }
+    }
+}

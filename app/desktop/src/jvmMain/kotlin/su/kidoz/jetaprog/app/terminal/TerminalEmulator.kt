@@ -147,7 +147,8 @@ internal class TerminalEmulator(
             lines = allLines.plainText,
             styledLines = allLines,
             cursorRow = cursorRow,
-            cursorColumn = cursorColumn,
+            // The one-past-end position signals a pending wrap, never a drawable cell.
+            cursorColumn = cursorColumn.coerceAtMost(columns - 1),
             cursorLineIndex = scrollback.size + cursorRow,
             inputMode =
                 TerminalInputMode(

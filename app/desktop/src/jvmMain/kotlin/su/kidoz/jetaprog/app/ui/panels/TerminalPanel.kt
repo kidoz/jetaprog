@@ -50,9 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -72,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -108,6 +111,8 @@ import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
+import java.text.BreakIterator
+import java.util.Locale
 
 /**
  * Terminal panel with tabs and search.
@@ -721,7 +726,11 @@ private fun TerminalOutputLine(
     cursorColumn: Int,
 ) {
     val colors = LocalIntelliJColors.current
-    val annotated = remember(line, cursorColumn, colors) { line.toAnnotatedString(cursorColumn, colors) }
+    val cursor = remember(line, cursorColumn) { if (cursorColumn >= 0) line.cursorTextRange(cursorColumn) else null }
+    val annotated = remember(line, cursor, colors) { line.toAnnotatedString(cursor, colors) }
+    // Skia measures trailing spaces but omits their span backgrounds.
+    val blankCursor = cursor?.takeIf { it.start >= line.plainText.length }
+    val bounds = if (blankCursor != null) remember { mutableStateOf(Rect.Zero) } else null
     val lineModifier = Modifier.padding(vertical = Spacing.xxs.dp / 2)
     Text(
         text = annotated,
@@ -732,7 +741,18 @@ private fun TerminalOutputLine(
         maxLines = 1,
         overflow = TextOverflow.Clip,
         softWrap = false,
-        modifier = lineModifier,
+        onTextLayout = { layout ->
+            if (blankCursor != null && bounds != null) bounds.value = layout.getBoundingBox(blankCursor.start)
+        },
+        modifier =
+            if (bounds != null) {
+                lineModifier.drawBehind {
+                    val cell = bounds.value
+                    drawRect(colors.terminalForeground, cell.topLeft, cell.size)
+                }
+            } else {
+                lineModifier
+            },
     )
 }
 
@@ -752,7 +772,7 @@ private fun TerminalErrorLine(text: String) {
 }
 
 private fun TerminalStyledLine.toAnnotatedString(
-    cursorColumn: Int,
+    cursor: TextRange?,
     colors: IntelliJPalette,
 ): AnnotatedString =
     buildAnnotatedString {
@@ -802,32 +822,42 @@ private fun TerminalStyledLine.toAnnotatedString(
             }
         }
         if (length == 0) append(" ")
-        if (cursorColumn >= 0) {
-            val cursorOffset = cursorTextOffset(toString(), cursorColumn)
-            while (length <= cursorOffset) append(" ")
+        if (cursor != null) {
+            while (length < cursor.end) append(" ")
             addStyle(
                 SpanStyle(
                     color = colors.terminalBackground,
                     background = colors.terminalForeground,
                 ),
-                cursorOffset,
-                cursorOffset + 1,
+                cursor.start,
+                cursor.end,
             )
         }
     }
 
-private fun cursorTextOffset(
-    text: String,
-    targetColumn: Int,
-): Int {
+/** Convert grid columns to UTF-16 offsets, keeping a whole grapheme under the block cursor. */
+private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
     var offset = 0
-    var column = 0
-    while (offset < text.length && column < targetColumn) {
-        val codePoint = text.codePointAt(offset)
-        column += terminalCellWidth(codePoint)
-        offset += Character.charCount(codePoint)
+    for (segment in segments) {
+        if (targetColumn < segment.cellStart + segment.cellWidth) {
+            val breaks = BreakIterator.getCharacterInstance(Locale.ROOT)
+            breaks.setText(segment.text)
+            var column = segment.cellStart
+            var start = breaks.first()
+            var end = breaks.next()
+            while (end != BreakIterator.DONE) {
+                column += terminalCellWidth(segment.text.codePointAt(start))
+                if (column > targetColumn) return TextRange(offset + start, offset + end)
+                start = end
+                end = breaks.next()
+            }
+        }
+        offset += segment.text.length
     }
-    return offset
+    // Empty cells beyond the last segment are implicit in the grid.
+    val width = segments.lastOrNull()?.let { it.cellStart + it.cellWidth } ?: 0
+    val start = offset + (targetColumn - width).coerceAtLeast(0)
+    return TextRange(start, start + 1)
 }
 
 private fun TerminalColor.toComposeColor(): Color = Color(red, green, blue)
