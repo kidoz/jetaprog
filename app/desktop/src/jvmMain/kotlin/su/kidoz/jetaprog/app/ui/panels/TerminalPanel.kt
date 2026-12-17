@@ -588,7 +588,7 @@ private fun TerminalContent(
                     if (columns != tab.columns || rows != tab.rows) {
                         onViewportResize(columns, rows)
                     }
-                }.clickable { focusRequester.requestFocus() },
+                }.clickable(interactionSource = null, indication = null) { focusRequester.requestFocus() },
     ) {
         // The selection container brings the menu's Copy row; these complete the menu.
         ContextMenuDataProvider(

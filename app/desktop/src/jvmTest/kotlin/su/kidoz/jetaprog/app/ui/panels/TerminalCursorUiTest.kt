@@ -2,14 +2,21 @@ package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
@@ -25,6 +32,28 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalCursorUiTest {
+    @Test
+    fun clickingOutputRestoresInputFocusWithoutARipple() =
+        runComposeUiTest {
+            val frame = TerminalEmulator().accept("shell % ")
+            lateinit var focus: FocusManager
+            setContent {
+                focus = LocalFocusManager.current
+                Terminal(frame)
+            }
+            val input = onNodeWithContentDescription("Terminal input", useUnmergedTree = true)
+            runOnIdle { focus.clearFocus(force = true) }
+            input.assertIsNotFocused()
+
+            // Sample the background while a default Material ripple would still be visible.
+            mainClock.autoAdvance = false
+            onRoot().performMouseInput { click(center) }
+            mainClock.advanceTimeBy(64)
+            input.assertIsFocused()
+            val pixels = onRoot().captureToImage().toPixelMap()
+            assertEquals(IntelliJColors.terminalBackground, pixels[pixels.width / 2, pixels.height / 2])
+        }
+
     @Test
     fun cursorFollowsTypingAndMovingLeftOnLongCommands() =
         runComposeUiTest {
