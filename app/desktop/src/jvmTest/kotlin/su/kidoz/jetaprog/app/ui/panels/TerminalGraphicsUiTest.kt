@@ -1,0 +1,83 @@
+package su.kidoz.jetaprog.app.ui.panels
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.terminal.TerminalEmulator
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.app.viewmodel.TerminalState
+import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class TerminalGraphicsUiTest {
+    @Test
+    fun brailleUsesOneCellAndOnlyPaintsActiveDots() =
+        runComposeUiTest {
+            val text = "M⠁⢀⣿⠀M   "
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                    Terminal("\u001b[48;2;45;45;45mM\u001b[38;2;255;255;255m" + text.drop(1))
+                }
+            }
+
+            val row = onNodeWithText(text, useUnmergedTree = true)
+            row.saveUiArtifacts("terminal-braille")
+            val layouts = mutableListOf<TextLayoutResult>()
+            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            val cell = layout.getBoundingBox(0)
+            for (index in 1..5) {
+                val box = layout.getBoundingBox(index)
+                assertEquals(cell.width, box.width, 0.05f)
+                assertEquals(cell.top, box.top, 0.05f)
+            }
+            val pixels = row.captureToImage().toPixelMap()
+            val background = Color(45, 45, 45)
+            for (x in 0 until pixels.width) {
+                assertEquals(background, pixels[x, 0])
+                assertEquals(background, pixels[x, pixels.height - 1])
+            }
+            // U+2801 and U+2880 have just one dot each, in opposite corners.
+            for (index in 1..4) {
+                val box = layout.getBoundingBox(index)
+                for (y in 0 until 4) {
+                    for (x in 0 until 2) {
+                        val px = (box.left + (x + 0.5f) * box.width / 2).toInt()
+                        val py = ((y + 0.5f) * pixels.height / 4).toInt()
+                        val active = index == 3 || (index == 1 && x == 0 && y == 0) || (index == 2 && x == 1 && y == 3)
+                        assertEquals(active, pixels[px, py].red > 0.5f, "cell $index dot ($x, $y)")
+                    }
+                }
+            }
+        }
+
+    @Composable
+    private fun Terminal(
+        output: String,
+        onIntent: (TerminalIntent) -> Unit = {},
+    ) {
+        val frame = TerminalEmulator().accept("\u001b[?25l$output")
+        val tab =
+            TerminalTab(1, "Shell", ".", lines = frame.lines, styledLines = frame.styledLines, isCursorVisible = false)
+        JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
+    }
+}

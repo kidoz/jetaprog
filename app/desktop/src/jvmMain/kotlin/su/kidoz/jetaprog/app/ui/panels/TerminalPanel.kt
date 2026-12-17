@@ -86,9 +86,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -855,6 +857,12 @@ private fun TerminalStyledLine.uniformBackground(cursorColumn: Int): Color? {
     return if (segments.all { it.style.background == color && !it.style.isInverse }) color.toComposeColor() else null
 }
 
+// Platform fallback fonts can draw inactive dots and use a different cell advance than JetBrains Mono.
+private val brailleRun = Regex("[\u2800-\u28ff]+")
+private val brailleStyle by lazy {
+    SpanStyle(fontFamily = FontFamily(Font(resource = "fonts/JetaProgBraille-Regular.ttf")))
+}
+
 private fun TerminalStyledLine.toAnnotatedString(
     cursor: TextRange?,
     colors: IntelliJPalette,
@@ -905,6 +913,9 @@ private fun TerminalStyledLine.toAnnotatedString(
             segment.hyperlink?.let { destination ->
                 addLink(LinkAnnotation.Url(destination), start, length)
             }
+        }
+        brailleRun.findAll(plainText).forEach { run ->
+            addStyle(brailleStyle, run.range.first, run.range.last + 1)
         }
         if (length == 0) append(" ")
         if (cursor != null) {
