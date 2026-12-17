@@ -63,6 +63,17 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Run-configuration system (JetBrains-style)
 - Integrated terminal and build-output panels
 
+### Python projects
+
+Open a Python file, `pyproject.toml`, `uv.toml`, `uv.lock` or `poetry.lock` and click **Python** in the status bar.
+Select a manager and an interpreter, then choose **Apply**. JetaProg remembers those choices on this machine.
+If both lockfiles exist, choose which manager to use. A uv workspace shares its environment and lockfile across members.
+
+- **Run file** uses the selected interpreter directly. For a script with inline dependency metadata, **Run with uv** lets uv manage its environment. A generated `uv run --locked` target can still sync packages.
+- **Check lock**, **Lock**, **Install** and **Sync** are separate actions. Review the command before choosing **Run command**. Sync can remove packages. JetaProg shows changes to the manifest and lockfile after the command finishes.
+- Use the gutter beside a saved pytest test to run or debug it. **Discover tests** runs pytest collection, which can execute project code.
+- Install the tools you use separately. Put uv or Poetry 2 on your PATH, install pytest and debugpy in the chosen environment, and make Ruff available there or on PATH. Pyright or pylsp provides language intelligence.
+
 ### AI integration
 - Embedded **Model Context Protocol (MCP)** server exposing IDE tools, resources,
   and prompts to external AI agents (e.g. Claude)
@@ -274,6 +285,10 @@ app/desktop    Compose Desktop application (UI shell, editor, dialogs)
 # Auto-format
 ./gradlew ktlintFormat
 ```
+
+The optional Python integration tests use absolute executable paths in
+`JETAPROG_TEST_RUFF`, `JETAPROG_TEST_PYTHON` (with pytest and debugpy) and
+`JETAPROG_TEST_PYRIGHT` (the `pyright-langserver` executable).
 
 ---
 
