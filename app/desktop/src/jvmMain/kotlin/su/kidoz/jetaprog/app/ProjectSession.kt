@@ -494,16 +494,9 @@ public class ProjectSession(
         if (renameJob?.isActive != true) _renamePlan.value = null
     }
 
-    /**
-     * Closes any editor tab for [path], used after the file is deleted or
-     * renamed from the project tree so the editor cannot show a ghost buffer.
-     */
+    /** Close tabs below a path deleted or renamed from the project tree. */
     public fun closeTabFor(path: String) {
-        val index =
-            editorViewModel.state.value.tabs.indexOfFirst { tab ->
-                tab.uri.value.filePath() == path
-            }
-        if (index >= 0) editorViewModel.dispatch(EditorIntent.CloseTab(index))
+        editorViewModel.closeTabsForRemovedPath(path)
     }
 
     private suspend fun notify(message: String) {

@@ -4,6 +4,9 @@
 
 ### Added
 
+- In the Project tree, Ctrl-click or Command-click to toggle files and folders.
+  Shift-click or use Shift with the arrow keys to select a range. Press Delete
+  or Command-Backspace to review the selection before permanently deleting it.
 - Choose **File → Recent Projects** to reopen a project in the current window or
   a new one. **File → New Window** opens another Welcome Hub. Selecting a project
   that is already open brings its window forward.

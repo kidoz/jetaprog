@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +119,30 @@ public fun ProjectFileDeleteDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    ProjectFileDeleteDialog(listOf(name), isDirectory, onConfirm, onDismiss)
+}
+
+@Composable
+internal fun ProjectFileDeleteDialog(
+    names: List<String>,
+    hasDirectories: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val single = names.singleOrNull()
+    val title =
+        when {
+            single == null -> "Delete ${names.size} items"
+            hasDirectories -> "Delete folder"
+            else -> "Delete file"
+        }
+    val subject = single?.let { "\"$it\"" } ?: "these ${names.size} items"
+    val contents =
+        when {
+            !hasDirectories -> ""
+            single == null -> " and everything inside them"
+            else -> " and everything inside it"
+        }
     DialogOverlay(isVisible = true, onDismiss = onDismiss) {
         DialogContainer(
             modifier =
@@ -131,7 +158,7 @@ public fun ProjectFileDeleteDialog(
                     },
         ) {
             Text(
-                text = if (isDirectory) "Delete folder" else "Delete file",
+                text = title,
                 color = LocalIntelliJColors.current.textPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
@@ -139,15 +166,18 @@ public fun ProjectFileDeleteDialog(
             Spacer(modifier = Modifier.height(Spacing.sm.dp))
 
             Text(
-                text =
-                    if (isDirectory) {
-                        "Delete \"$name\" and everything inside it? This cannot be undone."
-                    } else {
-                        "Delete \"$name\"? This cannot be undone."
-                    },
+                text = "Delete $subject$contents? This cannot be undone.",
                 color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 13.sp,
             )
+            if (single == null) {
+                Spacer(modifier = Modifier.height(Spacing.sm.dp))
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp).weight(1f, fill = false)) {
+                    items(names) { name ->
+                        Text(name, color = LocalIntelliJColors.current.textPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(Spacing.lg.dp))
 
             DialogButtons(

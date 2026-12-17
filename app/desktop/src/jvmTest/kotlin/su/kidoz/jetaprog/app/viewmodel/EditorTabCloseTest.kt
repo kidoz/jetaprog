@@ -50,6 +50,22 @@ class EditorTabCloseTest {
     }
 
     @Test
+    fun removingPathsClosesNestedFilesButPreservesDirtyTabsAndSimilarSiblingNames() =
+        runTest {
+            val viewModel = EditorViewModel(fileSystem, settingsService)
+            try {
+                openTabs(viewModel, "/project/src/A.kt", "/project/src2/B.kt", "/project/C.kt", "/project/src/D.kt")
+                viewModel.perform(EditorIntent.UpdateContent("unsaved"))
+                viewModel.closeTabsForRemovedPath("/project/src")
+                viewModel.closeTabsForRemovedPath("/project/C.kt")
+                assertEquals(listOf("/project/src2/B.kt", "/project/src/D.kt"), tabPaths(viewModel))
+                assertEquals("unsaved", viewModel.state.value.content)
+            } finally {
+                viewModel.dispose()
+            }
+        }
+
+    @Test
     fun closeOthersKeepsTheChosenTabAndMakesItActive() =
         runTest {
             val viewModel = EditorViewModel(fileSystem, settingsService)

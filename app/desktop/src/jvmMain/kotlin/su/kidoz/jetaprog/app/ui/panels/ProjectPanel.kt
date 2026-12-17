@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
@@ -63,8 +64,13 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -154,9 +160,23 @@ public fun ProjectPanel(
     var focusPath by remember(root) { mutableStateOf<String?>(null) }
     var lastFocus by remember(root) { mutableStateOf<String?>(null) }
     var revealPath by remember(root, activeFile) { mutableStateOf<String?>(null) }
-    var pendingAction by remember { mutableStateOf<ProjectFileAction?>(null) }
-    var renamingPath by remember { mutableStateOf<String?>(null) }
+    var pendingAction by remember(root) { mutableStateOf<ProjectFileAction?>(null) }
+    var renamingPath by remember(root) { mutableStateOf<String?>(null) }
+    // Until the user selects rows, follow the active editor.
+    var selection by remember(root) { mutableStateOf<ProjectTreeSelection?>(null) }
+    val activeRow =
+        remember(rows, activeFile) {
+            activeFile?.absolutePath?.takeIf { path -> rows.any { it.path == path } }
+        }
+    val selected = selection ?: ProjectTreeSelection(activeRow)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(activeFile) {
+        if (activeFile?.absolutePath !in selected.paths) selection = null
+    }
+    LaunchedEffect(rows) {
+        selection = selection?.retainVisible(rows)
+    }
 
     // Ignore rules are cached per matcher, so a new instance is how the tree
     // picks up an edited .gitignore. Bumping the epoch replaces it.
@@ -225,6 +245,12 @@ public fun ProjectPanel(
     }
 
     val menuItemsFor: (File) -> List<ProjectTreeMenuItem> = { file ->
+        val deleteSelection =
+            if (file.absolutePath in selected.paths && selected.paths.size > 1) {
+                ProjectFileAction.Delete(rows.deleteTargets(selected.paths))
+            } else {
+                null
+            }
         val normalizedRoot = projectPath.trimEnd('/', '\\').replace('\\', '/')
         val normalizedPath = file.absolutePath.replace('\\', '/')
         val relativePath =
@@ -242,7 +268,8 @@ public fun ProjectPanel(
         buildProjectTreeMenu(
             file = file,
             relativePath = relativePath,
-            isRoot = file.absolutePath == projectPath,
+            isRoot = file == root,
+            deleteSelection = deleteSelection,
             isIgnored = isIgnored,
             gitStatus = gitStatus,
             hasChangedChild = hasChangedChild,
@@ -307,6 +334,7 @@ public fun ProjectPanel(
                         ancestors.forEach { expandedDirs[it.absolutePath] = true }
                         project.rootExpanded = true
                         filter = null
+                        selection = null
                         revealPath = activeFile.absolutePath
                     }
                 },
@@ -345,6 +373,7 @@ public fun ProjectPanel(
                 onNavigate = {
                     val text = query.trim()
                     focusPath = rows.firstOrNull { it.file.name.contains(text, ignoreCase = true) }?.path
+                    selection = ProjectTreeSelection(focusPath)
                 },
             )
             if (rows.isEmpty() && !project.loading) {
@@ -378,10 +407,23 @@ public fun ProjectPanel(
                     isRoot = isRoot,
                     isExpanded = expanded,
                     indent = entry.depth,
-                    isSelected = !entry.directory && path == activeFile?.absolutePath,
+                    isSelected = path in selected.paths,
                     isIgnored = ignored,
                     gitStatus = if (entry.directory) null else gitStatuses[relativePath],
-                    onFileClick = { onFileOpen(path) },
+                    onClick = { toggle, extend ->
+                        if (toggle || extend) {
+                            selection = selected.select(rows, entry, toggle, extend, filter.orEmpty())
+                        } else {
+                            selection =
+                                if (entry.directory && !expanded && activeFile?.startsWith(entry.file) == true) {
+                                    null
+                                } else {
+                                    ProjectTreeSelection(path)
+                                }
+                            if (entry.directory) project.toggle(entry) else onFileOpen(path)
+                        }
+                    },
+                    onContext = { if (path !in selected.paths) selection = ProjectTreeSelection(path) },
                     onToggleExpand = { project.toggle(entry) },
                     requestFocus = focusPath == path,
                     onFocused = {
@@ -400,9 +442,43 @@ public fun ProjectPanel(
                                 true
                             }
 
+                            event.key == Key.Escape && selection != null -> {
+                                selection = null
+                                true
+                            }
+
+                            event.key == Key.A && (event.isCtrlPressed || event.isMetaPressed) -> {
+                                val paths = rows.selectablePaths(filter.orEmpty())
+                                selection = ProjectTreeSelection(paths, path)
+                                true
+                            }
+
+                            event.key == Key.Delete || (event.key == Key.Backspace && event.isMetaPressed) -> {
+                                if (fileActions != null) {
+                                    val paths = selection?.paths ?: setOf(path)
+                                    val targets = rows.deleteTargets(paths)
+                                    if (targets.isNotEmpty()) {
+                                        if (selection == null) selection = ProjectTreeSelection(path)
+                                        pendingAction = ProjectFileAction.Delete(targets)
+                                    }
+                                }
+                                true
+                            }
+
                             else -> {
                                 val target = rows.navigationTarget(index, event.key)
-                                if (target != null) focusPath = target.path
+                                if (target != null) {
+                                    focusPath = target.path
+                                    val start = selection ?: ProjectTreeSelection(path)
+                                    selection =
+                                        start.select(
+                                            rows,
+                                            target,
+                                            toggle = false,
+                                            extend = event.isShiftPressed,
+                                            filter = filter.orEmpty(),
+                                        )
+                                }
                                 target != null
                             }
                         }
@@ -418,6 +494,7 @@ public fun ProjectPanel(
 
     ProjectFileActionDialogs(
         action = pendingAction,
+        root = root,
         onDismiss = { pendingAction = null },
         onCreateFile = { parent, name ->
             pendingAction = null
@@ -436,13 +513,19 @@ public fun ProjectPanel(
             pendingAction = null
             fileActions?.let { actions -> runAction { actions.createDirectory(parent, name) } }
         },
-        onDelete = { path ->
+        onDelete = { files ->
             pendingAction = null
             fileActions?.let { actions ->
-                runAction {
-                    actions.delete(path).also { result ->
-                        if (result is FileActionResult.Success) onPathRemoved(path)
+                scope.launch {
+                    val failures = mutableListOf<String>()
+                    for (file in files) {
+                        when (val result = actions.delete(file.absolutePath)) {
+                            is FileActionResult.Success -> onPathRemoved(result.path)
+                            is FileActionResult.Failure -> failures.add(result.reason)
+                        }
                     }
+                    files.mapNotNull { it.parent }.distinct().forEach(project::reload)
+                    if (failures.isNotEmpty()) onMessage(failures.joinToString("\n"))
                 }
             }
         },
@@ -464,9 +547,18 @@ internal fun buildProjectTreeMenu(
     onAddToGit: ((String) -> Unit)?,
     onAddToGitignore: ((String) -> Unit)?,
     onShowGitDiff: ((String) -> Unit)?,
+    deleteSelection: ProjectFileAction.Delete? = null,
 ): List<ProjectTreeMenuItem> {
     if (!enabled) return emptyList()
     val path = file.absolutePath
+    val count = deleteSelection?.files?.size ?: 1
+    val delete =
+        ProjectTreeMenuItem(
+            label = if (count > 1) "Delete $count items…" else "Delete…",
+            onClick = { onAction(deleteSelection ?: ProjectFileAction.Delete(listOf(file), file.isDirectory)) },
+            isDestructive = true,
+        )
+    if (!isRoot && deleteSelection != null) return listOf(delete)
     return buildList {
         if (file.isDirectory) {
             add(
@@ -529,13 +621,7 @@ internal fun buildProjectTreeMenu(
                     startsGroup = true,
                 ),
             )
-            add(
-                ProjectTreeMenuItem(
-                    label = "Delete…",
-                    onClick = { onAction(ProjectFileAction.Delete(path, file.name, file.isDirectory)) },
-                    isDestructive = true,
-                ),
-            )
+            add(delete)
         }
     }
 }
@@ -551,19 +637,21 @@ internal sealed interface ProjectFileAction {
     ) : ProjectFileAction
 
     data class Delete(
-        val path: String,
-        val name: String,
-        val isDirectory: Boolean,
-    ) : ProjectFileAction
+        val files: List<File>,
+        val hasDirectories: Boolean,
+    ) : ProjectFileAction {
+        constructor(targets: List<ProjectEntry>) : this(targets.map { it.file }, targets.any { it.directory })
+    }
 }
 
 @Composable
 private fun ProjectFileActionDialogs(
     action: ProjectFileAction?,
+    root: File,
     onDismiss: () -> Unit,
     onCreateFile: (String, String) -> Unit,
     onCreateFolder: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
+    onDelete: (List<File>) -> Unit,
 ) {
     if (action == null) return
 
@@ -590,9 +678,9 @@ private fun ProjectFileActionDialogs(
 
         is ProjectFileAction.Delete -> {
             ProjectFileDeleteDialog(
-                name = action.name,
-                isDirectory = action.isDirectory,
-                onConfirm = { onDelete(action.path) },
+                names = remember(action) { action.files.map { it.relativeTo(root).invariantSeparatorsPath } },
+                hasDirectories = action.hasDirectories,
+                onConfirm = { onDelete(action.files) },
                 onDismiss = onDismiss,
             )
         }
@@ -668,7 +756,8 @@ private fun ProjectTreeNode(
     isSelected: Boolean,
     isIgnored: Boolean,
     gitStatus: GitChangeType?,
-    onFileClick: () -> Unit,
+    onClick: (toggle: Boolean, extend: Boolean) -> Unit,
+    onContext: () -> Unit,
     onToggleExpand: () -> Unit,
     menuItems: (File) -> List<ProjectTreeMenuItem>,
     isRenaming: Boolean,
@@ -678,6 +767,8 @@ private fun ProjectTreeNode(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val focus = remember { FocusRequester() }
+    val selectForMenu by rememberUpdatedState(onContext)
+    var clickModifiers by remember { mutableStateOf(PointerKeyboardModifiers()) }
     var menuOffset by remember(file) { mutableStateOf<IntOffset?>(null) }
     val rowHeight = treeRowHeight()
     val anchor = with(LocalDensity.current) { IntOffset(Spacing.lg.dp.roundToPx(), rowHeight.roundToPx()) }
@@ -711,6 +802,7 @@ private fun ProjectTreeNode(
                     }.onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown || isRenaming) return@onPreviewKeyEvent false
                         if (it.opensContextMenu()) {
+                            selectForMenu()
                             menuOffset = anchor
                             return@onPreviewKeyEvent true
                         }
@@ -725,19 +817,25 @@ private fun ProjectTreeNode(
                                 onNavigate(it)
                             }
                         }
-                    }.clickable { if (isDirectory) onToggleExpand() else onFileClick() }
-                    .pointerInput(file) {
+                    }.pointerInput(file) {
                         awaitPointerEventScope {
                             while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press &&
-                                    event.buttons.isSecondaryPressed
-                                ) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.type != PointerEventType.Press) continue
+                                if (event.buttons.isSecondaryPressed) {
+                                    selectForMenu()
                                     val position = event.changes.first().position
                                     menuOffset = IntOffset(position.x.toInt(), position.y.toInt())
+                                } else {
+                                    clickModifiers = event.keyboardModifiers
                                 }
                             }
                         }
+                    }.clickable {
+                        focus.requestFocus()
+                        val modifiers = clickModifiers
+                        clickModifiers = PointerKeyboardModifiers()
+                        onClick(modifiers.isCtrlPressed || modifiers.isMetaPressed, modifiers.isShiftPressed)
                     }.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -845,8 +943,8 @@ private fun InlineNameEditor(
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     val focusRequester = remember { FocusRequester() }
-    // Guards against the focus-loss cancel firing after a commit.
-    var isFinished by remember(initialName) { mutableStateOf(false) }
+    // Compose reports the initial unfocused state before the focus request runs.
+    var cancelOnFocusLoss by remember(initialName) { mutableStateOf(false) }
 
     LaunchedEffect(initialName) {
         focusRequester.requestFocus()
@@ -870,8 +968,10 @@ private fun InlineNameEditor(
                 .padding(horizontal = Spacing.xs.dp)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focusState ->
-                    if (!focusState.isFocused && !isFinished) {
-                        isFinished = true
+                    if (focusState.isFocused) {
+                        cancelOnFocusLoss = true
+                    } else if (cancelOnFocusLoss) {
+                        cancelOnFocusLoss = false
                         onCancel()
                     }
                 }.onPreviewKeyEvent { event ->
@@ -880,13 +980,13 @@ private fun InlineNameEditor(
                     } else {
                         when (event.key) {
                             Key.Enter -> {
-                                isFinished = true
+                                cancelOnFocusLoss = false
                                 onCommit(name.trim())
                                 true
                             }
 
                             Key.Escape -> {
-                                isFinished = true
+                                cancelOnFocusLoss = false
                                 onCancel()
                                 true
                             }

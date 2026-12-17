@@ -1396,6 +1396,24 @@ public class EditorViewModel(
         }
     }
 
+    /** Resolve indices inside the editor queue since earlier deletions may have shifted tabs. */
+    internal fun closeTabsForRemovedPath(path: String) {
+        viewModelScope.launch {
+            withIntentLock {
+                val removed = Path.of(path)
+                val tabs = currentState.tabs
+                for (index in tabs.indices.reversed()) {
+                    val tab = tabs[index]
+                    val uri = tab.uri.value
+                    if (uri.startsWith("file:") && Path.of(uri.filePath()).startsWith(removed)) {
+                        autoSaveJobs.remove(tab.uri)?.cancel()
+                        if (!reviewPreview(tab)) closeTab(index)
+                    }
+                }
+            }
+        }
+    }
+
     private fun closeTab(
         index: Int,
         discardChanges: Boolean = false,

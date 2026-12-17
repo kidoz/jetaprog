@@ -7,9 +7,13 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,14 +21,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
+import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -35,6 +42,7 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -42,6 +50,234 @@ class ProjectTreeUiTest {
     private fun ComposeUiTest.awaitRow(name: String) {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    private fun ComposeUiTest.showWritableTree(root: File) {
+        val actions = ProjectFileActions(JvmFileSystem())
+        setContent {
+            JetaProgTheme {
+                ProjectPanel(root.path, {}, Modifier.size(320.dp, 320.dp), fileActions = actions)
+            }
+        }
+    }
+
+    private fun ComposeUiTest.startRename(name: String) {
+        awaitRow(name)
+        onNodeWithText(name).performMouseInput { click(button = MouseButton.Secondary) }
+        onNodeWithText("Rename").performClick()
+        onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test
+    fun rangeAndToggleClicksDoNotOpenFilesAndDeleteOnlyTheRemainingSelection() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val files = listOf("A.kt", "B.kt", "C.kt", "D.kt").map { root.resolve(it).apply { createNewFile() } }
+                val opened = mutableListOf<String>()
+                val removed = mutableListOf<String>()
+                val actions = ProjectFileActions(JvmFileSystem())
+                setContent {
+                    JetaProgTheme {
+                        ProjectPanel(root.path, opened::add, fileActions = actions, onPathRemoved = removed::add)
+                    }
+                }
+                awaitRow("A.kt")
+                onNodeWithText("C.kt").performMouseInput { click() }
+                onRoot().performKeyInput {
+                    withKeyDown(Key.ShiftLeft) { onNodeWithText("A.kt").performMouseInput { click() } }
+                    withKeyDown(Key.MetaLeft) { onNodeWithText("B.kt").performMouseInput { click() } }
+                }
+                onNodeWithText("A.kt").assertIsSelected()
+                onNodeWithText("C.kt").assertIsSelected()
+                onRoot().saveUiArtifacts("tree-multiselect")
+                onNodeWithText("B.kt").assertIsNotSelected().assertIsFocused().performKeyInput { pressKey(Key.Delete) }
+                onNodeWithText("Delete 2 items").assertIsDisplayed()
+                onNodeWithText("Cancel").performClick()
+                assertTrue(files.all { it.exists() })
+                assertEquals(listOf(files[2].path), opened)
+                onNodeWithText("C.kt").performMouseInput { click(button = MouseButton.Secondary) }
+                onNodeWithText("Delete 2 items…").performClick()
+                onNodeWithText("Delete").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("C.kt").fetchSemanticsNodes().isEmpty() }
+                assertEquals(listOf(files[0].path, files[2].path), removed)
+                assertEquals(listOf("B.kt", "D.kt"), root.list()!!.sorted())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun keyboardSelectionSkipsRootAndDeletesEachSubtreeOnceEvenWhenAnotherPathFails() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val folder = root.resolve("src").apply { mkdir() }
+                folder.resolve("Child.kt").createNewFile()
+                val blocked = root.resolve("Blocked.kt").apply { createNewFile() }
+                val other = root.resolve("Other.kt").apply { createNewFile() }
+                val removed = mutableListOf<String>()
+                val messages = mutableListOf<String>()
+                val fs =
+                    object : FileSystem by JvmFileSystem() {
+                        override suspend fun deleteRecursively(path: String): Result<Unit> =
+                            if (path == blocked.path) {
+                                Result.failure(IllegalStateException("read-only"))
+                            } else {
+                                JvmFileSystem().deleteRecursively(path)
+                            }
+                    }
+                val actions = ProjectFileActions(fs)
+                setContent {
+                    JetaProgTheme {
+                        ProjectPanel(
+                            root.path,
+                            {},
+                            fileActions = actions,
+                            onPathRemoved = removed::add,
+                            onMessage = messages::add,
+                        )
+                    }
+                }
+                awaitRow("src")
+                val project = onNodeWithText(root.name)
+                project.performSemanticsAction(SemanticsActions.RequestFocus)
+                project.performKeyInput { pressKey(Key.Delete) }
+                onNodeWithText("Delete").assertDoesNotExist()
+                onNodeWithText("src").performClick()
+                awaitRow("Child.kt")
+                onNodeWithText("src").performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.MoveEnd) } }
+                onNodeWithText("Child.kt").assertIsSelected()
+                onNodeWithText("Other.kt").assertIsSelected().performKeyInput { pressKey(Key.Delete) }
+                onNodeWithText("Delete 3 items").assertIsDisplayed()
+                onNodeWithText("everything inside", substring = true).assertIsDisplayed()
+                onRoot().saveUiArtifacts("tree-delete")
+                onNodeWithText("Delete").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Other.kt").fetchSemanticsNodes().isEmpty() }
+                assertEquals(listOf(folder.path, other.path), removed)
+                assertEquals(listOf("Could not delete \"Blocked.kt\": read-only"), messages)
+                assertTrue(blocked.exists())
+                assertFalse(folder.exists())
+                assertFalse(other.exists())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun rightClickOutsideTheSelectionTargetsOnlyThatRow() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val folder = root.resolve("src").apply { mkdir() }
+                folder.resolve("Child.kt").createNewFile()
+                val keep = root.resolve("Keep.kt").apply { createNewFile() }
+                val remove = root.resolve("Remove.kt").apply { createNewFile() }
+                showWritableTree(root)
+                awaitRow(keep.name)
+                onNodeWithText(keep.name).performClick()
+                onRoot().performKeyInput {
+                    withKeyDown(Key.CtrlLeft) { onNodeWithText("src").performMouseInput { click() } }
+                }
+                onNodeWithText("src").assertIsSelected()
+                onNodeWithText("Child.kt").assertDoesNotExist()
+                onNodeWithText(remove.name).performMouseInput { click(button = MouseButton.Secondary) }
+                onNodeWithText("Delete…").performClick()
+                onNodeWithText("Delete file").assertIsDisplayed()
+                onNodeWithText("Delete").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(remove.name).fetchSemanticsNodes().isEmpty() }
+                assertFalse(remove.exists())
+                assertTrue(keep.exists())
+                assertTrue(folder.resolve("Child.kt").exists())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun filteredSelectAllExcludesContextFoldersAndPreviouslySelectedHiddenFiles() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val folder = root.resolve("src").apply { mkdir() }
+                val keep = folder.resolve("keep.txt").apply { writeText("keep") }
+                val first = folder.resolve("First.kt").apply { createNewFile() }
+                val last = root.resolve("Last.kt").apply { createNewFile() }
+                showWritableTree(root)
+                awaitRow("src")
+                onNodeWithText("src").performClick()
+                awaitRow(keep.name)
+                onNodeWithText(keep.name).performClick()
+                onRoot().performKeyInput {
+                    withKeyDown(Key.CtrlLeft) { onNodeWithText(last.name).performMouseInput { click() } }
+                }
+                onNodeWithText(keep.name).assertIsSelected()
+                onNodeWithText(last.name).assertIsSelected()
+                onNodeWithContentDescription("Filter project tree").performClick()
+                val filter = onNodeWithContentDescription("Filter by name")
+                filter.performTextReplacement(".kt")
+                filter.performKeyInput { pressKey(Key.DirectionDown) }
+                val match = onNodeWithText(first.name)
+                match.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.A) } }
+                onNodeWithText("src").assertIsNotSelected()
+                onNodeWithText(last.name).assertIsSelected()
+                match.assertIsSelected().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.Backspace) } }
+                onNodeWithText("src/First.kt").assertIsDisplayed()
+                onNodeWithText("Delete").performClick()
+                awaitRow("No matches in expanded folders")
+                assertEquals("keep", keep.readText())
+                assertFalse(first.exists())
+                assertFalse(last.exists())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun contextMenuRenameFocusesTheEditorAndCommitsOnEnter() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val original = root.resolve("Old.kt").apply { writeText("content") }
+                val renamed = root.resolve("New.kt")
+                showWritableTree(root)
+                startRename(original.name)
+                val editor = onNode(hasSetTextAction())
+                editor.performTextReplacement(renamed.name)
+                editor.performKeyInput { pressKey(Key.Enter) }
+                editor.assertDoesNotExist()
+                awaitRow(renamed.name)
+                onNodeWithText(original.name).assertDoesNotExist()
+                assertFalse(original.exists())
+                assertEquals("content", renamed.readText())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun escapeAndFocusLossCancelFolderRename() =
+        runComposeUiTest {
+            val root = createTempDirectory("tree").toFile()
+            try {
+                val folder = root.resolve("src").apply { mkdir() }
+                showWritableTree(root)
+                val editor = onNode(hasSetTextAction())
+                startRename(folder.name)
+                editor.performTextReplacement("draft")
+                editor.performKeyInput { pressKey(Key.Escape) }
+                editor.assertDoesNotExist()
+
+                startRename(folder.name)
+                editor.performTextReplacement("draft")
+                onNodeWithText(root.name).performSemanticsAction(SemanticsActions.RequestFocus)
+                editor.assertDoesNotExist()
+                onNodeWithText(folder.name).assertIsDisplayed()
+                assertTrue(folder.isDirectory)
+                assertFalse(root.resolve("draft").exists())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
 
     @Test
     fun largeNestedFolderUsesLazyRowsAndNavigatesPastTheViewport() =
