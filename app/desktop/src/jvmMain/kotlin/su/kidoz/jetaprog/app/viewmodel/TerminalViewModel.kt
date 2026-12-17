@@ -58,6 +58,7 @@ public data class TerminalTab(
     val applicationKeypad: Boolean = false,
     val terminalTitle: String? = null,
     val revision: Long = 0,
+    val reportWheel: Boolean = false,
 )
 
 /**
@@ -452,6 +453,7 @@ public class TerminalViewModel(
             applicationCursorKeys = snapshot.inputMode.applicationCursorKeys,
             bracketedPaste = snapshot.inputMode.bracketedPaste,
             focusReporting = snapshot.inputMode.focusReporting,
+            reportWheel = snapshot.inputMode.reportWheel,
             applicationKeypad = snapshot.inputMode.applicationKeypad,
             terminalTitle = snapshot.title?.takeIf(String::isNotBlank),
             revision = revision + 1,

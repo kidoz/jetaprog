@@ -201,7 +201,7 @@ class TerminalViewModelTest {
     }
 }
 
-private class FakeTerminalBackend(
+internal class FakeTerminalBackend(
     private val writeFailure: IOException? = null,
 ) : TerminalBackend {
     private val events = Channel<TerminalBackendOutput>(Channel.UNLIMITED)
@@ -218,8 +218,11 @@ private class FakeTerminalBackend(
     var disposeCount: Int = 0
         private set
 
+    val writes = mutableListOf<String>()
+
     override suspend fun write(bytes: ByteArray) {
         writeFailure?.let { throw it }
+        writes += bytes.decodeToString()
     }
 
     override fun resize(

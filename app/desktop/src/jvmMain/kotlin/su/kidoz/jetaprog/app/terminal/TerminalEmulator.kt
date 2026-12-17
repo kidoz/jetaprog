@@ -60,6 +60,8 @@ internal class TerminalEmulator(
     private var applicationCursorKeys: Boolean = false
     private var bracketedPaste: Boolean = false
     private var focusReporting: Boolean = false
+    private var mouseTrackingMode: Int? = null
+    private var sgrMouseEncoding = false
     private var applicationKeypad: Boolean = false
     private var joinNextCodePoint: Boolean = false
     private var title: String? = null
@@ -95,6 +97,8 @@ internal class TerminalEmulator(
         cursorColumn = 0
         savedCursorRow = 0
         savedCursorColumn = 0
+        mouseTrackingMode = null
+        sgrMouseEncoding = false
         parserState = ParserState.Ground
         currentStyle = TerminalCellStyle()
         currentHyperlink = null
@@ -155,6 +159,7 @@ internal class TerminalEmulator(
                     applicationCursorKeys = applicationCursorKeys,
                     bracketedPaste = bracketedPaste,
                     focusReporting = focusReporting,
+                    reportWheel = mouseTrackingMode != null && sgrMouseEncoding,
                     applicationKeypad = applicationKeypad,
                 ),
             isCursorVisible = isCursorVisible,
@@ -466,9 +471,22 @@ internal class TerminalEmulator(
                 1 -> applicationCursorKeys = enabled
                 25 -> isCursorVisible = enabled
                 47, 1047, 1049 -> setAlternateScreen(enabled)
+                1000, 1002, 1003 -> setMouseTracking(mode, enabled)
                 1004 -> focusReporting = enabled
+                1006 -> sgrMouseEncoding = enabled
                 2004 -> bracketedPaste = enabled
             }
+        }
+    }
+
+    private fun setMouseTracking(
+        mode: Int,
+        enabled: Boolean,
+    ) {
+        if (enabled) {
+            mouseTrackingMode = mode
+        } else if (mouseTrackingMode == mode) {
+            mouseTrackingMode = null
         }
     }
 

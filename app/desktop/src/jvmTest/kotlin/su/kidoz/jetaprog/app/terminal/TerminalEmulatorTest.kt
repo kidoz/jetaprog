@@ -217,6 +217,19 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun wheelReportsRequireBothMouseTrackingAndSgrEncoding() {
+        val emulator = TerminalEmulator()
+
+        assertFalse(emulator.accept("\u001b[?1006h").inputMode.reportWheel)
+        assertTrue(emulator.accept("\u001b[?1000h").inputMode.reportWheel)
+        assertFalse(emulator.accept("\u001b[?1000l").inputMode.reportWheel)
+        assertTrue(emulator.accept("\u001b[?1002h").inputMode.reportWheel)
+        assertFalse(emulator.accept("\u001b[?1006l").inputMode.reportWheel)
+        assertTrue(emulator.accept("\u001b[?1003;1006h").inputMode.reportWheel)
+        assertFalse(emulator.accept("\u001bc").inputMode.reportWheel)
+    }
+
+    @Test
     fun supplementaryAndCombiningUnicodeRemainIntact() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

@@ -12,14 +12,25 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 
 /**
- * Terminal modes that change keyboard escape sequences.
+ * Terminal modes that change input escape sequences.
  */
 internal data class TerminalInputMode(
     val applicationCursorKeys: Boolean = false,
     val bracketedPaste: Boolean = false,
     val focusReporting: Boolean = false,
     val applicationKeypad: Boolean = false,
+    val reportWheel: Boolean = false,
 )
+
+/** SGR wheel events are button presses with one-based cell coordinates and no release. */
+internal fun terminalWheelInput(
+    steps: Int,
+    column: Int,
+    row: Int,
+): String {
+    val button = if (steps < 0) 64 else 65
+    return "\u001b[<$button;$column;${row}M".repeat(kotlin.math.abs(steps))
+}
 
 internal fun TerminalInputMode.paste(text: String): String = if (bracketedPaste) "\u001b[200~$text\u001b[201~" else text
 

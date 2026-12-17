@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -94,6 +97,7 @@ import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
+import su.kidoz.jetaprog.app.terminal.terminalWheelInput
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
@@ -607,7 +611,12 @@ private fun TerminalContent(
         ) {
             SelectionContainer(selection) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(Spacing.sm.dp).horizontalScroll(horizontalScrollState),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(Spacing.sm.dp)
+                            .terminalWheel(tab, cellSize, searching, onInput)
+                            .horizontalScroll(horizontalScrollState),
                     state = listState,
                 ) {
                     items(lines.size, key = { lines.lineId(it) }) { index ->
@@ -651,6 +660,43 @@ private fun TerminalContent(
             focusRequester = focusRequester,
             modifier = Modifier.align(Alignment.BottomStart),
         )
+    }
+}
+
+@Composable
+private fun Modifier.terminalWheel(
+    tab: TerminalTab,
+    cellSize: TerminalCellSize,
+    searching: Boolean,
+    onInput: (String) -> Unit,
+): Modifier {
+    if (!tab.isRunning || !tab.reportWheel || searching) return this
+    val send by rememberUpdatedState(onInput)
+    val columns = tab.columns
+    val rows = tab.rows
+    return pointerInput(tab.id, cellSize, columns, rows) {
+        awaitPointerEventScope {
+            var remainder = 0f
+            while (true) {
+                // Intercept before the list can scroll into the shell history behind the application.
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                val change = event.changes.firstOrNull() ?: continue
+                val delta = change.scrollDelta.y
+                if (change.isConsumed || delta == 0f) continue
+                change.consume()
+
+                // Trackpads can send several fractional deltas for a single wheel step.
+                if (delta * remainder < 0) remainder = 0f
+                remainder += delta
+                val steps = remainder.toInt()
+                if (steps == 0) continue
+                remainder -= steps
+                val column = (change.position.x.toInt() / cellSize.width + 1).coerceIn(1, columns)
+                val row = (change.position.y.toInt() / cellSize.height + 1).coerceIn(1, rows)
+                send(terminalWheelInput(steps, column, row))
+            }
+        }
     }
 }
 
