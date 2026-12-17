@@ -77,6 +77,10 @@ public data class ProcessConfig(
      * Whether to redirect stderr to stdout.
      */
     val redirectErrorStream: Boolean = false,
+    /** UTF-8 input to send before closing stdin in executeRaw. */
+    val standardInput: String? = null,
+    /** Inherited variables to remove before applying explicit environment entries. */
+    val unsetEnvironment: Set<String> = emptySet(),
 )
 
 /**

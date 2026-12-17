@@ -48,14 +48,14 @@ public class JvmProcessExecutor : ProcessExecutor {
             try {
                 val processBuilder = ProcessBuilder(config.command.withResolvedExecutable(config.environment))
                 config.workingDirectory?.let { processBuilder.directory(File(it)) }
+                config.unsetEnvironment.forEach { processBuilder.environment().remove(it) }
                 processBuilder.environment().putAll(config.environment)
                 processBuilder.redirectErrorStream(config.redirectErrorStream)
 
                 val startedProcess = processBuilder.start()
                 process = startedProcess
-                startedProcess.outputStream.close()
 
-                val output = CapturedOutput(startedProcess, raw)
+                val output = CapturedOutput(startedProcess, raw, config.standardInput)
                 capturedOutput = output
 
                 val exitCode = awaitProcessExit(startedProcess, config.timeoutMillis)
@@ -101,6 +101,7 @@ public class JvmProcessExecutor : ProcessExecutor {
             try {
                 val processBuilder = ProcessBuilder(config.command.withResolvedExecutable(config.environment))
                 config.workingDirectory?.let { processBuilder.directory(File(it)) }
+                config.unsetEnvironment.forEach { processBuilder.environment().remove(it) }
                 processBuilder.environment().putAll(config.environment)
                 processBuilder.redirectErrorStream(config.redirectErrorStream)
 
@@ -117,6 +118,7 @@ public class JvmProcessExecutor : ProcessExecutor {
 private class CapturedOutput(
     process: Process,
     raw: Boolean,
+    input: String?,
 ) {
     val stdout = StringBuilder()
     val stderr = StringBuilder()
@@ -125,17 +127,29 @@ private class CapturedOutput(
     private val stdoutThread = captureThread(process.inputStream, stdout, raw)
     private val stderrThread = captureThread(process.errorStream, stderr, raw)
 
+    private val inputThread =
+        input?.let {
+            Thread.ofVirtual().unstarted {
+                try {
+                    process.outputStream.bufferedWriter(Charsets.UTF_8).use { writer -> writer.write(it) }
+                } catch (error: IOException) {
+                    failure.compareAndSet(null, error)
+                }
+            }
+        }
+
     init {
         stdoutThread.isDaemon = true
         stderrThread.isDaemon = true
         stdoutThread.start()
         stderrThread.start()
+        inputThread?.start() ?: process.outputStream.close()
     }
 
     fun join(): Boolean {
         val stdoutJoined = stdoutThread.joinBounded()
         val stderrJoined = stderrThread.joinBounded()
-        return stdoutJoined && stderrJoined
+        return stdoutJoined && stderrJoined && inputThread?.joinBounded() != false
     }
 
     fun rethrowFailure() {

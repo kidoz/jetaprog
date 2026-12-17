@@ -49,6 +49,21 @@ class JvmProcessExecutorTest {
         }
 
     @Test
+    fun rawExecutionStreamsInputWhileDrainingBothOutputPipes() =
+        runBlocking {
+            val text = "π = '世界'  \n".repeat(30000)
+            val config =
+                ProcessConfig(
+                    command = listOf("sh", "-c", "tee /dev/stderr"),
+                    standardInput = text,
+                    timeoutMillis = 10000,
+                )
+            val result = executor.executeRaw(config).getOrThrow()
+            assertEquals(text, result.stdout)
+            assertEquals(text, result.stderr)
+        }
+
+    @Test
     fun capturedExecutionClosesStandardInput() =
         runBlocking {
             val result =
