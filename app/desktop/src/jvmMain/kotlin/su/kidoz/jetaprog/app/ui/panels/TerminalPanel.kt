@@ -257,26 +257,44 @@ private fun TerminalTabBar(
                 .background(LocalIntelliJColors.current.terminalHeader),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val scroll = rememberScrollState()
-        Row(Modifier.weight(1f).horizontalScroll(scroll)) {
-            tabs.forEachIndexed { index, tab ->
-                key(tab.id) {
-                    TerminalTabItem(
-                        tab = tab,
-                        viewport = scroll.viewportSize,
-                        isActive = index == activeTabIndex,
-                        onClick = { onTabClick(index) },
-                        onClose = { onTabClose(tab.id) },
-                    )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            val scroll = rememberScrollState()
+            // Let short tab lists wrap their content, but keep the add button outside the scroll area.
+            Row(Modifier.weight(1f, fill = false).horizontalScroll(scroll)) {
+                tabs.forEachIndexed { index, tab ->
+                    key(tab.id) {
+                        TerminalTabItem(
+                            tab = tab,
+                            viewport = scroll.viewportSize,
+                            isActive = index == activeTabIndex,
+                            onClick = { onTabClick(index) },
+                            onClose = { onTabClose(tab.id) },
+                        )
+                    }
                 }
             }
+            val accent = LocalIntelliJColors.current.accent
+            ToolWindowButton(
+                icon = Icons.Default.Add,
+                onClick = onNewTerminal,
+                contentDescription = "New terminal",
+                modifier =
+                    Modifier.background(
+                        color = accent.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
+                    ),
+                tint = accent,
+            )
         }
 
         Row(
             modifier = Modifier.padding(horizontal = Spacing.xs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
-            ToolWindowButton(Icons.Default.Add, onNewTerminal, "New terminal")
             if (tabs.isNotEmpty()) {
                 ToolWindowButton(
                     Icons.Default.Search,
