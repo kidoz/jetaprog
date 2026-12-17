@@ -85,6 +85,9 @@ import su.kidoz.jetaprog.app.keymap.VcsActions
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
+import su.kidoz.jetaprog.app.python.PythonIntent
+import su.kidoz.jetaprog.app.python.PythonToolsDialog
+import su.kidoz.jetaprog.app.python.pytestTargets
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
@@ -560,6 +563,28 @@ private fun MainScreenContent(
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
     val editorSettings by session.editorViewModel.settings.collectAsState()
+    val python by session.pythonTools.state.collectAsState()
+    val pythonPath =
+        workspace.activeDocumentUri?.value?.filePath()?.takeIf {
+            workspace.languageId == LanguageId.PYTHON ||
+                File(it).name in setOf("pyproject.toml", "uv.lock", "poetry.lock", "uv.toml")
+        }
+    LaunchedEffect(session, pythonPath) { session.pythonTools.dispatch(PythonIntent.Focus(pythonPath)) }
+    if (python.open) {
+        PythonToolsDialog(
+            state = python,
+            dirty =
+                editor.value.tabs.any {
+                    it.isDirty &&
+                        (it.uri == workspace.activeDocumentUri || it.uri.value.endsWith("pyproject.toml"))
+                },
+            inline =
+                editor.value.content
+                    .lineSequence()
+                    .any { it.trimEnd() == "# /// script" },
+            dispatch = session.pythonTools::dispatch,
+        )
+    }
     val javaLevels by session.javaLevels.collectAsState()
     val javaScope =
         remember(javaLevels, workspace.activeDocumentUri, workspace.languageId) {
@@ -959,6 +984,9 @@ private fun MainScreenContent(
                         settings is ConfigurationSettings.CMakeBuild ||
                         settings is SpringBootSettings ||
                         settings is SpringBootDevServerSettings ||
+                        settings is ConfigurationSettings.Python ||
+                        settings is ConfigurationSettings.Poetry ||
+                        settings is ConfigurationSettings.Uv ||
                         settings is ConfigurationSettings.Node ||
                         settings is ConfigurationSettings.Java ||
                         settings is ConfigurationSettings.DotNetBuild ||
@@ -1975,6 +2003,27 @@ private fun MainScreenContent(
                                         focusRequest = editorFocusRequest,
                                         onFocusRequestHandled = { editorFocusRequest = 0 },
                                         onRunAction = if (isSqlTab) runActiveSql else null,
+                                        testTargets =
+                                            remember(
+                                                pythonPath,
+                                                editorState.content,
+                                                activeTab.isDirty,
+                                                python.environment,
+                                            ) {
+                                                if (pythonPath != null && !activeTab.isDirty &&
+                                                    python.environment?.executable != null
+                                                ) {
+                                                    pytestTargets(pythonPath, editorState.content)
+                                                } else {
+                                                    emptyMap()
+                                                }
+                                            },
+                                        onTest = {
+                                            node,
+                                            debug,
+                                            ->
+                                            session.pythonTools.dispatch(PythonIntent.Launch(node, debug))
+                                        },
                                     )
                                 }
                             } else {
@@ -2043,6 +2092,7 @@ private fun MainScreenContent(
                             val outputConfiguration =
                                 configurationState.outputConfigurationId?.let { id ->
                                     configurationState.configurations.find { it.id == id }
+                                        ?: configurationState.editorTarget?.takeIf { it.id == id }
                                 }
                             if (outputConfiguration != null) {
                                 RunOutputPanel(
@@ -2057,11 +2107,16 @@ private fun MainScreenContent(
                                         } else {
                                             null
                                         },
-                                    onEdit = {
-                                        session.configurationViewModel.dispatch(
-                                            ConfigurationIntent.EditConfiguration(outputConfiguration.id),
-                                        )
-                                    },
+                                    onEdit =
+                                        if (outputConfiguration.id == configurationState.editorTarget?.id) {
+                                            null
+                                        } else {
+                                            {
+                                                session.configurationViewModel.dispatch(
+                                                    ConfigurationIntent.EditConfiguration(outputConfiguration.id),
+                                                )
+                                            }
+                                        },
                                     output = configurationState.executionOutput,
                                     isRunning =
                                         configurationState.isRunning &&
@@ -2172,6 +2227,8 @@ private fun MainScreenContent(
             WorkspaceStatusBar(
                 editor = editor,
                 javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
+                pythonLabel = if (pythonPath != null) python.environment?.label ?: "Python" else null,
+                onPythonClick = { session.pythonTools.dispatch(PythonIntent.Show(true)) },
                 onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
                 lineCache = lineCache,
                 showingEditor = showingEditor,
@@ -2396,6 +2453,8 @@ private fun WorkspaceEditorTabs(
 @Composable
 private fun WorkspaceStatusBar(
     javaLabel: String?,
+    pythonLabel: String?,
+    onPythonClick: () -> Unit,
     onJavaClick: () -> Unit,
     editor: State<EditorState>,
     lineCache: EditorLineIndexCache,
@@ -2454,11 +2513,16 @@ private fun WorkspaceStatusBar(
             },
         languageInfo =
             if (showingEditor && editorState.activeTab != null) {
-                javaLabel ?: editorState.languageId.displayName
+                pythonLabel ?: javaLabel ?: editorState.languageId.displayName
             } else {
                 null
             },
-        onLanguageClick = if (editorState.languageId == LanguageId.JAVA) onJavaClick else null,
+        onLanguageClick =
+            when {
+                pythonLabel != null -> onPythonClick
+                editorState.languageId == LanguageId.JAVA -> onJavaClick
+                else -> null
+            },
         isBuilding = gradleState.isRunning,
         buildStatus =
             gradleState.lastBuildResult?.let { result ->

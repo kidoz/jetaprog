@@ -66,6 +66,9 @@ import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
+import su.kidoz.jetaprog.app.python.PythonEnvironments
+import su.kidoz.jetaprog.app.python.PythonIntent
+import su.kidoz.jetaprog.app.python.PythonTools
 import su.kidoz.jetaprog.app.quickfix.KotlinQuickFixService
 import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
@@ -152,6 +155,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
 import su.kidoz.jetaprog.plugins.kotlin.mpp.KotlinMultiplatformPlugin
 import su.kidoz.jetaprog.plugins.kotlin.server.KotlinEmbeddedServer
+import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
 import su.kidoz.jetaprog.plugins.runtime.activation.ContributionRegistryImpl
@@ -763,7 +767,23 @@ public class ProjectSession(
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
 
-    private val projectDetector: ProjectDetector = ProjectDetector(fileSystem)
+    private val pythonEnvironments = PythonEnvironments(projectPath, fileSystem, processExecutor)
+    internal val pythonTools by lazy {
+        PythonTools(
+            pythonEnvironments,
+            processExecutor,
+            configure = { interpreter ->
+                val python = interpreter?.let { mapOf("pythonPath" to it) }.orEmpty()
+                languageRegistry.configureServer("pyright", mapOf("python" to python))
+                val jedi = interpreter?.let { mapOf("environment" to it) }.orEmpty()
+                languageRegistry.configureServer("pylsp", mapOf("pylsp" to mapOf("plugins" to mapOf("jedi" to jedi))))
+            },
+            dispatchConfiguration = configurationViewModel::dispatch,
+        )
+    }
+
+    private var pythonRefresh: Job? = null
+    private val projectDetector: ProjectDetector = ProjectDetector(fileSystem, pythonEnvironments.projects)
 
     private val configurationDiscovery: ConfigurationDiscovery =
         ConfigurationDiscovery(projectDetector)
@@ -793,6 +813,7 @@ public class ProjectSession(
             processExecutor = processExecutor,
             gradleExecutionService = gradleExecutionService,
             configurationDiscovery = configurationDiscovery,
+            prepareTarget = pythonEnvironments::prepare,
             executionOrchestrator = executionOrchestrator,
             debugService = debugService,
         )
@@ -850,6 +871,10 @@ public class ProjectSession(
         // Initialize configuration manager
         configurationViewModel.dispatch(ConfigurationIntent.Initialize(projectPath))
 
+        // Advertise settings support even when Python activates before the first file finishes resolving.
+        languageRegistry.configureServer("pyright", emptyMap())
+        languageRegistry.configureServer("pylsp", emptyMap())
+
         // Register bundled plugins (lazy activation handled by LazyPluginActivator).
         // Plugins disabled in settings are not registered at all, so neither the
         // eager activation below nor lazy activation triggers can start them.
@@ -871,7 +896,11 @@ public class ProjectSession(
                 JavaPlugin(),
                 SpringPlugin(),
                 JavaScriptTypeScriptPlugin(),
-                PythonPlugin(),
+                PythonPlugin { path ->
+                    pythonTools.state.value.environment
+                        ?.ruffFor(path)
+                },
+                PyprojectPlugin(),
                 RustPlugin(),
                 ValaPlugin(),
                 JustPlugin(fileSystem),
@@ -1090,6 +1119,17 @@ public class ProjectSession(
         ) { event ->
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
                 agentSessionViewModel.invalidateCheckEvidence()
+            }
+            if (!event.isDirectory &&
+                File(event.path).name in setOf("pyproject.toml", "uv.lock", "poetry.lock", ".python-version", "uv.toml")
+            ) {
+                pythonRefresh?.cancel()
+                pythonRefresh =
+                    sessionScope.launch {
+                        delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
+                        pythonTools.dispatch(PythonIntent.Refresh)
+                        configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+                    }
             }
             if (!event.isDirectory && isJavaBuildFile(event.path)) {
                 if (!event.path.endsWith("pom.xml")) javaLevelIndex.gradleChanged()
@@ -1410,6 +1450,7 @@ public class ProjectSession(
         gradleViewModel.dispose()
         textSearchViewModel.dispose()
         gitViewModel.dispose()
+        pythonTools.dispose()
         configurationViewModel.dispose()
         debugViewModel.dispose()
         databaseViewModel.dispose()

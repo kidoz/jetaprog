@@ -192,6 +192,8 @@ public fun CodeEditor(
     onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
     onRunAction: (() -> Unit)? = null,
+    testTargets: Map<Int, String> = emptyMap(),
+    onTest: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val palette = LocalIntelliJColors.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
@@ -936,6 +938,8 @@ public fun CodeEditor(
                         scrollState = verticalScrollState,
                         modifier = Modifier.fillMaxHeight(),
                         breakpointLines = debug?.breakpointLines ?: emptySet(),
+                        testTargets = testTargets,
+                        onTest = onTest,
                         executionLine = debug?.executionLine,
                         onToggleBreakpoint = { line -> debug?.onToggleBreakpoint?.invoke(line) },
                         lineChangeMarkers = state.lineChangeMarkers,

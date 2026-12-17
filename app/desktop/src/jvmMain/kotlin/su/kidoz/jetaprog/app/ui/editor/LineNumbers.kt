@@ -26,13 +26,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +83,8 @@ public fun LineNumbers(
     onToggleBreakpoint: (Int) -> Unit = {},
     lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
     visibleSourceLines: List<Int> = UnfoldedLines(lineCount.coerceAtLeast(0)),
+    testTargets: Map<Int, String> = emptyMap(),
+    onTest: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     // Calculate width based on number of digits
     val digits = lineCount.toString().length.coerceAtLeast(3)
@@ -91,7 +98,7 @@ public fun LineNumbers(
     Row(
         modifier =
             modifier
-                .width(gutterWidth)
+                .width(if (testTargets.isEmpty()) gutterWidth else gutterWidth + Dimensions.iconMd.dp)
                 .background(LocalIntelliJColors.current.gutterBackground)
                 .scrollable(scrollState, Orientation.Vertical, reverseDirection = true),
     ) {
@@ -173,6 +180,31 @@ public fun LineNumbers(
                                         .clip(CircleShape)
                                         .background(LocalIntelliJColors.current.breakpointRed),
                             )
+                        }
+                    }
+                }
+                if (testTargets.isNotEmpty()) {
+                    val node = testTargets[lineNumber]
+                    Box(Modifier.width(Dimensions.iconMd.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        if (node != null) {
+                            var expanded by remember(node) { mutableStateOf(false) }
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = "Run or debug $node",
+                                modifier = Modifier.size(Dimensions.iconMd.dp).clickable { expanded = true },
+                                tint = LocalIntelliJColors.current.success,
+                            )
+                            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                                for (debug in listOf(false, true)) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (debug) "Debug test" else "Run test") },
+                                        onClick = {
+                                            expanded = false
+                                            onTest(node, debug)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
