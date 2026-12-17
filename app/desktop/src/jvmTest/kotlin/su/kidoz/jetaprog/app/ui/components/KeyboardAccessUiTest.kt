@@ -40,6 +40,7 @@ import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.welcome.RecentProject
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorState
@@ -58,14 +59,14 @@ class KeyboardAccessUiTest {
                 setContent {
                     JetaProgTheme(darkTheme = dark) {
                         Box(Modifier.size(560.dp, 420.dp)) {
-                            FileMenu({}, {}, {}, { actions += "save" }, {}, {}, {})
+                            FileMenu({}, {}, {}, { actions += "save" }, {}, {}, {}, {}, emptyList(), {})
                         }
                     }
                 }
                 val file = onNodeWithText("File")
                 file.performSemanticsAction(SemanticsActions.RequestFocus)
                 file.performKeyInput { pressKey(Key.Enter) }
-                onNode(isPopup()).performKeyInput { repeat(3) { pressKey(Key.DirectionDown) } }
+                onNode(isPopup()).performKeyInput { repeat(4) { pressKey(Key.DirectionDown) } }
                 onNode(isPopup()).saveUiArtifacts("keys-file-$dark")
                 onNodeWithText("Save").assertIsFocused().assertIsSelected().performKeyInput { pressKey(Key.Enter) }
                 runOnIdle { assertEquals(listOf("save"), actions) }
@@ -75,6 +76,43 @@ class KeyboardAccessUiTest {
             }
         }
     }
+
+    @Test
+    fun fileMenuOpensANewWindowOrTheSelectedRecentPath() =
+        runComposeUiTest {
+            val actions = mutableListOf<String>()
+            val recents =
+                listOf(
+                    RecentProject("atlas", "/work/atlas", 2, 0),
+                    RecentProject("atlas", "/other/atlas", 1, 0),
+                )
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(560.dp, 420.dp)) {
+                        FileMenu(
+                            {},
+                            {},
+                            {},
+                            {},
+                            {},
+                            {},
+                            {},
+                            onNewWindow = { actions += "new" },
+                            recentProjects = recents,
+                            onOpenRecent = { actions += it },
+                        )
+                    }
+                }
+            }
+            onNodeWithText("File").performClick()
+            onNodeWithText("New Window").performClick()
+            onNodeWithText("File").performClick()
+            onNodeWithText("Recent Projects").performClick()
+            onNodeWithText("/work/atlas", substring = true).assertIsSelected()
+            onNode(isPopup()).saveUiArtifacts("file-recent-projects")
+            onNodeWithText("/other/atlas", substring = true).performClick()
+            runOnIdle { assertEquals(listOf("new", "/other/atlas"), actions) }
+        }
 
     @Test
     fun dropdownCursorStartsAtTheSavedValueAndEscapePreservesIt() {
@@ -233,7 +271,7 @@ class KeyboardAccessUiTest {
                     val focus = remember { MenuFocus(keymap) }
                     Column(focus.workspaceModifier.size(540.dp, 380.dp)) {
                         MenuStrip(LocalIntelliJColors.current.toolWindowHeader, focus.stripModifier) {
-                            FileMenu({}, {}, {}, {}, {}, {}, {}, modifier = focus.fileModifier)
+                            FileMenu({}, {}, {}, {}, {}, {}, {}, {}, emptyList(), {}, modifier = focus.fileModifier)
                             MenuBarItem("Edit", listOf(MenuEntry("Copy")))
                         }
                         IntelliJButton("Run", {})
@@ -270,7 +308,7 @@ class KeyboardAccessUiTest {
                     val focus = remember { MenuFocus(KeymapManager()) { request.value++ } }
                     Column(focus.workspaceModifier.size(620.dp, 340.dp)) {
                         MenuStrip(LocalIntelliJColors.current.toolWindowHeader, focus.stripModifier) {
-                            FileMenu({}, {}, {}, {}, {}, {}, {}, modifier = focus.fileModifier)
+                            FileMenu({}, {}, {}, {}, {}, {}, {}, {}, emptyList(), {}, modifier = focus.fileModifier)
                             MenuBarItem("Edit", listOf(MenuEntry("Undo"), MenuEntry("Redo"), null, MenuEntry("Find")))
                         }
                         CodeEditor(

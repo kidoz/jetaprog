@@ -63,9 +63,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.database.DatabaseEffect
@@ -127,6 +127,7 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugSidePanel
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryDialog
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryEffect
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryIntent
@@ -235,7 +236,8 @@ private val SIDEBAR_PANEL_ITEMS =
  * Main screen of the JetaProg IDE - IntelliJ IDEA style.
  */
 @Composable
-public fun MainScreen(app: JetaProgApplication) {
+internal fun MainScreen(window: ProjectWindow) {
+    val app = window.app
     val session by app.session.collectAsState()
     val settingsState by app.settingsViewModel.state.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -245,7 +247,7 @@ public fun MainScreen(app: JetaProgApplication) {
         app.newProjectViewModel.effects.collect { effect ->
             when (effect) {
                 is NewProjectEffect.ProjectCreated -> {
-                    app.openProject(effect.path)
+                    window.requestOpen(effect.path)
                     if (app.session.value?.projectPath == effect.path) {
                         app.notificationCenter.success(title = "Project created", message = effect.path)
                     }
@@ -301,7 +303,7 @@ public fun MainScreen(app: JetaProgApplication) {
     LaunchedEffect(app) {
         app.filePickerViewModel.effects.collect { effect ->
             when (effect) {
-                is FilePickerEffect.Picked -> handlePickedPath(app, effect)
+                is FilePickerEffect.Picked -> handlePickedPath(window, effect)
             }
         }
     }
@@ -311,7 +313,7 @@ public fun MainScreen(app: JetaProgApplication) {
         app.welcomeViewModel.effects.collect { effect ->
             when (effect) {
                 is WelcomeEffect.OpenProject -> {
-                    app.openProject(effect.path)
+                    window.requestOpen(effect.path)
                 }
 
                 is WelcomeEffect.ShowNewProject -> {
@@ -327,10 +329,7 @@ public fun MainScreen(app: JetaProgApplication) {
                 }
 
                 is WelcomeEffect.OpenInNewWindow -> {
-                    app.notificationCenter.info(
-                        title = "Open in New Window",
-                        message = "Multiple windows are coming soon.",
-                    )
+                    window.openNewWindow(effect.path)
                 }
             }
         }
@@ -341,7 +340,7 @@ public fun MainScreen(app: JetaProgApplication) {
         app.cloneRepositoryViewModel.effects.collect { effect ->
             when (effect) {
                 is CloneRepositoryEffect.Cloned -> {
-                    app.openProject(effect.projectPath)
+                    window.requestOpen(effect.projectPath)
                     if (app.session.value?.projectPath == effect.projectPath) {
                         app.notificationCenter.info(
                             title = "Repository cloned",
@@ -441,7 +440,7 @@ public fun MainScreen(app: JetaProgApplication) {
             }
         WorkspaceViewportHost(currentSession) {
             MainScreenContent(
-                app = app,
+                window = window,
                 narrowWorkspace = narrow,
                 sidebarLimit = sidebarLimit,
                 shortWorkspace = needsPanelWorkspace(maxHeight),
@@ -465,12 +464,13 @@ public fun MainScreen(app: JetaProgApplication) {
 
 /** Hands a path chosen in the file picker to the feature that asked for it. */
 private suspend fun handlePickedPath(
-    app: JetaProgApplication,
+    window: ProjectWindow,
     picked: FilePickerEffect.Picked,
 ) {
+    val app = window.app
     when (picked.purpose) {
         FilePickerPurpose.OPEN_PROJECT -> {
-            app.openProject(picked.path)
+            window.requestOpen(picked.path)
         }
 
         FilePickerPurpose.NEW_PROJECT_LOCATION -> {
@@ -535,7 +535,7 @@ internal fun EditorState.workspaceEditor(): WorkspaceEditor =
 @Composable
 @Suppress("LongParameterList")
 private fun MainScreenContent(
-    app: JetaProgApplication,
+    window: ProjectWindow,
     narrowWorkspace: Boolean,
     sidebarLimit: Dp,
     shortWorkspace: Boolean,
@@ -546,6 +546,7 @@ private fun MainScreenContent(
     browseLocation: () -> Unit,
     coroutineScope: kotlinx.coroutines.CoroutineScope,
 ) {
+    val app = window.app
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
@@ -1135,7 +1136,8 @@ private fun MainScreenContent(
     }
 
     val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
-    val menuFocus = remember(session) { MenuFocus(app.keymapManager) { editorFocusRequest++ } }
+    val modals = LocalModalFocus.current
+    val menuFocus = remember(session) { MenuFocus(app.keymapManager, modals) { editorFocusRequest++ } }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = menuFocus.workspaceModifier.fillMaxSize().background(LocalIntelliJColors.current.background),
@@ -1146,7 +1148,7 @@ private fun MainScreenContent(
                 lineCommands = lineCommands,
                 gradleState = gradleState,
                 session = session,
-                app = app,
+                window = window,
                 activeEditorIndex = workspace.activeTabIndex.takeIf { workspace.activeTabUri != null },
                 gitState = gitState,
                 selectedActivityItem = selectedActivityItem,
@@ -2469,12 +2471,32 @@ private fun copyToClipboard(text: String) {
 }
 
 @Composable
+internal fun OpenProjectDialog(
+    path: String,
+    onCurrent: () -> Unit,
+    onNew: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    ConfirmationDialog(
+        title = "Open Project",
+        message = "Where would you like to open this project?\n\n$path",
+        confirmLabel = "Current Window",
+        onConfirm = onCurrent,
+        onDismiss = onCancel,
+        alternateLabel = "New Window",
+        onAlternate = onNew,
+        destructive = false,
+    )
+}
+
+@Composable
 internal fun ProjectTransitionDialog(
     transition: PendingProjectTransition,
     onDiscard: () -> Unit,
     onCancel: () -> Unit,
     onSaveAll: () -> Unit,
     modifier: Modifier = Modifier,
+    lastWindow: Boolean = true,
 ) {
     val (title, message) =
         when (transition) {
@@ -2490,8 +2512,11 @@ internal fun ProjectTransitionDialog(
             }
 
             PendingProjectTransition.Exit -> {
-                "Exit JetaProg?" to
-                    "There are unsaved files. Save them before exiting, or discard those changes."
+                if (lastWindow) {
+                    "Exit JetaProg?" to "There are unsaved files. Save them before exiting, or discard those changes."
+                } else {
+                    "Close window?" to "Save unsaved files before closing this window, or discard those changes."
+                }
             }
         }
     Box(modifier = modifier) {
@@ -2520,7 +2545,7 @@ private fun IntelliJMenuBar(
     lineCommands: EditorLineCommands,
     gradleState: WorkspaceBuild,
     session: ProjectSession,
-    app: JetaProgApplication,
+    window: ProjectWindow,
     activeEditorIndex: Int?,
     gitState: GitState,
     selectedActivityItem: ActivityBarItem?,
@@ -2545,6 +2570,8 @@ private fun IntelliJMenuBar(
     onRevealUnseenAgentSession: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val app = window.app
+    val welcome by app.welcomeViewModel.state.collectAsState()
     val worktreeSessions by session.agentSessionHost.worktrees.collectAsState()
     val palette = LocalIntelliJColors.current
     // Session cycling is an agent-surface action: it needs the surface showing and another session.
@@ -2566,6 +2593,9 @@ private fun IntelliJMenuBar(
         FileMenu(
             modifier = menuFocus.fileModifier,
             shortcut = ::keymapShortcut,
+            recentProjects = welcome.recents.filterNot { it.path == session.projectPath },
+            onOpenRecent = { path -> scope.launch { window.requestOpen(path) } },
+            onNewWindow = { window.openNewWindow() },
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
             onOpenFile = onOpenFile,

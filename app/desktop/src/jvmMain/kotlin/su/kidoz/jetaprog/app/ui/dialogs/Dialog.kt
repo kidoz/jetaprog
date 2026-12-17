@@ -38,38 +38,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.Elevation
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-/** Number of modal overlays that are currently composed. */
-private val openModalOverlays = MutableStateFlow(0)
-
-/**
- * True while a [DialogOverlay]-based modal dialog is showing.
- *
- * These overlays live in the main window, so unlike platform dialogs they do
- * not stop its global shortcuts; shell actions check this to avoid running
- * behind an open dialog.
- */
-internal fun isModalOverlayOpen(): Boolean = openModalOverlays.value > 0
-
-private class ModalFocusStack {
+/** Dialog focus and shortcut suppression belong to one window. */
+internal class ModalFocusStack {
+    val isOpen: Boolean get() = dialogs.isNotEmpty()
     val root = FocusRequester()
     val dialogs = mutableListOf<FocusRequester>()
     var returnTo by mutableStateOf<FocusRequester?>(null)
     val active: FocusRequester get() = dialogs.lastOrNull() ?: root
 }
 
-private val LocalModalFocus = staticCompositionLocalOf<ModalFocusStack?> { null }
+internal val LocalModalFocus = staticCompositionLocalOf<ModalFocusStack?> { null }
 
 /** Remembers the focused workspace control across nested in-window dialogs. */
 @Composable
 internal fun ModalFocusHost(content: @Composable () -> Unit) {
-    val stack = remember { ModalFocusStack() }
+    val stack = LocalModalFocus.current ?: remember { ModalFocusStack() }
     LaunchedEffect(stack.returnTo) {
         stack.returnTo?.let { target ->
             if (target == stack.active && !target.restoreFocusedChild()) target.requestFocus()
@@ -127,11 +115,9 @@ public fun DialogOverlay(
     DisposableEffect(group) {
         stack?.active?.saveFocusedChild()
         stack?.dialogs?.add(group)
-        openModalOverlays.update { it + 1 }
         onDispose {
             val wasActive = stack?.active == group
             stack?.dialogs?.remove(group)
-            openModalOverlays.update { (it - 1).coerceAtLeast(0) }
             if (wasActive) stack.returnTo = stack.active
         }
     }

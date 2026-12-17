@@ -72,7 +72,8 @@ public class HttpMcpTransport(
     private val requestTimes = ArrayDeque<Long>()
     private val rateLock = Any()
 
-    override val endpointDescription: String get() = "http://$host:$port/mcp"
+    private var boundPort = port
+    override val endpointDescription: String get() = "http://$host:$boundPort/mcp"
 
     override suspend fun start(handler: suspend (JsonObject) -> JsonObject?) {
         if (server != null) return
@@ -117,6 +118,13 @@ public class HttpMcpTransport(
             }
         try {
             candidate.start(wait = false)
+            if (port == 0) {
+                boundPort =
+                    candidate.engine
+                        .resolvedConnectors()
+                        .single()
+                        .port
+            }
             server = candidate
         } catch (failure: Exception) {
             candidate.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)

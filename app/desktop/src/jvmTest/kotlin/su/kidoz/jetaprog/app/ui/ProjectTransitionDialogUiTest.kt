@@ -23,6 +23,28 @@ class ProjectTransitionDialogUiTest {
     private val actions = mutableListOf<String>()
 
     @Test
+    fun projectChoiceOffersBothWindowsAndCancel() =
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    OpenProjectDialog(
+                        path = "/work/atlas",
+                        onCurrent = { actions += "current" },
+                        onNew = { actions += "new" },
+                        onCancel = { actions += "cancel" },
+                    )
+                }
+            }
+            onNodeWithText("/work/atlas", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            onNode(isRoot() and hasAnyDescendant(hasText("Open Project")), useUnmergedTree = true)
+                .saveUiArtifacts("project-window-choice")
+            onNodeWithText("Current Window").performClick()
+            onNodeWithText("New Window").performClick()
+            onNodeWithText("Cancel").performClick()
+            runOnIdle { assertEquals(listOf("current", "new", "cancel"), actions) }
+        }
+
+    @Test
     fun cancelLeavesAllTransitionActionsUntouched() =
         runComposeUiTest {
             showDialog(PendingProjectTransition.OpenProject("/work/next"))

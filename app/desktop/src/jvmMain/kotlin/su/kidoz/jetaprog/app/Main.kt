@@ -26,6 +26,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -55,9 +56,12 @@ import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
+import su.kidoz.jetaprog.app.ui.OpenProjectDialog
 import su.kidoz.jetaprog.app.ui.ProjectTransitionDialog
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
+import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
+import su.kidoz.jetaprog.app.ui.dialogs.ModalFocusStack
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
@@ -77,54 +81,83 @@ import kotlin.math.roundToInt
  */
 public fun main(): Unit =
     application {
-        val app = remember { JetaProgApplication() }
-        // Read before the first frame: the window is sized before it is shown, so restoring
-        // the bounds later would make it jump.
-        val restoredBounds = remember { restoreMainWindowBounds(app.windowStateStore) }
-        val windowState = rememberMainWindowState(restoredBounds)
-        val iconPainter = rememberJetaProgIcon()
+        val windows = remember { ProjectWindows() }
+        DesktopWindows(windows, onLastClose = ::exitApplication)
+    }
 
-        val transitionScope = rememberCoroutineScope()
-        val pendingTransition by app.pendingProjectTransition.collectAsState()
-        // The stored appearance setting picks the palette, from the first frame on; SYSTEM follows the OS.
-        val appearance by app.appearanceSettings.collectAsState(initial = app.currentAppearance)
-        val darkTheme =
-            when (appearance.theme) {
-                Theme.DARK -> true
-                Theme.LIGHT -> false
-                Theme.SYSTEM -> isSystemInDarkTheme()
+@Composable
+internal fun DesktopWindows(
+    windows: ProjectWindows,
+    onLastClose: () -> Unit,
+) {
+    if (windows.open.isEmpty()) LaunchedEffect(Unit) { onLastClose() }
+    windows.open.forEach { projectWindow ->
+        key(projectWindow) {
+            IdeWindow(projectWindow, lastWindow = windows.open.size == 1)
+        }
+    }
+}
+
+@Composable
+private fun IdeWindow(
+    projectWindow: ProjectWindows.ProjectWindow,
+    lastWindow: Boolean,
+) {
+    val app = projectWindow.app
+    val modals = remember { ModalFocusStack() }
+    // Read before the first frame: the window is sized before it is shown, so restoring
+    // the bounds later would make it jump.
+    val restoredBounds = remember { if (lastWindow) restoreMainWindowBounds(app.windowStateStore) else null }
+    val windowState = rememberMainWindowState(restoredBounds)
+    val iconPainter = rememberJetaProgIcon()
+
+    val transitionScope = rememberCoroutineScope()
+    val pendingTransition by app.pendingProjectTransition.collectAsState()
+    // The stored appearance setting picks the palette, from the first frame on; SYSTEM follows the OS.
+    val appearance by app.appearanceSettings.collectAsState(initial = app.currentAppearance)
+    val darkTheme =
+        when (appearance.theme) {
+            Theme.DARK -> true
+            Theme.LIGHT -> false
+            Theme.SYSTEM -> isSystemInDarkTheme()
+        }
+    val requestExit: () -> Unit = {
+        app.requestExit(projectWindow::close)
+    }
+
+    val customFrame = DefaultKeymap.isMac
+    Window(
+        onCloseRequest = requestExit,
+        title = windowTitle(app),
+        state = windowState,
+        icon = iconPainter,
+        undecorated = customFrame,
+        // Global navigation shortcuts (Go to Class/File/Symbol, declaration,
+        // usages, back/forward, double-Shift) work regardless of focus.
+        onPreviewKeyEvent = { event -> app.session.value?.handleKeyEvent(event, modals.isOpen) ?: false },
+    ) {
+        // Initialize the application (registers language providers, etc.)
+        LaunchedEffect(Unit) {
+            window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+            projectWindow.focus = {
+                windowState.isMinimized = false
+                window.toFront()
+                window.requestFocus()
             }
-        val requestExit: () -> Unit = {
-            app.requestExit { exitApplication() }
+            projectWindow.initialize()
         }
 
-        val customFrame = DefaultKeymap.isMac
-        Window(
-            onCloseRequest = requestExit,
-            title = if (customFrame) "JetaProg" else windowTitle(app),
-            state = windowState,
-            icon = iconPainter,
-            undecorated = customFrame,
-            // Global navigation shortcuts (Go to Class/File/Symbol, declaration,
-            // usages, back/forward, double-Shift) work regardless of focus.
-            onPreviewKeyEvent = { event -> app.session.value?.handleKeyEvent(event) ?: false },
-        ) {
-            // Initialize the application (registers language providers, etc.)
-            LaunchedEffect(Unit) {
-                window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-                app.initialize()
+        // Clean shutdown on window close
+        DisposableEffect(Unit) {
+            onDispose {
+                runBlocking { app.shutdown() }
             }
+        }
 
-            // Clean shutdown on window close
-            DisposableEffect(Unit) {
-                onDispose {
-                    runBlocking { app.shutdown() }
-                }
-            }
+        PersistWindowState(windowState, restoredBounds, app.windowStateStore)
 
-            PersistWindowState(windowState, restoredBounds, app.windowStateStore)
-
-            val displayDensity = LocalDensity.current
+        val displayDensity = LocalDensity.current
+        CompositionLocalProvider(LocalModalFocus provides modals) {
             JetaProgTheme(darkTheme = darkTheme, uiScale = appearance.uiScale) {
                 CompositionLocalProvider(LocalAppearance provides appearance) {
                     Surface(
@@ -144,7 +177,7 @@ public fun main(): Unit =
                                     )
                                 }
                                 CompositionLocalProvider(LocalSystemAttention provides systemAttention) {
-                                    MainScreen(app)
+                                    MainScreen(projectWindow)
                                 }
                             }
                             // Edge/corner handles that resize the undecorated window.
@@ -153,25 +186,24 @@ public fun main(): Unit =
                                     LocalDensity provides displayDensity,
                                 ) { WindowResizeHandles(window) }
                             }
+                            projectWindow.choice?.let { path ->
+                                OpenProjectDialog(
+                                    path = path,
+                                    onCurrent = { transitionScope.launch { projectWindow.chooseCurrent() } },
+                                    onNew = projectWindow::chooseNew,
+                                    onCancel = projectWindow::cancelChoice,
+                                )
+                            }
                             pendingTransition?.let { transition ->
                                 ProjectTransitionDialog(
                                     transition = transition,
+                                    lastWindow = lastWindow,
                                     onDiscard = {
-                                        transitionScope.launch {
-                                            val discarded = app.discardPendingProjectTransition()
-                                            if (discarded is PendingProjectTransition.Exit) {
-                                                exitApplication()
-                                            }
-                                        }
+                                        transitionScope.launch { projectWindow.resumeTransition(saveAll = false) }
                                     },
                                     onCancel = app::cancelPendingProjectTransition,
                                     onSaveAll = {
-                                        transitionScope.launch {
-                                            val resumed = app.saveAllAndResumePendingProjectTransition()
-                                            if (resumed is PendingProjectTransition.Exit) {
-                                                exitApplication()
-                                            }
-                                        }
+                                        transitionScope.launch { projectWindow.resumeTransition(saveAll = true) }
                                     },
                                 )
                             }
@@ -181,6 +213,7 @@ public fun main(): Unit =
             }
         }
     }
+}
 
 private fun toggleMaximize(windowState: WindowState) {
     windowState.placement =

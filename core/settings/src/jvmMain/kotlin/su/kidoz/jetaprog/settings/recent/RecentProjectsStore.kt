@@ -1,6 +1,11 @@
 package su.kidoz.jetaprog.settings.recent
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -36,6 +41,12 @@ private data class RecentProjectsFile(
  * [su.kidoz.jetaprog.settings.storage.JvmSettingsStorage] for IDE-scoped settings.
  */
 public class RecentProjectsService {
+    private val mutex = Mutex()
+    private val _projects = MutableStateFlow<List<RecentProjectEntry>>(emptyList())
+
+    /** Latest history shared by the Welcome Hub and File menu in every window. */
+    public val projects: StateFlow<List<RecentProjectEntry>> = _projects.asStateFlow()
+
     private val json =
         Json {
             prettyPrint = true
@@ -47,19 +58,24 @@ public class RecentProjectsService {
      * Loads the recent projects, most-recent first, dropping any whose path no
      * longer exists on disk.
      */
-    public suspend fun load(): List<RecentProjectEntry> =
+    public suspend fun load(): List<RecentProjectEntry> = update { read() }
+
+    private fun read(): List<RecentProjectEntry> {
+        val file = storeFile()
+        if (!file.exists()) return emptyList()
+        val parsed =
+            runCatching { json.decodeFromString<RecentProjectsFile>(file.readText()) }
+                .getOrElse { return emptyList() }
+        return parsed.projects
+            .filter { File(it.path).isDirectory }
+            .sortedByDescending { it.lastOpenedEpochMillis }
+            .take(MAX_RECENT_PROJECTS)
+    }
+
+    // Serialize the entire read-modify-write so concurrent opens cannot lose a project.
+    private suspend fun update(action: () -> List<RecentProjectEntry>): List<RecentProjectEntry> =
         withContext(Dispatchers.IO) {
-            val file = storeFile()
-            if (!file.exists()) {
-                return@withContext emptyList()
-            }
-            val parsed =
-                runCatching { json.decodeFromString<RecentProjectsFile>(file.readText()) }
-                    .getOrElse { return@withContext emptyList() }
-            parsed.projects
-                .filter { File(it.path).isDirectory }
-                .sortedByDescending { it.lastOpenedEpochMillis }
-                .take(MAX_RECENT_PROJECTS)
+            mutex.withLock { action().also { _projects.value = it } }
         }
 
     /**
@@ -72,10 +88,10 @@ public class RecentProjectsService {
         projectPath: String,
         nowEpochMillis: Long,
     ): List<RecentProjectEntry> =
-        withContext(Dispatchers.IO) {
+        update {
             val normalized = File(projectPath).absolutePath
             val name = File(normalized).name.ifBlank { normalized }
-            val existing = load().filterNot { it.path == normalized }
+            val existing = read().filterNot { it.path == normalized }
             val updated =
                 (listOf(RecentProjectEntry(name, normalized, nowEpochMillis)) + existing)
                     .take(MAX_RECENT_PROJECTS)
@@ -85,9 +101,9 @@ public class RecentProjectsService {
 
     /** Removes the entry with the given [projectPath], if present. */
     public suspend fun remove(projectPath: String): List<RecentProjectEntry> =
-        withContext(Dispatchers.IO) {
+        update {
             val normalized = File(projectPath).absolutePath
-            val updated = load().filterNot { it.path == normalized }
+            val updated = read().filterNot { it.path == normalized }
             persist(updated)
             updated
         }

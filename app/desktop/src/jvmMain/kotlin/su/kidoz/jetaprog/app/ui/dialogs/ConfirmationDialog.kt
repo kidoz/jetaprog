@@ -25,7 +25,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 /**
- * Confirmation dialog for actions that can discard unsaved work.
+ * Confirmation dialog with an optional alternate action.
  */
 @Composable
 public fun ConfirmationDialog(
@@ -36,6 +36,7 @@ public fun ConfirmationDialog(
     onDismiss: () -> Unit,
     alternateLabel: String? = null,
     onAlternate: (() -> Unit)? = null,
+    destructive: Boolean = true,
 ) {
     IntelliJDialog(
         onDismissRequest = onDismiss,
@@ -69,7 +70,7 @@ public fun ConfirmationDialog(
                 IntelliJButton(
                     text = confirmLabel,
                     onClick = onConfirm,
-                    style = ButtonStyle.DANGER,
+                    style = if (destructive) ButtonStyle.DANGER else ButtonStyle.SECONDARY,
                 )
                 if (alternateLabel != null && onAlternate != null) {
                     IntelliJButton(

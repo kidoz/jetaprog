@@ -4,6 +4,9 @@
 
 ### Added
 
+- Choose **File → Recent Projects** to reopen a project in the current window or
+  a new one. **File → New Window** opens another Welcome Hub. Selecting a project
+  that is already open brings its window forward.
 - Search recent projects in the Welcome Hub. Use the arrow keys to select a project
   and Enter to open it.
 - The editor supports syntax highlighting, code completion, inline diagnostics,

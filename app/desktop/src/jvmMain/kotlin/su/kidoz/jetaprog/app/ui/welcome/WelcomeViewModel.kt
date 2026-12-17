@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.welcome
 
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.settings.recent.RecentProjectEntry
 import su.kidoz.jetaprog.settings.recent.RecentProjectsService
@@ -16,6 +17,11 @@ public class WelcomeViewModel(
     private val recentProjectsService: RecentProjectsService,
 ) : MviViewModel<WelcomeIntent, WelcomeState, WelcomeEffect>(WelcomeState(loadingRecents = true)) {
     init {
+        viewModelScope.launch {
+            recentProjectsService.projects.collect {
+                withIntentLock { updateRecents() }
+            }
+        }
         dispatch(WelcomeIntent.Refresh)
     }
 
@@ -48,8 +54,8 @@ public class WelcomeViewModel(
             }
 
             is WelcomeIntent.Remove -> {
-                val updated = recentProjectsService.remove(intent.path)
-                updateState { copy(recents = updated.toRecentProjects(), query = if (updated.isEmpty()) "" else query) }
+                recentProjectsService.remove(intent.path)
+                updateRecents()
             }
 
             is WelcomeIntent.OpenInNewWindow -> {
@@ -57,10 +63,16 @@ public class WelcomeViewModel(
             }
 
             is WelcomeIntent.Refresh -> {
-                val loaded = recentProjectsService.load()
-                updateState { copy(recents = loaded.toRecentProjects(), loadingRecents = false, query = "") }
+                recentProjectsService.load()
+                updateRecents()
+                updateState { copy(loadingRecents = false, query = "") }
             }
         }
+    }
+
+    private fun updateRecents() {
+        val recents = recentProjectsService.projects.value.toRecentProjects()
+        updateState { copy(recents = recents, query = if (recents.isEmpty()) "" else query) }
     }
 
     private fun List<RecentProjectEntry>.toRecentProjects(): List<RecentProject> =

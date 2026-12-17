@@ -43,10 +43,11 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.KeymapManager
-import su.kidoz.jetaprog.app.ui.dialogs.isModalOverlayOpen
+import su.kidoz.jetaprog.app.ui.dialogs.ModalFocusStack
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.ui.welcome.RecentProject
 
 /**
  * File menu dropdown with standard file operations.
@@ -60,27 +61,51 @@ public fun FileMenu(
     onSaveAs: () -> Unit,
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
+    onNewWindow: () -> Unit,
+    recentProjects: List<RecentProject>,
+    onOpenRecent: (String) -> Unit,
     modifier: Modifier = Modifier,
     shortcut: (String) -> String? = { DefaultKeymap.getShortcut(it)?.toDisplayString(DefaultKeymap.isMac) },
 ) {
-    MenuBarItem(
-        text = "File",
-        modifier = modifier,
-        entries =
-            listOf(
-                MenuEntry("New Project...", onClick = onNewProject),
-                MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
-                null,
-                MenuEntry("Open File...", shortcut(FileActions.OPEN_FILE), onClick = onOpenFile),
-                null,
-                MenuEntry("Save", shortcut(FileActions.SAVE), onClick = onSave),
-                MenuEntry("Save As...", shortcut(FileActions.SAVE_AS), onClick = onSaveAs),
-                null,
-                MenuEntry("Settings...", shortcut(FileActions.SETTINGS), onClick = onSettings),
-                null,
-                MenuEntry("Close Project", onClick = onCloseProject),
-            ),
-    )
+    var showRecents by remember { mutableStateOf(false) }
+    var height by remember { mutableIntStateOf(0) }
+    Box {
+        MenuBarItem(
+            text = "File",
+            modifier = modifier.onSizeChanged { height = it.height },
+            entries =
+                listOf(
+                    MenuEntry("New Project...", onClick = onNewProject),
+                    MenuEntry("New Window", onClick = onNewWindow),
+                    MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
+                    MenuEntry("Recent Projects", "›", enabled = recentProjects.isNotEmpty()) { showRecents = true },
+                    null,
+                    MenuEntry("Open File...", shortcut(FileActions.OPEN_FILE), onClick = onOpenFile),
+                    null,
+                    MenuEntry("Save", shortcut(FileActions.SAVE), onClick = onSave),
+                    MenuEntry("Save As...", shortcut(FileActions.SAVE_AS), onClick = onSaveAs),
+                    null,
+                    MenuEntry("Settings...", shortcut(FileActions.SETTINGS), onClick = onSettings),
+                    null,
+                    MenuEntry("Close Project", onClick = onCloseProject),
+                ),
+        )
+        if (showRecents) {
+            CommandPopup(
+                offset = IntOffset(0, height),
+                modifier = Modifier.width(Dimensions.dialogMinWidth.dp),
+                entries =
+                    recentProjects.map { project ->
+                        IdeContextMenuItem(
+                            label = "${project.name}  —  ${project.path}",
+                            onClick = { onOpenRecent(project.path) },
+                        )
+                    },
+                initialIndex = 0,
+                onDismiss = { showRecents = false },
+            )
+        }
+    }
 }
 
 internal data class MenuEntry(
@@ -175,6 +200,7 @@ internal fun MenuBarItem(
 /** Uses unhandled F10 only. Terminal input, modal dialogs and assigned shortcuts take precedence. */
 internal class MenuFocus(
     private val keymap: KeymapManager,
+    private val modals: ModalFocusStack? = null,
     private val restoreEditor: () -> Unit = {},
 ) {
     private val workspace = FocusRequester()
@@ -188,7 +214,7 @@ internal class MenuFocus(
 
     val workspaceModifier =
         Modifier.focusRequester(workspace).focusGroup().onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || isModalOverlayOpen()) return@onKeyEvent false
+            if (event.type != KeyEventType.KeyDown || modals?.isOpen == true) return@onKeyEvent false
             when {
                 event.key == Key.F10 && !event.isShiftPressed && !event.isMetaPressed &&
                     !event.isCtrlPressed && !event.isAltPressed && keymap.findAction(event) == null -> {

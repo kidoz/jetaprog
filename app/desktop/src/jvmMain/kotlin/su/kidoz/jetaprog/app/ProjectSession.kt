@@ -72,7 +72,6 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
-import su.kidoz.jetaprog.app.ui.dialogs.isModalOverlayOpen
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
@@ -973,12 +972,15 @@ public class ProjectSession(
      *
      * @return true when the event triggered a navigation or shell action and should not propagate.
      */
-    public fun handleKeyEvent(event: KeyEvent): Boolean {
+    public fun handleKeyEvent(
+        event: KeyEvent,
+        modalOpen: Boolean = false,
+    ): Boolean {
         // Resolved before anything returns early: the once-per-press rule in
         // IdeActions has to see each held key's key-up as well.
         val ideAction = ideActions.onKeyEvent(event)
 
-        if (isModalOverlayOpen()) return false
+        if (modalOpen) return false
 
         // While a navigation popup is open it owns the keyboard.
         val navState = navigationViewModel.state.value

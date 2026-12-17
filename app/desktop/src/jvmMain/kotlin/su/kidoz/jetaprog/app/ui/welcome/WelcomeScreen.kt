@@ -463,6 +463,7 @@ private fun MainPane(
                             selected = focused && index == row,
                             showTime = details,
                             onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
+                            onNewWindow = { onIntent(WelcomeIntent.OpenInNewWindow(project.path)) },
                             onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
                         )
                     }
@@ -582,6 +583,7 @@ private fun RecentRow(
     selected: Boolean,
     showTime: Boolean,
     onOpen: () -> Unit,
+    onNewWindow: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -661,6 +663,7 @@ private fun RecentRow(
                 offsetY = menuAnchorPx,
                 onDismiss = { menuExpanded = false },
                 onCopyPath = { copyToClipboard(project.path) },
+                onNewWindow = onNewWindow,
                 onRemove = onRemove,
             )
         }
@@ -673,6 +676,7 @@ private fun RecentRowMenu(
     offsetY: Int,
     onDismiss: () -> Unit,
     onCopyPath: () -> Unit,
+    onNewWindow: () -> Unit,
     onRemove: () -> Unit,
 ) {
     if (expanded) {
@@ -680,6 +684,7 @@ private fun RecentRowMenu(
             offset = IntOffset(0, offsetY),
             entries =
                 listOf(
+                    IdeContextMenuItem("Open in New Window", onNewWindow),
                     IdeContextMenuItem("Copy path", onCopyPath),
                     IdeContextMenuItem("Remove from list", onRemove),
                 ),

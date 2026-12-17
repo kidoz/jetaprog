@@ -49,6 +49,8 @@ import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.SecurityConfig
+import su.kidoz.jetaprog.mcp.server.SseConfig
+import su.kidoz.jetaprog.mcp.server.TransportsConfig
 import su.kidoz.jetaprog.platform.JvmPlatform
 import su.kidoz.jetaprog.platform.Platform
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -67,9 +69,9 @@ import java.net.BindException
 import java.util.UUID
 
 /**
- * Main application class for JetaProg IDE.
+ * Application services and session for one JetaProg IDE window.
  *
- * Holds global (application-scoped) services and manages the current [ProjectSession].
+ * Manages the current [ProjectSession].
  * When the user opens a different project, the old session is shut down and a new one
  * is created via [openProject].
  *
@@ -79,6 +81,8 @@ import java.util.UUID
 public class JetaProgApplication(
     settingsStorage: SettingsStorage = JvmSettingsStorage(),
     windowStateStore: WindowStateStore = WindowStateStore(),
+    private val recentProjectsService: RecentProjectsService = RecentProjectsService(),
+    private val mcpPort: Int = SseConfig().port,
 ) {
     /**
      * The platform instance.
@@ -96,7 +100,7 @@ public class JetaProgApplication(
     public val processExecutor: JvmProcessExecutor = JvmProcessExecutor()
 
     /** The embedded server is replaced, including its authentication token, on every open. */
-    public var mcpServer: EmbeddedMcpServer = newProjectMcpServer()
+    public var mcpServer: EmbeddedMcpServer = newProjectMcpServer(mcpPort)
         private set
 
     internal val gradleApprovals = McpApprovalRequests()
@@ -178,11 +182,6 @@ public class JetaProgApplication(
      */
     public val filePickerViewModel: FilePickerViewModel = FilePickerViewModel(fileSystem)
 
-    /**
-     * IDE-scoped persistence for the Welcome Hub's recent-projects list.
-     */
-    private val recentProjectsService: RecentProjectsService = RecentProjectsService()
-
     /** IDE-scoped persistence for the size and position of the main window. */
     internal val windowStateStore: WindowStateStore = windowStateStore
 
@@ -192,7 +191,7 @@ public class JetaProgApplication(
     public val welcomeViewModel: WelcomeViewModel = WelcomeViewModel(recentProjectsService)
 
     /**
-     * Process-wide notification hub. ViewModels push toasts here; the UI
+     * Window notification hub. ViewModels push toasts here; the UI
      * overlay subscribes for rendering.
      */
     public val notificationCenter: NotificationCenter = NotificationCenter()
@@ -281,7 +280,7 @@ public class JetaProgApplication(
 
         report(ProjectOpeningStage.PREPARING_PROJECT)
         stopSession()
-        val server = newProjectMcpServer()
+        val server = newProjectMcpServer(mcpPort)
         mcpServer = server
         var starting: ProjectSession? = null
         try {
@@ -309,8 +308,7 @@ public class JetaProgApplication(
                     val reason = generateSequence<Throwable>(failure) { it.cause }.last()
                     val message =
                         if (reason is BindException) {
-                            val port = McpServerConfig().transports.sse.port
-                            "Local port $port is busy. To use MCP, free the port and reopen the project."
+                            "Local port $mcpPort is busy. To use MCP, free the port and reopen the project."
                         } else {
                             reason.message
                         }
@@ -479,7 +477,6 @@ public class JetaProgApplication(
     private suspend fun recordRecentProject(projectPath: String) {
         try {
             recentProjectsService.push(projectPath, System.currentTimeMillis())
-            welcomeViewModel.dispatch(WelcomeIntent.Refresh)
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: IOException) {
@@ -617,9 +614,10 @@ internal fun mcpClientConfigJson(
 
 private val MCP_CONFIG_JSON = Json { prettyPrint = true }
 
-internal fun newProjectMcpServer(): EmbeddedMcpServer =
+internal fun newProjectMcpServer(port: Int = SseConfig().port): EmbeddedMcpServer =
     EmbeddedMcpServer(
         McpServerConfig(
+            transports = TransportsConfig(sse = SseConfig(port = port)),
             security = SecurityConfig(authenticationEnabled = true, authToken = UUID.randomUUID().toString()),
         ),
     )
