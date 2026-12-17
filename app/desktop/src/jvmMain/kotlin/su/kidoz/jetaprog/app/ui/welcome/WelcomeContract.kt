@@ -11,6 +11,8 @@ import su.kidoz.jetaprog.common.mvi.State
  * @property name Display name (project directory name).
  * @property path Absolute path of the project root.
  * @property lastOpenedEpochMillis Last-opened wall-clock time in epoch milliseconds.
+ * @property pinned Whether the project is kept at the top of the list.
+ * @property available Whether the directory was accessible at last check.
  * @property accentIndex Index into the welcome-tile accent palette, derived
  *   deterministically from [path]; resolved to a color by the UI layer.
  */
@@ -20,6 +22,8 @@ public data class RecentProject(
     val path: String,
     val lastOpenedEpochMillis: Long,
     val accentIndex: Int,
+    val pinned: Boolean = false,
+    val available: Boolean = true,
 )
 
 /** The operation currently holding up the editor handoff. */
@@ -55,7 +59,7 @@ public data class ProjectOpening(
  * State for the Welcome Hub.
  *
  * @property query Current search query filtering the recent list.
- * @property recents All known recent projects, most-recent first.
+ * @property recents Pinned projects followed by recent history, newest first in each group.
  * @property loadingRecents True while the initial list is being read.
  * @property opening Current opening attempt or failure awaiting recovery.
  */
@@ -103,6 +107,15 @@ public sealed interface WelcomeIntent : Intent {
     /** Update the search query. */
     public data class Search(
         val query: String,
+    ) : WelcomeIntent
+
+    /** Recheck folders without resetting the Welcome search query. */
+    public data object CheckFolders : WelcomeIntent
+
+    /** Keep a project at the top of the history or return it to recency order. */
+    public data class SetPinned(
+        val path: String,
+        val pinned: Boolean,
     ) : WelcomeIntent
 
     /** Remove the project at [path] from the recent list. */

@@ -464,6 +464,7 @@ private fun MainPane(
                             showTime = details,
                             onOpen = { onIntent(WelcomeIntent.Open(project.path)) },
                             onNewWindow = { onIntent(WelcomeIntent.OpenInNewWindow(project.path)) },
+                            onPin = { onIntent(WelcomeIntent.SetPinned(project.path, !project.pinned)) },
                             onRemove = { onIntent(WelcomeIntent.Remove(project.path)) },
                         )
                     }
@@ -584,6 +585,7 @@ private fun RecentRow(
     showTime: Boolean,
     onOpen: () -> Unit,
     onNewWindow: () -> Unit,
+    onPin: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -619,7 +621,7 @@ private fun RecentRow(
         ProjectTile(project.name, project.accentIndex)
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = project.name,
+                text = if (project.available) project.name else "${project.name} · Unavailable",
                 color = LocalIntelliJColors.current.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -635,6 +637,9 @@ private fun RecentRow(
                 maxLines = 1,
                 modifier = Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)),
             )
+        }
+        if (project.pinned) {
+            Text("Pinned", color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
         }
         if (showTime) {
             Text(
@@ -664,6 +669,8 @@ private fun RecentRow(
                 onDismiss = { menuExpanded = false },
                 onCopyPath = { copyToClipboard(project.path) },
                 onNewWindow = onNewWindow,
+                pinned = project.pinned,
+                onPin = onPin,
                 onRemove = onRemove,
             )
         }
@@ -672,11 +679,13 @@ private fun RecentRow(
 
 @Composable
 private fun RecentRowMenu(
+    pinned: Boolean,
     expanded: Boolean,
     offsetY: Int,
     onDismiss: () -> Unit,
     onCopyPath: () -> Unit,
     onNewWindow: () -> Unit,
+    onPin: () -> Unit,
     onRemove: () -> Unit,
 ) {
     if (expanded) {
@@ -686,6 +695,7 @@ private fun RecentRowMenu(
                 listOf(
                     IdeContextMenuItem("Open in New Window", onNewWindow),
                     IdeContextMenuItem("Copy path", onCopyPath),
+                    IdeContextMenuItem(if (pinned) "Unpin Project" else "Pin Project", onPin),
                     IdeContextMenuItem("Remove from list", onRemove),
                 ),
             onDismiss = onDismiss,
@@ -725,11 +735,12 @@ private fun pluralize(
 internal fun ProjectTile(
     name: String,
     accentIndex: Int,
+    compact: Boolean = false,
 ) {
     Box(
         modifier =
             Modifier
-                .size(Dimensions.inputHeight.dp)
+                .size(if (compact) Spacing.xl.dp else Dimensions.inputHeight.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                 .background(welcomeTileAccent(index = accentIndex)),
         contentAlignment = Alignment.Center,
@@ -737,7 +748,7 @@ internal fun ProjectTile(
         Text(
             text = name.take(1).uppercase(),
             color = Color.White,
-            fontSize = 15.sp,
+            fontSize = if (compact) 12.sp else 15.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = JetaProgFonts.jetBrainsMono,
         )

@@ -53,6 +53,16 @@ public class WelcomeViewModel(
                 updateState { copy(query = intent.query) }
             }
 
+            WelcomeIntent.CheckFolders -> {
+                recentProjectsService.load()
+                updateRecents()
+            }
+
+            is WelcomeIntent.SetPinned -> {
+                recentProjectsService.setPinned(intent.path, intent.pinned)
+                updateRecents()
+            }
+
             is WelcomeIntent.Remove -> {
                 recentProjectsService.remove(intent.path)
                 updateRecents()
@@ -82,6 +92,8 @@ public class WelcomeViewModel(
                 path = it.path,
                 lastOpenedEpochMillis = it.lastOpenedEpochMillis,
                 accentIndex = accentIndexFor(it.path),
+                pinned = it.pinned,
+                available = it.available,
             )
         }
 
