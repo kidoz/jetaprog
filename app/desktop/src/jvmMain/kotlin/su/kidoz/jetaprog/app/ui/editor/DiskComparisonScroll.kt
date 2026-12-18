@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.v2.ScrollbarAdapter
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -83,6 +86,19 @@ internal class DiskComparisonScroll : ScrollbarAdapter {
             }
     }
 
+    fun revealMatch(
+        layout: TextLayoutResult,
+        start: Int,
+        end: Int,
+    ) {
+        val x = layout.getHorizontalPosition(start, usePrimaryDirection = true)
+        val right = layout.getHorizontalPosition(end, usePrimaryDirection = true)
+        val width = layout.size.width
+        if (x < scrollOffset || right > scrollOffset + width) {
+            position = (x - (width - (right - x)).coerceAtLeast(0f) / 2).toDouble().coerceIn(0.0, limit)
+        }
+    }
+
     fun remove(id: Any) {
         rows.remove(id)
     }
@@ -136,26 +152,45 @@ internal fun ComparisonCode(
     scroll: DiskComparisonScroll?,
     index: Int,
     change: Int?,
+    target: DiskSearchTarget?,
     modifier: Modifier,
 ) {
     val colors = LocalIntelliJColors.current
-    if (scroll == null) {
-        Text(code, modifier, fontFamily = JetaProgFonts.codeFont, color = colors.textPrimary)
-        return
-    }
     key(scroll) {
         val id = remember { Any() }
-        DisposableEffect(scroll, id) { onDispose { scroll.remove(id) } }
+        val requester = remember { BringIntoViewRequester() }
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        DisposableEffect(scroll, id) { onDispose { scroll?.remove(id) } }
+        if (target != null) {
+            LaunchedEffect(target, layout) {
+                val measured = layout ?: return@LaunchedEffect
+                if (target.revealed || measured.layoutInput.text.text != code.text) return@LaunchedEffect
+                val match = target.hit.match
+                scroll?.revealMatch(measured, match.start, match.end)
+                val rect = measured.getBoundingBox(match.start)
+                requester.bringIntoView(rect)
+                target.revealed = true
+            }
+        }
         // Clip only the code cell. Numbers, change signs and line endings stay in their own columns.
         Box(modifier.clipToBounds()) {
+            val pan =
+                if (scroll == null) {
+                    Modifier
+                } else {
+                    Modifier.offset { IntOffset(-scroll.scrollOffset.roundToInt(), 0) }
+                }
             Text(
                 code,
-                Modifier.fillMaxWidth().offset { IntOffset(-scroll.scrollOffset.roundToInt(), 0) },
+                Modifier.fillMaxWidth().then(pan).bringIntoViewRequester(requester),
                 fontFamily = JetaProgFonts.codeFont,
                 color = colors.textPrimary,
-                softWrap = false,
-                overflow = TextOverflow.Visible,
-                onTextLayout = { scroll.measure(id, index, change, it) },
+                softWrap = scroll == null,
+                overflow = if (scroll == null) TextOverflow.Clip else TextOverflow.Visible,
+                onTextLayout = {
+                    scroll?.measure(id, index, change, it)
+                    layout = it
+                },
             )
         }
     }

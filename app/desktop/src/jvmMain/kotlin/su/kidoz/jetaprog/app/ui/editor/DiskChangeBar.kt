@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -152,9 +153,10 @@ internal fun DiskComparison(
     saveCopy: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
+    val large = local.length.toLong() + disk.length > SYNC_COMPARISON_LIMIT
     var diff by remember(local, disk) {
         mutableStateOf(
-            if (local.length.toLong() + disk.length <= SYNC_COMPARISON_LIMIT) compareDiskText(local, disk) else null,
+            if (large) null else compareDiskText(local, disk),
         )
     }
     LaunchedEffect(local, disk) {
@@ -163,13 +165,17 @@ internal fun DiskComparison(
         }
     }
     val result = diff
+    val search = remember(name) { DiskSearch() }
     var showWhitespace by remember(name) { mutableStateOf(false) }
     var wrap by remember(name) { mutableStateOf(true) }
     val horizontal = remember(result, wrap, showWhitespace) { if (wrap) null else DiskComparisonScroll() }
     val blocks = if (showWhitespace) result?.whitespaceBlocks.orEmpty() else result?.blocks.orEmpty()
     val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = blocks.firstOrNull() ?: 0) }
+    val matches = rememberDiskMatches(result, search.query, large, list)
     LaunchedEffect(result, showWhitespace) {
-        if (showWhitespace && result?.lineEndingsOnly == true) list.scrollToItem(blocks.first())
+        if (showWhitespace && result?.lineEndingsOnly == true && matches?.target == null) {
+            list.scrollToItem(blocks.first())
+        }
     }
     val navigation = remember(list, blocks) { DiffNavigation(list, blocks) }
     val scope = rememberCoroutineScope()
@@ -191,6 +197,10 @@ internal fun DiskComparison(
         Column(
             Modifier.fillMaxWidth().padding(Spacing.lg.dp).onPreviewKeyEvent { event ->
                 when {
+                    search.handleKey(event, matches, safe) -> {
+                        true
+                    }
+
                     event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> {
                         false
                     }
@@ -201,13 +211,23 @@ internal fun DiskComparison(
                     }
 
                     else -> {
-                        horizontal?.handleKey(event) == true
+                        !search.focused && horizontal?.handleKey(event) == true
                     }
                 }
             },
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
-            Text("Compare · $name", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Compare · $name",
+                    Modifier.weight(1f),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+                if (search.query == null) IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
+            }
+            DiskSearchBar(search, matches, safe)
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -224,8 +244,14 @@ internal fun DiskComparison(
                     )
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
-                    IntelliJCheckbox(wrap, { wrap = it }, label = "Wrap lines")
-                    IntelliJCheckbox(showWhitespace, { showWhitespace = it }, label = "Show whitespace")
+                    IntelliJCheckbox(wrap, {
+                        wrap = it
+                        matches?.reveal()
+                    }, label = "Wrap lines")
+                    IntelliJCheckbox(showWhitespace, {
+                        showWhitespace = it
+                        matches?.reveal()
+                    }, label = "Show whitespace")
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
@@ -254,6 +280,7 @@ internal fun DiskComparison(
                                 gutter,
                                 showWhitespace,
                                 horizontal,
+                                matches,
                             )
                         }
                     }
@@ -351,6 +378,7 @@ private fun ComparisonRow(
     gutter: Dp,
     showWhitespace: Boolean,
     horizontal: DiskComparisonScroll?,
+    matches: DiskMatches?,
 ) {
     val left = diff.editor[index]
     val right = diff.disk[index]
@@ -374,6 +402,8 @@ private fun ComparisonRow(
             if (showWhitespace) diff.editorEndings[index] else null,
             if (endingChanged) '-' else null,
             horizontal,
+            matches?.cell(index, disk = false).orEmpty(),
+            matches?.target?.takeIf { it.hit.row == index && it.hit.disk == false },
         )
         ComparisonLine(
             right,
@@ -385,6 +415,8 @@ private fun ComparisonRow(
             if (showWhitespace) diff.diskEndings[index] else null,
             if (endingChanged) '+' else null,
             horizontal,
+            matches?.cell(index, disk = true).orEmpty(),
+            matches?.target?.takeIf { it.hit.row == index && it.hit.disk == true },
         )
     }
 }
@@ -400,6 +432,8 @@ private fun ComparisonLine(
     ending: String?,
     endingSign: Char?,
     horizontal: DiskComparisonScroll?,
+    hits: List<DiskHit>,
+    target: DiskSearchTarget?,
 ) {
     val colors = LocalIntelliJColors.current
     val background =
@@ -422,8 +456,26 @@ private fun ComparisonLine(
         val sign = endingSign ?: line.sign
         val tint = if (sign == '-') colors.diffRemovedText else colors.diffAddedGutter
         val code =
-            remember(line.text, ranges, tint, ending, colors.textSecondary) {
-                comparisonCode(line.text, ranges, tint, if (ending != null) colors.textSecondary else null)
+            remember(line.text, ranges, tint, ending, colors, hits, target) {
+                val marker = if (ending != null) colors.textSecondary else null
+                val source = comparisonCode(line.text, ranges, tint, marker, hits)
+                if (hits.isEmpty()) {
+                    source
+                } else {
+                    buildAnnotatedString {
+                        append(source)
+                        val found = SpanStyle(background = colors.editorSelection, color = colors.textPrimary)
+                        val selected =
+                            SpanStyle(
+                                background = colors.findMatchStripe,
+                                color = colors.buttonPrimaryForeground,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        for (hit in hits) {
+                            addStyle(if (hit == target?.hit) selected else found, hit.match.start, hit.match.end)
+                        }
+                    }
+                }
             }
         Text(
             line.number.toString(),
@@ -444,6 +496,7 @@ private fun ComparisonLine(
             horizontal,
             index,
             ranges.firstOrNull()?.first,
+            target,
             Modifier.weight(1f).padding(end = Spacing.xs.dp),
         )
         if (ending != null) {
@@ -467,12 +520,13 @@ private fun comparisonCode(
     ranges: List<IntRange>,
     tint: Color,
     marker: Color?,
+    hits: List<DiskHit>,
 ): AnnotatedString {
     val annotated =
         buildAnnotatedString {
             append(text)
             val change = SpanStyle(background = tint.copy(alpha = SPAN_ALPHA))
-            ranges.forEach { addStyle(change, it.first, it.last + 1) }
+            ranges.forEach { addOutsideHits(change, it.first, it.last + 1, hits) }
             if (marker != null) {
                 val muted = SpanStyle(color = marker)
                 // Keep changed marks at full contrast and bound span count on generated lines.
@@ -480,7 +534,7 @@ private fun comparisonCode(
                     val start = run.range.first
                     val end = run.range.last + 1
                     if (end < text.length && ranges.none { it.first < end && it.last >= start }) {
-                        addStyle(muted, start, end)
+                        addOutsideHits(muted, start, end, hits)
                     }
                 }
                 val trailing = text.indexOfLast { it != ' ' && it != '\t' } + 1
@@ -490,4 +544,23 @@ private fun comparisonCode(
             }
         }
     return if (marker == null) annotated else annotated.withVisibleWhitespace()
+}
+
+// A diff or whitespace span starting inside a hit would obscure part of the match in Skia.
+private fun AnnotatedString.Builder.addOutsideHits(
+    style: SpanStyle,
+    start: Int,
+    end: Int,
+    hits: List<DiskHit>,
+) {
+    var cursor = start
+    var index = hits.binarySearch { if (it.match.end <= start) -1 else 1 }.inv()
+    while (index < hits.size) {
+        val match = hits[index++].match
+        if (match.start >= end) break
+        if (cursor < match.start) addStyle(style, cursor, match.start)
+        cursor = match.end
+        if (cursor >= end) return
+    }
+    if (cursor < end) addStyle(style, cursor, end)
 }
