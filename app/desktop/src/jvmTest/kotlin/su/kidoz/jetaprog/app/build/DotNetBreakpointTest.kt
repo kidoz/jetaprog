@@ -88,18 +88,28 @@ class DotNetBreakpointTest {
         }
 
     @Test
-    fun watchOrderIsRestoredWhenTheProjectReopens() =
+    fun legacyWatchesStartEnabledAndKeepTheirOrderAndEnabledStateAfterReopening() =
         runBlocking {
             val root = Files.createTempDirectory("Watch order ").toRealPath().toFile()
+            root.resolve(".jetaprog").mkdirs()
+            root.resolve(".jetaprog/debug-prefs.json").writeText("""{"watches":["data","count","index"]}""")
             val service = DebugService(processes, this)
             val model = DebugViewModel(service, root.path, files)
             try {
-                for (expr in listOf("data", "count", "index")) model.perform(DebugIntent.AddWatch(expr))
-                model.perform(DebugIntent.MoveWatch("index", "data"))
+                val legacy = withTimeout(5_000) { model.state.first { it.watches.isNotEmpty() } }
+                assertTrue(legacy.watches.all { it.enabled })
+                model.perform(DebugIntent.SetWatchEnabled("index", false))
+                model.perform(DebugIntent.EditWatch("index", "offset"))
+                model.perform(DebugIntent.MoveWatch("offset", "data"))
                 val reopened = DebugViewModel(service, root.path, files)
                 try {
                     val state = withTimeout(5_000) { reopened.state.first { it.watches.isNotEmpty() } }
-                    assertEquals(listOf("index", "data", "count"), state.watches.map { it.expr })
+                    assertEquals(listOf("offset", "data", "count"), state.watches.map { it.expr })
+                    assertEquals(listOf(false, true, true), state.watches.map { it.enabled })
+                    val store = DebugPrefsStore(files, root.path)
+                    assertEquals(setOf("offset"), store.load().disabledWatches)
+                    reopened.perform(DebugIntent.SetWatchEnabled("offset", true))
+                    assertTrue(store.load().disabledWatches.isEmpty())
                 } finally {
                     reopened.dispose()
                 }
@@ -233,6 +243,8 @@ class DotNetBreakpointTest {
                 val reordered = model.perform(DebugIntent.MoveWatch("i + 41", "data"))
                 assertEquals(edited.watches.reversed(), reordered.watches)
                 assertEquals(listOf("i + 41", "data"), DebugPrefsStore(files, root.path).load().watches)
+                val disabled = model.perform(DebugIntent.SetWatchEnabled("i + 41", false))
+                assertEquals(reordered.watches.last(), disabled.watches.last())
                 val text = model.perform(DebugIntent.EvaluateExpression("greeting")).quickEvaluation
                 assertTrue(text?.result.orEmpty().contains("Привет"), text.toString())
                 inspectObject(model)
@@ -251,7 +263,10 @@ class DotNetBreakpointTest {
                                 .variables
                                 .isNotEmpty()
                     }
-                assertEquals("44", failure.watches.first().value)
+                assertFalse(failure.watches.first().enabled)
+                assertEquals("—", failure.watches.first().value)
+                val enabled = model.perform(DebugIntent.SetWatchEnabled("i + 41", true))
+                assertEquals("44", enabled.watches.first().value)
                 val data = failure.watches.last()
                 assertFalse(data.variables.single().expanded)
                 model.perform(DebugIntent.RemoveWatch("data"))

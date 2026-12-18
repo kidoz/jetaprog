@@ -39,9 +39,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 private val moveUp = KeyboardShortcut(Key.DirectionUp, alt = true)
 private val moveDown = KeyboardShortcut(Key.DirectionDown, alt = true)
@@ -94,6 +97,7 @@ internal fun WatchList(
         }
     }
     val grip = Dimensions.compactActionSize.dp
+    val inset = if (ids.size > 1) grip else Spacing.sm.dp
     LazyColumn(modifier = modifier.watchDrag(list, ids, editingId, move), state = list) {
         watches.forEachIndexed { index, watch ->
             val editing = editingId == watch.id
@@ -130,13 +134,21 @@ internal fun WatchList(
                                 )
                             }
                         }
+                        ToolWindowTooltip(if (watch.enabled) "Disable watch" else "Enable watch") {
+                            IntelliJCheckbox(
+                                checked = watch.enabled,
+                                onCheckedChange = { dispatch(DebugIntent.SetWatchEnabled(watch.id, it)) },
+                                accessibleLabel = "Evaluate watch ${watch.expr} automatically",
+                                modifier = if (ids.size > 1) Modifier else Modifier.padding(start = inset),
+                            )
+                        }
                         WatchRow(watch, dispatch) { editingId = watch.id }
                     }
                 }
             }
             if (!editing && watch.variables.size > 1) {
                 items(count = watch.variables.size - 1, key = { WatchKey(watch.id, it + 1) }) { row ->
-                    Box(if (ids.size > 1) Modifier.padding(start = grip) else Modifier) {
+                    Box(Modifier.padding(start = inset + Dimensions.iconLg.dp)) {
                         VariableRow(watch.variables[row + 1]) {
                             dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))
                         }

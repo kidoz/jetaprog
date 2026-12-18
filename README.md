@@ -189,14 +189,18 @@ While paused, expand a watch to inspect properties and elements. Click a row
 or use the right and left arrow keys. You can retry a failed expansion by
 opening the row again.
 
-Watches evaluate automatically at each stop and when you switch frames.
-Expressions and property getters can run code. Each watch has its own tree,
-which starts collapsed in each new frame. Only the expression is saved with
-the project. Use the close button on the watch to remove it.
+Enabled watches evaluate at each stop and when you switch frames. Each watch
+starts collapsed in a new frame. Expressions and property getters can run code.
+
+Clear the checkbox beside a watch to skip automatic evaluation and hide its
+value and children. An evaluation already in progress may finish, but its
+result is discarded. Check the box again to evaluate just that watch in the
+paused frame or at the next stop. The project saves each expression and its
+enabled state. Use the close button to remove a watch.
 
 Double-click a watch, click its pencil icon or focus the row and press **F2**
 to edit it. Press **Enter** to save or **Escape** to cancel. A saved edit
-keeps the watch in place and refreshes its value if execution is paused.
+keeps the watch in place and refreshes its value if enabled and paused.
 Blank expressions and duplicates are rejected.
 
 Drag a watch by the handle on its left, or focus the row and press

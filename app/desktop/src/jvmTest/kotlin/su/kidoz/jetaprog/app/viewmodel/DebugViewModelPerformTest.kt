@@ -375,6 +375,82 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun disabledWatchSkipsEditsAndFrameChangesUntilEnabledOnce() =
+        runTest {
+            every { session.isDotNet } returns true
+            every { session.exceptionError } returns MutableStateFlow(null)
+            val model = pausedModel()
+            val sample = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            coEvery { session.evaluateWatch("data", 1) } returns Result.success(sample)
+            coEvery { session.evaluateWatch("other", 2) } returns Result.success(EvaluateResponseBody("42"))
+            coEvery { session.evaluateWatch("count", any()) } returns Result.success(EvaluateResponseBody("9"))
+            coEvery { session.quickEvaluate("other", 1) } returns Result.success(sample)
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("data"))
+                model.perform(DebugIntent.AddWatch("count"))
+                val disabled = model.perform(DebugIntent.SetWatchEnabled("data", false)).watches.first()
+                assertFalse(disabled.enabled)
+                assertTrue(disabled.variables.isEmpty())
+                assertEquals("—", disabled.value)
+                model.perform(DebugIntent.OpenQuickEvaluate("other"))
+                val quick = model.perform(DebugIntent.EvaluateExpression("other"))
+                assertEquals(sample.result, quick.quickEvaluation?.result)
+                val edited = model.perform(DebugIntent.EditWatch("data", "other")).watches.first()
+                assertEquals(disabled.copy(id = "other", expr = "other"), edited)
+                frame.value = caller
+                runCurrent()
+                assertEquals(
+                    edited,
+                    model.state.value.watches
+                        .first(),
+                )
+                coVerify(exactly = 0) { session.evaluateWatch("other", any()) }
+                val enable = DebugIntent.SetWatchEnabled("other", true)
+                val refreshed = model.perform(enable).watches
+                assertEquals(listOf("42", "9"), refreshed.map { it.value })
+                assertEquals(refreshed, model.perform(enable).watches)
+                coVerify(exactly = 1) { session.evaluateWatch("other", 2) }
+                coVerify(exactly = 1) { session.evaluateWatch("count", 2) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun disablingAWatchDiscardsLateEvaluationsAndChildrenAcrossReenable() =
+        runTest {
+            val model = pausedModel()
+            val client = session.client
+            val result = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            val reply = CompletableDeferred<EvaluateResponseBody>()
+            val children = CompletableDeferred<List<DapVariable>>()
+            coEvery { session.evaluateWatch("data", 1) } coAnswers { Result.success(reply.await()) }
+            coEvery { client.variables(7) } coAnswers { Result.success(children.await()) }
+            val disable = DebugIntent.SetWatchEnabled("data", false)
+            val enable = DebugIntent.SetWatchEnabled("data", true)
+            try {
+                val pending = launch { model.perform(DebugIntent.AddWatch("data")) }
+                runCurrent()
+                val off = model.perform(disable).watches
+                reply.complete(result)
+                pending.join()
+                assertEquals(off, model.state.value.watches)
+                val fresh = model.perform(enable).watches
+                val expanding = launch { model.perform(DebugIntent.ToggleWatchVariable("data", 7)) }
+                runCurrent()
+                assertEquals(off, model.perform(disable).watches)
+                model.perform(enable)
+                children.complete(listOf(DapVariable("stale", "0")))
+                expanding.join()
+                assertEquals(fresh, model.state.value.watches)
+                coVerify(exactly = 1) { client.variables(7) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun watchEditsReplaceOnlyTheTargetAndIgnoreBlankDuplicateOrStaleEdits() =
         runTest {
             val model = pausedModel()

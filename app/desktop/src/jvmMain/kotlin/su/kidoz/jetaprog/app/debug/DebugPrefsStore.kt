@@ -10,7 +10,8 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * The persisted debugger preferences for a project.
  *
  * @property breakpoints User breakpoints.
- * @property watches Watch expressions.
+ * @property watches Watch expressions in display order.
+ * @property disabledWatches Expressions excluded from automatic evaluation.
  * @property showInlineValues Whether inline value hints are enabled.
  * @property dotNetExceptions Additional .NET exception stops.
  */
@@ -19,6 +20,7 @@ public data class DebugPrefs(
     val watches: List<String>,
     val showInlineValues: Boolean,
     val dotNetExceptions: Set<DotNetExceptionFilter> = emptySet(),
+    val disabledWatches: Set<String> = emptySet(),
 )
 
 @Serializable
@@ -35,6 +37,7 @@ private data class DebugPrefsDto(
     val watches: List<String> = emptyList(),
     val showInlineValues: Boolean = true,
     val dotNetExceptions: Set<String> = emptySet(),
+    val disabledWatches: Set<String> = emptySet(),
 )
 
 /**
@@ -69,6 +72,7 @@ public class DebugPrefsStore(
                     BreakpointView(it.file, it.line, it.enabled, verified = false, condition = it.condition)
                 },
             watches = dto.watches,
+            disabledWatches = dto.disabledWatches,
             showInlineValues = dto.showInlineValues,
             dotNetExceptions = DotNetExceptionFilter.entries.filterTo(mutableSetOf()) { it.id in dto.dotNetExceptions },
         )
@@ -83,6 +87,7 @@ public class DebugPrefsStore(
                     breakpoints =
                         prefs.breakpoints.map { BreakpointDto(it.file, it.line, it.enabled, it.condition) },
                     watches = prefs.watches,
+                    disabledWatches = prefs.disabledWatches,
                     showInlineValues = prefs.showInlineValues,
                     dotNetExceptions = prefs.dotNetExceptions.map { it.id }.toSet(),
                 )

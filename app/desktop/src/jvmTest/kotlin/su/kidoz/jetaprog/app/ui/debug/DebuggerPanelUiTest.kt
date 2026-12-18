@@ -12,6 +12,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.doubleClick
@@ -468,9 +470,23 @@ class DebuggerPanelUiTest {
             onNodeWithTag("watches").saveUiArtifacts("watch-tree-light")
             onNodeWithText("data").requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
             assertEquals(DebugIntent.ToggleWatchVariable("data", 10), commands.last())
+            val checkbox = onNodeWithContentDescription("Evaluate watch data automatically")
+            onNodeWithContentDescription("Evaluate watch Values automatically").assertDoesNotExist()
+            checkbox.assertIsOn().performClick()
+            assertEquals(DebugIntent.SetWatchEnabled("data", false), commands.last())
+            current.value = watch.copy(enabled = false, value = "—", variables = emptyList())
+            checkbox.assertIsOff()
+            onNodeWithText("Values").assertDoesNotExist()
+            onNodeWithText("(Disabled)", substring = true).assertIsDisplayed()
+            onNodeWithContentDescription("Evaluate watch batch.size automatically").assertIsOn()
+            onNodeWithTag("watches").saveUiArtifacts("watch-enabled-light")
+            dark.value = true
+            onNodeWithTag("watches").saveUiArtifacts("watch-enabled-dark")
+            checkbox.requestFocus().performKeyInput { pressKey(Key.Spacebar) }
+            assertEquals(DebugIntent.SetWatchEnabled("data", true), commands.last())
             onNodeWithContentDescription("Remove watch data").performClick()
             assertEquals(DebugIntent.RemoveWatch("data"), commands.last())
-            assertEquals(4, commands.size)
+            assertEquals(6, commands.size)
         }
 
     @Test

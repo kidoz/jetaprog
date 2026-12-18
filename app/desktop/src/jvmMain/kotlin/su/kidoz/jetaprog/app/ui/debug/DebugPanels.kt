@@ -1003,7 +1003,7 @@ internal fun WatchRow(
             modifier = Modifier.weight(1f),
             tooltip = {
                 Text(
-                    "${w.expr} = ${w.value.debugPreview()}",
+                    if (w.enabled) "${w.expr} = ${w.value.debugPreview()}" else "${w.expr} (Disabled)",
                     color = colors.textPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.popupChrome().padding(Spacing.sm.dp),
@@ -1016,7 +1016,7 @@ internal fun WatchRow(
                 WatchValue(w, onEdit)
             }
         }
-        if (root == null) InspectValue(w.expr, w.value)
+        if (w.enabled && root == null) InspectValue(w.expr, w.value)
         ToolWindowButton(Icons.Default.Edit, onEdit, "Edit watch ${w.expr} (F2)")
         ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
     }
@@ -1038,28 +1038,27 @@ private fun WatchValue(
                 .padding(start = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Default.Visibility,
-            contentDescription = null,
-            tint = colors.iconFile,
-            modifier = Modifier.padding(end = Spacing.xs.dp).size(Dimensions.iconSm.dp),
-        )
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val maxValueWidth = maxWidth / 2
             Row(Modifier.fillMaxWidth()) {
                 Text(
                     w.expr,
-                    color = colors.info,
+                    color = if (w.enabled) colors.info else colors.textMuted,
                     fontSize = 12.sp,
                     fontFamily = JetaProgFonts.codeFont,
                     modifier = Modifier.weight(1f, fill = false),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(" = ", color = colors.textMuted, fontSize = 12.sp)
+                if (w.enabled) Text(" = ", color = colors.textMuted, fontSize = 12.sp)
                 Text(
-                    w.value.debugPreview(),
-                    color = if (w.error) colors.error else colors.debugVarNumber,
+                    if (w.enabled) w.value.debugPreview() else " (Disabled)",
+                    color =
+                        when {
+                            !w.enabled -> colors.textMuted
+                            w.error -> colors.error
+                            else -> colors.debugVarNumber
+                        },
                     fontSize = 12.sp,
                     fontFamily = JetaProgFonts.codeFont,
                     maxLines = 1,

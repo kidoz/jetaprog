@@ -93,7 +93,10 @@ public class DebugViewModel internal constructor(
                     it.copy(
                         breakpoints = prefs.breakpoints,
                         dotNetExceptions = prefs.dotNetExceptions,
-                        watches = prefs.watches.distinct().map { expr -> WatchView(expr, expr, "—", error = false) },
+                        watches =
+                            prefs.watches.distinct().map { expr ->
+                                WatchView(expr, expr, "—", error = false, enabled = expr !in prefs.disabledWatches)
+                            },
                         showInlineValues = prefs.showInlineValues,
                     )
                 }
@@ -247,6 +250,10 @@ public class DebugViewModel internal constructor(
 
             is DebugIntent.MoveWatch -> {
                 moveWatch(intent.id, intent.targetId)
+            }
+
+            is DebugIntent.SetWatchEnabled -> {
+                setWatchEnabled(intent.id, intent.enabled)
             }
 
             is DebugIntent.RemoveWatch -> {
@@ -512,14 +519,13 @@ public class DebugViewModel internal constructor(
         val trimmed = expr.trim()
         val snapshot = state.value
         if (trimmed.isEmpty() || snapshot.watches.any { it.expr == trimmed }) return
-        if (replaceId != null) {
-            if (snapshot.watches.none { it.id == replaceId }) return
-            watchTrees.remove(replaceId)
-        }
+        val previous = replaceId?.let { id -> snapshot.watches.firstOrNull { it.id == id } ?: return }
+        val enabled = previous?.enabled ?: true
+        if (replaceId != null) watchTrees.remove(replaceId)
         // Saving an evaluated expression must not run a method or getter a second time.
         val evaluation =
             snapshot.quickEvaluation?.takeIf {
-                it.expression == trimmed && snapshot.canEvaluate && active?.inspectionId == inspectionId
+                enabled && it.expression == trimmed && snapshot.canEvaluate && active?.inspectionId == inspectionId
             }
         val value = evaluation?.result ?: evaluation?.error
         val variables = if (evaluation?.result != null) evaluationTree?.collapsedCopy() else null
@@ -530,6 +536,7 @@ public class DebugViewModel internal constructor(
                 trimmed,
                 value ?: "—",
                 error = evaluation?.error != null,
+                enabled = enabled,
                 variables = variables?.rows().orEmpty(),
             )
         _state.update { current ->
@@ -560,19 +567,37 @@ public class DebugViewModel internal constructor(
         persist()
     }
 
+    private suspend fun setWatchEnabled(
+        id: String,
+        enabled: Boolean,
+    ) {
+        val snapshot = state.value
+        val watch = snapshot.watches.firstOrNull { it.id == id } ?: return
+        if (watch.enabled == enabled) return
+
+        // Replacing both the watch and its tree invalidates outstanding evaluation and expansion replies.
+        watchTrees.remove(id)
+        val updated = watch.copy(enabled = enabled).resetForFrame(snapshot.selectedFrameId != null)
+        _state.update { current ->
+            current.copy(watches = current.watches.map { if (it === watch) updated else it })
+        }
+        persist()
+        if (enabled) active?.let { evaluateWatch(it, updated, inspectionId) }
+    }
+
     private suspend fun removeWatch(id: String) {
         watchTrees.remove(id)
         _state.update { it.copy(watches = it.watches.filterNot { w -> w.id == id }) }
         persist()
     }
 
-    private fun DebugUiState.resetWatches(paused: Boolean): List<WatchView> {
-        val pending = if (paused) "Evaluating…" else "—"
-        return watches.map { it.copy(value = pending, error = false, variables = emptyList()) }
-    }
+    private fun WatchView.resetForFrame(paused: Boolean): WatchView =
+        copy(value = if (enabled && paused) "Evaluating…" else "—", error = false, variables = emptyList())
+
+    private fun DebugUiState.resetWatches(paused: Boolean): List<WatchView> = watches.map { it.resetForFrame(paused) }
 
     private fun refreshWatches(session: DebugSession) {
-        val watches = _state.value.watches
+        val watches = _state.value.watches.filter { it.enabled }
         if (_state.value.selectedFrameId == null || watches.isEmpty()) return
         val request = inspectionId
         watchJob =
@@ -586,6 +611,7 @@ public class DebugViewModel internal constructor(
         watch: WatchView,
         request: Long,
     ) {
+        if (!watch.enabled) return
         val frame = state.value.selectedFrameId ?: return
         if (session !== active || request != session.inspectionId || state.value.watches.none { it === watch }) return
         val result = session.evaluateWatch(watch.expr, frame)
@@ -677,7 +703,17 @@ public class DebugViewModel internal constructor(
         prefsMutex.withLock {
             val st = _state.value
             prefsStore.save(
-                DebugPrefs(st.breakpoints, st.watches.map { it.expr }, st.showInlineValues, st.dotNetExceptions),
+                DebugPrefs(
+                    breakpoints = st.breakpoints,
+                    watches = st.watches.map { it.expr },
+                    showInlineValues = st.showInlineValues,
+                    dotNetExceptions = st.dotNetExceptions,
+                    disabledWatches =
+                        st.watches
+                            .filterNot { it.enabled }
+                            .map { it.expr }
+                            .toSet(),
+                ),
             )
         }
 

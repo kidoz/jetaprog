@@ -93,6 +93,8 @@ public data class WatchView(
     val error: Boolean,
     /** Expandable result and visible descendants for this frame only. */
     val variables: List<VarView> = emptyList(),
+    /** Whether to evaluate this expression automatically in the selected frame. */
+    val enabled: Boolean = true,
 )
 
 /** A user breakpoint shown in the Breakpoints panel and editor gutter. */
@@ -273,6 +275,12 @@ public sealed interface DebugIntent {
     public data class MoveWatch(
         val id: String,
         val targetId: String,
+    ) : DebugIntent
+
+    /** Enable or disable automatic evaluation of one saved expression. */
+    public data class SetWatchEnabled(
+        val id: String,
+        val enabled: Boolean,
     ) : DebugIntent
 
     /** Remove a watch expression. */
