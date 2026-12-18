@@ -119,8 +119,12 @@ public class DapClient(
      * Launch the debuggee.
      *
      * @param params Launch parameters.
+     * @param onSent Called after writing the request, before waiting for a response.
      */
-    public suspend fun launch(params: LaunchRequestArguments): Result<Unit> = sendRequest<Unit>("launch", params)
+    public suspend fun launch(
+        params: LaunchRequestArguments,
+        onSent: () -> Unit = {},
+    ): Result<Unit> = sendRequest<Unit>("launch", params, onSent = onSent)
 
     /**
      * Attach to a running process.
@@ -308,6 +312,7 @@ public class DapClient(
         command: String,
         arguments: Any?,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        onSent: () -> Unit = {},
     ): Result<T> {
         check(!disposed) { "DapClient has been disposed" }
 
@@ -334,6 +339,7 @@ public class DapClient(
 
         return try {
             transport.sendRequest(request)
+            onSent()
 
             val response =
                 withTimeout(timeoutMs) {

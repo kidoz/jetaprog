@@ -106,12 +106,10 @@ public class DebugService(
 
             client.initialize(initParams).getOrThrow()
 
-            // Start event listener
-            session.startEventListener()
-
-            // Launch or attach based on configuration
+            // netcoredbg can emit initialized during initialize. Consume replayed events only
+            // once launch is on the wire, since other adapters await configurationDone to reply.
             val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
-            client.launch(launchArgs).getOrThrow()
+            client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
 
             session.setRunning()
 
