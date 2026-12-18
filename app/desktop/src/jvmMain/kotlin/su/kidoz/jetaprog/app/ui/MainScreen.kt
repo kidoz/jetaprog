@@ -1084,7 +1084,8 @@ private fun MainScreenContent(
             }
         session.configurationViewModel.dispatch(intent)
     }
-    val runActiveConfiguration: () -> Unit = {
+    val runActiveConfiguration: () -> Unit = run@{
+        if (configurationState.activeConfiguration?.let { it.launchProblem == null } != true) return@run setupRun()
         val gradleSettings = configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
         if (gradleSettings != null) {
             // Route Gradle runs through the Build panel so output streams live
@@ -1099,7 +1100,8 @@ private fun MainScreenContent(
             session.configurationViewModel.dispatch(ConfigurationIntent.RunActive)
         }
     }
-    val debugActiveConfiguration: () -> Unit = {
+    val debugActiveConfiguration: () -> Unit = debug@{
+        if (configurationState.activeConfiguration?.let { it.launchProblem == null } != true) return@debug setupRun()
         session.configurationViewModel.dispatch(ConfigurationIntent.DebugActive)
         openDebuggerTab()
     }
@@ -2847,7 +2849,7 @@ private fun IntelliJMenuBar(
                         keymapShortcut(ToolWindowActions.AGENT),
                     ) { toggleActivityItem(ActivityBarItem.AGENT) },
                     MenuEntry(
-                        "Debug",
+                        ActivityBarItem.DEBUG.label,
                         keymapShortcut(ToolWindowActions.DEBUG),
                     ) { toggleActivityItem(ActivityBarItem.DEBUG) },
                     MenuEntry(
@@ -2974,7 +2976,7 @@ private fun IntelliJMenuBar(
             entries =
                 listOf(
                     MenuEntry("Run", keymapShortcut(RunActions.RUN), onClick = onRun),
-                    MenuEntry("Debug", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
+                    MenuEntry("Start debugging", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
                     MenuEntry("Stop", keymapShortcut(RunActions.STOP), onClick = onStop),
                 ),
         )

@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -49,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.launchProblem
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -77,6 +81,7 @@ public fun RunConfigurationSelector(
     onCreateRecommended: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    shortcut: (String) -> String? = { null },
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -106,10 +111,18 @@ public fun RunConfigurationSelector(
             },
         )
 
+        val reason =
+            when {
+                state.isRunning -> "A process is running"
+                state.activeConfiguration == null -> "No run configuration selected. Choose a target in Set up Run…"
+                else -> state.activeConfiguration?.launchProblem
+            }
         // Run button
         ToolbarButton(
             icon = Icons.Default.PlayArrow,
             contentDescription = "Run",
+            shortcut = shortcut(RunActions.RUN),
+            reason = reason,
             enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
             onClick = onRun,
             tint = LocalIntelliJColors.current.success,
@@ -118,7 +131,9 @@ public fun RunConfigurationSelector(
         // Debug button
         ToolbarButton(
             icon = Icons.Default.BugReport,
-            contentDescription = "Debug",
+            contentDescription = "Start debugging",
+            shortcut = shortcut(RunActions.DEBUG),
+            reason = reason,
             enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
             onClick = onDebug,
             tint = LocalIntelliJColors.current.accent,
@@ -128,6 +143,8 @@ public fun RunConfigurationSelector(
         ToolbarButton(
             icon = Icons.Default.Stop,
             contentDescription = "Stop",
+            shortcut = shortcut(RunActions.STOP),
+            reason = if (state.isRunning) null else "No process is running",
             enabled = state.isRunning,
             onClick = onStop,
             tint = LocalIntelliJColors.current.error,
@@ -181,7 +198,7 @@ private fun ConfigurationDropdown(
                     ) {
                         LocalIntelliJColors.current.textSecondary
                     } else {
-                        LocalIntelliJColors.current.textMuted
+                        LocalIntelliJColors.current.textLink
                     },
                 modifier = Modifier.size(16.dp),
             )
@@ -190,12 +207,12 @@ private fun ConfigurationDropdown(
 
             // Configuration name
             Text(
-                text = activeConfiguration?.displayName() ?: "Add Configuration...",
+                text = activeConfiguration?.displayName() ?: if (compact) "Set up…" else "Set up Run…",
                 color =
                     if (activeConfiguration != null) {
                         LocalIntelliJColors.current.textPrimary
                     } else {
-                        LocalIntelliJColors.current.textMuted
+                        LocalIntelliJColors.current.textLink
                     },
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -263,7 +280,7 @@ private fun ConfigurationDropdown(
                     // "Add Recommended" — subtle link style
                     ActionMenuItem(
                         icon = Icons.Default.Add,
-                        text = "Add Recommended...",
+                        text = "Review recommended target…",
                         textColor = LocalIntelliJColors.current.textLink,
                         onClick = onCreateRecommended,
                     )
@@ -393,6 +410,8 @@ private fun ActionMenuItem(
 private fun ToolbarButton(
     icon: ImageVector,
     contentDescription: String,
+    reason: String?,
+    shortcut: String?,
     enabled: Boolean,
     onClick: () -> Unit,
     tint: Color = LocalIntelliJColors.current.textPrimary,
@@ -400,28 +419,32 @@ private fun ToolbarButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    Box(
-        modifier =
-            Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(
-                    if (isHovered && enabled) {
-                        LocalIntelliJColors.current.buttonBackgroundHover
-                    } else {
-                        Color.Transparent
-                    },
-                ).hoverable(interactionSource)
-                .focusOutline()
-                .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else LocalIntelliJColors.current.textMuted,
-            modifier = Modifier.size(18.dp),
-        )
+    val hint = reason?.let { "$contentDescription · $it" } ?: contentDescription
+    ToolWindowTooltip(listOfNotNull(hint, shortcut).joinToString("  ")) {
+        Box(
+            modifier =
+                Modifier
+                    .size(28.dp)
+                    .semantics { if (reason != null) stateDescription = reason }
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(
+                        if (isHovered && enabled) {
+                            LocalIntelliJColors.current.buttonBackgroundHover
+                        } else {
+                            Color.Transparent
+                        },
+                    ).hoverable(interactionSource)
+                    .focusOutline()
+                    .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) tint else LocalIntelliJColors.current.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

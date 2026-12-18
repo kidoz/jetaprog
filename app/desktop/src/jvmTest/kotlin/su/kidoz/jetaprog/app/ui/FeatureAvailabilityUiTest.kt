@@ -70,7 +70,7 @@ class FeatureAvailabilityUiTest {
             }
             onNodeWithText("Image (unavailable)").assertExists()
             onNodeWithContentDescription("Run").assertIsNotEnabled()
-            onNodeWithContentDescription("Debug").assertIsNotEnabled()
+            onNodeWithContentDescription("Start debugging").assertIsNotEnabled()
             onNodeWithText("Plugin updates are not available in this version").assertExists()
             onRoot().saveUiArtifacts("feature-availability-${if (darkTheme) "dark" else "light"}")
         }

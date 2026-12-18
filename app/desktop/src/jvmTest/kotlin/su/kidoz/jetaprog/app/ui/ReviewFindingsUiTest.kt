@@ -187,7 +187,7 @@ class ReviewFindingsUiTest {
                         }
                     }
                 }
-                listOf("Run", "Debug", "Stop", "Search Everywhere", "Update", "Push").forEach {
+                listOf("Run", "Start debugging", "Stop", "Search Everywhere", "Update", "Push").forEach {
                     val bounds = onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                     assertTrue(bounds.width > 0 && bounds.right <= 800, "$it is outside the toolbar: $bounds")
                 }
