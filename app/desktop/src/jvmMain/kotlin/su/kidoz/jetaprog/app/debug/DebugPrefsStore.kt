@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.debug
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
+import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
 /**
@@ -11,11 +12,13 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @property breakpoints User breakpoints.
  * @property watches Watch expressions.
  * @property showInlineValues Whether inline value hints are enabled.
+ * @property dotNetExceptions Additional .NET exception stops.
  */
 public data class DebugPrefs(
     val breakpoints: List<BreakpointView>,
     val watches: List<String>,
     val showInlineValues: Boolean,
+    val dotNetExceptions: Set<DotNetExceptionFilter> = emptySet(),
 )
 
 @Serializable
@@ -31,6 +34,7 @@ private data class DebugPrefsDto(
     val breakpoints: List<BreakpointDto> = emptyList(),
     val watches: List<String> = emptyList(),
     val showInlineValues: Boolean = true,
+    val dotNetExceptions: Set<String> = emptySet(),
 )
 
 /**
@@ -66,6 +70,7 @@ public class DebugPrefsStore(
                 },
             watches = dto.watches,
             showInlineValues = dto.showInlineValues,
+            dotNetExceptions = DotNetExceptionFilter.entries.filterTo(mutableSetOf()) { it.id in dto.dotNetExceptions },
         )
     }
 
@@ -79,6 +84,7 @@ public class DebugPrefsStore(
                         prefs.breakpoints.map { BreakpointDto(it.file, it.line, it.enabled, it.condition) },
                     watches = prefs.watches,
                     showInlineValues = prefs.showInlineValues,
+                    dotNetExceptions = prefs.dotNetExceptions.map { it.id }.toSet(),
                 )
             fileSystem.writeText(file, json.encodeToString(DebugPrefsDto.serializer(), dto))
         }.onFailure { /* Persistence is best effort. */ }

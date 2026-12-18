@@ -117,6 +117,52 @@ you need, then check again. A custom debug adapter in a run configuration takes 
 Offline syntax highlighting, symbol navigation and MSBuild XML completions remain available
 without Roslyn.
 
+#### C# breakpoints
+
+Click the gutter next to a C# statement, then open **View breakpoints** in
+the debugger. Enter a Boolean expression such as `count > 10` in the condition
+field. Clear it to stop on every hit. **Apply** saves changes for this project
+and updates the current session. If netcoredbg pauses on an invalid condition,
+open **View breakpoints** to read the error and correct the expression.
+
+Under **.NET exceptions**, select **All thrown exceptions** to pause even when
+a catch block handles an exception, or **User-unhandled exceptions** to pause
+when user code leaves it unhandled. These settings also apply to Test Explorer.
+**Mute breakpoints** temporarily suspends the selected stops. The adapter may
+still pause on an unhandled exception.
+
+#### .NET Test Explorer
+
+Open **View → Test Explorer** in a .NET workspace and use **Sync .NET** for a
+trusted project. Save your changes before testing. **Discover tests** builds
+the selected projects and lists their tests. **Run all tests** runs every test
+in the chosen project and framework, or all targets by default. Filtering the
+list only changes what you see.
+
+Choose the play icon on a row to run that test, or **Rerun failed tests** to
+retry failures. Select a row for timings, output and stack traces. **Open
+failure location** jumps to a reported source line when it belongs to the test
+project. VSTest adapters can group parameterized cases by method. Rerunning
+that row runs its data cases together.
+
+Set a breakpoint in the editor and choose the bug icon beside a test to
+debug it. The debugger opens when the test host attaches. Inspect locals,
+step or resume there. Stop from either panel to end the run. Configure
+**netcoredbg** in the .NET toolchain settings if it isn't on your PATH.
+
+The explorer uses the selected SDK and the project's xUnit, NUnit or MSTest
+adapter. Microsoft.Testing.Platform projects selected by `global.json` need
+TRX reporting enabled. With the .NET 10 SDK, run the target once to obtain
+individual test IDs. Existing Run Configurations and the Gradle **Tests** tab
+remain available.
+
+To exercise the adapters with both SDKs installed and NuGet packages available,
+set `JETAPROG_DOTNET_TESTS=1` and run
+`./gradlew :build-system:dotnet:jvmTest --tests '*DotNetTestClientTest'`.
+
+To check breakpoints, local variables and stepping with both SDKs, set
+`JETAPROG_NETCOREDBG` to the debugger executable path and run
+`./gradlew :app:desktop:jvmTest --tests '*DotNetTestDebugTest'`.
 
 ### AI integration
 - Embedded **Model Context Protocol (MCP)** server exposing IDE tools, resources,

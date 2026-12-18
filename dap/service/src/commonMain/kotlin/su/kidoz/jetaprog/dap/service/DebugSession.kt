@@ -2,13 +2,18 @@ package su.kidoz.jetaprog.dap.service
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.dap.client.DapClient
 import su.kidoz.jetaprog.dap.protocol.BreakpointEventBody
@@ -17,8 +22,10 @@ import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
 import su.kidoz.jetaprog.dap.protocol.ExitedEventBody
+import su.kidoz.jetaprog.dap.protocol.OutputCategory
 import su.kidoz.jetaprog.dap.protocol.OutputEventBody
 import su.kidoz.jetaprog.dap.protocol.StoppedEventBody
+import su.kidoz.jetaprog.dap.protocol.StoppedReason
 import su.kidoz.jetaprog.dap.protocol.ThreadEventBody
 import su.kidoz.jetaprog.platform.process.RunningProcess
 
@@ -67,6 +74,9 @@ public class DebugSession(
     public val client: DapClient,
     private val scope: CoroutineScope,
     private val adapterProcess: RunningProcess? = null,
+    initialBreakpoints: List<UserBreakpoint> = emptyList(),
+    private val stopHost: (() -> Unit)? = null,
+    initialExceptions: Set<DotNetExceptionFilter> = emptySet(),
 ) : Disposable {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -78,6 +88,28 @@ public class DebugSession(
     private val _variables = MutableStateFlow<List<DapVariable>>(emptyList())
     private val _output = MutableStateFlow<List<DebugOutput>>(emptyList())
     private val _exitCode = MutableStateFlow<Int?>(null)
+
+    private val exceptionLock = Mutex()
+    private var initialized = false
+    private var requestedExceptions = initialExceptions
+    private var configuredExceptions: Set<DotNetExceptionFilter> = emptySet()
+    private val exceptionFailure = MutableStateFlow<String?>(null)
+
+    /** Last failure configuring exception stops for the current adapter. */
+    public val exceptionError: StateFlow<String?> = exceptionFailure.asStateFlow()
+
+    /** Whether .NET exception filter preferences apply to this session. */
+    public val isDotNet: Boolean get() = configuration.settings is ConfigurationSettings.DotNetDebug
+
+    /** Adapter description for a pause caused by an exception. */
+    @Volatile
+    public var pausedException: String? = null
+        private set
+
+    /** netcoredbg reports condition failures on stderr just before pausing at the breakpoint. */
+    @Volatile
+    public var conditionError: String? = null
+        private set
 
     private val inspectionLock = Any()
 
@@ -93,7 +125,7 @@ public class DebugSession(
     /**
      * Breakpoint manager for this session.
      */
-    public val breakpointManager: BreakpointManager = BreakpointManager(client)
+    public val breakpointManager: BreakpointManager = BreakpointManager(client, initialBreakpoints)
 
     /**
      * Current state of the debug session.
@@ -141,7 +173,9 @@ public class DebugSession(
     internal fun startEventListener() {
         eventJob =
             scope.launch {
-                client.events.collect { event ->
+                // Host startup can emit many thread/module events before responding to a request.
+                // Keep the transport free to read responses while this listener awaits one.
+                client.events.buffer(Channel.UNLIMITED).collect { event ->
                     handleEvent(event.event, event.body)
                 }
             }
@@ -206,6 +240,10 @@ public class DebugSession(
      */
     public suspend fun stop(): Result<Unit> {
         clearInspection(DebugState.STOPPED)
+        if (stopHost != null) {
+            stopHost.invoke()
+            return Result.success(Unit)
+        }
         return client.disconnect(terminateDebuggee = true)
     }
 
@@ -237,6 +275,10 @@ public class DebugSession(
             inspectionId++
             stopJob?.cancel()
             stopJob = null
+            if (state != DebugState.PAUSED) {
+                pausedException = null
+                conditionError = null
+            }
             _state.value = state
             _variables.value = emptyList()
             _selectedFrame.value = null
@@ -307,20 +349,61 @@ public class DebugSession(
         }
     }
 
+    /** Update exception stops live, or queue them for the adapter's configuration phase. */
+    public suspend fun setDotNetExceptions(filters: Set<DotNetExceptionFilter>) {
+        if (!isDotNet) return
+        exceptionLock.withLock {
+            requestedExceptions = filters
+            if (initialized) syncExceptions()
+        }
+    }
+
+    private suspend fun syncExceptions() {
+        val supported =
+            client.adapterCapabilities
+                ?.exceptionBreakpointFilters
+                .orEmpty()
+                .map { it.filter }
+        val requested = requestedExceptions.filterTo(mutableSetOf()) { it.id in supported }
+        val unsupported = requestedExceptions - requested
+        exceptionFailure.value =
+            if (unsupported.isEmpty()) {
+                null
+            } else {
+                "Unsupported exception filters: ${unsupported.joinToString { it.id }}"
+            }
+        if (requested == configuredExceptions) return
+        client
+            .setExceptionBreakpoints(requested.map { it.id })
+            .onSuccess { configuredExceptions = requested }
+            .onFailure { exceptionFailure.value = it.message ?: "Cannot set exception breakpoints." }
+    }
+
     private suspend fun handleEvent(
         eventType: String,
         body: kotlinx.serialization.json.JsonElement?,
     ) {
         when (eventType) {
             "initialized" -> {
-                // Configuration phase complete
                 breakpointManager.syncAllBreakpoints()
+                if (isDotNet) {
+                    exceptionLock.withLock {
+                        initialized = true
+                        syncExceptions()
+                    }
+                }
                 client.configurationDone()
             }
 
             "stopped" -> {
                 body?.let {
                     val stopped = json.decodeFromJsonElement<StoppedEventBody>(it)
+                    pausedException =
+                        if (stopped.reason == StoppedReason.EXCEPTION) {
+                            stopped.text ?: stopped.description ?: "Exception"
+                        } else {
+                            null
+                        }
                     // Adapters can reuse frame and variable IDs on consecutive stops.
                     clearInspection(DebugState.PAUSED)
                     _currentThread.value = stopped.threadId
@@ -361,6 +444,11 @@ public class DebugSession(
             "output" -> {
                 body?.let {
                     val output = json.decodeFromJsonElement<OutputEventBody>(it)
+                    if (isDotNet && output.category == OutputCategory.STDERR &&
+                        output.output.startsWith("Breakpoint error:")
+                    ) {
+                        conditionError = output.output.trim()
+                    }
                     val debugOutput =
                         DebugOutput(
                             category = output.category.name.lowercase(),

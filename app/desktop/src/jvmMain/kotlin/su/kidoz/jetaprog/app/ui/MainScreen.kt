@@ -191,6 +191,7 @@ import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.TerminalPanel
+import su.kidoz.jetaprog.app.ui.panels.TestExplorer
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
@@ -246,6 +247,7 @@ import java.io.File
 private val SIDEBAR_PANEL_ITEMS =
     setOf(
         ActivityBarItem.PROJECT,
+        ActivityBarItem.TEST_EXPLORER,
         ActivityBarItem.SEARCH,
         ActivityBarItem.VCS,
         ActivityBarItem.AGENT,
@@ -1386,6 +1388,7 @@ private fun MainScreenContent(
                         onItemClick = { item ->
                             when (item) {
                                 ActivityBarItem.PROJECT,
+                                ActivityBarItem.TEST_EXPLORER,
                                 ActivityBarItem.SEARCH,
                                 ActivityBarItem.VCS,
                                 ActivityBarItem.DATABASE,
@@ -1562,6 +1565,25 @@ private fun MainScreenContent(
                             },
                         ) { panelModifier ->
                             when (sidebarItem) {
+                                ActivityBarItem.TEST_EXPLORER -> {
+                                    val tests by session.testExplorer.state.collectAsState()
+                                    LaunchedEffect(tests.debugging, debugState.hasSession) {
+                                        if (tests.debugging && debugState.hasSession) openDebuggerTab()
+                                    }
+                                    TestExplorer(
+                                        root = currentProjectPath,
+                                        workspace = dotNetWorkspace,
+                                        state = tests,
+                                        dispatch = session.testExplorer::dispatch,
+                                        navigate = { path, line ->
+                                            session.editorViewModel.dispatch(
+                                                EditorIntent.NavigateTo(path = path, position = TextPosition(line, 0)),
+                                            )
+                                        },
+                                        modifier = panelModifier,
+                                    )
+                                }
+
                                 ActivityBarItem.SEARCH -> {
                                     FindInFilesPanel(
                                         viewModel = session.textSearchViewModel,
@@ -2510,6 +2532,7 @@ private fun MainScreenContent(
                 state = debugState,
                 dispatch = { intent -> session.debugViewModel.dispatch(intent) },
                 onDismiss = { showBreakpointsDialog = false },
+                dotNetWorkspace = showSolution,
             )
         }
 
@@ -2967,6 +2990,10 @@ private fun IntelliJMenuBar(
                     },
                 ),
         )
+        val testEntry =
+            MenuEntry(ActivityBarItem.TEST_EXPLORER.label) {
+                toggleActivityItem(ActivityBarItem.TEST_EXPLORER)
+            }
         MenuBarItem(
             text = "View",
             entries =
@@ -2976,6 +3003,7 @@ private fun IntelliJMenuBar(
                         "Project",
                         keymapShortcut(ToolWindowActions.PROJECT),
                     ) { toggleActivityItem(ActivityBarItem.PROJECT) },
+                    testEntry,
                     MenuEntry(
                         "Find in Files",
                         keymapShortcut(ToolWindowActions.FIND_IN_FILES),

@@ -37,6 +37,7 @@ import su.kidoz.jetaprog.dap.protocol.ScopesArguments
 import su.kidoz.jetaprog.dap.protocol.ScopesResponseBody
 import su.kidoz.jetaprog.dap.protocol.SetBreakpointsArguments
 import su.kidoz.jetaprog.dap.protocol.SetBreakpointsResponseBody
+import su.kidoz.jetaprog.dap.protocol.SetExceptionBreakpointsArguments
 import su.kidoz.jetaprog.dap.protocol.StackTraceArguments
 import su.kidoz.jetaprog.dap.protocol.StackTraceResponseBody
 import su.kidoz.jetaprog.dap.protocol.StepInArguments
@@ -130,13 +131,21 @@ public class DapClient(
      * Attach to a running process.
      *
      * @param params Attach parameters.
+     * @param onSent Starts handling adapter events once attach has been written.
      */
-    public suspend fun attach(params: AttachRequestArguments): Result<Unit> = sendRequest<Unit>("attach", params)
+    public suspend fun attach(
+        params: AttachRequestArguments,
+        onSent: () -> Unit = {},
+    ): Result<Unit> = sendRequest<Unit>("attach", params, onSent = onSent)
 
     /**
      * Indicate that configuration is done.
      */
     public suspend fun configurationDone(): Result<Unit> = sendRequest<Unit>("configurationDone", null)
+
+    /** Replace the active exception filters. An empty list clears previous selections. */
+    public suspend fun setExceptionBreakpoints(filters: List<String>): Result<Unit> =
+        sendRequest<Unit>("setExceptionBreakpoints", SetExceptionBreakpointsArguments(filters))
 
     /**
      * Set breakpoints in a source file.

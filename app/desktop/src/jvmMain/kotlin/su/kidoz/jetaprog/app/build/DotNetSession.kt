@@ -15,6 +15,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.dotnet.DotNetDiscovery
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
+import su.kidoz.jetaprog.build.dotnet.DotNetTest
+import su.kidoz.jetaprog.build.dotnet.DotNetTestClient
+import su.kidoz.jetaprog.build.dotnet.DotNetTestDebugger
+import su.kidoz.jetaprog.build.dotnet.DotNetTestRequest
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.MsBuildEvaluator
@@ -48,20 +52,21 @@ internal sealed interface DotNetIntent {
 internal class DotNetSession(
     private val root: String,
     files: FileSystem,
-    processes: ProcessExecutor,
+    private val processes: ProcessExecutor,
     private val scope: CoroutineScope,
     private val approve: suspend () -> Boolean,
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
+    private val testDebugger: DotNetTestDebugger? = null,
     private val changed: suspend (DotNetWorkspace) -> Unit,
-) {
 ) : NuGetSession,
+    TestExplorerSession {
     private val discovery = DotNetDiscovery(files)
     private val evaluator get() = MsBuildEvaluator(processes, tools())
     private val preferences by lazy {
         Preferences.userRoot().node("su/kidoz/jetaprog/dotnet/${UUID.nameUUIDFromBytes(root.toByteArray())}")
     }
     private val mutable = MutableStateFlow(DotNetWorkspace())
-    val state = mutable.asStateFlow()
+    override val state = mutable.asStateFlow()
     private val lock = Mutex()
     private var trusted = false
     private var refresh: Job? = null
@@ -83,7 +88,7 @@ internal class DotNetSession(
         workspace.select(preferences.get("startup", null), preferences.get("framework", null))
 
     @Synchronized
-    fun dispatch(intent: DotNetIntent) {
+    override fun dispatch(intent: DotNetIntent) {
         if (intent == DotNetIntent.Refresh) {
             pendingFiles?.cancel()
             val active = refresh
@@ -166,6 +171,29 @@ internal class DotNetSession(
         ) {
             dispatch(DotNetIntent.Refresh)
         }
+    }
+
+    override suspend fun executeTests(
+        entry: String,
+        key: TestTarget,
+        request: DotNetTestRequest,
+    ): List<DotNetTest> {
+        val target =
+            lock.withLock {
+                val current = state.value
+                check(
+                    trusted && current.evaluated && !current.loading && current.problem == null &&
+                        current.entry == entry,
+                ) {
+                    "Sync .NET before running tests."
+                }
+                checkNotNull(
+                    current.targets.singleOrNull { it.test && it.path == key.path && it.framework == key.framework },
+                ) {
+                    "The test target changed. Sync .NET again."
+                }
+            }
+        return DotNetTestClient(processes, tools(), testDebugger).execute(entry, target, request)
     }
 
     override suspend fun searchPackages(

@@ -1,0 +1,145 @@
+package su.kidoz.jetaprog.app.build
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.build.dotnet.DotNetTarget
+import su.kidoz.jetaprog.build.dotnet.DotNetTest
+import su.kidoz.jetaprog.build.dotnet.DotNetTestCase
+import su.kidoz.jetaprog.build.dotnet.DotNetTestRequest
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.build.dotnet.TestOutcome
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TestExplorerViewModelTest {
+    private val app = DotNetTarget("/repo/App.csproj", "net10.0", true, false, "App", "14.0")
+    private val suite = app.copy(path = "/repo/App.Tests.csproj", test = true)
+    private val workspace =
+        DotNetWorkspace(
+            entry = "/repo/App.slnx",
+            evaluated = true,
+            targets = listOf(app, suite, suite.copy(framework = "net11.0")),
+        )
+    private val passing =
+        DotNetTest("Suite.Passes", cases = listOf(DotNetTestCase("Passes", TestOutcome.PASSED, 1, "")))
+    private val failing =
+        DotNetTest("Suite.Fails", cases = listOf(DotNetTestCase("Fails", TestOutcome.FAILED, 2, "Broken")))
+
+    private class Session(
+        workspace: DotNetWorkspace,
+    ) : TestExplorerSession {
+        override val state = MutableStateFlow(workspace)
+        val calls = mutableListOf<Pair<TestTarget, DotNetTestRequest>>()
+        var execute: suspend (TestTarget, DotNetTestRequest) -> List<DotNetTest> = { _, _ -> emptyList() }
+        var syncs = 0
+
+        override fun dispatch(intent: DotNetIntent) {
+            assertEquals(DotNetIntent.Sync, intent)
+            syncs++
+        }
+
+        override suspend fun executeTests(
+            entry: String,
+            key: TestTarget,
+            request: DotNetTestRequest,
+        ): List<DotNetTest> {
+            calls.add(key to request)
+            return execute(key, request)
+        }
+    }
+
+    private fun exercise(block: suspend (Session, TestExplorerViewModel) -> Unit) =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val session = Session(workspace)
+            val vm = TestExplorerViewModel(session)
+            try {
+                block(session, vm)
+            } finally {
+                vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun onlyRunsTrustedScopeAndKeepsOtherResultsOnRetry() =
+        exercise { session, vm ->
+            val (first, second) = workspace.testTargets()
+            session.state.value = workspace.copy(evaluated = false)
+            vm.perform(TestExplorerIntent.Discover)
+            vm.perform(TestExplorerIntent.RunAll)
+            assertTrue(session.calls.isEmpty())
+            vm.perform(TestExplorerIntent.Sync)
+            assertEquals(1, session.syncs)
+            session.state.value = workspace
+            session.execute = { target, _ -> if (target == first) listOf(passing, failing) else listOf(passing) }
+            vm.perform(TestExplorerIntent.RunAll)
+            assertEquals(listOf(first, second), session.calls.map { it.first })
+            val fixed = failing.copy(cases = passing.cases)
+            session.execute = { _, _ -> listOf(fixed) }
+            vm.perform(TestExplorerIntent.RerunFailed)
+            assertEquals(first to DotNetTestRequest.Selected(listOf(failing)), session.calls.last())
+            assertEquals(listOf(passing, fixed), vm.state.value.tests[first])
+            assertEquals(listOf(passing), vm.state.value.tests[second])
+            vm.perform(TestExplorerIntent.Scope(second))
+            vm.perform(TestExplorerIntent.Discover)
+            assertEquals(second to DotNetTestRequest.Discover, session.calls.last())
+            session.state.value = workspace.copy(entry = "/repo/Other.sln")
+            assertTrue(
+                vm.state.value.tests
+                    .isEmpty(),
+            )
+            assertNull(vm.state.value.scope)
+        }
+
+    @Test
+    fun debuggingOnlyRunsTheSelectedRowAndSupportsDebuggerStop() =
+        exercise { session, vm ->
+            val key = workspace.testTargets().first()
+            val debug = TestExplorerIntent.Run(key, passing, debug = true)
+            vm.perform(debug)
+            assertTrue(session.calls.isEmpty())
+            session.execute = { _, _ -> listOf(passing, failing) }
+            vm.perform(TestExplorerIntent.RunAll)
+            session.execute = { _, _ -> throw kotlinx.coroutines.CancellationException("Debugger Stop") }
+            vm.perform(debug)
+            assertEquals(key to DotNetTestRequest.Selected(listOf(passing), debug = true), session.calls.last())
+            assertTrue(vm.state.value.stopped)
+            assertNull(vm.state.value.active)
+            assertEquals(listOf(passing, failing), vm.state.value.tests[key])
+        }
+
+    @Test
+    fun partialFailureDoesNotHideOtherFrameworkAndStopCancelsActiveCommand() =
+        exercise { session, vm ->
+            val (first, second) = workspace.testTargets()
+            session.execute = { target, _ -> if (target == first) error("Build failed") else listOf(passing) }
+            vm.perform(TestExplorerIntent.Discover)
+            assertEquals("Build failed", vm.state.value.errors[first])
+            assertEquals(listOf(passing), vm.state.value.tests[second])
+            var cancelled = false
+            session.execute = { _, _ ->
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+            vm.perform(TestExplorerIntent.RunAll)
+            assertEquals(first, vm.state.value.active)
+            vm.perform(TestExplorerIntent.Stop)
+            assertTrue(cancelled)
+            assertNull(vm.state.value.active)
+            assertTrue(vm.state.value.stopped)
+            assertEquals(3, session.calls.size)
+        }
+}

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.dap.protocol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * A source file.
@@ -122,8 +123,8 @@ public data class DapStackFrame(
     val presentationHint: StackFramePresentationHint? = null,
     /** An optional instruction pointer reference. */
     val instructionPointerReference: String? = null,
-    /** Module associated with this frame (optional). */
-    val moduleId: Int? = null,
+    /** Adapters can identify a module by a number or a string such as a .NET module GUID. */
+    val moduleId: JsonPrimitive? = null,
 )
 
 /**

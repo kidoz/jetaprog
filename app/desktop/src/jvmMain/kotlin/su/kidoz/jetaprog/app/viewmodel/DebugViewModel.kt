@@ -28,6 +28,8 @@ import su.kidoz.jetaprog.dap.protocol.DapVariable
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugSession
 import su.kidoz.jetaprog.dap.service.DebugState
+import su.kidoz.jetaprog.dap.service.DotNetBreakpoints
+import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
 /**
@@ -44,7 +46,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  */
 public class DebugViewModel(
     private val debugService: DebugService,
-    projectPath: String,
+    private val projectPath: String,
     fileSystem: FileSystem,
 ) : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -63,19 +65,23 @@ public class DebugViewModel(
     private var inspectionId = -1L
     private var watchJob: Job? = null
 
-    init {
+    private val restore =
         scope.launch {
             val prefs = prefsStore.load()
             _state.update {
                 it.copy(
                     breakpoints = prefs.breakpoints,
+                    dotNetExceptions = prefs.dotNetExceptions,
                     watches = prefs.watches.distinct().map { expr -> WatchView(expr, expr, "—", error = false) },
                     showInlineValues = prefs.showInlineValues,
                 )
             }
             active?.let { refreshWatches(it) }
         }
+
+    init {
         scope.launch {
+            restore.join()
             debugService.sessions.collect { sessions ->
                 val session = sessions.values.lastOrNull()
                 if (session !== active) {
@@ -85,6 +91,28 @@ public class DebugViewModel(
             }
         }
     }
+
+    internal suspend fun attachTestHost(
+        pid: Int,
+        stop: () -> Unit,
+    ): AutoCloseable {
+        val settings = dotNetBreakpoints()
+        return debugService.attachDotNetTestHost(projectPath, pid, settings.lines, settings.exceptions, stop)
+    }
+
+    internal suspend fun dotNetBreakpoints(): DotNetBreakpoints {
+        restore.join()
+        return state.value.breakpointSettings()
+    }
+
+    private fun DebugUiState.breakpointSettings() =
+        DotNetBreakpoints(
+            lines =
+                breakpoints.map {
+                    UserBreakpoint(it.file, it.line, it.condition, enabled = it.enabled && !breakpointsMuted)
+                },
+            exceptions = if (breakpointsMuted) emptySet() else dotNetExceptions,
+        )
 
     /** Dispatches a user [intent]. */
     public fun dispatch(intent: DebugIntent) {
@@ -102,6 +130,7 @@ public class DebugViewModel(
         }
 
     private suspend fun handle(intent: DebugIntent) {
+        restore.join()
         val session = active
         when (intent) {
             DebugIntent.Resume -> {
@@ -152,6 +181,10 @@ public class DebugViewModel(
                 toggleBreakpoint(intent.file, intent.line)
             }
 
+            is DebugIntent.ApplyBreakpoints -> {
+                applyBreakpoints(intent)
+            }
+
             is DebugIntent.SetBreakpointEnabled -> {
                 setBreakpointEnabled(intent.id, intent.enabled)
             }
@@ -183,6 +216,11 @@ public class DebugViewModel(
             it.copy(
                 status = DebugStatus.TERMINATED,
                 hasSession = session != null,
+                dotNetSession = session?.isDotNet == true,
+                exceptionError = null,
+                pausedException = null,
+                conditionError = null,
+                breakpoints = it.breakpoints.map { bp -> bp.copy(verified = false, message = null) },
                 threads = emptyList(),
                 selectedThreadId = null,
                 frames = emptyList(),
@@ -198,10 +236,13 @@ public class DebugViewModel(
         if (session == null) return
         scope.launch {
             _state.value.breakpoints.forEach { bp ->
-                session.breakpointManager.addBreakpoint(bp.file, bp.line, bp.condition)
-                if (!bp.enabled || _state.value.breakpointsMuted) {
-                    session.breakpointManager.setBreakpointEnabled(bp.file, bp.line, false)
-                }
+                if (bp.id in session.breakpointManager.breakpoints.value) return@forEach
+                session.breakpointManager.addBreakpoint(
+                    bp.file,
+                    bp.line,
+                    bp.condition,
+                    enabled = bp.enabled && !_state.value.breakpointsMuted,
+                )
             }
         }
 
@@ -225,14 +266,20 @@ public class DebugViewModel(
                 }
                 launch {
                     session.breakpointManager.breakpoints.collect { managed ->
-                        val verified =
-                            managed.values
-                                .filter { it.verified }
-                                .map { it.userBreakpoint.id }
-                                .toSet()
                         _state.update { st ->
-                            st.copy(breakpoints = st.breakpoints.map { it.copy(verified = it.id in verified) })
+                            st.copy(
+                                breakpoints =
+                                    st.breakpoints.map { bp ->
+                                        val value = managed[bp.id]
+                                        bp.copy(verified = value?.verified == true, message = value?.errorMessage)
+                                    },
+                            )
                         }
+                    }
+                }
+                if (session.isDotNet) {
+                    session.exceptionError.collect { error ->
+                        _state.update { it.copy(exceptionError = error) }
                     }
                 }
             }
@@ -286,6 +333,8 @@ public class DebugViewModel(
                 status = status,
                 frames = if (framesChanged) frames.map { it.toView(selected?.id) } else previous.frames,
                 selectedFrameId = selected?.id,
+                pausedException = if (paused) session.pausedException else null,
+                conditionError = if (paused && session.isDotNet) session.conditionError else null,
                 stoppedAt = top?.source?.path?.let { SourceLocation(it, top.line) },
                 variables = if (rowsChanged) tree.rows() else previous.variables,
                 variableValues = if (rowsChanged) roots.associate { it.name to it.value } else previous.variableValues,
@@ -369,6 +418,28 @@ public class DebugViewModel(
     // Breakpoints (project-level, persisted)
     // ------------------------------------------------------------------------
 
+    private suspend fun applyBreakpoints(intent: DebugIntent.ApplyBreakpoints) {
+        val edits = intent.lines.associateBy { it.id }
+        _state.update { current ->
+            val lines =
+                current.breakpoints.map { bp ->
+                    val edit = edits[bp.id] ?: return@map bp
+                    val condition = edit.condition?.trim()?.takeIf { it.isNotEmpty() }
+                    bp.copy(enabled = edit.enabled, condition = condition)
+                }
+            current.copy(breakpoints = lines, dotNetExceptions = intent.exceptions)
+        }
+        syncBreakpoints()
+        persist()
+    }
+
+    private suspend fun syncBreakpoints() {
+        val session = active ?: return
+        val settings = state.value.breakpointSettings()
+        session.breakpointManager.editBreakpoints(settings.lines)
+        session.setDotNetExceptions(settings.exceptions)
+    }
+
     private suspend fun toggleBreakpoint(
         file: String,
         line: Int,
@@ -385,7 +456,7 @@ public class DebugViewModel(
                         it.breakpoints + BreakpointView(file, line, enabled = true, verified = false, condition = null),
                 )
             }
-            active?.breakpointManager?.addBreakpoint(file, line)
+            active?.breakpointManager?.addBreakpoint(file, line, enabled = !state.value.breakpointsMuted)
         }
         persist()
     }
@@ -396,10 +467,7 @@ public class DebugViewModel(
      */
     private suspend fun setBreakpointsMuted(muted: Boolean) {
         _state.update { it.copy(breakpointsMuted = muted) }
-        val active = this.active ?: return
-        _state.value.breakpoints.forEach { bp ->
-            active.breakpointManager.setBreakpointEnabled(bp.file, bp.line, enabled = !muted && bp.enabled)
-        }
+        syncBreakpoints()
     }
 
     private suspend fun setBreakpointEnabled(
@@ -410,13 +478,15 @@ public class DebugViewModel(
         _state.update {
             it.copy(breakpoints = it.breakpoints.map { b -> if (b.id == id) b.copy(enabled = enabled) else b })
         }
-        active?.breakpointManager?.setBreakpointEnabled(bp.file, bp.line, enabled)
+        active?.breakpointManager?.setBreakpointEnabled(bp.file, bp.line, enabled && !state.value.breakpointsMuted)
         persist()
     }
 
     private suspend fun persist() {
         val st = _state.value
-        prefsStore.save(DebugPrefs(st.breakpoints, st.watches.map { it.expr }, st.showInlineValues))
+        prefsStore.save(
+            DebugPrefs(st.breakpoints, st.watches.map { it.expr }, st.showInlineValues, st.dotNetExceptions),
+        )
     }
 
     override fun dispose() {

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
@@ -70,6 +71,7 @@ public enum class ActivityBarItem(
     public val label: String,
 ) {
     PROJECT(Icons.Default.Folder, "Project"),
+    TEST_EXPLORER(Icons.Default.Science, "Test Explorer"),
     SEARCH(Icons.Default.Search, "Search"),
     BUILD(Icons.Default.Build, "Build"),
     DEBUG(Icons.Default.BugReport, "Debug tools"),

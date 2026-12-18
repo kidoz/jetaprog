@@ -81,12 +81,17 @@ public data class ProcessConfig(
     val standardInput: String? = null,
     /** Inherited variables to remove before applying explicit environment entries. */
     val unsetEnvironment: Set<String> = emptySet(),
+    /** Also terminate child processes when cancelling a streaming command, such as a paused test host. */
+    val killDescendants: Boolean = false,
 )
 
 /**
  * A running process that can be interacted with.
  */
 public interface RunningProcess {
+    /** True only for the live process or one of its live descendants. */
+    public fun ownsProcess(pid: Int): Boolean = false
+
     /**
      * Raw stdout stream for protocols that require byte-framed communication.
      */

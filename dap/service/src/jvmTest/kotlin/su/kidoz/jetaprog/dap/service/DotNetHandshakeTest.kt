@@ -10,6 +10,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.configuration.ConfigurationId
@@ -23,19 +25,12 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class DotNetHandshakeTest {
     @Test
     fun earlyInitializedWaitsForLaunchButDoesNotRequireLaunchResponse() =
-        runBlocking {
-            val adapter = EarlyAdapter()
-            val process = mockk<RunningProcess>(relaxed = true)
-            every { process.inputStream } returns adapter.input
-            every { process.outputStream } returns adapter
-            val executor = mockk<ProcessExecutor>()
-            coEvery { executor.start(any()) } returns Result.success(process)
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            val service = DebugService(executor, scope)
+        exercise { service, adapter ->
             val target =
                 RunConfiguration(
                     ConfigurationId.generate(),
@@ -43,9 +38,102 @@ class DotNetHandshakeTest {
                     ConfigurationType.DOTNET_DEBUG,
                     settings = ConfigurationSettings.DotNetDebug(programPath = "App.dll"),
                 )
+            val session = service.startDebugSession(target, ".").getOrThrow()
+            assertEquals(session, service.getSession(session.id))
+            assertEquals(listOf("initialize", "launch", "configurationDone"), adapter.commands)
+        }
+
+    @Test
+    fun testHostGetsBreakpointsBeforeConfigurationDoneAndReleasesItsSession() =
+        exercise { service, adapter ->
+            val breakpoint = UserBreakpoint("/demo/Test.cs", 5)
+            val handle = service.attachDotNetTestHost(".", 123, listOf(breakpoint)) { error("Unexpected Stop") }
+            assertEquals(listOf("initialize", "attach", "setBreakpoints", "configurationDone"), adapter.commands)
+            assertEquals(1, service.sessions.value.size)
+            handle.close()
+            assertEquals(0, service.sessions.value.size)
+        }
+
+    @Test
+    fun onlyAdvertisedFiltersAreSentAndClearingThemUpdatesTheAdapter() =
+        exercise { service, adapter ->
+            adapter.capabilities =
+                """
+                {"supportsConditionalBreakpoints":true,
+                "exceptionBreakpointFilters":[{"filter":"user-unhandled","label":"User-unhandled"}]}
+                """.trimIndent()
+            val breakpoint = UserBreakpoint("/demo/Test.cs", 5, condition = "x > 0")
+            val handle =
+                service.attachDotNetTestHost(
+                    ".",
+                    123,
+                    listOf(breakpoint),
+                    DotNetExceptionFilter.entries.toSet(),
+                ) { error("Unexpected Stop") }
+            val session =
+                service.sessions.value.values
+                    .single()
+            assertEquals(
+                listOf("initialize", "attach", "setBreakpoints", "setExceptionBreakpoints", "configurationDone"),
+                adapter.commands,
+            )
+            val source =
+                adapter.arguments
+                    .getValue("setBreakpoints")
+                    .getValue("breakpoints")
+                    .jsonArray
+                    .single()
+            assertEquals(
+                "x > 0",
+                source.jsonObject
+                    .getValue("condition")
+                    .jsonPrimitive.content,
+            )
+            assertEquals(listOf("user-unhandled"), adapter.filters())
+            assertTrue(
+                session.exceptionError.value
+                    .orEmpty()
+                    .contains("all"),
+            )
+            session.setDotNetExceptions(emptySet())
+            assertEquals(emptyList(), adapter.filters())
+            assertEquals(null, session.exceptionError.value)
+            handle.close()
+        }
+
+    @Test
+    fun unsupportedConditionsDoNotBecomeUnconditionalStops() =
+        exercise { service, adapter ->
+            val bp = UserBreakpoint("/demo/Test.cs", 5, condition = "false")
+            val handle = service.attachDotNetTestHost(".", 123, listOf(bp)) { error("Unexpected Stop") }
+            val sent =
+                adapter.arguments
+                    .getValue("setBreakpoints")
+                    .getValue("breakpoints")
+                    .jsonArray
+            assertTrue(sent.isEmpty())
+            val session =
+                service.sessions.value.values
+                    .single()
+            val state =
+                session.breakpointManager.breakpoints.value
+                    .getValue(bp.id)
+            assertTrue(state.errorMessage.orEmpty().contains("does not support"))
+            handle.close()
+        }
+
+    private fun exercise(block: suspend (DebugService, EarlyAdapter) -> Unit) =
+        runBlocking {
+            val adapter = EarlyAdapter()
+            val process = mockk<RunningProcess>(relaxed = true)
+            every { process.inputStream } returns adapter.input
+            every { process.outputStream } returns adapter
+            val executor = mockk<ProcessExecutor>()
+            coEvery { executor.start(any()) } returns Result.success(process)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val service = DebugService(executor, scope)
             try {
-                withTimeout(5000) { service.startDebugSession(target, ".").getOrThrow() }
-                assertEquals(listOf("initialize", "launch", "configurationDone"), adapter.commands)
+                withTimeout(5000) { block(service, adapter) }
             } finally {
                 service.dispose()
                 scope.cancel()
@@ -54,29 +142,48 @@ class DotNetHandshakeTest {
         }
 
     private class EarlyAdapter : ByteArrayOutputStream() {
-        val input = PipedInputStream()
+        val input = PipedInputStream(8192)
         val commands = mutableListOf<String>()
         private val replies = PipedOutputStream(input)
+        val arguments = mutableMapOf<String, JsonObject>()
+        var capabilities = "{}"
+
+        fun filters() =
+            arguments
+                .getValue("setExceptionBreakpoints")
+                .getValue("filters")
+                .jsonArray
+                .map { it.jsonPrimitive.content }
 
         override fun flush() {
             val body = toString(Charsets.UTF_8).substringAfter("\r\n\r\n")
             reset()
-            val command =
-                Json
-                    .parseToJsonElement(body)
-                    .jsonObject
-                    .getValue("command")
-                    .jsonPrimitive.content
+            val request = Json.parseToJsonElement(body).jsonObject
+            val command = request.getValue("command").jsonPrimitive.content
+            val args = request["arguments"]
+            if (args is JsonObject) arguments[command] = args
             commands.add(command)
             when (command) {
                 "initialize" -> {
                     emit("""{"seq":1,"type":"event","event":"initialized"}""")
-                    respond(1, command)
+                    respond(1, command, capabilities)
+                }
+
+                "setExceptionBreakpoints" -> {
+                    respond(commands.size, command)
+                }
+
+                "setBreakpoints" -> {
+                    respond(commands.size, command, """{"breakpoints":[]}""")
                 }
 
                 "configurationDone" -> {
-                    respond(3, command)
-                    respond(2, "launch")
+                    if (commands[1] == "attach") {
+                        // netcoredbg sends the loaded modules before replying to configurationDone.
+                        repeat(20) { emit("""{"seq":${it + 5},"type":"event","event":"module"}""") }
+                    }
+                    respond(commands.size, command)
+                    respond(2, commands[1])
                 }
             }
         }
@@ -84,9 +191,10 @@ class DotNetHandshakeTest {
         private fun respond(
             request: Int,
             command: String,
+            body: String = "{}",
         ) {
             emit(
-                """{"seq":${request + 1},"type":"response","request_seq":$request,"command":"$command","success":true,"body":{}}""",
+                """{"seq":${request + 1},"type":"response","request_seq":$request,"command":"$command","success":true,"body":$body}""",
             )
         }
 

@@ -85,8 +85,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -98,6 +100,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 
 /** The left debug tool window: Frames (thread + call stack) over Breakpoints. */
 @Composable
@@ -400,7 +403,7 @@ private fun BreakpointsSection(
                 Icons.Default.DoNotDisturbOn,
                 { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
                 if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
-                enabled = state.breakpoints.isNotEmpty(),
+                enabled = state.breakpoints.isNotEmpty() || state.dotNetExceptions.isNotEmpty(),
                 tint =
                     if (state.breakpointsMuted) {
                         LocalIntelliJColors.current.warning
@@ -410,7 +413,10 @@ private fun BreakpointsSection(
             )
             onShowBreakpoints?.let { ToolWindowButton(Icons.Default.Tune, it, "View breakpoints") }
         }
-        if (state.breakpoints.isEmpty()) {
+        state.pausedException?.let {
+            Text(it, color = LocalIntelliJColors.current.debugPausedText, modifier = Modifier.padding(Spacing.sm.dp))
+        }
+        if (state.breakpoints.isEmpty() && state.dotNetExceptions.isEmpty()) {
             Text(
                 "No breakpoints. Click the gutter to add one.",
                 color = LocalIntelliJColors.current.textMuted,
@@ -419,6 +425,13 @@ private fun BreakpointsSection(
             )
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(state.dotNetExceptions.toList()) { filter ->
+                    Text(
+                        filter.label(),
+                        color = LocalIntelliJColors.current.textPrimary,
+                        modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    )
+                }
                 items(state.breakpoints, key = { it.id }) { bp -> BreakpointRow(bp, dispatch) }
             }
         }
@@ -590,7 +603,7 @@ private fun DebugToolbar(
             ToolbarButton(
                 Icons.Default.DoNotDisturbOn,
                 if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
-                enabled = state.breakpoints.isNotEmpty(),
+                enabled = state.breakpoints.isNotEmpty() || state.dotNetExceptions.isNotEmpty(),
                 tint =
                     if (state.breakpointsMuted) {
                         LocalIntelliJColors.current.warning
@@ -601,12 +614,13 @@ private fun DebugToolbar(
             ToolbarButton(
                 Icons.AutoMirrored.Filled.FormatListBulleted,
                 "View breakpoints",
-                enabled = state.breakpoints.isNotEmpty(),
+                enabled = true,
             ) { onShowBreakpoints() }
         }
         val location = state.stoppedAt?.takeIf { paused }
+        val error = state.commandError ?: state.conditionError ?: state.exceptionError
         val label =
-            state.pendingCommand ?: state.commandError?.debugPreview()
+            state.pendingCommand ?: error?.debugPreview() ?: state.pausedException?.debugPreview()
                 ?: when {
                     location != null -> {
                         val name = location.path.substringAfterLast('/').substringAfterLast('\\')
@@ -627,7 +641,7 @@ private fun DebugToolbar(
                 }
         val statusColor =
             when {
-                state.commandError != null -> colors.error
+                error != null -> colors.error
                 paused -> colors.debugPausedText
                 running -> colors.debugRunningText
                 else -> colors.textSecondary
@@ -1049,82 +1063,112 @@ private fun varValueColor(kind: VarKind): Color =
         VarKind.PRIMITIVE -> LocalIntelliJColors.current.debugVarType
     }
 
-/**
- * Dialog listing every project-level breakpoint with its verified state and an
- * enable checkbox, mirroring IntelliJ's breakpoints view.
- */
+private fun DotNetExceptionFilter.label(): String =
+    when (this) {
+        DotNetExceptionFilter.THROWN -> "All thrown exceptions"
+        DotNetExceptionFilter.USER_UNHANDLED -> "User-unhandled exceptions"
+    }
+
+/** Edit project breakpoints and .NET exception stops before launch or during debugging. */
 @Composable
 public fun BreakpointsDialog(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    dotNetWorkspace: Boolean = false,
 ) {
     IntelliJDialog(
         onDismissRequest = onDismiss,
         modifier = modifier,
-        minWidth = 420.dp,
+        minWidth = Dimensions.dialogMinWidth.dp,
+        maxWidth = Dimensions.dialogNewProjectWidth.dp,
     ) {
-        Column {
-            Text(
-                text = "Breakpoints",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.lg.dp, vertical = Spacing.md.dp),
-            )
-            HorizontalDivider(color = LocalIntelliJColors.current.border)
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .padding(horizontal = Spacing.lg.dp, vertical = Spacing.md.dp),
-            ) {
-                items(state.breakpoints, key = { it.id }) { bp ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                    ) {
-                        IntelliJCheckbox(
-                            checked = bp.enabled,
-                            onCheckedChange = { enabled ->
-                                dispatch(DebugIntent.SetBreakpointEnabled(bp.id, enabled))
-                            },
-                        )
-                        Column {
-                            Text(
-                                text = "${bp.file.substringAfterLast('/')}:${bp.line}",
-                                color = LocalIntelliJColors.current.textPrimary,
-                                fontSize = 12.sp,
+        BreakpointEditor(state, dispatch, onDismiss, dotNetWorkspace)
+    }
+}
+
+@Composable
+internal fun BreakpointEditor(
+    state: DebugUiState,
+    dispatch: (DebugIntent) -> Unit,
+    onDismiss: () -> Unit,
+    dotNetWorkspace: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    var edits by remember { mutableStateOf(emptyMap<String, BreakpointView>()) }
+    var filters by remember(state.dotNetExceptions) { mutableStateOf(state.dotNetExceptions) }
+    val dotNet =
+        dotNetWorkspace || state.dotNetSession || state.dotNetExceptions.isNotEmpty() ||
+            state.breakpoints.any { it.file.endsWith(".cs", true) }
+    Column(Modifier.fillMaxWidth().padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
+        Text("Breakpoints", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        HorizontalDivider(color = colors.border)
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = Dimensions.dialogFilePickerListHeight.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        ) {
+            if (dotNet) {
+                item {
+                    Column {
+                        Text(".NET exceptions", color = colors.textSecondary, fontWeight = FontWeight.Medium)
+                        DotNetExceptionFilter.entries.forEach { filter ->
+                            IntelliJCheckbox(
+                                checked = filter in filters,
+                                onCheckedChange = { filters = if (it) filters + filter else filters - filter },
+                                label = filter.label(),
                             )
-                            if (bp.condition != null) {
-                                Text(
-                                    text = "if ${bp.condition}",
-                                    color = LocalIntelliJColors.current.debugVarName,
-                                    fontSize = 11.sp,
-                                )
-                            }
                         }
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = if (bp.verified) "verified" else "not verified",
-                            color =
-                                if (bp.verified) {
-                                    LocalIntelliJColors.current.success
-                                } else {
-                                    LocalIntelliJColors.current.textMuted
-                                },
-                            fontSize = 11.sp,
-                        )
+                        state.exceptionError?.let { Text(it, color = colors.error) }
+                        state.conditionError?.let { Text(it, color = colors.error) }
                     }
                 }
             }
+            if (state.breakpoints.isEmpty()) {
+                item { Text("Click the editor gutter to add a line breakpoint.", color = colors.textMuted) }
+            }
+            items(state.breakpoints, key = { it.id }) { current ->
+                val bp = edits[current.id] ?: current
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IntelliJCheckbox(
+                            checked = bp.enabled,
+                            onCheckedChange = { edits = edits + (bp.id to bp.copy(enabled = it)) },
+                            label = bp.where,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.hasSession) {
+                            Text(
+                                if (current.verified) "Verified" else "Unverified",
+                                color = if (current.verified) colors.success else colors.textMuted,
+                            )
+                        }
+                    }
+                    if (bp.file.endsWith(".cs", true)) {
+                        IntelliJTextField(
+                            value = bp.condition.orEmpty(),
+                            onValueChange = { edits = edits + (bp.id to bp.copy(condition = it)) },
+                            placeholder = "C# condition (optional)",
+                            inputModifier = Modifier.semantics { contentDescription = "Condition for ${bp.where}" },
+                        )
+                    } else {
+                        bp.condition?.let { Text("if $it", color = colors.debugVarName) }
+                    }
+                    if (!current.verified) current.message?.let { Text(it, color = colors.textSecondary) }
+                }
+            }
+        }
+        HorizontalDivider(color = colors.border)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
+            IntelliJButton("Cancel", onDismiss)
+            IntelliJButton(
+                "Apply",
+                {
+                    dispatch(DebugIntent.ApplyBreakpoints(edits.values.toList(), filters))
+                    onDismiss()
+                },
+                style = ButtonStyle.PRIMARY,
+            )
         }
     }
 }

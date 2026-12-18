@@ -106,7 +106,7 @@ public class JvmProcessExecutor : ProcessExecutor {
                 processBuilder.redirectErrorStream(config.redirectErrorStream)
 
                 val process = processBuilder.start()
-                Result.success<RunningProcess>(JvmRunningProcess(process))
+                Result.success<RunningProcess>(JvmRunningProcess(process, config.killDescendants))
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
@@ -239,7 +239,16 @@ private fun Thread.joinBounded(): Boolean =
  */
 private class JvmRunningProcess(
     private val process: Process,
+    private val killDescendants: Boolean,
 ) : RunningProcess {
+    override fun ownsProcess(pid: Int): Boolean =
+        process.isAlive && (
+            process.pid() == pid.toLong() ||
+                process.descendants().use { children ->
+                    children.anyMatch { it.pid() == pid.toLong() && it.isAlive }
+                }
+        )
+
     private val stdinWriter = OutputStreamWriter(process.outputStream)
 
     override val inputStream: InputStream
@@ -262,6 +271,11 @@ private class JvmRunningProcess(
     }
 
     override fun kill() {
+        if (killDescendants) {
+            process.descendants().use { children ->
+                children.toList().asReversed().forEach { it.destroyForcibly() }
+            }
+        }
         process.destroyForcibly()
     }
 
@@ -301,7 +315,7 @@ private class JvmRunningProcess(
             waitThread.start()
 
             awaitClose {
-                process.destroyForcibly()
+                kill()
                 closeProcessStreams(process)
                 stdoutThread.joinBounded()
                 stderrThread.joinBounded()

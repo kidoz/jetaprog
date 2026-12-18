@@ -48,6 +48,7 @@ import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.NuGetViewModel
+import su.kidoz.jetaprog.app.build.TestExplorerViewModel
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
 import su.kidoz.jetaprog.app.build.java.agentContext
@@ -118,6 +119,7 @@ import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.app.viewmodel.attentionSessions
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
 import su.kidoz.jetaprog.app.viewmodel.repositoryRelativePath
+import su.kidoz.jetaprog.build.dotnet.DotNetTestDebugger
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.JvmGradleExecutionService
 import su.kidoz.jetaprog.build.gradle.importer.GradleClasspathResolver
@@ -856,11 +858,14 @@ public class ProjectSession(
             sessionScope,
             approveDotNet,
             dotNetTools,
+            testDebugger = DotNetTestDebugger { pid, stop -> debugViewModel.attachTestHost(pid, stop) },
         ) { workspace ->
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
             (pluginManager.getPlugin(DotNetPlugin.PLUGIN_ID) as? DotNetPlugin)?.synchronize(workspace)
             refreshPluginScope()
         }
+    internal val tests = SessionFeature { TestExplorerViewModel(dotNet) }
+    internal val testExplorer get() = tests.value
     internal val packages = SessionFeature { NuGetViewModel(dotNet, ::editorHasUnsavedBuffer, ::reloadWorkspaceFiles) }
     internal val nuGet get() = packages.value
 
@@ -1027,6 +1032,7 @@ public class ProjectSession(
                 dotNetTools = dotNetTools,
                 processExecutor = processExecutor,
                 scope = sessionScope,
+                dotNetBreakpoints = { debugViewModel.dotNetBreakpoints() },
             )
         }
     internal val debugger = SessionFeature { DebugViewModel(debugService.value, projectPath, fileSystem) }
@@ -1126,6 +1132,8 @@ public class ProjectSession(
         if (!dotNet.explicitSelection && hasGradleBuild(fileSystem, projectPath)) {
             initialBuild.value = GradleState(project = GradleProject(rootPath = projectPath))
         }
+        // Persisted breakpoints must appear in the gutter before a debug panel is opened.
+        if (fileSystem.exists("$projectPath/.jetaprog/debug-prefs.json")) debugger.activate()
 
         val features =
             pluginScan.detect(dotNet.state.value.takeIf { dotNet.explicitSelection }) {
@@ -1682,6 +1690,7 @@ public class ProjectSession(
      * Shuts down all project-scoped services in order. Disable [saveWorkspace] for failed startup.
      */
     public suspend fun shutdown(saveWorkspace: Boolean = true) {
+        tests.current.value?.dispose()
         packages.current.value?.dispose()
         agentAttention.close()
         if (libraryDelegate.isInitialized()) {
@@ -1714,6 +1723,7 @@ public class ProjectSession(
     }
 
     override fun dispose() {
+        tests.current.value?.dispose()
         packages.current.value?.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()

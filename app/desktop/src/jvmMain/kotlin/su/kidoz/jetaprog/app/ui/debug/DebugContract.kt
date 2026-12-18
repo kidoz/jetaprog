@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.debug
 
 import androidx.compose.runtime.Immutable
+import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 
 /** High-level status of the debug session, as presented by the UI. */
 public enum class DebugStatus {
@@ -105,12 +106,14 @@ public data class BreakpointView(
     val verified: Boolean,
     /** Optional condition expression. */
     val condition: String?,
+    /** Adapter explanation when this breakpoint has not been verified. */
+    val message: String? = null,
 ) {
     /** Stable id. */
     val id: String get() = "$file:$line"
 
     /** `File.kt:line` display label. */
-    val where: String get() = "${file.substringAfterLast('/')}:$line"
+    val where: String get() = "${file.substringAfterLast('/').substringAfterLast('\\')}:$line"
 }
 
 /** A source location, used to drive the editor's current-line decoration. */
@@ -157,6 +160,16 @@ public data class DebugUiState(
     val pendingCommand: String? = null,
     /** Failed execution command or frame request. */
     val commandError: String? = null,
+    /** .NET exception stops saved for this project. */
+    val dotNetExceptions: Set<DotNetExceptionFilter> = emptySet(),
+    /** Whether the active adapter is debugging a .NET program. */
+    val dotNetSession: Boolean = false,
+    /** Exception description supplied by the adapter while paused. */
+    val pausedException: String? = null,
+    /** Adapter error evaluating a condition at the current stop. */
+    val conditionError: String? = null,
+    /** Failure configuring the selected exception filters. */
+    val exceptionError: String? = null,
 )
 
 /** User intents for the debugger. */
@@ -208,6 +221,12 @@ public sealed interface DebugIntent {
     public data class ToggleBreakpoint(
         val file: String,
         val line: Int,
+    ) : DebugIntent
+
+    /** Apply the enabled flags, conditions and exception filters edited in the breakpoint dialog. */
+    public data class ApplyBreakpoints(
+        val lines: List<BreakpointView>,
+        val exceptions: Set<DotNetExceptionFilter>,
     ) : DebugIntent
 
     /** Enable/disable a breakpoint. */

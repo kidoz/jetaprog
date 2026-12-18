@@ -51,8 +51,9 @@ public data class BreakpointState(
  */
 public class BreakpointManager(
     private val client: DapClient,
+    initial: List<UserBreakpoint> = emptyList(),
 ) {
-    private val _breakpoints = MutableStateFlow<Map<String, BreakpointState>>(emptyMap())
+    private val _breakpoints = MutableStateFlow(initial.associate { it.id to BreakpointState(it) })
 
     /**
      * All breakpoints and their states.
@@ -65,6 +66,28 @@ public class BreakpointManager(
     public fun getBreakpointsForFile(filePath: String): List<BreakpointState> =
         _breakpoints.value.values.filter { it.userBreakpoint.filePath == filePath }
 
+    /** Apply enabled flags and conditions, synchronizing each changed source file once. */
+    public suspend fun editBreakpoints(edits: List<UserBreakpoint>) {
+        val existing = _breakpoints.value
+        val changed =
+            edits
+                .mapNotNull { edit ->
+                    val previous = existing[edit.id]?.userBreakpoint ?: return@mapNotNull null
+                    val updated = previous.copy(enabled = edit.enabled, condition = edit.condition)
+                    updated.takeIf { it != previous }
+                }.associateBy { it.id }
+        if (changed.isEmpty()) return
+        _breakpoints.update { current ->
+            current.mapValues { (id, state) ->
+                changed[id]?.let { BreakpointState(it) } ?: state
+            }
+        }
+        changed.values
+            .map { it.filePath }
+            .distinct()
+            .forEach { syncBreakpointsForFile(it) }
+    }
+
     /**
      * Add a breakpoint.
      *
@@ -73,6 +96,7 @@ public class BreakpointManager(
      * @param condition Optional condition expression.
      * @param hitCondition Optional hit condition.
      * @param logMessage Optional log message (logpoint).
+     * @param enabled Whether the adapter should initially stop at this location.
      * @return The created breakpoint.
      */
     public suspend fun addBreakpoint(
@@ -81,6 +105,7 @@ public class BreakpointManager(
         condition: String? = null,
         hitCondition: String? = null,
         logMessage: String? = null,
+        enabled: Boolean = true,
     ): BreakpointState {
         val breakpoint =
             UserBreakpoint(
@@ -89,6 +114,7 @@ public class BreakpointManager(
                 condition = condition,
                 hitCondition = hitCondition,
                 logMessage = logMessage,
+                enabled = enabled,
             )
 
         val state = BreakpointState(userBreakpoint = breakpoint)
@@ -151,18 +177,8 @@ public class BreakpointManager(
         line: Int,
         enabled: Boolean,
     ) {
-        val id = "$filePath:$line"
-        _breakpoints.update { current ->
-            val state = current[id] ?: return@update current
-            current + (
-                id to
-                    state.copy(
-                        userBreakpoint = state.userBreakpoint.copy(enabled = enabled),
-                    )
-            )
-        }
-
-        syncBreakpointsForFile(filePath)
+        val bp = _breakpoints.value["$filePath:$line"]?.userBreakpoint ?: return
+        editBreakpoints(listOf(bp.copy(enabled = enabled)))
     }
 
     /**
@@ -177,18 +193,8 @@ public class BreakpointManager(
         line: Int,
         condition: String?,
     ) {
-        val id = "$filePath:$line"
-        _breakpoints.update { current ->
-            val state = current[id] ?: return@update current
-            current + (
-                id to
-                    state.copy(
-                        userBreakpoint = state.userBreakpoint.copy(condition = condition),
-                    )
-            )
-        }
-
-        syncBreakpointsForFile(filePath)
+        val bp = _breakpoints.value["$filePath:$line"]?.userBreakpoint ?: return
+        editBreakpoints(listOf(bp.copy(condition = condition)))
     }
 
     /**
@@ -224,9 +230,21 @@ public class BreakpointManager(
      * Sync breakpoints for a specific file with the debug adapter.
      */
     private suspend fun syncBreakpointsForFile(filePath: String) {
-        val fileBreakpoints =
-            getBreakpointsForFile(filePath)
-                .filter { it.userBreakpoint.enabled }
+        val enabled = getBreakpointsForFile(filePath).filter { it.userBreakpoint.enabled }
+        val conditions = client.adapterCapabilities?.supportsConditionalBreakpoints == true
+        val (fileBreakpoints, unsupported) = enabled.partition { it.userBreakpoint.condition == null || conditions }
+        if (unsupported.isNotEmpty()) {
+            val ids = unsupported.map { it.userBreakpoint.id }.toSet()
+            _breakpoints.update { current ->
+                current.mapValues { (id, state) ->
+                    if (id in ids) {
+                        state.copy(verified = false, errorMessage = "The adapter does not support conditions.")
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
 
         val source =
             DapSource(
@@ -254,6 +272,9 @@ public class BreakpointManager(
 
                     // Match up DAP breakpoints with user breakpoints
                     fileBreakpoints.forEachIndexed { index, state ->
+                        if (current[state.userBreakpoint.id]?.userBreakpoint != state.userBreakpoint) {
+                            return@forEachIndexed
+                        }
                         val dapBp = dapBreakpoints.getOrNull(index)
                         updated[state.userBreakpoint.id] =
                             state.copy(
@@ -271,6 +292,7 @@ public class BreakpointManager(
                     val updated = current.toMutableMap()
 
                     fileBreakpoints.forEach { state ->
+                        if (current[state.userBreakpoint.id]?.userBreakpoint != state.userBreakpoint) return@forEach
                         updated[state.userBreakpoint.id] =
                             state.copy(
                                 verified = false,

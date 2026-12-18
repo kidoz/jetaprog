@@ -4,14 +4,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JavaCommand
 import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.launchEnvironment
 import su.kidoz.jetaprog.dap.client.DapClient
+import su.kidoz.jetaprog.dap.protocol.AttachRequestArguments
 import su.kidoz.jetaprog.dap.protocol.InitializeRequestArguments
 import su.kidoz.jetaprog.dap.protocol.LaunchRequestArguments
 import su.kidoz.jetaprog.platform.process.ProcessConfig
@@ -32,12 +37,33 @@ public data class DebugAdapterConfig(
     val launchArgs: Map<String, Any> = emptyMap(),
 )
 
+/** Exception filters provided by the .NET debug adapter. */
+public enum class DotNetExceptionFilter(
+    /** Adapter filter identifier. */
+    public val id: String,
+) {
+    /** Stop when an exception is thrown, including exceptions caught by user code. */
+    THROWN("all"),
+
+    /** Stop when user code does not handle an exception. */
+    USER_UNHANDLED("user-unhandled"),
+}
+
+/** Project breakpoint settings captured before starting or attaching to a .NET program. */
+public data class DotNetBreakpoints(
+    /** Source breakpoints, including disabled ones. */
+    val lines: List<UserBreakpoint> = emptyList(),
+    /** Additional exception stops requested by the user. */
+    val exceptions: Set<DotNetExceptionFilter> = emptySet(),
+)
+
 /**
  * Service for managing debug sessions.
  */
 public class DebugService(
     private val processExecutor: ProcessExecutor,
     private val scope: CoroutineScope,
+    private val dotNetBreakpoints: suspend () -> DotNetBreakpoints = { DotNetBreakpoints() },
     private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
     private val _sessions = MutableStateFlow<Map<String, DebugSession>>(emptyMap())
@@ -58,6 +84,38 @@ public class DebugService(
     public suspend fun startDebugSession(
         configuration: RunConfiguration,
         workspacePath: String,
+    ): Result<DebugSession> = start(configuration, workspacePath, null)
+
+    /** Attach to a test host waiting for the debugger, before it executes the selected test. */
+    public suspend fun attachDotNetTestHost(
+        workspacePath: String,
+        processId: Int,
+        breakpoints: List<UserBreakpoint>,
+        exceptions: Set<DotNetExceptionFilter> = emptySet(),
+        stopHost: () -> Unit,
+    ): AutoCloseable {
+        val configuration =
+            RunConfiguration(
+                ConfigurationId.generate(),
+                ".NET Test",
+                ConfigurationType.DOTNET_DEBUG,
+                settings = ConfigurationSettings.DotNetDebug(),
+            )
+        val host = TestHost(processId, DotNetBreakpoints(breakpoints, exceptions), stopHost)
+        val session = start(configuration, workspacePath, host).getOrThrow()
+        return AutoCloseable { release(session) }
+    }
+
+    private data class TestHost(
+        val pid: Int,
+        val breakpoints: DotNetBreakpoints,
+        val stop: () -> Unit,
+    )
+
+    private suspend fun start(
+        configuration: RunConfiguration,
+        workspacePath: String,
+        host: TestHost?,
     ): Result<DebugSession> {
         check(!disposed) { "DebugService has been disposed" }
 
@@ -66,6 +124,13 @@ public class DebugService(
                 ?: return Result.failure(
                     IllegalArgumentException("No debug adapter available for this configuration type"),
                 )
+
+        val breakpoints =
+            host?.breakpoints ?: if (configuration.settings is ConfigurationSettings.DotNetDebug) {
+                dotNetBreakpoints()
+            } else {
+                DotNetBreakpoints()
+            }
 
         // Start the debug adapter process
         val processConfig =
@@ -76,48 +141,58 @@ public class DebugService(
             )
 
         return processExecutor.start(processConfig).mapCatching { process ->
-            val inputStream =
-                process.inputStream
-                    ?: error("Debug adapter process does not expose stdout stream")
-            val outputStream =
-                process.outputStream
-                    ?: error("Debug adapter process does not expose stdin stream")
+            var pending: DebugSession? = null
+            try {
+                val inputStream =
+                    process.inputStream
+                        ?: error("Debug adapter process does not expose stdout stream")
+                val outputStream =
+                    process.outputStream
+                        ?: error("Debug adapter process does not expose stdin stream")
 
-            val client = DapClient(inputStream, outputStream, scope)
-            client.start()
+                val client = DapClient(inputStream, outputStream, scope)
+                client.start()
 
-            val session =
-                DebugSession(
-                    id = DebugSession.generateId(),
-                    configuration = configuration,
-                    client = client,
-                    scope = scope,
-                    adapterProcess = process,
-                )
+                val session =
+                    DebugSession(
+                        id = DebugSession.generateId(),
+                        configuration = configuration,
+                        client = client,
+                        scope = scope,
+                        adapterProcess = process,
+                        initialBreakpoints = breakpoints.lines,
+                        initialExceptions = breakpoints.exceptions,
+                        stopHost = host?.stop,
+                    )
+                pending = session
 
-            // Initialize the debug adapter
-            val initParams =
-                InitializeRequestArguments(
-                    clientID = "jetaprog",
-                    clientName = "JetaProg IDE",
-                    adapterID = getAdapterId(configuration),
-                    supportsRunInTerminalRequest = false,
-                    supportsProgressReporting = true,
-                )
+                // Initialize the debug adapter
+                val initParams =
+                    InitializeRequestArguments(
+                        clientID = "jetaprog",
+                        clientName = "JetaProg IDE",
+                        adapterID = getAdapterId(configuration),
+                        supportsRunInTerminalRequest = false,
+                        supportsProgressReporting = true,
+                    )
 
-            client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
+                client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
 
-            // netcoredbg can emit initialized during initialize. Consume replayed events only
-            // once launch is on the wire, since other adapters await configurationDone to reply.
-            val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
-            client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
-
-            session.setRunning()
-
-            // Store the session
-            _sessions.value = _sessions.value + (session.id to session)
-
-            session
+                // Some adapters emit initialized early, others await configurationDone before responding.
+                if (host == null) {
+                    val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
+                    client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
+                } else {
+                    val args = AttachRequestArguments(processId = host.pid)
+                    client.attach(args, onSent = session::startEventListener).getOrThrow()
+                }
+                session.setRunning()
+                _sessions.update { it + (session.id to session) }
+                session
+            } catch (failure: Throwable) {
+                pending?.dispose() ?: process.kill()
+                throw failure
+            }
         }
     }
 
@@ -132,8 +207,12 @@ public class DebugService(
     public suspend fun stopSession(sessionId: String) {
         val session = _sessions.value[sessionId] ?: return
         session.stop()
+        release(session)
+    }
+
+    private fun release(session: DebugSession) {
+        _sessions.update { it - session.id }
         session.dispose()
-        _sessions.value = _sessions.value - sessionId
     }
 
     /**
