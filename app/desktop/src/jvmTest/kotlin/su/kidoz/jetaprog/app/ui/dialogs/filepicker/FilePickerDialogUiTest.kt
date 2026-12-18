@@ -87,6 +87,7 @@ class FilePickerDialogUiTest {
             showDialog(listingState(FilePickerRequest.openProject("/work")), darkTheme = false)
 
             onNodeWithText("Open Project", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Open · work").assertIsDisplayed()
             onNodeWithText("build.gradle.kts", useUnmergedTree = true).assertDoesNotExist()
             onNodeWithText("Open").assertIsEnabled()
             onNodeWithTag(TAG, useUnmergedTree = true).saveUiArtifacts("file-picker-light-open-project")

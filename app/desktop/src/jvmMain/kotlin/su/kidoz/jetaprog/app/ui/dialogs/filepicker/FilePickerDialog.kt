@@ -626,7 +626,25 @@ private fun Footer(
             label = if (compact) "Hidden" else "Show hidden files",
             accessibleLabel = "Show hidden files",
         )
-        Spacer(modifier = Modifier.weight(1f))
+        if (state.mode == FilePickerMode.OPEN_DIRECTORY && !state.isPathEdited && state.canConfirm) {
+            val path = state.selectedEntry?.path ?: state.currentDirectory
+            val name =
+                path
+                    .trimEnd('/', '\\')
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .ifEmpty { path }
+            Text(
+                text = "$confirmLabel · $name",
+                modifier = Modifier.weight(1f).padding(horizontal = Spacing.md.dp),
+                color = LocalIntelliJColors.current.textPrimary,
+                fontSize = FONT_SMALL.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
         IntelliJButton(text = "Cancel", onClick = { onIntent(FilePickerIntent.Dismiss) })
         Spacer(modifier = Modifier.width(Spacing.sm.dp))
         IntelliJButton(
