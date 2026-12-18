@@ -22,11 +22,20 @@ internal fun terminalCellWidth(codePoint: Int): Int =
         codePoint == ZERO_WIDTH_JOINER -> 0
         ZERO_WIDTH_RANGES.any { codePoint in it } -> 0
         Character.getType(codePoint).isZeroWidthCharacterType() -> 0
-        WIDE_CHARACTER_RANGES.any { codePoint in it } -> 2
+        Character.isEmojiPresentation(codePoint) || isWideCharacter(codePoint) -> 2
         else -> 1
     }
 
 internal fun terminalCellWidth(character: Char): Int = terminalCellWidth(character.code)
+
+internal fun terminalCellWidth(
+    text: String,
+    start: Int,
+): Int {
+    val base = text.codePointAt(start)
+    val next = text.getOrNull(start + Character.charCount(base))
+    return if (next == EMOJI_VARIATION_SELECTOR && Character.isEmoji(base)) 2 else terminalCellWidth(base)
+}
 
 /**
  * VT-style terminal emulator used by the desktop terminal panel.
@@ -577,26 +586,34 @@ internal class TerminalEmulator(
             joinNextCodePoint = codePoint == ZERO_WIDTH_JOINER
             return
         }
-        if (cursorColumn >= columns) {
+        putCell(TerminalCell(value, cellWidth.coerceAtMost(columns), currentStyle, currentHyperlink))
+    }
+
+    private fun putCell(cell: TerminalCell) {
+        if (cursorColumn + cell.width > columns) {
             cursorColumn = 0
             lineFeed()
         }
-        if (cellWidth == WIDE_CELL_WIDTH && cursorColumn == columns - 1) {
-            cursorColumn = 0
-            lineFeed()
+        replaceCell(cursorRow, cursorColumn, cell)
+        if (cell.width == WIDE_CELL_WIDTH) {
+            replaceCell(cursorRow, cursorColumn + 1, TerminalCell.continuation())
         }
-        replaceCell(cursorRow, cursorColumn, TerminalCell(value, cellWidth, currentStyle, currentHyperlink))
-        if (cellWidth == WIDE_CELL_WIDTH) {
-            screen[cursorRow][cursorColumn + 1] = TerminalCell.continuation()
-        }
-        cursorColumn = (cursorColumn + cellWidth).coerceAtMost(columns)
+        cursorColumn += cell.width
     }
 
     private fun appendToPreviousCell(value: String) {
         val targetColumn = previousBaseColumn() ?: return
         val cell = screen[cursorRow][targetColumn]
-        if (cell.text.length + value.length <= MAX_CELL_TEXT_LENGTH) {
-            screen[cursorRow][targetColumn] = cell.copy(text = cell.text + value)
+        if (cell.text.length + value.length > MAX_CELL_TEXT_LENGTH) return
+        val text = cell.text + value
+        // VS16 can arrive in a later PTY read. Reapply wrapping if the symbol becomes wide.
+        val width = terminalCellWidth(text, 0).coerceAtMost(columns)
+        if (width > cell.width) {
+            screen[cursorRow][targetColumn] = blankCell()
+            cursorColumn = targetColumn
+            putCell(cell.copy(text = text, width = width))
+        } else {
+            screen[cursorRow][targetColumn] = cell.copy(text = text)
         }
     }
 
@@ -963,26 +980,75 @@ private fun List<TerminalEmulator.TerminalCell>.toStyledLine(columns: Int): Term
 }
 
 private const val ZERO_WIDTH_JOINER = 0x200d
+private const val EMOJI_VARIATION_SELECTOR = '\ufe0f'
 private val REGIONAL_INDICATORS: IntRange = 0x1f1e6..0x1f1ff
 private val ZERO_WIDTH_RANGES: List<IntRange> =
     listOf(0x0300..0x036f, 0x1ab0..0x1aff, 0x1dc0..0x1dff, 0xfe00..0xfe0f, 0xe0100..0xe01ef)
+
+// Unicode 17.0 EastAsianWidth.txt, merged W and F ranges. The JDK handles default emoji
+// presentation separately, including regional indicators. Ambiguous symbols stay narrow.
+// https://www.unicode.org/Public/17.0.0/ucd/EastAsianWidth.txt
 private val WIDE_CHARACTER_RANGES: List<IntRange> =
     listOf(
         0x1100..0x115f,
-        0x231a..0x231b,
         0x2329..0x232a,
-        0x2600..0x27bf,
-        0x2b00..0x2bff,
-        0x2e80..0xa4cf,
+        0x2630..0x2637,
+        0x268a..0x268f,
+        0x2e80..0x2e99,
+        0x2e9b..0x2ef3,
+        0x2f00..0x2fd5,
+        0x2ff0..0x303e,
+        0x3041..0x3096,
+        0x3099..0x30ff,
+        0x3105..0x312f,
+        0x3131..0x318e,
+        0x3190..0x31e5,
+        0x31ef..0x321e,
+        0x3220..0x3247,
+        0x3250..0xa48c,
+        0xa490..0xa4c6,
+        0xa960..0xa97c,
         0xac00..0xd7a3,
         0xf900..0xfaff,
         0xfe10..0xfe19,
-        0xfe30..0xfe6f,
-        0xff00..0xff60,
+        0xfe30..0xfe52,
+        0xfe54..0xfe66,
+        0xfe68..0xfe6b,
+        0xff01..0xff60,
         0xffe0..0xffe6,
-        0x1f000..0x1faff,
-        0x20000..0x3fffd,
+        0x16fe0..0x16fe4,
+        0x16ff0..0x16ff6,
+        0x17000..0x18cd5,
+        0x18cff..0x18d1e,
+        0x18d80..0x18df2,
+        0x1aff0..0x1aff3,
+        0x1aff5..0x1affb,
+        0x1affd..0x1affe,
+        0x1b000..0x1b122,
+        0x1b132..0x1b132,
+        0x1b150..0x1b152,
+        0x1b155..0x1b155,
+        0x1b164..0x1b167,
+        0x1b170..0x1b2fb,
+        0x1d300..0x1d356,
+        0x1d360..0x1d376,
+        0x1f200..0x1f202,
+        0x1f210..0x1f23b,
+        0x1f240..0x1f248,
+        0x1f250..0x1f251,
+        0x1f260..0x1f265,
+        0x20000..0x2fffd,
+        0x30000..0x3fffd,
     )
+
+private fun isWideCharacter(codePoint: Int): Boolean =
+    WIDE_CHARACTER_RANGES.binarySearch { range ->
+        when {
+            codePoint < range.first -> 1
+            codePoint > range.last -> -1
+            else -> 0
+        }
+    } >= 0
 
 private fun Int.isZeroWidthCharacterType(): Boolean =
     this == Character.NON_SPACING_MARK.toInt() ||

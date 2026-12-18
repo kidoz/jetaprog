@@ -143,6 +143,59 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun fullWidthClaudePromptDoesNotPushIncrementalRedrawsDownOneRow() {
+        val emulator = TerminalEmulator(columns = 8, rows = 3)
+        emulator.accept("❯ abcdef\r\u001b[1B✳ Busy…")
+
+        val snapshot = emulator.accept("\r✻\u001b[3GDone\u001b[K\r\u001b[1B❯ ")
+
+        assertEquals(listOf("❯ abcdef", "✻ Done", "❯"), snapshot.lines)
+        assertEquals(2, snapshot.cursorColumn)
+        assertEquals(2, snapshot.cursorLineIndex)
+    }
+
+    @Test
+    fun spinnerFramesReplaceOnlyTheFirstCellOfTheStatusLine() {
+        val emulator = TerminalEmulator(columns = 12, rows = 2)
+        emulator.accept("* Working")
+
+        for (frame in "✳✶✻✽") {
+            val snapshot = emulator.accept("\r$frame")
+            assertEquals("$frame Working", snapshot.lines.single())
+            assertEquals(1, snapshot.cursorColumn)
+        }
+    }
+
+    @Test
+    fun textSymbolsAndWideGlyphsUseTheirOwnCellWidths() {
+        for (symbol in "❯✓⬢⚠") assertEquals(1, terminalCellWidth(symbol), symbol.toString())
+        for (symbol in listOf("✅", "⭐", "界", "Ａ", "🚀")) {
+            assertEquals(2, terminalCellWidth(symbol.codePointAt(0)), symbol)
+        }
+    }
+
+    @Test
+    fun emojiPresentationCanArriveAfterTheTextSymbolAtTheRightMargin() {
+        val emulator = TerminalEmulator(columns = 4, rows = 2)
+        emulator.accept("abc⚠")
+
+        val snapshot = emulator.accept("\ufe0f!")
+
+        assertEquals(listOf("abc", "⚠\ufe0f!"), snapshot.lines)
+        assertEquals(3, snapshot.cursorColumn)
+    }
+
+    @Test
+    fun wideGlyphsFitWhenTheViewportShrinksToOneColumn() {
+        val emulator = TerminalEmulator(columns = 1, rows = 3)
+
+        val snapshot = emulator.accept("界⚠\ufe0f!")
+
+        assertEquals(listOf("界", "⚠\ufe0f", "!"), snapshot.lines)
+        assertEquals(2, snapshot.cursorLineIndex)
+    }
+
+    @Test
     fun wideSymbolsAdvanceCursorByTwoCells() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

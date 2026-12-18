@@ -995,7 +995,7 @@ private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
             var start = breaks.first()
             var end = breaks.next()
             while (end != BreakIterator.DONE) {
-                column += terminalCellWidth(segment.text.codePointAt(start))
+                column += terminalCellWidth(segment.text, start)
                 if (column > targetColumn) return TextRange(offset + start, offset + end)
                 start = end
                 end = breaks.next()

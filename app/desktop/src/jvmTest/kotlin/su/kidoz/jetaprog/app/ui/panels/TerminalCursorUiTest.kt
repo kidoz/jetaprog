@@ -130,6 +130,21 @@ class TerminalCursorUiTest {
         }
 
     @Test
+    fun cursorTracksNarrowPromptAndBothColumnsOfAnEmoji() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val prompt = "❯ ⚠\ufe0f!"
+            val frame = mutableStateOf(emulator.accept("$prompt\u001b[3G"))
+            setContent { Terminal(frame.value) }
+
+            assertCursor(prompt, 2, 2)
+            runOnIdle { frame.value = emulator.accept("\u001b[C") }
+            assertCursor(prompt, 2, 2)
+            runOnIdle { frame.value = emulator.accept("\u001b[C") }
+            assertCursor(prompt, 4)
+        }
+
+    @Test
     fun cursorCoversWholeCellsAndPreservesEmptyColumnsAfterUnicode() =
         runComposeUiTest {
             val emulator = TerminalEmulator()
