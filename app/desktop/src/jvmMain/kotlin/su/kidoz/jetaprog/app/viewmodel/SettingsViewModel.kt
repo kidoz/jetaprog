@@ -95,6 +95,10 @@ public class SettingsViewModel(
                 updateAppearance(SettingField.FONT_FAMILY) { copy(fontFamily = intent.fontFamily) }
             }
 
+            is SettingsIntent.SetFontLigatures -> {
+                updateAppearance(SettingField.FONT_LIGATURES) { copy(fontLigatures = intent.enabled) }
+            }
+
             is SettingsIntent.SetFontSize -> {
                 updateAppearance(SettingField.FONT_SIZE) { copy(fontSize = intent.size) }
             }

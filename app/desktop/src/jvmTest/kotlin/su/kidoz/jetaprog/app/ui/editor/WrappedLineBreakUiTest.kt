@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
@@ -19,11 +20,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,7 +96,13 @@ class WrappedLineBreakUiTest {
         }
 
     @Test
-    fun enterAndBackspaceKeepTheDeepCaretAndLineNumbersTogether() =
+    fun enterAndBackspaceKeepTheDeepCaretAndLineNumbersTogether() {
+        for (face in listOf("JetBrains Mono", "Iosevka", "Fira Code")) {
+            checkWrappedEditing(face)
+        }
+    }
+
+    private fun checkWrappedEditing(face: String) =
         runComposeUiTest {
             val source = ("val label = \"" + "wrapped text ".repeat(11) + "\"\r\n").repeat(2500)
             val offset = EditorLineIndex(source).start(1999) + 12
@@ -108,11 +117,13 @@ class WrappedLineBreakUiTest {
                 )
             setContent {
                 JetaProgTheme {
-                    CodeEditor(
-                        state = state.value,
-                        settings = EditorSettings(wordWrap = true),
-                        onContentChange = { state.value = state.value.copy(content = it) },
-                    )
+                    CompositionLocalProvider(LocalAppearance provides AppearanceSettings(fontFamily = face)) {
+                        CodeEditor(
+                            state = state.value,
+                            settings = EditorSettings(wordWrap = true),
+                            onContentChange = { state.value = state.value.copy(content = it) },
+                        )
+                    }
                 }
             }
             val field = onNode(hasSetTextAction())
@@ -122,12 +133,12 @@ class WrappedLineBreakUiTest {
             val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             val height = axis.maxValue()
             assertEquals(TextRange(offset), selection())
-            onRoot().saveUiArtifacts("break-before")
+            onRoot().saveUiArtifacts(if (face == "JetBrains Mono") "break-before" else "break-before-$face")
             field.performKeyInput { pressKey(Key.Enter) }
             assertEquals(TextRange(offset + 2), selection())
             assertTrue(state.value.content == source.replaceRange(offset, offset, "\r\n"))
             onNodeWithText("2001").assertIsDisplayed()
-            onRoot().saveUiArtifacts("break-after")
+            onRoot().saveUiArtifacts(if (face == "JetBrains Mono") "break-after" else "break-after-$face")
             field.performKeyInput { pressKey(Key.Backspace) }
             assertEquals(TextRange(offset), selection())
             assertTrue(state.value.content == source)

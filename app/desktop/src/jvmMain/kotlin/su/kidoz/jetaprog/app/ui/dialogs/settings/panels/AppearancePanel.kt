@@ -1,10 +1,16 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +28,10 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingRow
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorFontNames
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.Theme
@@ -64,7 +73,7 @@ public fun AppearancePanel(
             SettingRow(
                 field = SettingField.FONT_FAMILY,
                 label = "Font Family",
-                description = "Installed code font for the editor",
+                description = "Code editor only. The interface uses Inter.",
             ) {
                 IntelliJDropdown(
                     accessibleLabel = "Font Family",
@@ -100,6 +109,32 @@ public fun AppearancePanel(
                     }
                 }
             }
+
+            SettingRow(
+                field = SettingField.FONT_LIGATURES,
+                label = "Font Ligatures",
+                description = "Show supported operators as a single symbol.",
+            ) {
+                IntelliJCheckbox(
+                    accessibleLabel = "Font Ligatures",
+                    checked = settings.fontLigatures,
+                    onCheckedChange = { onIntent(SettingsIntent.SetFontLigatures(it)) },
+                )
+            }
+            Text(
+                text = "0O  1lI  !=  ===  ->    val id = list[0] ?: 1L",
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            LocalIntelliJColors.current.editorBackground,
+                            RoundedCornerShape(Dimensions.cornerRadius.dp),
+                        ).horizontalScroll(rememberScrollState())
+                        .padding(Spacing.sm.dp),
+                style = editorTextStyle(settings),
+                color = LocalIntelliJColors.current.textPrimary,
+                maxLines = 1,
+            )
         }
 
         // UI Scale section

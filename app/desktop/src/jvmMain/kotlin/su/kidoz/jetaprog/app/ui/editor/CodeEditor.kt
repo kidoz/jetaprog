@@ -99,6 +99,7 @@ import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
@@ -515,9 +516,10 @@ public fun CodeEditor(
 
     val textLayout = remember(uri, settings.wordWrap) { mutableStateOf<TextLayoutResult?>(null) }
     val wrapped = settings.wordWrap && documentLines.lineCount == documentLines.displayLineCount
+    val bundledGrid = LocalAppearance.current.fontFamily in JetaProgFonts.editorFamilies
     val wrapEligible =
         wrapped && documentLines.supportsParagraphs() && projection.folds.isEmpty() &&
-            textStyle.fontFamily == JetaProgFonts.codeFont
+            bundledGrid
     var measuredWraps by remember(uri, wrapEligible, textStyle, density, settings.showWhitespace) {
         mutableStateOf<WrappedRows?>(null)
     }
@@ -718,7 +720,7 @@ public fun CodeEditor(
     // Keep the viewport, caret and selection anchor independently addressable.
     val viewportLines = verticalScrollState.viewportSize / lineHeightPxF
     val requiredRows =
-        if (textStyle.fontFamily == JetaProgFonts.codeFont && largeFile) {
+        if (bundledGrid && largeFile) {
             requiredEditorRows(
                 sourceRows,
                 documentLines.lineOfOffset(textFieldValue.selection.end),

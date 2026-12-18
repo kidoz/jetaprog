@@ -35,6 +35,8 @@ public data class AppearanceSettings(
      * Use compact mode for reduced padding.
      */
     val compactMode: Boolean = false,
+    /** Join supported programming operators visually without changing their text. */
+    val fontLigatures: Boolean = false,
 ) {
     public companion object {
         public const val DEFAULT_FONT_FAMILY: String = "JetBrains Mono"

@@ -186,9 +186,17 @@ public object SettingsSchemaGenerator {
                 "appearance.fontSize",
                 SchemaType.INTEGER,
                 "Editor font size",
-                "13",
-                minimum = 6.0,
+                "14",
+                minimum = 8.0,
                 maximum = 72.0,
+            ),
+        )
+        fields.add(
+            SettingsFieldSchema(
+                "appearance.fontLigatures",
+                SchemaType.BOOLEAN,
+                "Enable editor font ligatures",
+                "false",
             ),
         )
         fields.add(

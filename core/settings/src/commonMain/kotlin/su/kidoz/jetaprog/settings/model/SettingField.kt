@@ -14,6 +14,9 @@ public enum class SettingField(
     FONT_FAMILY("appearance.fontFamily", {
         it.appearance.fontFamily
     }, { copy(appearance = appearance.copy(fontFamily = it.appearance.fontFamily)) }),
+    FONT_LIGATURES("appearance.fontLigatures", {
+        it.appearance.fontLigatures
+    }, { copy(appearance = appearance.copy(fontLigatures = it.appearance.fontLigatures)) }),
     FONT_SIZE("appearance.fontSize", {
         it.appearance.fontSize
     }, { copy(appearance = appearance.copy(fontSize = it.appearance.fontSize)) }),

@@ -265,6 +265,7 @@ private val searchableRows =
                 "Color Theme",
                 "Font Family",
                 "Font Size",
+                "Font Ligatures",
                 "Line Height",
                 "UI Scale",
                 "Show Toolbar Labels",

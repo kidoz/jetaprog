@@ -289,7 +289,7 @@ internal class EditorWidthRows(
 
 /**
  * Compose replaces tabs with spaces. Latin, Greek and Cyrillic letters in these ranges
- * have the same advance as a space in each bundled JetBrains Mono face. For rows with
+ * have the same advance as a space in each bundled editor face. For rows with
  * identical shaped text after a space, only the longest fixed-width prefix can win.
  * Keep distinct suffixes intact so fallback fonts and combining marks retain their width.
  */

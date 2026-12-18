@@ -71,6 +71,20 @@ public object JetaProgFonts {
      */
     public val codeFont: FontFamily
         get() = jetBrainsMono
+
+    // Resolve only the requested family, especially the larger Iosevka resource.
+    internal val editorFamilies: Map<String, Lazy<FontFamily>> =
+        mapOf(
+            AppearanceSettings.DEFAULT_FONT_FAMILY to lazy { codeFont },
+            "Iosevka" to lazy { FontFamily(Font("fonts/Iosevka-Regular.ttf")) },
+            "Fira Code" to
+                lazy {
+                    FontFamily(
+                        Font("fonts/FiraCode-Regular.ttf"),
+                        Font("fonts/FiraCode-Bold.ttf", weight = FontWeight.Bold),
+                    )
+                },
+        )
 }
 
 /**
@@ -83,28 +97,27 @@ internal val LocalAppearance = compositionLocalOf { AppearanceSettings.DEFAULT }
 
 internal val editorFontNames by lazy {
     val installed = GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
-    listOf(AppearanceSettings.DEFAULT_FONT_FAMILY) +
-        listOf("Fira Code", "Source Code Pro", "Consolas", "Monaco", "Menlo", "Ubuntu Mono", "Roboto Mono")
+    JetaProgFonts.editorFamilies.keys.toList() +
+        listOf("Source Code Pro", "Consolas", "Monaco", "Menlo", "Ubuntu Mono", "Roboto Mono")
             .filter { it in installed }
 }
 
 /** Snap the common glyph and overlay grid once, including at fractional display scales. */
 @Composable
 @OptIn(ExperimentalTextApi::class)
-internal fun editorTextStyle(): TextStyle {
-    val settings = LocalAppearance.current
+internal fun editorTextStyle(settings: AppearanceSettings = LocalAppearance.current): TextStyle {
     val density = LocalDensity.current
     return remember(settings, density) {
         val size = settings.fontSize.coerceIn(8, 72)
         val height = (size * settings.lineHeight.coerceIn(1f, 3f)).sp
-        val family = settings.fontFamily
+        val name = settings.fontFamily
+        val family =
+            JetaProgFonts.editorFamilies[name]?.value
+                ?: if (name in editorFontNames) FontFamily(name) else JetaProgFonts.codeFont
         TextStyle(
-            fontFamily =
-                if (family == AppearanceSettings.DEFAULT_FONT_FAMILY || family !in editorFontNames) {
-                    JetaProgFonts.codeFont
-                } else {
-                    FontFamily(family)
-                },
+            fontFamily = family,
+            // Skiko parses bare four-character tags. Quoted CSS tags are silently ignored.
+            fontFeatureSettings = if (settings.fontLigatures) "liga 1, calt 1" else "liga 0, calt 0",
             fontSize = size.sp,
             lineHeight = with(density) { height.roundToPx().toSp() },
             // Gutter, text, caret and overlays use the same untrimmed first and last row.

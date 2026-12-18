@@ -38,6 +38,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
+import su.kidoz.jetaprog.settings.model.Theme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -109,6 +110,42 @@ class PreferencesUiTest {
             field.assertTextEquals("18")
             onNodeWithText("Using 18 from User").assertIsDisplayed()
             onNode(isRoot() and hasAnyDescendant(hasText("Using 18 from User"))).saveUiArtifacts("settings-inherited")
+        }
+
+    @Test
+    fun selectingBundledFontsUpdatesThePreviewBeforeApplying() =
+        runComposeUiTest {
+            val state =
+                mutableStateOf(SettingsState(isVisible = true, appearance = AppearanceSettings(theme = Theme.LIGHT)))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    SettingsDialog(state.value, { action ->
+                        val current = state.value.appearance
+                        if (action is SettingsIntent.SetFontFamily) {
+                            state.value =
+                                state.value.copy(
+                                    appearance = current.copy(fontFamily = action.fontFamily),
+                                    hasUnsavedChanges = true,
+                                )
+                        } else if (action is SettingsIntent.SetFontLigatures) {
+                            state.value =
+                                state.value.copy(
+                                    appearance = current.copy(fontLigatures = action.enabled),
+                                    hasUnsavedChanges = true,
+                                )
+                        }
+                    })
+                }
+            }
+            for (name in listOf("Iosevka", "Fira Code")) {
+                onNodeWithContentDescription("Font Family,", substring = true).performClick()
+                onNodeWithText(name).performClick()
+                onNodeWithText(name).assertIsDisplayed()
+                assertEquals(name, state.value.appearance.fontFamily)
+            }
+            onNodeWithContentDescription("Font Ligatures").performClick()
+            runOnIdle { assertTrue(state.value.appearance.fontLigatures) }
+            onNode(isRoot() and hasAnyDescendant(hasText("Fira Code"))).saveUiArtifacts("font-preview-light")
         }
 
     @Test

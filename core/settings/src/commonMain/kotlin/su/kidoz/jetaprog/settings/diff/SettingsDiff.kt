@@ -92,6 +92,10 @@ public data class SettingsDiff(
                 fields.add("appearance.fontFamily")
                 changed = true
             }
+            if (old.fontLigatures != new.fontLigatures) {
+                fields.add("appearance.fontLigatures")
+                changed = true
+            }
             if (old.fontSize != new.fontSize) {
                 fields.add("appearance.fontSize")
                 changed = true

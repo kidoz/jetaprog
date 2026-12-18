@@ -86,6 +86,31 @@ public class SettingsViewModelScopeTest {
         }
 
     @Test
+    fun editorFamilyAndLigaturesRespectScopeInheritanceAndCancel() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
+            val inherited = AppearanceSettings(fontFamily = "Iosevka", fontLigatures = true)
+            coEvery { service.getRawSettings(SettingsScope.USER) } returns
+                AllSettings.DEFAULT.copy(appearance = inherited)
+            val viewModel = SettingsViewModel(service)
+
+            fun shown() = SettingLayers(viewModel.state.value) {}.shown.appearance
+            viewModel.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            viewModel.state.first { !it.isLoading }
+            assertEquals(inherited, shown())
+            viewModel.perform(SettingsIntent.SetFontFamily("Fira Code"))
+            viewModel.perform(SettingsIntent.SetFontLigatures(false))
+            assertEquals("Fira Code", shown().fontFamily)
+            assertFalse(shown().fontLigatures)
+            viewModel.perform(SettingsIntent.Inherit(SettingField.FONT_LIGATURES))
+            assertEquals(inherited.copy(fontFamily = "Fira Code"), shown())
+            viewModel.perform(SettingsIntent.Cancel)
+            assertEquals(inherited, shown())
+            viewModel.dispose()
+        }
+
+    @Test
     fun javaLevelChangesRespectApplyAndCancel() =
         runTest {
             val service = mockk<SettingsService>()

@@ -28,7 +28,12 @@ class JvmSettingsStorageTest {
                 val storage = JvmSettingsStorage()
                 val settings =
                     AllSettings.DEFAULT.copy(
-                        appearance = AppearanceSettings(theme = Theme.LIGHT),
+                        appearance =
+                            AppearanceSettings(
+                                theme = Theme.LIGHT,
+                                fontFamily = "Iosevka",
+                                fontLigatures = true,
+                            ),
                         languages = LanguagesSettings(javaLevels = mapOf("api" to JavaLevelOverride(17, true))),
                         keymap =
                             KeymapSettings(

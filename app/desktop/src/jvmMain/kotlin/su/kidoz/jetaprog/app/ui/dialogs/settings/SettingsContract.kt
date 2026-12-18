@@ -170,6 +170,10 @@ public sealed interface SettingsIntent : Intent {
         val fontFamily: String,
     ) : SettingsIntent
 
+    public data class SetFontLigatures(
+        val enabled: Boolean,
+    ) : SettingsIntent
+
     public data class SetFontSize(
         val size: Int,
     ) : SettingsIntent
