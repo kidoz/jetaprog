@@ -41,12 +41,14 @@ import su.kidoz.jetaprog.app.viewmodel.CloneRepositoryViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.NewProjectViewModel
 import su.kidoz.jetaprog.app.viewmodel.SettingsViewModel
+import su.kidoz.jetaprog.app.viewmodel.needsRecovery
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.database.JvmDatabaseProfileStore
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.EditorTab
+import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
@@ -385,9 +387,9 @@ public class JetaProgApplication(
         transitions.run {
             projectTransitions.reviewPending {
                 val editor = _session.value?.editorViewModel ?: return@reviewPending
+                val tabs = editor.state.value.tabs
                 val index =
-                    editor.state.value.tabs
-                        .indexOfFirst { it.isDirty }
+                    tabs.indexOfFirst { it.needsRecovery }.takeIf { it >= 0 } ?: tabs.indexOfFirst { it.isDirty }
                 if (index >= 0) editor.perform(EditorIntent.SwitchTab(index, requestFocus = true))
             }
         }
@@ -397,11 +399,23 @@ public class JetaProgApplication(
         projectTransitions.cancelPending()
     }
 
-    internal suspend fun discardPendingProjectTransition(): PendingProjectTransition? =
-        transitions.run { projectTransitions.discardPending() }
+    internal suspend fun discardPendingProjectTransition(
+        confirmedFiles: List<RecoverySource>? = null,
+    ): PendingProjectTransition? =
+        transitions.run {
+            val editor = _session.value?.editorViewModel
+            if (editor?.canResolveTransition(discard = confirmedFiles) == false) return@run null
+            projectTransitions.discardPending()
+        }
 
-    internal suspend fun saveAllAndResumePendingProjectTransition(): PendingProjectTransition? =
-        transitions.run { projectTransitions.saveAllAndResumePending() }
+    internal suspend fun saveAllAndResumePendingProjectTransition(
+        requireClean: Boolean = false,
+    ): PendingProjectTransition? =
+        transitions.run {
+            val editor = _session.value?.editorViewModel
+            if (editor?.canResolveTransition(requireClean = requireClean) == false) return@run null
+            projectTransitions.saveAllAndResumePending()
+        }
 
     /**
      * Initializes the application.

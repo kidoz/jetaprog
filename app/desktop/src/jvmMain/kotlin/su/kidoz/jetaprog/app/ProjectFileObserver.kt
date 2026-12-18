@@ -22,7 +22,12 @@ internal suspend fun observeProjectFiles(
     coroutineScope {
         var gitRefresh: Job? = null
         fileSystem.watch(projectPath, recursive = true).collect { event ->
-            if (!event.isDirectory && event.type != FileSystemEventType.DELETED) {
+            if (event.type == FileSystemEventType.DELETED ||
+                (event.isDirectory && event.type == FileSystemEventType.CREATED)
+            ) {
+                // A deleted directory may already be gone when the watcher queries its type.
+                editor.dispatch(EditorIntent.RecheckPath(event.path))
+            } else if (!event.isDirectory) {
                 editor.dispatch(EditorIntent.ReloadFile(event.path))
             }
             onFileEvent(event)

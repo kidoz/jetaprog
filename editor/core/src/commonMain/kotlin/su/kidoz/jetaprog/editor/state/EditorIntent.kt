@@ -107,6 +107,13 @@ public sealed interface EditorIntent : Intent {
         val discardChanges: Boolean = false,
     ) : EditorIntent
 
+    /** Check open files at or below a deleted or restored path, including a moved parent directory. */
+    public data class RecheckPath(
+        val path: String,
+        /** Report the result of a manual check, keeping watcher events silent. */
+        val announce: Boolean = false,
+    ) : EditorIntent
+
     /** Discard only the exact editor state and disk revision reviewed in the comparison. */
     public data class ReloadComparedFile(
         val uri: DocumentUri,
@@ -120,6 +127,8 @@ public sealed interface EditorIntent : Intent {
      */
     public data class SaveAs(
         val path: String,
+        /** Required to confirm a missing file's draft. Recovery always creates a new file. */
+        val recovery: RecoverySource? = null,
     ) : EditorIntent
 
     /**

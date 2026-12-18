@@ -45,6 +45,17 @@ public data class EditorTab(
     /** External revision retained for comparison while the editor holds local work. */
     @Transient
     val diskChange: DiskChange? = null,
+    /** No file remains at this path. Keep the editor contents until recovery or explicit discard. */
+    @Transient
+    val isMissing: Boolean = false,
+)
+
+/** The exact tab and local edit revision for which the user opened the recovery picker. */
+public data class RecoverySource(
+    /** The instance identifies this opening of the file, including its pending replacement. */
+    public val tab: EditorTab,
+    /** Local revision at the start of recovery. */
+    public val version: Int,
 )
 
 /** In-memory snapshot. Identity distinguishes separate reviews even when a file is closed and reopened. */

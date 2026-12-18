@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
+import su.kidoz.jetaprog.app.viewmodel.needsRecovery
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
+import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.mcp.server.SseConfig
 import su.kidoz.jetaprog.settings.recent.RecentProjectsService
 import su.kidoz.jetaprog.settings.window.WindowStateStore
@@ -51,6 +53,7 @@ internal class ProjectWindows {
             }
             val target =
                 windows.firstOrNull { it.editor?.previewToReview != null }
+                    ?: windows.firstOrNull { window -> window.editor?.tabs?.any { it.needsRecovery } == true }
                     ?: windows.firstOrNull { it.editor?.hasUnsavedChanges == true }
             if (target == null) {
                 windows.clear()
@@ -180,16 +183,22 @@ internal class ProjectWindows {
             withTarget(path) { app.openProject(path) }
         }
 
-        suspend fun resumeTransition(saveAll: Boolean) {
+        suspend fun resumeTransition(
+            saveAll: Boolean,
+            confirmedFiles: List<RecoverySource>? = null,
+            requireClean: Boolean = false,
+        ) {
             val pending = app.pendingProjectTransition.value ?: return
             // The guard consumes the pending request before saving. Keep its destination reserved.
             withTarget((pending as? PendingProjectTransition.OpenProject)?.projectPath) {
                 val resumed =
                     if (saveAll) {
-                        app.saveAllAndResumePendingProjectTransition()
+                        app.saveAllAndResumePendingProjectTransition(requireClean)
                     } else {
-                        app.discardPendingProjectTransition()
+                        app.discardPendingProjectTransition(confirmedFiles)
                     }
+                // A stale response leaves the original request, including a multi-window Quit, pending.
+                if (app.pendingProjectTransition.value != null) return@withTarget
                 val continueQuit = quitting
                 quitting = false
                 if (resumed is PendingProjectTransition.Exit) {

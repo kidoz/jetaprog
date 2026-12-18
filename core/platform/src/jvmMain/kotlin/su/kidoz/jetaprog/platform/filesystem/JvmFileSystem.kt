@@ -68,13 +68,30 @@ public class JvmFileSystem(
         path: String,
         content: String,
         charset: String,
-    ): Result<Unit> =
+    ): Result<Unit> = writeText(path, content, charset, expected = null).map { check(it) }
+
+    /**
+     * Replace an existing UTF-8 editor file without creating missing folders.
+     * Returns false if the text changed before replacement. Missing paths fail the operation.
+     */
+    public suspend fun replaceExistingText(
+        path: String,
+        content: String,
+        expected: String,
+    ): Result<Boolean> = writeText(path, content, "UTF-8", expected)
+
+    private suspend fun writeText(
+        path: String,
+        content: String,
+        charset: String,
+        expected: String?,
+    ): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val target = Paths.get(path).toAbsolutePath()
                 require(!Files.isSymbolicLink(target)) { "Refusing to replace a symbolic link. Choose a regular file." }
                 val parent = checkNotNull(target.parent) { "Cannot replace a filesystem root" }
-                Files.createDirectories(parent)
+                if (expected == null) Files.createDirectories(parent)
                 if (privateStorage) restrictToOwner(parent)
                 val encoding = Charset.forName(charset)
                 var temporary: Path? = null
@@ -84,8 +101,10 @@ public class JvmFileSystem(
                     if (privateStorage) restrictToOwner(temporaryFile)
                     Files.writeString(temporaryFile, content, encoding)
                     if (!privateStorage) carryOverPermissions(temporaryFile, target)
+                    // A directory can be moved while the editor prepares the replacement.
+                    if (expected != null && Files.readString(target, encoding) != expected) return@runCatching false
                     replaceFile(temporaryFile, target)
-                    Unit
+                    true
                 } finally {
                     temporary?.let { Files.deleteIfExists(it) }
                 }
@@ -249,6 +268,19 @@ public class JvmFileSystem(
         callbackFlow {
             val watchService = FileSystems.getDefault().newWatchService()
             val watchedPath = Paths.get(path)
+            // A directory can keep the same watch key across a rename. Its original watchable
+            // then points at the old location, even after registration at the new path.
+            val directories = mutableMapOf<WatchKey, Path>()
+            val registrations = mutableMapOf<Path, WatchKey>()
+
+            fun forgetTree(removed: Path) {
+                if (removed !in registrations) return
+                for (dir in registrations.keys.filter { it.startsWith(removed) }) {
+                    val key = registrations.remove(dir) ?: continue
+                    directories.remove(key)
+                    key.cancel()
+                }
+            }
 
             fun registerPath(p: Path) {
                 runCatching {
@@ -258,8 +290,12 @@ public class JvmFileSystem(
                         StandardWatchEventKinds.ENTRY_MODIFY,
                         StandardWatchEventKinds.ENTRY_DELETE,
                     )
-                }.onFailure {
-                    // Best effort: watch the paths this platform allows.
+                }.onSuccess { key ->
+                    directories.put(key, p)?.let { registrations.remove(it) }
+                    registrations.put(p, key)?.let { previous ->
+                        directories.remove(previous)
+                        previous.cancel()
+                    }
                 }
             }
 
@@ -298,7 +334,7 @@ public class JvmFileSystem(
                     try {
                         while (!Thread.currentThread().isInterrupted) {
                             val key: WatchKey = watchService.take()
-                            val watchablePath = key.watchable() as Path
+                            val watchablePath = directories[key] ?: continue
 
                             for (event in key.pollEvents()) {
                                 @Suppress("UNCHECKED_CAST")
@@ -320,6 +356,7 @@ public class JvmFileSystem(
                                         StandardWatchEventKinds.ENTRY_DELETE -> FileSystemEventType.DELETED
                                         else -> continue
                                     }
+                                if (eventType == FileSystemEventType.DELETED) forgetTree(eventPath)
                                 val isDirectory = Files.isDirectory(eventPath)
                                 // Watch keys were registered once at start-up, so files inside
                                 // directories created later never produced events.
@@ -334,7 +371,9 @@ public class JvmFileSystem(
                                     ),
                                 )
                             }
-                            key.reset()
+                            if (!key.reset()) {
+                                directories.remove(key)?.let { registrations.remove(it) }
+                            }
                         }
                     } catch (_: InterruptedException) {
                         // The collector interrupted the watcher during shutdown.

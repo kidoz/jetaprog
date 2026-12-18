@@ -65,6 +65,7 @@ import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import su.kidoz.jetaprog.editor.state.NavigationHighlight
 import su.kidoz.jetaprog.editor.state.NotificationType
 import su.kidoz.jetaprog.editor.state.QuickFixState
+import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.editor.state.SignatureHelpState
 import su.kidoz.jetaprog.editor.state.SignatureInfo
 import su.kidoz.jetaprog.editor.state.SignatureParameter
@@ -83,6 +84,8 @@ import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
 import su.kidoz.jetaprog.lsp.protocol.OptionalVersionedTextDocumentIdentifier
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentEdit
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.plugins.api.services.CodeAction
 import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.LanguageDiagnostic
@@ -111,7 +114,9 @@ import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit as LanguageWorkspaceEdit
 
@@ -315,7 +320,8 @@ public class EditorViewModel(
                 if (_settings.value.editor.autoSave &&
                     documentSessions[intent.uri.value]?.version == intent.expectedVersion &&
                     currentState.tabs.any {
-                        it.uri == intent.uri && it.isDirty && it.replacementPreview == null && it.diskChange == null
+                        it.uri == intent.uri && it.isDirty && !it.isMissing &&
+                            it.replacementPreview == null && it.diskChange == null
                     }
                 ) {
                     saveDocument(intent.uri, announce = false)
@@ -330,35 +336,57 @@ public class EditorViewModel(
                 reloadFile(intent.path, intent.discardChanges)
             }
 
+            is EditorIntent.RecheckPath -> {
+                recheckPath(intent.path)
+                if (intent.announce) {
+                    val tab = currentState.tabs.firstOrNull { it.uri == DocumentUri.file(intent.path) } ?: return
+                    val message =
+                        when {
+                            tab.isMissing -> "${tab.name} is still missing. Use Save As to keep a copy."
+                            tab.diskChange != null -> "${tab.name} is back with changes. Compare both versions."
+                            else -> "${tab.name} is back on disk."
+                        }
+                    emitEffect(EditorEffect.ShowNotification(message, NotificationType.INFO))
+                }
+            }
+
             is EditorIntent.ReloadComparedFile -> {
                 intent.uri.toPath()?.let { reloadFile(it, discardChanges = true, comparison = intent) }
             }
 
             is EditorIntent.SaveAs -> {
-                if (!reviewPreview(currentState.activeTab)) saveAs(intent.path)
-            }
-
-            is EditorIntent.CloseTab -> {
-                if (intent.discardChanges || !reviewPreview(currentState.tabs.getOrNull(intent.index))) {
-                    closeTab(intent.index, intent.discardChanges)
+                val recovery = intent.recovery
+                if (recovery != null) {
+                    if (recovery.tab !== currentState.activeTab || recovery.version != currentState.documentVersion ||
+                        !validateRecovery(recovery, null)
+                    ) {
+                        emitEffect(EditorEffect.ShowError("The file changed. Review it and choose Save As again."))
+                    } else {
+                        saveAs(intent.path)
+                    }
+                } else if (!reviewPreview(currentState.activeTab)) {
+                    saveAs(intent.path)
                 }
             }
 
+            is EditorIntent.CloseTab -> {
+                val tab = currentState.tabs.getOrNull(intent.index) ?: return
+                requestClose(TabCloseRequest(setOf(tab.uri), single = true), intent.discardChanges)
+            }
+
             is EditorIntent.SaveAndCloseTab -> {
-                if (!reviewPreview(currentState.tabs.getOrNull(intent.index))) saveAndCloseTab(intent.index)
+                val tab = currentState.tabs.getOrNull(intent.index) ?: return
+                requestClose(TabCloseRequest(setOf(tab.uri), single = true), save = true)
             }
 
             is EditorIntent.CloseAllTabs -> {
-                val pending = currentState.tabs.firstOrNull { it.replacementPreview != null }
-                if (intent.discardChanges || !reviewPreview(pending)) closeAllTabs(intent.discardChanges)
+                requestClose(TabCloseRequest(currentState.tabs.map { it.uri }.toSet()), intent.discardChanges)
             }
 
             is EditorIntent.CloseOtherTabs -> {
                 val kept = currentState.tabs.getOrNull(intent.keepIndex) ?: return
-                val pending = currentState.tabs.firstOrNull { it.uri != kept.uri && it.replacementPreview != null }
-                if (intent.discardChanges || !reviewPreview(pending)) {
-                    closeOtherTabs(intent.keepIndex, intent.discardChanges)
-                }
+                val others = currentState.tabs.map { it.uri }.toSet() - kept.uri
+                requestClose(TabCloseRequest(others, keep = kept.uri), intent.discardChanges)
             }
 
             is EditorIntent.SwitchTab -> {
@@ -883,6 +911,37 @@ public class EditorViewModel(
         }
     }
 
+    private suspend fun recheckPath(path: String) {
+        val root = Path.of(path).normalize()
+        for (tab in currentState.tabs) {
+            val file = tab.uri.toPath() ?: continue
+            val target = Path.of(file).normalize()
+            if (!target.startsWith(root)) continue
+            // Atomic saves often remove and replace the old path before the event reaches the editor.
+            if (withContext(Dispatchers.IO) { Files.notExists(target) }) {
+                markMissing(tab.uri)
+            } else {
+                reloadFile(file, discardChanges = false)
+            }
+        }
+    }
+
+    private fun markMissing(uri: DocumentUri) {
+        autoSaveJobs.remove(uri)?.cancel()
+        updateState {
+            copy(
+                tabs =
+                    tabs.map {
+                        if (it.uri == uri && !it.isMissing) {
+                            it.copy(isMissing = true, isDirty = true, diskChange = null)
+                        } else {
+                            it
+                        }
+                    },
+            )
+        }
+    }
+
     /**
      * Re-reads an open document from disk after an external change (Replace in
      * Files, external editor). Dirty buffers require explicit discard confirmation,
@@ -894,14 +953,16 @@ public class EditorViewModel(
         path: String,
         discardChanges: Boolean,
         comparison: EditorIntent.ReloadComparedFile? = null,
+        allowBackground: Boolean = false,
     ) {
         val uri = DocumentUri.file(path)
         val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
         val previous = documentSessions[uri.value] ?: return
-        val needsReview = tab.replacementPreview != null || tab.diskChange != null
+        val needsReview = tab.isMissing || tab.replacementPreview != null || tab.diskChange != null
         if (!needsReview && tab.isDirty && !discardChanges) return
         if (comparison != null) {
-            if (currentState.activeDocumentUri != uri || comparison.expectedVersion != previous.version) return
+            if (!allowBackground && currentState.activeDocumentUri != uri) return
+            if (comparison.expectedVersion != previous.version) return
             if (comparison.preview != tab.replacementPreview || comparison.change !== tab.diskChange) return
         }
 
@@ -910,8 +971,13 @@ public class EditorViewModel(
                 readDocument(path)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: NoSuchFileException) {
+                markMissing(uri)
+                return
             } catch (failure: Exception) {
-                if (discardChanges) emitEffect(EditorEffect.ShowError("Could not reload file: ${failure.message}"))
+                if (discardChanges || tab.isMissing) {
+                    emitEffect(EditorEffect.ShowError("Could not reload file: ${failure.message}"))
+                }
                 return
             }
         val tabIndex = currentState.tabs.indexOfFirst { it.uri == uri }
@@ -922,7 +988,9 @@ public class EditorViewModel(
             val changed = content != previous.diskContent || target != previous.linkTarget
             val change = if (changed) tab.diskChange?.takeIf { it.content == content } ?: DiskChange(content) else null
             updateState {
-                copy(tabs = tabs.map { if (it.uri == uri) it.copy(diskChange = change) else it })
+                val dirty = if (changed) tab.isDirty else previous.isDirty(previous.content)
+                val restored = tab.copy(diskChange = change, isMissing = false, isDirty = dirty)
+                copy(tabs = tabs.map { if (it.uri == uri) restored else it })
             }
             if (discardChanges) {
                 emitEffect(
@@ -932,7 +1000,7 @@ public class EditorViewModel(
                     ),
                 )
             }
-            if (!changed && tab.isDirty && tab.replacementPreview == null) scheduleAutoSave(uri)
+            if (!changed && previous.isDirty(previous.content) && tab.replacementPreview == null) scheduleAutoSave(uri)
             return
         }
         if (content == previous.content && !discardChanges) return
@@ -1189,6 +1257,130 @@ public class EditorViewModel(
     /** Wait for queued typing before deciding whether a window or project can close. */
     internal suspend fun stateForTransition(): EditorState = withIntentLock { currentState }
 
+    private suspend fun detectMissing(tabs: List<EditorTab>) {
+        val changed =
+            withContext(Dispatchers.IO) {
+                tabs.filter { tab ->
+                    val path = tab.uri.toPath() ?: return@filter false
+                    Files.notExists(Path.of(path)) != tab.isMissing
+                }
+            }
+        for (tab in changed) {
+            if (tab.isMissing) {
+                reloadFile(checkNotNull(tab.uri.toPath()), discardChanges = false)
+            } else {
+                markMissing(tab.uri)
+            }
+        }
+    }
+
+    /** A watcher message may still be in flight when the user answers an older prompt. */
+    internal suspend fun canResolveTransition(
+        discard: List<RecoverySource>? = null,
+        requireClean: Boolean = false,
+    ): Boolean =
+        withIntentLock {
+            detectMissing(currentState.tabs.filter { it.isDirty || it.replacementPreview != null })
+            val tabs = currentState.tabs
+            if (tabs.any { it.needsRecovery && it.diskChange != null }) return@withIntentLock false
+            when {
+                requireClean -> {
+                    !currentState.hasUnsavedChanges
+                }
+
+                discard == null -> {
+                    tabs.none { it.isMissing }
+                }
+
+                else -> {
+                    val dirty = tabs.filter { it.isDirty }
+                    dirty.size == discard.size &&
+                        dirty.indices.all { index ->
+                            val source = discard[index]
+                            dirty[index] === source.tab && source.tab.replacementPreview == null &&
+                                documentSessions[source.tab.uri.value]?.version == source.version
+                        }
+                }
+            }
+        }
+
+    /** Bind recovery and discard to the displayed tabs, including edits that leave the dirty flag unchanged. */
+    internal fun transitionFiles(editor: EditorState): List<RecoverySource> =
+        editor.tabs.filter { it.isDirty || it.replacementPreview != null }.map { tab ->
+            RecoverySource(tab, documentSessions[tab.uri.value]?.version ?: 0)
+        }
+
+    internal suspend fun recoverTransitionFile(
+        source: RecoverySource,
+        path: String,
+        close: TabCloseRequest? = null,
+    ): Boolean =
+        withIntentLock {
+            val tab = source.tab
+            if (!validateRecovery(source, close)) return@withIntentLock false
+            if (!saveAs(path, tab)) return@withIntentLock false
+            if (close != null) pendingTabRecovery.compareAndSet(close, close.recovered(tab.uri, DocumentUri.file(path)))
+            true
+        }
+
+    private fun currentRecovery(
+        source: RecoverySource,
+        close: TabCloseRequest?,
+    ): Boolean {
+        val tab = source.tab
+        if (close != null &&
+            (pendingTabRecovery.value !== close || !close.includes(tab) || !close.matches(currentState.tabs))
+        ) {
+            return false
+        }
+        return tab.needsRecovery && currentState.tabs.any { it === tab } &&
+            documentSessions[tab.uri.value]?.version == source.version
+    }
+
+    /** The picker can outlive a deletion, restoration or second external edit. */
+    private suspend fun validateRecovery(
+        source: RecoverySource,
+        close: TabCloseRequest?,
+    ): Boolean {
+        if (!currentRecovery(source, close)) return false
+        val path = source.tab.uri.toPath() ?: return false
+        if (!source.tab.isMissing || !withContext(Dispatchers.IO) { Files.notExists(Path.of(path)) }) {
+            reloadFile(path, discardChanges = false)
+            if (source.tab.isMissing) return false
+        }
+        return currentRecovery(source, close)
+    }
+
+    internal fun comparisonText(source: RecoverySource): String? {
+        val session = documentSessions[source.tab.uri.value] ?: return null
+        if (session.version != source.version || currentState.tabs.none { it === source.tab }) return null
+        return source.tab.withDraft(session.content)
+    }
+
+    private fun EditorTab.withDraft(content: String): String {
+        val draft = replacementPreview ?: return content
+        val start = minOf(draft.sourceAnchor, draft.sourceCaret)
+        val end = maxOf(draft.sourceAnchor, draft.sourceCaret)
+        return content.replaceRange(start, end, draft.insertion)
+    }
+
+    internal suspend fun reloadTransitionFile(
+        source: RecoverySource,
+        close: TabCloseRequest? = null,
+    ) {
+        withIntentLock {
+            if (!currentRecovery(source, close)) return@withIntentLock
+            val tab = source.tab
+            val change = tab.diskChange ?: return@withIntentLock
+            reloadFile(
+                path = tab.uri.toPath() ?: return@withIntentLock,
+                discardChanges = true,
+                comparison = EditorIntent.ReloadComparedFile(tab.uri, source.version, tab.replacementPreview, change),
+                allowBackground = true,
+            )
+        }
+    }
+
     internal suspend fun reviewTransitionPreview(): Boolean =
         withIntentLock { reviewPreview(currentState.previewToReview, "leaving this project") }
 
@@ -1275,6 +1467,15 @@ public class EditorViewModel(
         val path = uri.toPath() ?: return
         val session = documentSessions[uri.value] ?: return
         val languageId = session.languageId
+        if (tab.isMissing) {
+            emitEffect(
+                EditorEffect.ShowNotification(
+                    "Use Save As to recover ${tab.name} in a new file.",
+                    NotificationType.WARNING,
+                ),
+            )
+            return
+        }
         if (tab.diskChange != null) {
             emitEffect(
                 EditorEffect.ShowNotification(
@@ -1286,7 +1487,6 @@ public class EditorViewModel(
         }
         val diskContent = session.diskContent
         val contentToSave = prepareContentForSave(session.content)
-        prepareDocumentForSave(uri, session, contentToSave)
         autoSaveJobs.remove(uri)?.cancel()
 
         updateState { copy(isSaving = true, error = null) }
@@ -1294,10 +1494,18 @@ public class EditorViewModel(
         try {
             withContext(Dispatchers.IO) {
                 val destination = saveDestination(path, session)
-                val currentDiskContent = fileSystem.readText(destination).getOrThrow()
-                if (currentDiskContent != diskContent) throw ExternalFileChangeException()
-                fileSystem.writeText(destination, contentToSave).getOrThrow()
+                if (fileSystem is JvmFileSystem) {
+                    val saved = fileSystem.replaceExistingText(destination, contentToSave, diskContent).getOrThrow()
+                    if (!saved) throw ExternalFileChangeException()
+                } else {
+                    val currentDiskContent = fileSystem.readText(destination).getOrThrow()
+                    if (currentDiskContent != diskContent) throw ExternalFileChangeException()
+                    fileSystem.writeText(destination, contentToSave).getOrThrow()
+                }
             }
+            // A failed save must leave even trailing spaces and the missing final newline recoverable.
+            prepareDocumentForSave(uri, session, contentToSave)
+            autoSaveJobs.remove(uri)?.cancel()
             documentSessions.computeIfPresent(uri.value) { _, session ->
                 session.copy(diskContent = contentToSave, saveFailed = false)
             }
@@ -1332,6 +1540,9 @@ public class EditorViewModel(
                     onCancel = {},
                 ),
             )
+        } catch (_: NoSuchFileException) {
+            markMissing(uri)
+            updateState { copy(isSaving = false) }
         } catch (error: Exception) {
             markSaveFailed(uri, error)
             emitEffect(EditorEffect.ShowError("Failed to save file: ${error.message}"))
@@ -1393,47 +1604,208 @@ public class EditorViewModel(
         }
     }
 
-    private suspend fun saveAndCloseTab(index: Int) {
-        val uri = currentState.tabs.getOrNull(index)?.uri ?: return
-        switchTab(index)
-        saveCurrentFile()
-        val savedIndex = currentState.tabs.indexOfFirst { it.uri == uri && !it.isDirty }
-        if (savedIndex >= 0) closeTab(savedIndex, discardChanges = true)
+    private val pendingTabRecovery = MutableStateFlow<TabCloseRequest?>(null)
+    internal val tabRecovery: StateFlow<TabCloseRequest?> = pendingTabRecovery
+
+    private suspend fun requestClose(
+        request: TabCloseRequest,
+        discardChanges: Boolean = false,
+        save: Boolean = false,
+    ) {
+        if (request.targets.isEmpty() || !request.matches(currentState.tabs)) return
+        if (discardChanges) return finishClose(request)
+        val files = checkedCloseFiles(request)
+        if (files.any { it.tab.needsRecovery }) {
+            pendingTabRecovery.value = request
+            return
+        }
+        if (reviewPreview(files.firstOrNull { it.tab.replacementPreview != null }?.tab)) return
+        if (files.isEmpty()) return finishClose(request)
+        if (save) return saveCloseFiles(request, files)
+
+        val message =
+            when {
+                request.single -> "Discard unsaved changes to ${files.single().tab.name}?"
+                request.keep != null -> "Discard unsaved changes in the other open files?"
+                else -> "Discard unsaved changes in all open files?"
+            }
+
+        fun respond(saveChanges: Boolean) {
+            viewModelScope.launch {
+                withIntentLock {
+                    resolveClose(request, files, saveChanges, recovery = false)
+                }
+            }
+        }
+        emitEffect(
+            EditorEffect.ShowConfirmation(
+                message = message,
+                onConfirm = { respond(false) },
+                onCancel = {},
+                onSave = { respond(true) },
+            ),
+        )
     }
 
-    private suspend fun saveAs(path: String) {
-        val sourceTab = currentState.activeTab ?: return
+    private suspend fun checkedCloseFiles(request: TabCloseRequest): List<RecoverySource> {
+        if (fileSystem is JvmFileSystem) detectMissing(currentState.tabs.filter(request::includes))
+        return closeFiles(request, currentState)
+    }
+
+    internal fun closeFiles(
+        request: TabCloseRequest,
+        editor: EditorState,
+    ): List<RecoverySource> = transitionFiles(editor).filter { request.includes(it.tab) }
+
+    internal suspend fun respondToTabRecovery(
+        request: TabCloseRequest,
+        files: List<RecoverySource>,
+        save: Boolean,
+    ) = withIntentLock {
+        if (pendingTabRecovery.value === request) resolveClose(request, files, save, recovery = true)
+    }
+
+    private suspend fun resolveClose(
+        request: TabCloseRequest,
+        files: List<RecoverySource>,
+        save: Boolean,
+        recovery: Boolean,
+    ) {
+        if (!request.matches(currentState.tabs)) {
+            pendingTabRecovery.compareAndSet(request, null)
+            emitEffect(EditorEffect.ShowNotification("Open tabs changed. Try closing again.", NotificationType.WARNING))
+            return
+        }
+        val latest = checkedCloseFiles(request)
+        val conflict = latest.any { it.tab.diskChange != null }
+        if (conflict || (latest.any { it.tab.isMissing } && (!recovery || save))) {
+            pendingTabRecovery.value = request
+            return
+        }
+        if (latest.size != files.size ||
+            latest.indices.any { index ->
+                latest[index].tab !== files[index].tab || latest[index].version != files[index].version
+            }
+        ) {
+            if (!recovery) requestClose(request)
+            return
+        }
+        if (recovery && !pendingTabRecovery.compareAndSet(request, null)) return
+        if (reviewPreview(latest.firstOrNull { it.tab.replacementPreview != null }?.tab)) return
+        if (save) saveCloseFiles(request, latest) else finishClose(request)
+    }
+
+    private suspend fun saveCloseFiles(
+        request: TabCloseRequest,
+        files: List<RecoverySource>,
+    ) {
+        for (file in files) {
+            saveDocument(file.tab.uri)
+            val tab = currentState.tabs.firstOrNull { it.uri == file.tab.uri } ?: return
+            if (tab.needsRecovery) pendingTabRecovery.value = request
+            if (tab.isDirty || tab.replacementPreview != null) return
+        }
+        finishClose(request)
+    }
+
+    internal fun cancelTabRecovery(request: TabCloseRequest) {
+        pendingTabRecovery.compareAndSet(request, null)
+    }
+
+    internal suspend fun reviewTabRecovery(request: TabCloseRequest) {
+        withIntentLock {
+            if (!pendingTabRecovery.compareAndSet(request, null)) return@withIntentLock
+            val tabs = currentState.tabs.filter(request::includes)
+            val tab =
+                tabs.firstOrNull { it.replacementPreview != null }
+                    ?: tabs.firstOrNull { it.needsRecovery }
+                    ?: tabs.firstOrNull { it.isDirty }
+                    ?: return@withIntentLock
+            switchTab(currentState.tabs.indexOf(tab))
+            emitEffect(EditorEffect.RevealEditor(requestFocus = true))
+        }
+    }
+
+    private fun finishClose(request: TabCloseRequest) {
+        when {
+            request.single -> closeTab(currentState.tabs.indexOfFirst(request::includes))
+            request.keep != null -> closeOtherTabs(currentState.tabs.indexOfFirst { it.uri == request.keep })
+            else -> closeAllTabs()
+        }
+    }
+
+    private suspend fun saveAs(
+        path: String,
+        tabToSave: EditorTab? = currentState.activeTab,
+    ): Boolean {
+        val sourceTab = tabToSave ?: return false
         val sourceUri = sourceTab.uri
-        val sourceLanguageId = currentState.languageId
-        val contentToSave = prepareContentForSave(currentState.content)
-        if (contentToSave != currentState.content) {
+        val active = sourceUri == currentState.activeDocumentUri
+        val session = documentSessions[sourceUri.value] ?: return false
+        val sourceLanguageId = session.languageId
+        val sourceContent = session.content
+        val sourceCursor = if (active) currentState.cursor else session.cursor
+        val draft = sourceTab.replacementPreview
+        val protectedCopy = sourceTab.isMissing || sourceTab.diskChange != null
+        val contentToSave =
+            if (protectedCopy) {
+                sourceTab.withDraft(
+                    sourceContent,
+                )
+            } else {
+                prepareContentForSave(sourceContent)
+            }
+        if (!protectedCopy && contentToSave != sourceContent) {
             updateContent(contentToSave, coalesceUndo = false)
         }
         val fileName = File(path).name
         val uri = DocumentUri.file(path)
         if (uri == sourceUri) {
-            saveCurrentFile()
-            return
+            if (!protectedCopy) saveCurrentFile()
+            return false
         }
         if (currentState.tabs.any { it.uri == uri && it.uri != sourceUri }) {
             emitEffect(EditorEffect.ShowError("A tab for $fileName is already open"))
-            return
+            return false
         }
 
         updateState { copy(isSaving = true) }
 
         try {
             withContext(Dispatchers.IO) {
-                fileSystem.writeText(path, contentToSave).getOrThrow()
+                if (protectedCopy) {
+                    // A file can appear between choosing the name and writing. Never replace it.
+                    val oldPath = Path.of(checkNotNull(sourceUri.toPath())).toAbsolutePath().normalize()
+                    val target = Path.of(path).toAbsolutePath().normalize()
+                    require(target != oldPath) { "Choose a new file name." }
+                    Files.writeString(target, contentToSave, StandardOpenOption.CREATE_NEW)
+                } else {
+                    fileSystem.writeText(path, contentToSave).getOrThrow()
+                }
             }
 
+            // Only a successful, explicit Save draft may consume the preview. Undo restores the full source.
+            if (draft != null && contentToSave != sourceContent) {
+                undoManagerFor(sourceUri.value).recordBeforeEdit(
+                    before = EditSnapshot(sourceContent, sourceCursor.position, sourceCursor.anchor),
+                    nowMs = System.currentTimeMillis(),
+                    coalesce = false,
+                )
+            }
+            val savedCursor =
+                if (draft == null) {
+                    sourceCursor
+                } else {
+                    val caret = offsetToPosition(contentToSave, draft.caret)
+                    val anchor = offsetToPosition(contentToSave, draft.anchor)
+                    Cursor(caret, anchor.takeUnless { it == caret })
+                }
             val languageId = detectLanguage(fileName)
             autoSaveJobs.remove(sourceUri)?.cancel()
-            val oldSession =
-                documentSessions.remove(sourceUri.value)
-                    ?: DocumentSession(contentToSave, sourceLanguageId, currentState.cursor)
+            val oldSession = documentSessions.remove(sourceUri.value) ?: session
             documentSessions[uri.value] =
                 oldSession.copy(
+                    cursor = savedCursor,
                     content = contentToSave,
                     diskContent = contentToSave,
                     saveFailed = false,
@@ -1448,25 +1820,36 @@ public class EditorViewModel(
             documentTokens.remove(sourceUri.value)
             clearDiagnostics(sourceUri)
             syncDocumentClosed(sourceUri, sourceLanguageId)
-            resetDocumentContext()
-            val tokens = tokenize(contentToSave, languageId, documentKey = uri.value)
+            if (active) resetDocumentContext()
+            val tokens = if (active) tokenize(contentToSave, languageId, documentKey = uri.value) else null
 
             updateState {
                 val updatedTabs =
                     tabs.map { tab ->
                         if (tab.uri == sourceUri) {
-                            tab.copy(uri = uri, name = fileName, isDirty = false, diskChange = null)
+                            tab.copy(
+                                uri = uri,
+                                name = fileName,
+                                isDirty = false,
+                                diskChange = null,
+                                isMissing = false,
+                                replacementPreview = null,
+                            )
                         } else {
                             tab
                         }
                     }
+                if (tokens == null) return@updateState copy(tabs = updatedTabs, isSaving = false, error = null)
                 copy(
                     tabs = updatedTabs,
                     activeDocumentUri = uri,
+                    content = contentToSave,
+                    cursor = savedCursor,
                     documentVersion = 1,
                     languageId = languageId,
                     tokens = tokens,
                     diagnostics = diagnosticsFor(uri),
+                    error = null,
                     isSaving = false,
                 )
             }
@@ -1475,9 +1858,13 @@ public class EditorViewModel(
             syncDocumentSaved(uri, languageId, contentToSave)
             scheduleLint(uri, languageId, contentToSave, LintTrigger.SAVE)
             emitEffect(EditorEffect.FileSaved(path))
+            return true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             updateState { copy(isSaving = false, error = "Failed to save as: ${e.message}") }
             emitEffect(EditorEffect.ShowError("Failed to save file: ${e.message}"))
+            return false
         }
     }
 
@@ -1492,42 +1879,19 @@ public class EditorViewModel(
                     val uri = tab.uri.value
                     if (uri.startsWith("file:") && Path.of(uri.filePath()).startsWith(removed)) {
                         autoSaveJobs.remove(tab.uri)?.cancel()
-                        if (!reviewPreview(tab)) closeTab(index)
+                        if (tab.isDirty || tab.replacementPreview != null) {
+                            requestClose(TabCloseRequest(setOf(tab.uri), single = true))
+                        } else {
+                            closeTab(index)
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun closeTab(
-        index: Int,
-        discardChanges: Boolean = false,
-    ) {
-        if (index !in currentState.tabs.indices) return
-
-        val tab = currentState.tabs[index]
-        if (tab.isDirty && !discardChanges) {
-            viewModelScope.launch {
-                emitEffect(
-                    EditorEffect.ShowConfirmation(
-                        message = "Discard unsaved changes to ${tab.name}?",
-                        onConfirm = {
-                            val confirmedIndex = currentState.tabs.indexOfFirst { it.uri == tab.uri }
-                            if (confirmedIndex >= 0) {
-                                dispatch(EditorIntent.CloseTab(confirmedIndex, discardChanges = true))
-                            }
-                        },
-                        onCancel = {},
-                        onSave = {
-                            val saveIndex = currentState.tabs.indexOfFirst { it.uri == tab.uri }
-                            if (saveIndex >= 0) dispatch(EditorIntent.SaveAndCloseTab(saveIndex))
-                        },
-                    ),
-                )
-            }
-            return
-        }
-
+    private fun closeTab(index: Int) {
+        val tab = currentState.tabs.getOrNull(index) ?: return
         val oldActiveIndex = currentState.activeTabIndex
         val closingActiveTab = index == oldActiveIndex
         val newTabs = currentState.tabs.filterIndexed { i, _ -> i != index }
@@ -1571,20 +1935,7 @@ public class EditorViewModel(
         }
     }
 
-    private fun closeAllTabs(discardChanges: Boolean = false) {
-        if (currentState.hasUnsavedChanges && !discardChanges) {
-            viewModelScope.launch {
-                emitEffect(
-                    EditorEffect.ShowConfirmation(
-                        message = "Discard unsaved changes in all open files?",
-                        onConfirm = { dispatch(EditorIntent.CloseAllTabs(discardChanges = true)) },
-                        onCancel = {},
-                        onSave = { dispatch(EditorIntent.SaveAll) },
-                    ),
-                )
-            }
-            return
-        }
+    private fun closeAllTabs() {
         currentState.tabs.forEach { tab ->
             syncDocumentClosed(tab.uri, detectLanguage(tab.name))
         }
@@ -1620,30 +1971,9 @@ public class EditorViewModel(
      * active one. Dirty tabs ask first, with one confirmation for all of them, the
      * way [closeAllTabs] does.
      */
-    private fun closeOtherTabs(
-        keepIndex: Int,
-        discardChanges: Boolean = false,
-    ) {
+    private fun closeOtherTabs(keepIndex: Int) {
         val keptUri = currentState.tabs.getOrNull(keepIndex)?.uri ?: return
         val others = currentState.tabs.filterNot { it.uri == keptUri }
-        if (others.any { it.isDirty } && !discardChanges) {
-            viewModelScope.launch {
-                emitEffect(
-                    EditorEffect.ShowConfirmation(
-                        message = "Discard unsaved changes in the other open files?",
-                        onConfirm = {
-                            // Tabs may have moved while the dialog was up: look the kept one up again.
-                            val index = currentState.tabs.indexOfFirst { it.uri == keptUri }
-                            if (index >= 0) dispatch(EditorIntent.CloseOtherTabs(index, discardChanges = true))
-                        },
-                        onCancel = {},
-                        onSave = { dispatch(EditorIntent.SaveAll) },
-                    ),
-                )
-            }
-            return
-        }
-
         // Sessions are still in place for the language servers' close notifications.
         others.forEach { tab -> syncDocumentClosed(tab.uri, detectLanguage(tab.name)) }
         others.forEach { tab ->
@@ -1798,7 +2128,9 @@ public class EditorViewModel(
 
         val active = currentState.activeTab
         val session = active?.let { documentSessions[it.uri.value] }
-        val dirty = active != null && active.uri.value.startsWith("file://") && session?.isDirty(content) != false
+        val dirty =
+            active != null && active.uri.value.startsWith("file://") &&
+                (active.isMissing || session?.isDirty(content) != false)
         val updatedTabs =
             if (active == null || (active.isDirty == dirty && active.replacementPreview == null)) {
                 currentState.tabs
@@ -2575,7 +2907,10 @@ public class EditorViewModel(
                 tabs =
                     tabs.map { tab ->
                         if (tab.uri == change.uri) {
-                            tab.copy(isDirty = session.isDirty(change.updatedContent), replacementPreview = null)
+                            tab.copy(
+                                isDirty = tab.isMissing || session.isDirty(change.updatedContent),
+                                replacementPreview = null,
+                            )
                         } else {
                             tab
                         }
@@ -4318,3 +4653,7 @@ public class EditorViewModel(
         private val TRAILING_WHITESPACE = Regex("[\\t ]+(?=\\r?$)", RegexOption.MULTILINE)
     }
 }
+
+/** A returned file with local work must be compared before any bulk close or discard. */
+internal val EditorTab.needsRecovery: Boolean
+    get() = isMissing || (diskChange != null && (isDirty || replacementPreview != null))

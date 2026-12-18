@@ -59,7 +59,7 @@ import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.OpenProjectDialog
-import su.kidoz.jetaprog.app.ui.ProjectTransitionDialog
+import su.kidoz.jetaprog.app.ui.PendingProjectDialog
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
 import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
@@ -226,24 +226,11 @@ private fun IdeWindow(
                                 )
                             }
                             pendingTransition?.let { transition ->
-                                val session by app.session.collectAsState()
-                                ProjectTransitionDialog(
-                                    transition = transition,
-                                    lastWindow = lastWindow || projectWindow.quitting,
-                                    editor =
-                                        session
-                                            ?.editorViewModel
-                                            ?.state
-                                            ?.collectAsState()
-                                            ?.value,
-                                    onReview = { transitionScope.launch { projectWindow.reviewTransition() } },
-                                    onDiscard = {
-                                        transitionScope.launch { projectWindow.resumeTransition(saveAll = false) }
-                                    },
-                                    onCancel = projectWindow::cancelTransition,
-                                    onSaveAll = {
-                                        transitionScope.launch { projectWindow.resumeTransition(saveAll = true) }
-                                    },
+                                PendingProjectDialog(
+                                    projectWindow,
+                                    transition,
+                                    lastWindow || projectWindow.quitting,
+                                    transitionScope,
                                 )
                             }
                         }

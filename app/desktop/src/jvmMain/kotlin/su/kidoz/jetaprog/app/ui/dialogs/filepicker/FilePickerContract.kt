@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.State
+import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 
 /** What the picker lets the user choose. */
@@ -46,6 +47,8 @@ public data class FilePickerRequest(
     val confirmLabel: String,
     val initialDirectory: String = "",
     val suggestedFileName: String = "",
+    /** Restrict recovery to a new destination and bind the result to the original tab. */
+    val recovery: RecoverySource? = null,
 ) {
     public companion object {
         /** Pick a project directory to open. */
@@ -92,15 +95,24 @@ public data class FilePickerRequest(
         public fun saveFileAs(
             initialDirectory: String,
             suggestedFileName: String,
-        ): FilePickerRequest =
-            FilePickerRequest(
+            recovery: RecoverySource? = null,
+        ): FilePickerRequest {
+            val draft = recovery?.tab?.replacementPreview != null
+            return FilePickerRequest(
                 purpose = FilePickerPurpose.SAVE_FILE_AS,
                 mode = FilePickerMode.SAVE_FILE,
-                title = "Save File As",
-                confirmLabel = "Save",
+                title =
+                    when {
+                        draft -> "Save draft as a new file"
+                        recovery != null -> "Save as a new file"
+                        else -> "Save File As"
+                    },
+                confirmLabel = if (draft) "Save draft" else "Save",
                 initialDirectory = initialDirectory,
                 suggestedFileName = suggestedFileName,
+                recovery = recovery,
             )
+        }
     }
 }
 
@@ -254,5 +266,7 @@ public sealed interface FilePickerEffect : Effect {
     public data class Picked(
         val purpose: FilePickerPurpose,
         val path: String,
+        /** Source selected when the recovery picker opened. */
+        val recovery: RecoverySource? = null,
     ) : FilePickerEffect
 }

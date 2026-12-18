@@ -176,6 +176,8 @@ import su.kidoz.jetaprog.app.ui.editor.LocalEditorHistory
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
+import su.kidoz.jetaprog.app.ui.editor.MissingFileBar
+import su.kidoz.jetaprog.app.ui.editor.recoveryRequest
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
@@ -514,7 +516,7 @@ private suspend fun handlePickedPath(
         FilePickerPurpose.SAVE_FILE_AS -> {
             app.session.value
                 ?.editorViewModel
-                ?.dispatch(EditorIntent.SaveAs(picked.path))
+                ?.dispatch(EditorIntent.SaveAs(picked.path, picked.recovery))
         }
     }
 }
@@ -1101,6 +1103,10 @@ private fun MainScreenContent(
         showFilePicker(FilePickerRequest.openFile(currentProjectPath))
     }
     val saveFileAs: () -> Unit = saveAs@{
+        recoveryRequest(editor.value)?.let {
+            showFilePicker(it)
+            return@saveAs
+        }
         if (editor.value.activeTab?.replacementPreview != null) {
             notificationCenter.warning(title = "Editor", message = "Choose Replace or Cancel before saving a copy.")
             return@saveAs
@@ -1989,6 +1995,16 @@ private fun MainScreenContent(
                                 )
                             }
 
+                            MissingFileBar(
+                                tabs = editorTabs,
+                                activeIndex = workspace.activeTabIndex,
+                                saveAs = saveFileAs,
+                                recheck = {
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.RecheckPath(it, announce = true),
+                                    )
+                                },
+                            )
                             EditorContentBox(session, lineCache, lineCommands, Modifier.weight(1f)) {
                                 val editorState = editor.value
 
@@ -2571,6 +2587,8 @@ private fun MainScreenContent(
             state = databaseState,
             dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
         )
+
+        TabRecoveryHost(app.fileSystem, session.editorViewModel)
 
         editorConfirmation?.let { confirmation ->
             ConfirmationDialog(

@@ -105,13 +105,14 @@ internal fun DiskChangeBar(
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun DiskComparison(
+internal fun DiskComparison(
     name: String,
     local: String,
     disk: String,
     draft: Boolean,
     reload: () -> Unit,
     keep: () -> Unit,
+    saveCopy: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val editorLines = remember(local) { local.lines() }
@@ -141,7 +142,7 @@ private fun DiskComparison(
             Modifier.fillMaxWidth().padding(Spacing.lg.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
-            Text("Compare · $name", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Compare · $name", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             Text(summary, color = colors.textSecondary)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                 Text(if (draft) "Editor with draft" else "Editor", Modifier.weight(1f), color = colors.textPrimary)
@@ -161,8 +162,10 @@ private fun DiskComparison(
                 }
             }
             Text(
-                if (draft) {
-                    "Copy includes the draft. To save it separately, keep editing, choose Replace, then use Save As."
+                if (saveCopy != null) {
+                    "Save the editor version under a new name to keep both files. Reload replaces the editor text."
+                } else if (draft) {
+                    "Copy includes the draft. To save it separately, use Save As."
                 } else {
                     "Copy the full editor text before reloading, or keep editing and use Save As."
                 },
@@ -188,7 +191,16 @@ private fun DiskComparison(
                     },
                 )
                 IntelliJButton("Reload…", reload)
-                IntelliJButton("Keep editing", keep, Modifier.focusRequester(safe), style = ButtonStyle.PRIMARY)
+                if (saveCopy == null) {
+                    IntelliJButton("Keep editing", keep, Modifier.focusRequester(safe), style = ButtonStyle.PRIMARY)
+                } else {
+                    IntelliJButton("Back", keep, Modifier.focusRequester(safe))
+                    IntelliJButton(
+                        if (draft) "Save draft as…" else "Save copy as…",
+                        saveCopy,
+                        style = ButtonStyle.PRIMARY,
+                    )
+                }
             }
         }
     }

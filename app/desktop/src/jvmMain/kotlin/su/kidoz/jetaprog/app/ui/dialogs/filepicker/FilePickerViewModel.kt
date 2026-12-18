@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.filepicker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -64,9 +65,9 @@ public class FilePickerViewModel(
     }
 
     private suspend fun pick(path: String) {
-        val purpose = currentState.request?.purpose ?: return
+        val request = currentState.request ?: return
         reset()
-        emitEffect(FilePickerEffect.Picked(purpose, path))
+        emitEffect(FilePickerEffect.Picked(request.purpose, path, request.recovery))
     }
 
     private fun select(path: String) {
@@ -122,12 +123,41 @@ public class FilePickerViewModel(
     private suspend fun chooseSaveTarget(state: FilePickerState) {
         val target = resolveTyped(state.fileName, base = state.currentDirectory)
         val parent = target?.let(fileSystem::parent)
+        val original =
+            state.request
+                ?.recovery
+                ?.tab
+                ?.uri
+                ?.value
+                ?.filePath()
         when {
-            target == null -> showError("“${state.fileName.trim()}” is not a valid file name.")
-            fileSystem.isDirectory(target) -> load(target)
-            fileSystem.exists(target) -> updateState { copy(overwriteTarget = target, error = null) }
-            parent == null || !fileSystem.isDirectory(parent) -> showError("Folder does not exist: $parent")
-            else -> pick(target)
+            target == null -> {
+                showError("“${state.fileName.trim()}” is not a valid file name.")
+            }
+
+            fileSystem.isDirectory(target) -> {
+                load(target)
+            }
+
+            original != null && File(target).normalize() == File(original).normalize() -> {
+                showError("Choose a different name to keep the original path untouched.")
+            }
+
+            fileSystem.exists(target) -> {
+                if (original != null) {
+                    showError("That name is taken. Choose a new name to keep both files.")
+                } else {
+                    updateState { copy(overwriteTarget = target, error = null) }
+                }
+            }
+
+            parent == null || !fileSystem.isDirectory(parent) -> {
+                showError("Folder does not exist: $parent")
+            }
+
+            else -> {
+                pick(target)
+            }
         }
     }
 
