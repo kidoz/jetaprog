@@ -87,7 +87,7 @@ class OnboardingUiTest {
                 }
                 onRoot().saveUiArtifacts("hub-name-$dark")
                 onNodeWithText("Next").assertIsNotEnabled()
-                onNodeWithText("Start with a letter", substring = true).assertIsDisplayed()
+                onNodeWithText("Spaces aren’t allowed. Try atlas-demo.").assertIsDisplayed()
                 val name = onNodeWithContentDescription("Project Name")
                 name.performTextReplacement("atlas")
                 waitUntil { wizard.state.value.projectName == "atlas" }

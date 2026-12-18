@@ -69,9 +69,26 @@ public data class NewProjectState(
 
     internal val nameError: String? get() =
         when {
-            projectName.isBlank() -> "Enter a project name."
-            !projectName.matches(PROJECT_NAME) -> "Start with a letter. Use letters, digits, hyphens or underscores."
-            else -> null
+            projectName.isBlank() -> {
+                "Enter a project name."
+            }
+
+            projectName.first() !in 'a'..'z' && projectName.first() !in 'A'..'Z' -> {
+                "Start with a letter (A–Z)."
+            }
+
+            projectName.any { it.isWhitespace() } -> {
+                val suggestion = projectName.trim().replace(Regex("""\s+"""), "-")
+                if (suggestion.matches(PROJECT_NAME)) "Spaces aren’t allowed. Try $suggestion." else NAME_CHARACTERS
+            }
+
+            !projectName.matches(PROJECT_NAME) -> {
+                NAME_CHARACTERS
+            }
+
+            else -> {
+                null
+            }
         }
 
     internal val locationError: String?
@@ -107,6 +124,7 @@ public data class NewProjectState(
         get() = isCurrentStepValid && currentStep == totalSteps - 1 && !isCreating
 
     private companion object {
+        const val NAME_CHARACTERS = "Use letters (A–Z), digits, hyphens or underscores."
         val PROJECT_NAME = Regex("[a-zA-Z][a-zA-Z0-9_-]*")
         val MODULE = Regex("[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*")
         val NAMESPACE = Regex("[a-zA-Z_][a-zA-Z0-9_]*")
