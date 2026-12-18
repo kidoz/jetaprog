@@ -4,6 +4,7 @@ import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.PluginsSettings
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 
@@ -64,6 +65,12 @@ public data class SettingsDiff(
             diffLanguages(old.languages, new.languages, categories, fields)
             diffTools(old.tools, new.tools, categories, fields)
             diffPlugins(old.plugins, new.plugins, categories, fields)
+            for (field in PerformanceSettings.labels.keys) {
+                if (field.read(old) != field.read(new) || field.overrides(old) != field.overrides(new)) {
+                    categories.add("performance")
+                    fields.add(field.path)
+                }
+            }
 
             return SettingsDiff(categories, fields)
         }

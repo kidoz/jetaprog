@@ -149,14 +149,17 @@ private data class Demand(
     val documents: Map<String, String>,
     val disabled: Set<String>,
     val commands: Int,
+    val idleMillis: Long,
 )
 
 /** Reconcile the current inputs, including documents restored before collection starts. */
 internal class ProjectPlugins(
     private val manager: JvmPluginManager,
     private val bundles: List<BundledPlugin>,
-    private val idleMillis: Long = 30_000L,
+    idleMillis: Long = 30_000L,
 ) {
+    val idleMillis = MutableStateFlow(idleMillis)
+    private var scheduledDelay: Long? = null
     val features = MutableStateFlow(ProjectFeatures())
     private val events = bundles.associate { it.manifest.id to ActivationEvent.parseAll(it.manifest.activationEvents) }
     private val reasons = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -175,10 +178,13 @@ internal class ProjectPlugins(
         commands: StateFlow<Int>,
         initialDisabled: Set<String>,
     ) {
-        reconcile(scope, Demand(features.value.plugins, documents.value, initialDisabled, commands.value))
+        reconcile(
+            scope,
+            Demand(features.value.plugins, documents.value, initialDisabled, commands.value, idleMillis.value),
+        )
         observer =
             scope.launch {
-                combine(features.map { it.plugins }, documents, disabled, commands, ::Demand)
+                combine(features.map { it.plugins }, documents, disabled, commands, idleMillis, ::Demand)
                     .distinctUntilChanged()
                     // Command stubs can activate a plugin even without a document. Observe
                     // completed activations too, including commands that returned immediately.
@@ -197,6 +203,11 @@ internal class ProjectPlugins(
         scope: CoroutineScope,
         demand: Demand,
     ) = lock.withLock {
+        if (scheduledDelay != demand.idleMillis) {
+            release.values.forEach { it.cancel() }
+            release.clear()
+            scheduledDelay = demand.idleMillis
+        }
         val disabled = demand.disabled.toMutableSet()
         if (PYTHON_ID in disabled) disabled.add(METADATA_ID)
         // The catalog orders prerequisites before their dependents.
@@ -221,7 +232,12 @@ internal class ProjectPlugins(
                 manifest.dependencies.keys.forEach { wanted.putIfAbsent(it, "Required by ${manifest.name}") }
             }
         }
-        val waiting = if (demand.commands > 0) "Waiting for commands" else "Idle until release"
+        val waiting =
+            when {
+                demand.commands > 0 -> "Waiting for commands"
+                demand.idleMillis == 0L -> "Idle · Kept loaded"
+                else -> "Idle until release"
+            }
         reasons.value = bundles.associate { it.manifest.id to waiting } + wanted + blocked
         for (bundle in bundles.asReversed()) {
             val id = bundle.manifest.id
@@ -230,11 +246,12 @@ internal class ProjectPlugins(
             } else if (id in disabled) {
                 release.remove(id)?.cancel()
                 if (manager.manifests.any { it.id == id }) manager.uninstallPlugin(id)
-            } else if (manager.isPluginActive(id) && id !in release) {
+            } else if (demand.idleMillis > 0 && manager.isPluginActive(id) && id !in release) {
                 release[id] =
                     scope.launch {
-                        delay(idleMillis)
+                        delay(demand.idleMillis)
                         lock.withLock {
+                            if (idleMillis.value != demand.idleMillis) return@launch
                             release.remove(id)
                             // A dependent may have been scheduled at the same instant.
                             // Its removal will trigger another reconciliation.

@@ -1,13 +1,21 @@
 package su.kidoz.jetaprog.app.plugin
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+import su.kidoz.jetaprog.settings.SettingsScope
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
+import su.kidoz.jetaprog.settings.storage.JvmSettingsStorage
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +24,58 @@ import kotlin.test.assertTrue
 
 /** Opt-in test against real processes. Requires pyright-langserver and clangd on PATH. */
 class PluginServerLiveTest {
+    @Test
+    fun workspacePolicyCanReleaseAnAlreadyIdlePythonServerAndTools() =
+        runBlocking {
+            val root = Files.createTempDirectory("plugin-policy").toRealPath().toFile()
+            val solution = createSolution(root)
+            val python = root.resolve("helper.py").apply { writeText("value = 42\n") }
+            val scope = SettingsScope.WORKSPACE
+            val policy = PerformanceSettings(pluginIdleSeconds = 0)
+            JvmSettingsStorage().save(scope, AllSettings(performance = policy), root.path).getOrThrow()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                app.openProject(solution.path)
+                val session = assertNotNull(app.session.value)
+                assertTrue(
+                    session.pluginReports
+                        .first()
+                        .servers
+                        .isEmpty(),
+                )
+                session.editorViewModel.perform(EditorIntent.OpenFile(python.path))
+                val process = session.awaitProcess("pyright")
+                withContext(Dispatchers.Main) { session.focusPython(python.path) }
+                session.editorViewModel.perform(EditorIntent.CloseTab(0))
+                withContext(Dispatchers.Main) { session.focusPython(null) }
+                withTimeout(5000) {
+                    session.pluginReports.first { report ->
+                        report.plugins.any { it.id == PYTHON_ID && it.active && "Kept loaded" in it.detail }
+                    }
+                }
+                assertTrue(process.isAlive)
+                assertNotNull(session.pythonTools.value)
+
+                val vm = app.settingsViewModel
+                vm.perform(SettingsIntent.SetScope(scope))
+                vm.perform(SettingsIntent.SetPerformance(SettingField.PLUGIN_IDLE, policy.copy(pluginIdleSeconds = 1)))
+                vm.perform(SettingsIntent.Apply)
+                withTimeout(15_000) {
+                    awaitExit(process)
+                    session.pythonTools.first { it == null }
+                }
+                assertTrue(
+                    session.pluginReports
+                        .first()
+                        .servers
+                        .isEmpty(),
+                )
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun realServersReleaseOnIdleAndSessionClose() =
         runBlocking {

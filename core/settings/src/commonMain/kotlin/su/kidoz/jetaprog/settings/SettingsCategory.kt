@@ -50,6 +50,12 @@ public enum class SettingsCategory(
         description = "Manage installed plugins",
     ),
 
+    /** Automatic unloading and symbol index memory usage. */
+    PERFORMANCE(
+        displayName = "Performance",
+        description = "Idle timeouts and memory pressure",
+    ),
+
     /**
      * Keyboard shortcuts: view and customize action bindings.
      */

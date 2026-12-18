@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -43,6 +44,8 @@ import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.SettingsCategory
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 
 /**
  * Navigation tree for settings categories.
@@ -245,6 +248,7 @@ private fun getCategoryIcon(category: SettingsCategory): ImageVector =
         SettingsCategory.LANGUAGES -> Icons.Default.Code
         SettingsCategory.TOOLS -> Icons.Default.Build
         SettingsCategory.PLUGINS -> Icons.Default.Extension
+        SettingsCategory.PERFORMANCE -> Icons.Default.Memory
         SettingsCategory.KEYMAP -> Icons.Default.Keyboard
     }
 
@@ -255,6 +259,7 @@ private fun getSubItems(category: SettingsCategory): List<String> =
         SettingsCategory.LANGUAGES -> listOf(".NET", "Java", "Kotlin", "Vala", "LSP Servers")
         SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools")
         SettingsCategory.PLUGINS -> emptyList()
+        SettingsCategory.PERFORMANCE -> emptyList()
         SettingsCategory.KEYMAP -> listOf("Shortcuts")
     }
 
@@ -288,6 +293,7 @@ private val searchableRows =
                 "Trim Trailing Whitespace",
                 "Insert Final Newline",
             ),
+        SettingsCategory.PERFORMANCE to PerformanceSettings.labels.values.toList(),
         SettingsCategory.PLUGINS to listOf("Update Policy", "Allow Pre-release Versions", "Installed Plugins"),
         SettingsCategory.TOOLS to listOf("Auto-detect Build Systems"),
     )
@@ -304,6 +310,9 @@ internal fun matchingSettings(
         .distinct()
         .filter {
             needle in it.searchKey() ||
+                (it == PerformanceSettings.labels[SettingField.INDEX_HEAP] && needle in "memorypressure") ||
+                (it == PerformanceSettings.labels[SettingField.INDEX_IDLE] && needle in "symbolindexes") ||
+                (it == PerformanceSettings.labels[SettingField.AUTOMATIC_UNLOADING] && needle in "idletimeouts") ||
                 (
                     it == ".NET" &&
                         listOf("dotnet", "sdk", "roslyn", "netcoredbg", "csharp").any { alias -> needle in alias }

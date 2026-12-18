@@ -23,14 +23,39 @@ decision. Opening a file can always establish demand outside the selected model.
 - Opening a Python source file requests language support. Late servers receive
   the current text of still-open documents, including unsaved edits. Python
   tools resolve an environment on source focus or explicit request.
-- Unused plugins release their instances and providers after 30 seconds.
+- By default, unused plugins release their instances and providers after 30 seconds.
   Reopening a file cancels the timer. Active dependencies and running commands
   delay release. Disabling Python Language Support also disables its metadata
   plugin. Settings apply to open sessions. Project shutdown skips the timer.
 
-The idle period is an initial default pending performance measurements.
 Python uses one editor server per session. Bundled classes stay on the desktop
-classpath. The following research records the original baseline and design.
+classpath.
+
+## Configure automatic unloading
+
+Open **Settings → Performance**. Choose **Workspace** to change one project or
+solution. Each setting inherits from **User** and then **IDE** unless overridden.
+Choose **Inherit** to remove an override. **Apply** updates the open project.
+A changed timeout starts a fresh interval for an idle tool or plugin. Changing
+one tool’s timeout leaves the other timers alone.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Plugins and Python tools | 30 seconds | Release unused providers and Python tools. |
+| NuGet and Test Explorer | 2 minutes each | Release each hidden tool after its work finishes. |
+| Gradle and Debugger | 5 minutes each | Release each hidden tool after its work finishes. |
+| Index idle time | 1 minute | Allow each unused symbol index to be released under heap pressure. |
+| Heap usage threshold | 80% | Require two high samples ten seconds apart. The selectable range is 50% to 95%. |
+
+Choose **Never** on a timeout to retain that feature after its first use.
+Turn off **Automatic unloading** to suspend all these timers and the index
+pressure monitor. Both options preserve on-demand startup. A C# solution
+still leaves Python unloaded until needed. Explicit plugin disabling and
+project shutdown still release resources.
+
+In the JSON settings file, the `performance` object accepts `pluginIdleSeconds`
+from 0 to 3600 and the other idle delays in minutes from 0 to 60. Zero means
+**Never**. Out-of-range numbers fall back to the built-in value for that field.
 
 ## Inspect a running project
 
@@ -72,13 +97,13 @@ Build and debug status requests through MCP can read idle state.
 The first project search waits for the relevant scans. Concurrent searches
 share each scan, and canceling a query leaves the scan available to other
 callers. Subsequent file events maintain the populated indexes while they
-are loaded. The 30-second idle timer applies to plugins and Python tools.
+are loaded. Symbol indexes have a separate idle policy from plugins.
 
 ### Symbol indexes under memory pressure
 
 [The pressure monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
 checks JVM heap usage every ten seconds while the project has cached symbols.
-Two consecutive samples at or above 80% of the maximum heap trigger a check
+By default, two samples in a row at or above 80% of maximum heap trigger a check
 for idle indexes. These initial thresholds leave room for short allocation
 spikes. The monitor never requests garbage collection.
 
@@ -110,7 +135,7 @@ simulate the pressure signal and time without forcing garbage collection.
 
 ### Gradle and the debugger
 
-Both tools unload after **five minutes** hidden and idle. Reopening cancels
+By default both tools unload after **five minutes** hidden and idle. Reopening cancels
 the countdown. Reading status in Settings or through MCP leaves the timer alone.
 
 - [ProjectGradle](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/gradle/ProjectGradle.kt)
@@ -129,7 +154,7 @@ the countdown. Reading status in Settings or through MCP leaves the timer alone.
 ### NuGet and Test Explorer
 
 [FeatureLifecycleManager](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/FeatureLifecycleManager.kt)
-releases each view model and its subscriptions after **two minutes** hidden
+by default releases each view model and its subscriptions after **two minutes** hidden
 and idle. Closing the NuGet dialog cancels a search. Package changes must
 finish before the dialog can close. Switching away from Test Explorer leaves
 discovery, test runs and debugging active. Once work finishes, a hidden tool
@@ -147,7 +172,9 @@ project releases both tools and their saved state immediately.
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionFeaturesTest' --tests '*SessionIndexTest'
 ./gradlew :app:desktop:jvmTest --tests '*NuGetViewModelTest' --tests '*TestExplorerViewModelTest'
-./gradlew :app:desktop:jvmTest --tests '*BuildDebugLifecycleTest'
+./gradlew :app:desktop:jvmTest --tests '*BuildDebugLifecycleTest' --tests '*PerformanceSettingsTest'
+./gradlew :app:desktop:uiTest --tests '*PerformancePanelUiTest'
+./gradlew :core:settings:jvmTest
 ```
 
 ## Reproduce the measurements
@@ -181,7 +208,10 @@ with unrelated Python and C files beside it. It verifies that no server starts
 until a document opens, that Pyright survives a brief idle period, exits after
 the last Python tab closes, and starts again on reopen. It also checks that
 both server processes exit after project close. The `PLUGIN_SERVER` log lines
-give the observed PIDs. The test fails if the required server is missing.
+give the observed PIDs. A second check opens a workspace with the plugin
+timeout set to **Never**, closes a Python tab, then applies a one-second
+timeout and verifies that both Pyright and Python tools unload. The tests
+fail if the required server is missing.
 Both tasks are separate from routine JVM tests.
 
 ### Feature activation check on 18 December 2026

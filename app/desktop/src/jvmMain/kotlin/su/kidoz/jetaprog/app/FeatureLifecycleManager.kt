@@ -21,7 +21,7 @@ internal class FeatureLifecycleManager<M : Disposable, Saved : Any>(
     private val changes: (M) -> Flow<*>,
     private val busy: (M) -> Boolean,
     private val visible: (M) -> Boolean = { false },
-    private val idleDelay: Duration = 2.minutes,
+    idleDelay: Duration = 2.minutes,
 ) : Disposable {
     private val instance = MutableStateFlow<M?>(null)
     val current = instance.asStateFlow()
@@ -31,6 +31,16 @@ internal class FeatureLifecycleManager<M : Disposable, Saved : Any>(
     private var timer: Job? = null
     private var closed = false
     private var operations = 0
+    private var idleDelay = idleDelay
+
+    /** Restart only a changed timer. Zero keeps a loaded feature until project shutdown. */
+    @Synchronized
+    fun setIdleDelay(delay: Duration) {
+        if (closed || idleDelay == delay) return
+        idleDelay = delay
+        cancelTimer()
+        instance.value?.let(::refresh)
+    }
 
     /** Hold the tool from before an operation starts until its final cleanup, even across suspension. */
     suspend fun <T> withFeature(block: suspend (M) -> T): T {
@@ -86,6 +96,7 @@ internal class FeatureLifecycleManager<M : Disposable, Saved : Any>(
         return when {
             operations > 0 || busy(state) -> "$name (running)"
             panelVisible || visible(state) -> "$name (open)"
+            idleDelay == Duration.ZERO -> "$name (idle, kept loaded)"
             else -> "$name (idle, unloads after ${idleDelay.inWholeMinutes} min)"
         }
     }
@@ -95,7 +106,7 @@ internal class FeatureLifecycleManager<M : Disposable, Saved : Any>(
         if (instance.value !== model) return
         if (inUse(model)) {
             cancelTimer()
-        } else if (timer == null) {
+        } else if (timer == null && idleDelay > Duration.ZERO) {
             timer =
                 scope.launch(Dispatchers.Main) {
                     delay(idleDelay)

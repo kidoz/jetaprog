@@ -11,8 +11,10 @@ import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -217,8 +220,11 @@ import su.kidoz.jetaprog.project.state.PanelLayout
 import su.kidoz.jetaprog.project.state.TabState
 import su.kidoz.jetaprog.project.state.WorkspaceState
 import su.kidoz.jetaprog.settings.SettingsService
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.vcs.GitLineChangeType
 import java.io.File
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Encapsulates all project-scoped services for a single open project.
@@ -995,6 +1001,7 @@ public class ProjectSession(
     private var releaseTools: Job? = null
 
     /** Called on the editor dispatcher. Metadata files resolve an environment only on explicit request. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     internal fun focusPython(
         path: String?,
         show: Boolean = false,
@@ -1005,8 +1012,16 @@ public class ProjectSession(
             current.dispatch(PythonIntent.Focus(null))
             releaseTools =
                 sessionScope.launch(Dispatchers.Main) {
-                    if (pythonEnabled.value) delay(30_000L)
-                    current.state.first { !it.busy }
+                    if (pythonEnabled.value) {
+                        projectPlugins.idleMillis
+                            .mapLatest { timeout ->
+                                if (timeout == 0L) awaitCancellation()
+                                delay(timeout)
+                                current.state.first { !it.busy }
+                            }.first()
+                    } else {
+                        current.state.first { !it.busy }
+                    }
                     if (tools.compareAndSet(current, null)) current.dispose()
                 }
             return
@@ -1110,7 +1125,20 @@ public class ProjectSession(
         restoreWorkspaceState()
     }
 
+    private fun configureUnloading(settings: PerformanceSettings) {
+        fun minutes(value: Int) = if (settings.automaticUnloading) value.minutes else 0.minutes
+        tests.setIdleDelay(minutes(settings.testExplorerIdleMinutes))
+        packages.setIdleDelay(minutes(settings.nuGetIdleMinutes))
+        gradle.tools.setIdleDelay(minutes(settings.gradleIdleMinutes))
+        debugger.setIdleDelay(minutes(settings.debuggerIdleMinutes))
+        projectPlugins.idleMillis.value =
+            if (settings.automaticUnloading) settings.pluginIdleSeconds.seconds.inWholeMilliseconds else 0L
+    }
+
     private suspend fun initializeProjectServices() {
+        configureUnloading(settingsService.getCurrentSettings().performance)
+        val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
+        sessionScope.launch { performance.collect(::configureUnloading) }
         // Register the embedded Kotlin language server, backed by the shared
         // symbol index. Navigation prefers LSP answers, so features migrate to
         // the server automatically as it gains capabilities.
@@ -1212,7 +1240,16 @@ public class ProjectSession(
         // Keep editor gutter VCS markers in sync with the active document and git state
         sessionScope.launch { observeGitLineMarkers() }
         sessionScope.launch { observeProjectFileEvents() }
-        sessionScope.launch { monitorIndexPressure(workspaceIndex, kotlinIndex) }
+        sessionScope.launch {
+            performance
+                .map { policy ->
+                    val idle = if (policy.automaticUnloading) policy.indexIdleMinutes else 0
+                    idle to policy.indexHeapPercent
+                }.distinctUntilChanged()
+                .collectLatest { (idle, threshold) ->
+                    monitorIndexPressure(workspaceIndex, kotlinIndex, idleMinutes = idle, heapPercent = threshold)
+                }
+        }
         sessionScope.launch { observeAgentCheckEdits() }
 
         // Keep the plugin editor surface aligned with tab switches initiated by the UI.

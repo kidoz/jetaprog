@@ -12,6 +12,7 @@ import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguageDefaults
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.PluginsSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ToolsSettings
@@ -160,6 +161,13 @@ public class DefaultSettingsService(
                         copy(tools = ToolsSettings.DEFAULT)
                     }
 
+                    SettingsCategory.PERFORMANCE -> {
+                        copy(
+                            performance = PerformanceSettings.DEFAULT,
+                            explicitDefaults = explicitDefaults.filterNot { it.startsWith("performance.") }.toSet(),
+                        )
+                    }
+
                     SettingsCategory.PLUGINS -> {
                         copy(plugins = PluginsSettings.DEFAULT)
                     }
@@ -226,7 +234,11 @@ public class DefaultSettingsService(
         // Checked-in workspace settings must never choose programs launched by the IDE.
         val tools = (userSettingsState.value ?: AllSettings.DEFAULT).languages.dotNet
         resolvedSettingsState.value =
-            merged.copy(languages = merged.languages.copy(dotNet = tools), explicitDefaults = emptySet())
+            merged.copy(
+                languages = merged.languages.copy(dotNet = tools),
+                performance = merged.performance.normalized(),
+                explicitDefaults = emptySet(),
+            )
     }
 
     private fun merge(

@@ -70,6 +70,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.DotNetSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.EditorPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.LanguagesPanel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PerformancePanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PluginsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.ToolsPanel
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -470,6 +471,13 @@ private fun SettingsPanel(
                 ToolsPanel(
                     settings = state.effectiveSettings.tools,
                     editingServer = state.editingMcpServer,
+                    onIntent = onIntent,
+                )
+            }
+
+            SettingsCategory.PERFORMANCE -> {
+                PerformancePanel(
+                    settings = (LocalSettingLayers.current?.shown ?: state.effectiveSettings).performance.normalized(),
                     onIntent = onIntent,
                 )
             }

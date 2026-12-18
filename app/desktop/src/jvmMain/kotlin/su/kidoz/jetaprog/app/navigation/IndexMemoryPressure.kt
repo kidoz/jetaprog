@@ -6,30 +6,32 @@ import kotlinx.coroutines.isActive
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-private const val HEAP_LIMIT = 0.80
-
 /** Require sustained heap pressure. A short allocation spike should not trigger another workspace walk. */
 internal suspend fun monitorIndexPressure(
     vararg indexes: SessionIndex,
-    underPressure: () -> Boolean = ::heapUnderPressure,
+    idleMinutes: Int = 1,
+    heapPercent: Int = 80,
+    underPressure: (Int) -> Boolean = ::heapUnderPressure,
 ) {
+    if (idleMinutes <= 0) return
     var previous = false
     while (currentCoroutineContext().isActive) {
         delay(10.seconds)
-        val high = indexes.any { it.resident } && underPressure()
+        val high = indexes.any { it.resident } && underPressure(heapPercent)
         if (high && previous) {
-            for (index in indexes) index.releaseIfIdle(1.minutes)
+            for (index in indexes) index.releaseIfIdle(idleMinutes.minutes)
         }
         previous = high
     }
 }
 
-private fun heapUnderPressure(): Boolean {
+private fun heapUnderPressure(percent: Int): Boolean {
     val runtime = Runtime.getRuntime()
-    return heapUnderPressure(runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory())
+    return heapUnderPressure(runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(), percent)
 }
 
 internal fun heapUnderPressure(
     used: Long,
     maximum: Long,
-): Boolean = maximum > 0 && used >= maximum * HEAP_LIMIT
+    percent: Int = 80,
+): Boolean = maximum > 0 && used * 100.0 >= maximum.toDouble() * percent

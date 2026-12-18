@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.settings.schema
 
 import kotlinx.serialization.Serializable
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 
 /**
  * JSON Schema type for a settings field.
@@ -209,6 +211,21 @@ public object SettingsSchemaGenerator {
                 maximum = 3.0,
             ),
         )
+
+        for ((field, label) in PerformanceSettings.labels) {
+            val value = field.read(AllSettings.DEFAULT)
+            val range = PerformanceSettings.range(field)
+            fields.add(
+                SettingsFieldSchema(
+                    field.path,
+                    if (value is Boolean) SchemaType.BOOLEAN else SchemaType.INTEGER,
+                    label,
+                    value.toString(),
+                    minimum = range?.first?.toDouble(),
+                    maximum = range?.last?.toDouble(),
+                ),
+            )
+        }
 
         // Editor
         fields.add(

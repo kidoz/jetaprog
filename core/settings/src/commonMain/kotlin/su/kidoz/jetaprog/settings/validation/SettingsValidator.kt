@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.settings.validation
 
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
+
 /**
  * Severity level for a validation result.
  */
@@ -134,6 +136,25 @@ public class SettingsValidationRegistry {
     }
 
     private fun registerDefaultValidators() {
+        for ((field, label) in PerformanceSettings.labels) {
+            val range = PerformanceSettings.range(field)
+            register(field.path) { value ->
+                when {
+                    range == null && value.toBooleanStrictOrNull() == null -> {
+                        ValidationResult.error("$label must be true or false")
+                    }
+
+                    range != null && value.toIntOrNull()?.let { it in range } != true -> {
+                        ValidationResult.error("$label must be an integer from ${range.first} to ${range.last}")
+                    }
+
+                    else -> {
+                        ValidationResult.OK
+                    }
+                }
+            }
+        }
+
         // Tab size: 1-16
         register("editor.tabSize") { value ->
             val num = value.toIntOrNull()

@@ -25,11 +25,13 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
+import su.kidoz.jetaprog.app.ui.dialogs.settings.performanceValue
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 
 /**
@@ -124,6 +126,10 @@ internal class SettingLayers(
         field: SettingField,
         label: String,
     ) {
+        fun display(settings: AllSettings): String {
+            val value = field.read(settings)
+            return if (field in PerformanceSettings.labels) field.performanceValue(value) else value.toString()
+        }
         val override = higher.entries.lastOrNull { field.overrides(it.value) }
         val origin = lower.entries.lastOrNull { field.overrides(it.value) }?.key
         val colors = LocalIntelliJColors.current
@@ -147,13 +153,13 @@ internal class SettingLayers(
             }
             if (override != null) {
                 Text(
-                    "Overridden by ${override.key.displayName} · ${field.read(override.value)}",
+                    "Overridden by ${override.key.displayName} · ${display(override.value)}",
                     color = colors.warning,
                     fontSize = 12.sp,
                 )
             } else if (!field.overrides(raw) && origin != null) {
                 Text(
-                    "Using ${field.read(shown)} from ${origin.displayName}",
+                    "Using ${display(shown)} from ${origin.displayName}",
                     color = colors.textSecondary,
                     fontSize = 12.sp,
                 )

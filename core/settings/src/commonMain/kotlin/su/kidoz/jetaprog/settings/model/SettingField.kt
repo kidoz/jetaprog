@@ -1,6 +1,6 @@
 package su.kidoz.jetaprog.settings.model
 
-/** Scalar settings edited independently in the Appearance and Editor panels. */
+/** Settings that can override a single inherited field. */
 public enum class SettingField(
     public val path: String,
     public val read: (AllSettings) -> Any,
@@ -66,7 +66,53 @@ public enum class SettingField(
     MAX_LINE_LENGTH("editor.maxLineLength", {
         it.editor.maxLineLength
     }, { copy(editor = editor.copy(maxLineLength = it.editor.maxLineLength)) }),
+
+    /** Automatic unloading. */
+    AUTOMATIC_UNLOADING("performance.automaticUnloading", {
+        it.performance.automaticUnloading
+    }, { copy(performance = performance.copy(automaticUnloading = it.performance.automaticUnloading)) }),
+
+    /** Plugins and Python tools. */
+    PLUGIN_IDLE("performance.pluginIdleSeconds", {
+        it.performance.pluginIdleSeconds
+    }, { copy(performance = performance.copy(pluginIdleSeconds = it.performance.pluginIdleSeconds)) }),
+
+    /** NuGet. */
+    NUGET_IDLE("performance.nuGetIdleMinutes", {
+        it.performance.nuGetIdleMinutes
+    }, { copy(performance = performance.copy(nuGetIdleMinutes = it.performance.nuGetIdleMinutes)) }),
+
+    /** Test Explorer. */
+    TEST_EXPLORER_IDLE("performance.testExplorerIdleMinutes", {
+        it.performance.testExplorerIdleMinutes
+    }, { copy(performance = performance.copy(testExplorerIdleMinutes = it.performance.testExplorerIdleMinutes)) }),
+
+    /** Gradle. */
+    GRADLE_IDLE("performance.gradleIdleMinutes", {
+        it.performance.gradleIdleMinutes
+    }, { copy(performance = performance.copy(gradleIdleMinutes = it.performance.gradleIdleMinutes)) }),
+
+    /** Debugger. */
+    DEBUGGER_IDLE("performance.debuggerIdleMinutes", {
+        it.performance.debuggerIdleMinutes
+    }, { copy(performance = performance.copy(debuggerIdleMinutes = it.performance.debuggerIdleMinutes)) }),
+
+    /** Index idle time. */
+    INDEX_IDLE("performance.indexIdleMinutes", {
+        it.performance.indexIdleMinutes
+    }, { copy(performance = performance.copy(indexIdleMinutes = it.performance.indexIdleMinutes)) }),
+
+    /** Heap usage threshold. */
+    INDEX_HEAP("performance.indexHeapPercent", {
+        it.performance.indexHeapPercent
+    }, { copy(performance = performance.copy(indexHeapPercent = it.performance.indexHeapPercent)) }),
     ;
+
+    /** Pin just this field from a form that also displays inherited values. */
+    public fun applyFrom(
+        layer: AllSettings,
+        form: AllSettings,
+    ): AllSettings = pin(layer.transfer(form))
 
     public fun overrides(settings: AllSettings): Boolean =
         path in settings.explicitDefaults || read(settings) != read(AllSettings.DEFAULT)

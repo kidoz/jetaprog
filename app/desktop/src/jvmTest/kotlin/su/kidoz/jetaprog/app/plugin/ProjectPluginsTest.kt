@@ -117,12 +117,21 @@ class ProjectPluginsTest {
             advanceTimeBy(150)
             assertTrue(manager.isPluginActive(PYTHON_ID))
             commands.value = 0
+            advanceTimeBy(50)
+            host.idleMillis.value = 0L
             advanceTimeBy(150)
+            assertTrue(manager.isPluginActive(PYTHON_ID))
+            assertTrue("Kept loaded" in status(PYTHON_ID))
+            host.idleMillis.value = 200L
+            advanceTimeBy(150)
+            assertTrue(manager.isPluginActive(PYTHON_ID))
+            advanceTimeBy(60)
             assertNull(manager.getPlugin(PYTHON_ID))
             coVerify(exactly = 1) { client.stop() }
             documents.value = first
             runCurrent()
             assertEquals(2, constructed)
+            host.idleMillis.value = 0L
             disabled.value = setOf(PYTHON_ID)
             runCurrent()
             assertTrue(manager.manifests.isEmpty())

@@ -15,8 +15,10 @@ import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.PluginUpdatePolicy
 import su.kidoz.jetaprog.settings.model.PluginsSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.model.ToolsSettings
@@ -82,6 +84,8 @@ public data class SettingsState(
      * Pending changes not yet saved.
      */
     val pendingChanges: AllSettings? = null,
+    /** Raw resource preferences at the edited scope. */
+    val performance: PerformanceSettings = PerformanceSettings.DEFAULT,
     val explicitDefaults: Set<String> = emptySet(),
     val otherLayers: Map<SettingsScope, AllSettings> = emptyMap(),
     /**
@@ -104,6 +108,7 @@ public data class SettingsState(
                 languages = languages,
                 tools = tools,
                 plugins = plugins,
+                performance = performance,
                 keymap = keymap,
                 explicitDefaults = explicitDefaults,
             )
@@ -294,6 +299,12 @@ public sealed interface SettingsIntent : Intent {
         val autoDetect: Boolean,
     ) : SettingsIntent
 
+    /** Change one field without copying inherited settings into this scope. */
+    public data class SetPerformance(
+        val field: SettingField,
+        val settings: PerformanceSettings,
+    ) : SettingsIntent
+
     // Plugins
     public data class TogglePlugin(
         val pluginId: String,
@@ -381,3 +392,27 @@ public sealed interface SettingsEffect : Effect {
      */
     public data object CloseDialog : SettingsEffect
 }
+
+/** Labels in dropdowns and inherited values use the same units. */
+internal fun SettingField.performanceValue(value: Any): String =
+    when {
+        this == SettingField.AUTOMATIC_UNLOADING -> {
+            if (value == true) "On" else "Off"
+        }
+
+        this == SettingField.INDEX_HEAP -> {
+            "$value%"
+        }
+
+        value == 0 -> {
+            "Never"
+        }
+
+        this == SettingField.PLUGIN_IDLE && value is Int -> {
+            if (value % 60 == 0) "${value / 60} min" else "$value sec"
+        }
+
+        else -> {
+            "$value min"
+        }
+    }

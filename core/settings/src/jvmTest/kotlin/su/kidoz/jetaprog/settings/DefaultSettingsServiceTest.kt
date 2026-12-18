@@ -5,14 +5,71 @@ import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.KeymapSettings
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 import su.kidoz.jetaprog.settings.model.Theme
+import su.kidoz.jetaprog.settings.schema.SettingsSchemaGenerator
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
+import su.kidoz.jetaprog.settings.validation.SettingsValidationRegistry
+import su.kidoz.jetaprog.settings.validation.ValidationSeverity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DefaultSettingsServiceTest {
+    @Test
+    fun performanceValidationUsesTheSchemaLimits() {
+        val registry = SettingsValidationRegistry()
+        val path = SettingField.INDEX_HEAP.path
+        val schema = requireNotNull(SettingsSchemaGenerator.getField(path))
+        assertEquals(50.0, schema.minimum)
+        assertEquals(95.0, schema.maximum)
+        assertEquals(ValidationSeverity.ERROR, registry.validate(path, "49").severity)
+        assertEquals(ValidationSeverity.OK, registry.validate(path, "95").severity)
+        assertEquals(ValidationSeverity.OK, registry.validate(SettingField.PLUGIN_IDLE.path, "0").severity)
+        assertEquals(ValidationSeverity.ERROR, registry.validate(SettingField.AUTOMATIC_UNLOADING.path, "0").severity)
+    }
+
+    @Test
+    fun performanceOverridesCanPinDefaultsAndInheritUnrelatedTimeouts() =
+        runTest {
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            val user = PerformanceSettings(indexHeapPercent = 65, pluginIdleSeconds = 0)
+            service.updateSettings(SettingsScope.USER) { copy(performance = user) }.getOrThrow()
+            service
+                .updateSettings(SettingsScope.WORKSPACE) {
+                    SettingField.INDEX_HEAP.pin(copy(performance = PerformanceSettings(gradleIdleMinutes = 10)))
+                }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(
+                user.copy(indexHeapPercent = 80, gradleIdleMinutes = 10),
+                service.getCurrentSettings().performance,
+            )
+            service.resetToDefaults(SettingsScope.WORKSPACE, SettingsCategory.PERFORMANCE).getOrThrow()
+            assertEquals(user, service.getCurrentSettings().performance)
+        }
+
+    @Test
+    fun invalidPerformanceValuesFallBackIndependently() =
+        runTest {
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            service
+                .updateSettings(SettingsScope.USER) {
+                    copy(
+                        performance =
+                            PerformanceSettings(
+                                pluginIdleSeconds = -1,
+                                gradleIdleMinutes = 0,
+                                indexHeapPercent = 101,
+                            ),
+                    )
+                }.getOrThrow()
+            assertEquals(PerformanceSettings(gradleIdleMinutes = 0), service.getCurrentSettings().performance)
+        }
+
     @Test
     fun onlyUserSettingsCanSelectDotNetExecutables() =
         runTest {

@@ -36,6 +36,8 @@ public data class AllSettings(
     val keymap: KeymapSettings = KeymapSettings.DEFAULT,
     /** Explicit choices equal to a built-in default. Older documents inherit those values. */
     val explicitDefaults: Set<String> = emptySet(),
+    /** Resource management for loaded plugins, tools and indexes. */
+    val performance: PerformanceSettings = PerformanceSettings.DEFAULT,
 ) {
     public companion object {
         /**

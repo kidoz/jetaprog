@@ -23,6 +23,26 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
     @Test
+    fun customHeapThresholdAndIdlePeriodAreBothRequired() =
+        runTest {
+            val index = SessionIndex(backgroundScope, {}, {}, { true }, testScheduler.timeSource)
+            index.prepare(null)
+            monitorIndexPressure(index, idleMinutes = 0) { error("Disabled monitor sampled the heap") }
+            backgroundScope.launch {
+                monitorIndexPressure(index, idleMinutes = 2, heapPercent = 65) { percent ->
+                    assertFalse(heapUnderPressure(649, 1000, percent))
+                    heapUnderPressure(650, 1000, percent)
+                }
+            }
+            advanceTimeBy(119.seconds)
+            runCurrent()
+            assertTrue(index.started)
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertFalse(index.started)
+        }
+
+    @Test
     fun onlySustainedPressureReleasesIdleIndexesAndRebuildsOnce() =
         runTest {
             var walks = 0

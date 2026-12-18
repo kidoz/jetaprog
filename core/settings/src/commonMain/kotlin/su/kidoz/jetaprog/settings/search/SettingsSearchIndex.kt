@@ -1,5 +1,8 @@
 package su.kidoz.jetaprog.settings.search
 
+import su.kidoz.jetaprog.settings.model.PerformanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
+
 /**
  * An entry in the settings search index.
  *
@@ -341,6 +344,22 @@ public class SettingsSearchIndex {
                 listOf("external", "tools", "command"),
             ),
         )
+
+        for ((field, label) in PerformanceSettings.labels) {
+            addEntry(
+                SettingsSearchEntry(
+                    field.path,
+                    label,
+                    "Automatic unloading and idle timeouts",
+                    "performance",
+                    when (field) {
+                        SettingField.INDEX_HEAP -> listOf("memory", "pressure", "heap")
+                        SettingField.INDEX_IDLE -> listOf("workspace", "kotlin", "symbols")
+                        else -> listOf("unload", "idle")
+                    },
+                ),
+            )
+        }
 
         // Plugins
         addEntry(

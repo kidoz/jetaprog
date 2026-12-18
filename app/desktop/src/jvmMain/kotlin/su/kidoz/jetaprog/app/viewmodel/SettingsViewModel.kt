@@ -239,6 +239,14 @@ public class SettingsViewModel(
                 handleToggleMcpServer(intent.id, intent.enabled)
             }
 
+            is SettingsIntent.SetPerformance -> {
+                updateState {
+                    val raw = effectiveSettings
+                    val form = raw.copy(performance = intent.settings.normalized())
+                    copy(pendingChanges = intent.field.applyFrom(raw, form), hasUnsavedChanges = true)
+                }
+            }
+
             // Plugins
             is SettingsIntent.TogglePlugin -> {
                 handleTogglePlugin(intent.pluginId, intent.enabled)
@@ -522,6 +530,7 @@ public class SettingsViewModel(
                         languages = pending.languages,
                         tools = pending.tools,
                         plugins = pending.plugins,
+                        performance = pending.performance,
                         keymap = pending.keymap,
                         explicitDefaults = pending.explicitDefaults,
                         pendingChanges = null,
@@ -586,6 +595,7 @@ public class SettingsViewModel(
                 languages = settings.languages,
                 tools = settings.tools,
                 plugins = settings.plugins,
+                performance = settings.performance,
                 keymap = settings.keymap,
                 explicitDefaults = settings.explicitDefaults,
                 pendingChanges = null,
