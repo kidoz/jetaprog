@@ -42,7 +42,7 @@ class TerminalGraphicsUiTest {
             val row = onNodeWithText(text, useUnmergedTree = true)
             row.saveUiArtifacts("terminal-braille")
             val layouts = mutableListOf<TextLayoutResult>()
-            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
             val layout = layouts.single()
             val cell = layout.getBoundingBox(0)
             for (index in 1..5) {

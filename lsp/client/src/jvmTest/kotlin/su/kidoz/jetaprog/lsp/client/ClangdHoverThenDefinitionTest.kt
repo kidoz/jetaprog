@@ -113,7 +113,7 @@ class ClangdHoverThenDefinitionTest {
                             .range.start.line,
                     )
                 } finally {
-                    runCatching { client.stop() }
+                    runCatching { client.stop() }.onFailure { /* Best effort cleanup. */ }
                 }
             } finally {
                 project.deleteRecursively()

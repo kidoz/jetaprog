@@ -16,6 +16,7 @@ import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 class PythonAdapterTest {
     @Test
@@ -49,7 +50,7 @@ class PythonAdapterTest {
                             ),
                     )
                 withTimeout(30000) {
-                    debug.startDebugSession(target, dir.path).getOrThrow()
+                    assertNotNull(debug.startDebugSession(target, dir.path).getOrThrow())
                     while (!dir.resolve("result").isFile) delay(50)
                     assertEquals(python, dir.resolve("result").readText())
                 }

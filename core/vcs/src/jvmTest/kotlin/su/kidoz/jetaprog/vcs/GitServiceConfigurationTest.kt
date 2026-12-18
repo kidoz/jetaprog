@@ -25,7 +25,7 @@ class GitServiceConfigurationTest {
                     Result.success(ProcessResult(0, "## main\u0000", "")),
                 )
 
-            DefaultGitService(executor, "/workspace").status().getOrThrow()
+            assertNotNull(DefaultGitService(executor, "/workspace").status().getOrThrow())
 
             val config = assertNotNull(executor.lastConfig)
             assertEquals(30_000L, config.timeoutMillis)
@@ -38,11 +38,11 @@ class GitServiceConfigurationTest {
             val executor = RecordingProcessExecutor(Result.success(ProcessResult(0, "done", "")))
             val service = DefaultGitService(executor, "/workspace")
 
-            service.push().getOrThrow()
+            assertNotNull(service.push().getOrThrow())
             assertEquals(120_000L, executor.lastConfig?.timeoutMillis)
             assertNonInteractiveGitConfiguration(assertNotNull(executor.lastConfig))
 
-            service.pull().getOrThrow()
+            assertNotNull(service.pull().getOrThrow())
             assertEquals(120_000L, executor.lastConfig?.timeoutMillis)
             assertNonInteractiveGitConfiguration(assertNotNull(executor.lastConfig))
         }

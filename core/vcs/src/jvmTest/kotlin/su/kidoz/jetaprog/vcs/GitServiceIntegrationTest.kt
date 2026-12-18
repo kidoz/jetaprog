@@ -23,7 +23,12 @@ class GitServiceIntegrationTest {
     }
 
     private suspend fun git(vararg args: String) {
-        executor.execute(listOf("git", *args), workingDirectory = repoDir.absolutePath).getOrThrow()
+        assertTrue(
+            executor
+                .execute(listOf("git", *args), workingDirectory = repoDir.absolutePath)
+                .getOrThrow()
+                .isSuccess,
+        )
     }
 
     @Test
@@ -47,7 +52,7 @@ class GitServiceIntegrationTest {
             val staged = git.status().getOrThrow()
             assertTrue(staged.staged.any { it.path == "a.kt" }, "expected a.kt staged, got ${staged.changes}")
 
-            git.commit("Add a.kt").getOrThrow()
+            assertTrue(git.commit("Add a.kt").getOrThrow().isNotBlank())
             assertTrue(git.status().getOrThrow().isClean, "tree should be clean after commit")
 
             File(repoDir, "a.kt").writeText("val x = 2\n")

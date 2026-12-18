@@ -45,7 +45,7 @@ class AgentQueueSectionUiTest {
                     Box(Modifier.size(480.dp, 440.dp)) { AgentQueueSection(queue, true, { intents += it }) }
                 }
             }
-            onNodeWithText("Queue paused (3) · Show").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            onNodeWithText("Queue paused (3) · Show").performSemanticsAction(SemanticsActions.RequestFocus)
             onNodeWithText("Queue paused (3) · Show").performKeyInput { pressKey(Key.Enter) }
             onNodeWithContentDescription("Edit queued message 1").performClick()
             onNodeWithContentDescription("Resume queued delivery").assertIsNotEnabled()

@@ -58,7 +58,7 @@ class EditorNavigationUiTest {
             val field = onNode(hasSetTextAction())
             field.requestFocus()
             val layouts = mutableListOf<TextLayoutResult>()
-            field.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            field.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
             val layout = layouts.single()
             val height = field.fetchSemanticsNode().boundsInWindow.height
             val input = layout.layoutInput
@@ -104,7 +104,7 @@ class EditorNavigationUiTest {
             val field = onNode(hasSetTextAction())
             field.requestFocus()
             val layouts = mutableListOf<TextLayoutResult>()
-            field.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            field.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
             val layout = layouts.single()
             val row = layout.getLineForOffset(text.length / 2)
             assertTrue(row > 0)

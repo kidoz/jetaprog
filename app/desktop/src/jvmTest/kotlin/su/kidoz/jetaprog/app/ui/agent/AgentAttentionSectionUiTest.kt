@@ -56,7 +56,7 @@ class AgentAttentionSectionUiTest {
                 }
             }
             onNodeWithText("Waiting for approval").assertIsDisplayed()
-            onNodeWithText("Review request").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            onNodeWithText("Review request").performSemanticsAction(SemanticsActions.RequestFocus)
             onNodeWithText("Review request").performKeyInput { pressKey(Key.Enter) }
             onNodeWithText("Run project tests").assertIsDisplayed()
             onNodeWithText("Allow once").assertIsDisplayed().performClick()

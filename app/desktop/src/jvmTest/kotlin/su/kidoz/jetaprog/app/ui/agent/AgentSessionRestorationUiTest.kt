@@ -128,7 +128,7 @@ class AgentSessionRestorationUiTest {
                 onNodeWithContentDescription("Send").assertIsNotEnabled()
                 onNodeWithText(
                     "Resume conversation",
-                ).assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                ).assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
                 onNodeWithText("Resume conversation").performKeyInput { pressKey(Key.Enter) }
                 assertEquals(
                     listOf(AgentIntent.RestoreSession("saved")),

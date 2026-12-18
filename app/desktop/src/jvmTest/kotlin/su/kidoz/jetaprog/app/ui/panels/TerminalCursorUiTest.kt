@@ -202,7 +202,7 @@ class TerminalCursorUiTest {
         assertEquals(offset until offset + length, cursor.start until cursor.end)
         if (text[offset] == ' ') {
             val layouts = mutableListOf<TextLayoutResult>()
-            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
             val cell = layouts.single().getBoundingBox(offset)
             val pixels = row.captureToImage().toPixelMap()
             assertEquals(

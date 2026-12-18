@@ -61,7 +61,7 @@ class AgentConfigOptionsUiTest {
                 onNodeWithText("Compact the conversation automatically").assertIsDisplayed()
                 val checkbox = onNodeWithContentDescription("Auto compact")
                 checkbox.assertIsOff()
-                checkbox.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                checkbox.performSemanticsAction(SemanticsActions.RequestFocus)
                 checkbox.performKeyInput { pressKey(Key.Enter) }
                 assertEquals(
                     listOf(AgentIntent.SetBooleanConfigOption("compact", true)),
@@ -150,19 +150,19 @@ class AgentConfigOptionsUiTest {
                 settings.assertIsDisplayed()
                 val bounds = settings.fetchSemanticsNode().boundsInRoot
                 assertTrue(bounds.left >= 0 && bounds.right <= 264, "Settings must fit entirely inside the dock")
-                settings.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                settings.performSemanticsAction(SemanticsActions.RequestFocus)
                 settings.performKeyInput { pressKey(Key.Enter) }
                 onNodeWithContentDescription("Effort: Medium").assertIsDisplayed()
                 onNodeWithContentDescription("Extra: Off").assertIsDisplayed()
                 onAllNodes(isRoot())[1].saveUiArtifacts("agent-config-overview-$dark")
                 val model = onNodeWithContentDescription("Model: A very long model name with extended context")
-                model.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                model.performSemanticsAction(SemanticsActions.RequestFocus)
                 model.performKeyInput { pressKey(Key.Enter) }
                 onNodeWithText("Available models").assertIsDisplayed()
                 onNodeWithText("Choose the session model").assertIsDisplayed()
                 onNodeWithText("More detailed analysis").assertIsDisplayed()
                 onAllNodes(isRoot())[1].saveUiArtifacts("agent-config-options-$dark")
-                onNodeWithText("Deep").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                onNodeWithText("Deep").performSemanticsAction(SemanticsActions.RequestFocus)
                 onNodeWithText("Deep").performKeyInput { pressKey(Key.Enter) }
                 assertEquals(
                     listOf(AgentIntent.SetConfigOption("engine", "deep")),

@@ -280,7 +280,7 @@ class ReviewFindingsUiTest {
     private fun SemanticsNodeInteraction.assertUnclippedText() {
         assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
-        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
         assertTrue(layouts.isNotEmpty())
         layouts.forEach { layout ->
             assertFalse(layout.didOverflowHeight, "Text height was clipped: ${layout.layoutInput.text}")

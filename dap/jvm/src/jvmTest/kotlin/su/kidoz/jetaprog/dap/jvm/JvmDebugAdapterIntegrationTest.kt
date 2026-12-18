@@ -63,7 +63,7 @@ class JvmDebugAdapterIntegrationTest {
 
         try {
             runBlocking {
-                client.initialize(InitializeRequestArguments(adapterID = "jetaprog-jvm")).getOrThrow()
+                assertNotNull(client.initialize(InitializeRequestArguments(adapterID = "jetaprog-jvm")).getOrThrow())
 
                 client
                     .launch(
@@ -85,11 +85,14 @@ class JvmDebugAdapterIntegrationTest {
 
                 awaitEvent(events, "initialized")
 
-                client
-                    .setBreakpoints(
-                        source = DapSource(name = "TestProgram.java", path = sourcePath),
-                        breakpoints = listOf(DapSourceBreakpoint(line = BREAKPOINT_LINE)),
-                    ).getOrThrow()
+                assertTrue(
+                    client
+                        .setBreakpoints(
+                            source = DapSource(name = "TestProgram.java", path = sourcePath),
+                            breakpoints = listOf(DapSourceBreakpoint(line = BREAKPOINT_LINE)),
+                        ).getOrThrow()
+                        .isNotEmpty(),
+                )
 
                 client.configurationDone().getOrThrow()
 
@@ -108,16 +111,16 @@ class JvmDebugAdapterIntegrationTest {
                 val counter = variables.first { it.name == "counter" }
                 assertEquals("41", counter.value)
 
-                client.continueExecution(threadId).getOrThrow()
+                assertNotNull(client.continueExecution(threadId).getOrThrow())
                 awaitEvent(events, "exited")
             }
         } finally {
             runBlocking {
-                runCatching { client.disconnect(terminateDebuggee = true) }
+                runCatching { client.disconnect(terminateDebuggee = true) }.onFailure { /* Best effort cleanup. */ }
             }
             client.dispose()
             scope.cancel()
-            runCatching { clientSocket.close() }
+            runCatching { clientSocket.close() }.onFailure { /* Best effort cleanup. */ }
         }
     }
 

@@ -116,7 +116,7 @@ class CodeEditorScrollUiTest {
             assertEquals(0, first.spanStyles.first().start)
             assertTrue(first.spanStyles.size < 300)
 
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600 * 21f) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600 * 21f).let { } }
             val scrolled = displayedEditorText()
             assertEquals(text, scrolled.text)
             assertEquals(600 * 21f, field.scrollOffset())
@@ -124,7 +124,7 @@ class CodeEditorScrollUiTest {
             for (line in 600..614) {
                 assertTrue(scrolled.spanStyles.any { it.start == index.start(line) })
             }
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -600 * 21f) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -600 * 21f).let { } }
             assertEquals(first, displayedEditorText())
         }
 
@@ -216,7 +216,7 @@ class CodeEditorScrollUiTest {
             assertTrue(restoredOffset > 21f * 150, "expected the editor to scroll to the restored caret")
 
             // The user scrolls back to the top of the file...
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -restoredOffset) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -restoredOffset).let { } }
             waitForIdle()
             assertTrue(field.scrollOffset() < 21f, "expected the editor at the top")
 
@@ -358,7 +358,7 @@ class CodeEditorScrollUiTest {
 
             fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
             val start = index.start(row) + 4
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start, start, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start, start, true).let { } }
             field.performKeyInput { pressKey(Key.DirectionDown) }
             assertEquals(TextRange(index.start(row + 1) + 5), selection())
             field.performKeyInput { withKeyDown(Key.ShiftLeft) { repeat(2) { pressKey(Key.DirectionDown) } } }
@@ -396,7 +396,7 @@ class CodeEditorScrollUiTest {
             for (row in listOf(89_998, 90_015, 90_016, 90_021, 90_018, 90_015, 99_980)) {
                 val top = row * 21f + 9f
                 val delta = top - field.scrollOffset()
-                field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+                field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta).let { } }
                 waitForIdle()
                 assertEquals(top, field.scrollOffset(), absoluteTolerance = 1f)
                 assertEquals(extent, range.maxValue())
@@ -409,7 +409,7 @@ class CodeEditorScrollUiTest {
                 )
                 if (row == 90_016) onRoot().saveUiArtifacts("large-file-100k-scroll")
             }
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, extent) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, extent).let { } }
             waitForIdle()
             onNodeWithText("100000").assertIsDisplayed()
             assertEquals(extent, field.scrollOffset())
@@ -431,7 +431,7 @@ class CodeEditorScrollUiTest {
             val field = onNode(hasSetTextAction())
             field.requestFocus()
             waitForIdle()
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1000 * 21f) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1000 * 21f).let { } }
             waitForIdle()
             assertEquals(21_000f, field.scrollOffset(), absoluteTolerance = 1f)
             field.performTextInput("A")
@@ -714,7 +714,7 @@ class CodeEditorScrollUiTest {
                 }
             }
             val field = onNode(hasSetTextAction())
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 727f) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 727f).let { } }
             waitForIdle()
             val scrolled = field.scrollOffset()
             assertTrue(scrolled > 700f)
@@ -749,7 +749,7 @@ class CodeEditorScrollUiTest {
             val field = onNode(hasSetTextAction())
             field.performSemanticsAction(SemanticsActions.RequestFocus)
             waitForIdle()
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -875f) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -875f).let { } }
             waitForIdle()
             val original = field.scrollOffset()
             assertTrue(original < offsetForJumpTo(200) - 500f)

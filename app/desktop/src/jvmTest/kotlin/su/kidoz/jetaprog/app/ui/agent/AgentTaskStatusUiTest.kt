@@ -50,7 +50,7 @@ class AgentTaskStatusUiTest {
             onNodeWithText("Stop").assertIsDisplayed().performClick()
             assertTrue(AgentIntent.Stop in intents)
             onNodeWithText("Plan").assertDoesNotExist()
-            onNodeWithText("Task details").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            onNodeWithText("Task details").performSemanticsAction(SemanticsActions.RequestFocus)
             onNodeWithText("Task details").performKeyInput { pressKey(Key.Enter) }
             onNodeWithText("Plan step 12").performScrollTo().assertIsDisplayed()
             onNodeWithContentDescription("Conversation").assertIsDisplayed()

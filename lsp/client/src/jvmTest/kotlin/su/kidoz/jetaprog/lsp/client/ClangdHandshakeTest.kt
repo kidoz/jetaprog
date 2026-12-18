@@ -63,7 +63,7 @@ class ClangdHandshakeTest {
                 assertEquals(true, capabilities.referencesProvider)
                 assertEquals(true, capabilities.documentFormattingProvider)
             } finally {
-                runCatching { client.stop() }
+                runCatching { client.stop() }.onFailure { /* Best effort cleanup. */ }
             }
         }
 

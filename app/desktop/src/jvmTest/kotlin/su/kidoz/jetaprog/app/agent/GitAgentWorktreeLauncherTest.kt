@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 
 /**
  * A linked worktree is created beside the repository, not inside it, receives the ignored
@@ -125,7 +126,7 @@ class GitAgentWorktreeLauncherTest {
             val repo = repository()
             val git = rootGit(repo)
 
-            GitAgentWorktreeLauncher(git, fileSystem).create(repo.path).getOrThrow()
+            assertNotNull(GitAgentWorktreeLauncher(git, fileSystem).create(repo.path).getOrThrow())
 
             assertEquals(listOf("rev-parse", "worktree"), git.commands.map { it.second[1] })
         }

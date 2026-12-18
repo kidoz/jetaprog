@@ -92,7 +92,7 @@ class DependencyFoldingUiTest {
             }
             val field = onNode(hasSetTextAction())
             val offset = content.indexOf("main")
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(offset, offset, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(offset, offset, true).let { } }
             field.performTextInput("new_")
             runOnIdle { assertEquals(content.replace("main", "new_main"), editor.value.content) }
             onNodeWithContentDescription("Expand imports (3)").assertIsDisplayed()
@@ -135,7 +135,7 @@ class DependencyFoldingUiTest {
                 }
             }
             val field = onNode(hasSetTextAction())
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true).let { } }
             field.performTextInput("// preface\n")
             runOnIdle { assertEquals("// preface\n" + content, editor.value.content) }
             onNodeWithContentDescription("Expand imports (3)").assertIsDisplayed()
@@ -183,9 +183,9 @@ class DependencyFoldingUiTest {
                 }
             }
             val field = onNode(hasSetTextAction())
-            field.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            field.performSemanticsAction(SemanticsActions.RequestFocus)
             val end = content.indexOf("import e.F") + "import e.F".length
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(end, end, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(end, end, true).let { } }
             field.performKeyInput { pressKey(Key.Backspace) }
             onNodeWithContentDescription("Collapse imports (3)").assertIsDisplayed()
             runOnIdle { assertEquals(content, editor.value.content) }

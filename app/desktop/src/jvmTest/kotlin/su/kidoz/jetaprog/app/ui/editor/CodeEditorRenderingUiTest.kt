@@ -59,7 +59,7 @@ internal fun ComposeUiTest.displayedEditorText(): AnnotatedString = editorLayout
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.editorLayout(): TextLayoutResult {
     val layouts = mutableListOf<TextLayoutResult>()
-    onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
     return layouts.single()
 }
 
@@ -130,7 +130,7 @@ class CodeEditorRenderingUiTest {
                 assertEquals(next - 1, layout.getOffsetForPosition(Offset(layout.size.width + 10f, middle)))
             }
             val next = breaks.first()
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 1, next - 1, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 1, next - 1, true).let { } }
             field.performKeyInput { pressKey(Key.DirectionRight) }
             assertEquals(TextRange(next), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
             field.performKeyInput { pressKey(Key.Backspace) }
@@ -138,7 +138,7 @@ class CodeEditorRenderingUiTest {
             runOnIdle { assertEquals(joined, state.value.content) }
             field.performTextInput("\n")
             runOnIdle { assertEquals(content, state.value.content) }
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 2, next + 1, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(next - 2, next + 1, true).let { } }
             field.performTextInput("X")
             runOnIdle { assertEquals(content.replaceRange(next - 2, next + 1, "X"), state.value.content) }
         }
@@ -206,7 +206,7 @@ class CodeEditorRenderingUiTest {
                 first.layoutInput.text.text
                     .takeLast(4),
             )
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 5, false) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 5, false).let { } }
             val middle = editorLayout()
             assertEquals(first.size, middle.size)
             assertEquals(
@@ -219,15 +219,15 @@ class CodeEditorRenderingUiTest {
                 TextRange(start + 21),
                 field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
             )
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true).let { } }
             assertEquals(first.size, editorLayout().size)
             field.performTextInput("!")
             runOnIdle { assertEquals(text + "!", state.value.content) }
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true).let { } }
             waitForIdle()
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -first.size.height.toFloat()) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -first.size.height.toFloat()).let { } }
             assertEquals(text.length + 1, displayedEditorText().length)
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 10, 4, false) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 10, 4, false).let { } }
             field.performTextInput("X")
             runOnIdle { assertEquals(text.replaceRange(4, start + 10, "X") + "!", state.value.content) }
         }
@@ -256,7 +256,7 @@ class CodeEditorRenderingUiTest {
                 val end = index.end(row)
                 assertEquals(end, layout.getLineEnd(row, visibleEnd = true))
                 assertEquals(end + 2, layout.getLineStart(row + 1))
-                field.performSemanticsAction(SemanticsActions.SetSelection) { it(end, end, true) }
+                field.performSemanticsAction(SemanticsActions.SetSelection) { it(end, end, true).let { } }
                 field.performKeyInput { pressKey(Key.DirectionRight) }
                 assertEquals(
                     TextRange(end + 2),
@@ -264,7 +264,7 @@ class CodeEditorRenderingUiTest {
                 )
             }
             val emoji = text.indexOf("🧭")
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(emoji, emoji, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(emoji, emoji, true).let { } }
             field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionRight) } }
             assertEquals(
                 TextRange(emoji, emoji + 2),
@@ -364,7 +364,7 @@ class CodeEditorRenderingUiTest {
             val field = onNode(hasSetTextAction())
             field.requestFocus()
             val first = 8999 * line.length + 8
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true).let { } }
             var previous = first
             for (key in listOf(Key.PageDown, Key.PageDown, Key.PageUp, Key.PageUp)) {
                 field.performKeyInput { pressKey(key) }
@@ -396,7 +396,7 @@ class CodeEditorRenderingUiTest {
             val field = onNode(hasSetTextAction())
             field.requestFocus()
             val first = prefix.length + 8
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first, true).let { } }
 
             fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
             for (relative in listOf(14, 15, 24)) {
@@ -416,7 +416,7 @@ class CodeEditorRenderingUiTest {
             setContent { JetaProgTheme { CodeEditor(state = EditorState(content = text), onContentChange = {}) } }
             val field = onNode(hasSetTextAction())
             field.requestFocus()
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(text.length, text.length, true).let { } }
             field.performKeyInput {
                 withKeyDown(if (DefaultKeymap.isMac) Key.AltLeft else Key.CtrlLeft) { pressKey(Key.DirectionRight) }
             }
@@ -704,7 +704,9 @@ class CodeEditorRenderingUiTest {
                 assertTrue(text.replaceRange(first, first, extra) == state.value.content)
                 assertTrue(axis.maxValue() > height)
             }
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(first, first + extra.length, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) {
+                it(first, first + extra.length, true).let { }
+            }
             field.performTextInput("x")
             runOnIdle {
                 assertTrue(text.replaceRange(first, first, "x") == state.value.content)
@@ -771,7 +773,7 @@ class CodeEditorRenderingUiTest {
             val original = editorLayout()
             val y = original.getCursorRect(caret).top - axis.value()
             val range = TextRange(caret - 30, caret)
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(range.start, range.end, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(range.start, range.end, true).let { } }
             onRoot().saveUiArtifacts("resize-wide")
             val fullHeight = axis.maxValue()
             for (size in listOf(0.9f, 0.8f, 0.7f, 0.6f)) {
@@ -790,7 +792,7 @@ class CodeEditorRenderingUiTest {
             // A user reading another page should stay there even while the caret has focus.
             val away = index.start(1249)
             val target = narrow.getCursorRect(away).top
-            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, target - axis.value()) }
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, target - axis.value()).let { } }
             mainClock.advanceTimeBy(1000)
             onNodeWithText("1250").assertIsDisplayed()
             runOnIdle { width.value = 1f }
@@ -879,7 +881,7 @@ class CodeEditorRenderingUiTest {
             }
             val field = onNode(hasSetTextAction())
             field.requestFocus()
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 10, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(start + 5, start + 10, true).let { } }
             val selection = TextRange(start + 5, start + 10)
             val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             val top = axis.value()

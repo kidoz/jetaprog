@@ -116,7 +116,7 @@ internal class FakePluginContext(
         id: String,
         vararg args: Any?,
     ) {
-        handlers.getValue(id)(args.toList())
+        handlers.getValue(id)(args.toList()).let { /* Command result is intentionally ignored. */ }
     }
 
     /** Shows the file at [path] as the editor does, with [text] in place of what is on disk. */

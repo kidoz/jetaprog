@@ -123,7 +123,7 @@ class AgentContextInspectorUiTest {
     fun escapeClosesTheInspector() =
         runComposeUiTest {
             val intents = show(sample)
-            onNodeWithText("Close").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            onNodeWithText("Close").performSemanticsAction(SemanticsActions.RequestFocus)
             onNodeWithText("Close").performKeyInput { pressKey(Key.Escape) }
             onNodeWithText("Context for next message").assertDoesNotExist()
             assertEquals(listOf(AgentIntent.HideContext), intents)

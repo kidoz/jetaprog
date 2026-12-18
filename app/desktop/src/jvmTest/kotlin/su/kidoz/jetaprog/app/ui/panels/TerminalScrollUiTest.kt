@@ -41,7 +41,7 @@ class TerminalScrollUiTest {
             }
             val button = onNodeWithText(label, substring = true, useUnmergedTree = true)
             val layouts = mutableListOf<TextLayoutResult>()
-            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
             // Click the last letter of "Jump" at column 64, using the actual glyph position.
             val target = layouts.single().getBoundingBox(63).center
             val adjacent = layouts.single().getBoundingBox(64).center

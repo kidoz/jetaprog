@@ -56,7 +56,7 @@ class CodeEditorSelectionUiTest {
             }
             val field = onNode(hasSetTextAction())
 
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(1, 5, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(1, 5, true).let { } }
             runOnIdle {
                 assertEquals(TextRange(1, 5), field.selection())
                 assertEquals(
@@ -65,7 +65,7 @@ class CodeEditorSelectionUiTest {
                 )
             }
 
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(7, 2, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(7, 2, true).let { } }
             runOnIdle {
                 assertEquals(TextRange(7, 2), field.selection())
                 assertEquals(
@@ -77,7 +77,7 @@ class CodeEditorSelectionUiTest {
                 )
             }
 
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(4, 4, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(4, 4, true).let { } }
             runOnIdle {
                 assertEquals(TextRange(4, 4), field.selection())
                 assertEquals(
@@ -87,7 +87,7 @@ class CodeEditorSelectionUiTest {
                 assertTrue(caretMoves.isEmpty(), "selection changes must not be degraded to caret moves")
             }
 
-            field.performSemanticsAction(SemanticsActions.SetSelection) { it(6, 6, true) }
+            field.performSemanticsAction(SemanticsActions.SetSelection) { it(6, 6, true).let { } }
             runOnIdle {
                 assertEquals(TextRange(6, 6), field.selection())
                 assertEquals(listOf(TextPosition(0, 6)), caretMoves)
