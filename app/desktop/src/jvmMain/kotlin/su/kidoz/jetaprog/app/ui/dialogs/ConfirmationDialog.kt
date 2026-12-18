@@ -37,6 +37,7 @@ public fun ConfirmationDialog(
     alternateLabel: String? = null,
     onAlternate: (() -> Unit)? = null,
     destructive: Boolean = true,
+    onReview: (() -> Unit)? = null,
 ) {
     IntelliJDialog(
         onDismissRequest = onDismiss,
@@ -67,6 +68,7 @@ public fun ConfirmationDialog(
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
                 IntelliJButton(text = "Cancel", onClick = onDismiss, modifier = Modifier.focusRequester(cancel))
+                if (onReview != null) IntelliJButton(text = "Review", onClick = onReview)
                 IntelliJButton(
                     text = confirmLabel,
                     onClick = onConfirm,

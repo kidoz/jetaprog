@@ -382,7 +382,15 @@ public class JetaProgApplication(
     }
 
     internal suspend fun reviewPendingProjectTransition() {
-        transitions.run { projectTransitions.reviewPending() }
+        transitions.run {
+            projectTransitions.reviewPending {
+                val editor = _session.value?.editorViewModel ?: return@reviewPending
+                val index =
+                    editor.state.value.tabs
+                        .indexOfFirst { it.isDirty }
+                if (index >= 0) editor.perform(EditorIntent.SwitchTab(index, requestFocus = true))
+            }
+        }
     }
 
     internal fun cancelPendingProjectTransition() {
@@ -565,8 +573,8 @@ internal class ProjectTransitionGuard(
         _pending.value = null
     }
 
-    suspend fun reviewPending() {
-        if (takePending() != null) reviewPreview().let { /* Result only reports whether a review was shown. */ }
+    suspend fun reviewPending(reviewUnsaved: suspend () -> Unit = {}) {
+        if (takePending() != null && !reviewPreview()) reviewUnsaved()
     }
 
     public suspend fun discardPending(): PendingProjectTransition? = resolvePending(save = false)

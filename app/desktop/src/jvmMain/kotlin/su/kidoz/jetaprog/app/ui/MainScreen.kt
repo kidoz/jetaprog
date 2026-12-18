@@ -2721,8 +2721,7 @@ internal fun ProjectTransitionDialog(
         when (transition) {
             is PendingProjectTransition.OpenProject -> {
                 "Open project?" to
-                    "The current project has unsaved files. Save them before opening another project, " +
-                    "or discard those changes."
+                    "Save changes before opening ${transition.projectPath}?"
             }
 
             PendingProjectTransition.CloseProject -> {
@@ -2757,9 +2756,20 @@ internal fun ProjectTransitionDialog(
                 destructive = false,
             )
         } else {
+            val dirty = editor?.tabs.orEmpty().filter { it.isDirty }
+            val details =
+                buildString {
+                    append(message)
+                    if (dirty.isNotEmpty()) {
+                        append("\n\n")
+                        append(if (dirty.size == 1) "1 unsaved file" else "${dirty.size} unsaved files")
+                        dirty.forEach { append("\n• ").append(it.uri.value.filePath()) }
+                    }
+                }
             ConfirmationDialog(
                 title = title,
-                message = message,
+                message = details,
+                onReview = onReview.takeIf { dirty.isNotEmpty() },
                 confirmLabel = "Discard",
                 onConfirm = onDiscard,
                 onDismiss = onCancel,

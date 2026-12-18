@@ -15,6 +15,9 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.EditorTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -80,12 +83,31 @@ class ProjectTransitionDialogUiTest {
         }
 
     @Test
+    fun reviewListsOnlyUnsavedPathsAndDoesNotSaveOrDiscard() =
+        runComposeUiTest {
+            val files = listOf("/src/Entry.kt", "/test/Entry.kt", "/src/Other.kt")
+            val tabs =
+                files.map {
+                    EditorTab(
+                        DocumentUri.file(it),
+                        it.substringAfterLast('/'),
+                        isDirty = it.endsWith("Entry.kt"),
+                    )
+                }
+            showDialog(PendingProjectTransition.CloseProject, EditorState(tabs = tabs))
+            onNodeWithText("2 unsaved files\n• /src/Entry.kt\n• /test/Entry.kt", substring = true).assertIsDisplayed()
+            onNodeWithText("Other.kt", substring = true).assertDoesNotExist()
+            onNodeWithText("Review").performClick()
+            assertEquals(listOf("review"), actions)
+        }
+
+    @Test
     fun openProjectDialogCapturesSharedGuardActions() =
         runComposeUiTest {
             showDialog(PendingProjectTransition.OpenProject("/work/next"))
 
             onNodeWithText(
-                "The current project has unsaved files. Save them before opening another project, or discard those changes.",
+                "Save changes before opening /work/next?",
                 useUnmergedTree = true,
             ).assertIsDisplayed()
             onNode(
@@ -94,13 +116,18 @@ class ProjectTransitionDialogUiTest {
             ).saveUiArtifacts("project-transition-open-dark")
         }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.showDialog(transition: PendingProjectTransition) {
+    private fun androidx.compose.ui.test.ComposeUiTest.showDialog(
+        transition: PendingProjectTransition,
+        editor: EditorState? = null,
+    ) {
         actions.clear()
         setContent {
             JetaProgTheme(darkTheme = true) {
                 Box(Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
                     ProjectTransitionDialog(
                         transition = transition,
+                        editor = editor,
+                        onReview = { actions += "review" },
                         onDiscard = { actions += "discard" },
                         onCancel = { actions += "cancel" },
                         onSaveAll = { actions += "saveAll" },
