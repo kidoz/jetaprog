@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.projectUserData
+import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
@@ -255,7 +257,9 @@ public class ProjectSession(
 
     private val gradleExecutionService =
         TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
-    private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope)
+    private val dotNetLocator = DotNetTools()
+    private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
+    private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope, dotNetTools)
     private val databaseExecutionService = JvmDatabaseExecutionService()
 
     /**
@@ -688,6 +692,7 @@ public class ProjectSession(
 
     internal val dotNet: DotNetSession =
         DotNetSession(projectPath, fileSystem, processExecutor, sessionScope, approveDotNet) { workspace ->
+            dotNetTools,
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
             val previous = languageServerManager.getServer("roslyn-language-server")
             dotNetPlugin.synchronize(workspace)
@@ -846,6 +851,7 @@ public class ProjectSession(
             processExecutor = processExecutor,
             scope = sessionScope,
         )
+                dotNetTools = dotNetTools,
 
     /**
      * The debugger view model, driving the Debug perspective from [debugService].
@@ -1000,6 +1006,11 @@ public class ProjectSession(
         // Build the generic workspace symbol index for the other extractor-backed
         // languages (Java, TypeScript/JavaScript, Go, C#, SQL, Prolog) — their LSP-free fallback.
         sessionScope.launch { workspaceSymbolIndexService.indexWorkspace(projectPath) }
+        sessionScope.launch {
+            settingsService.languages.map { it.dotNet }.distinctUntilChanged().drop(1).collect {
+                if (dotNet.state.value.entry != null) dotNet.dispatch(DotNetIntent.Refresh)
+            }
+        }
 
         // Keep editor gutter VCS markers in sync with the active document and git state
         sessionScope.launch { observeGitLineMarkers() }

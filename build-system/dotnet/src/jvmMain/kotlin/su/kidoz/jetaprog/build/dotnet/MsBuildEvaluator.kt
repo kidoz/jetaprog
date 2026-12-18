@@ -16,6 +16,7 @@ import java.nio.file.Files
 /** Evaluation-only SDK adapter. Call only for a trusted workspace or an explicit launch. */
 public class MsBuildEvaluator(
     private val processes: ProcessExecutor,
+    private val tools: DotNetToolchain = DotNetToolchain(),
 ) {
     /** Import solution membership and all inner builds without invoking restore or build targets. */
     public suspend fun evaluate(
@@ -90,9 +91,10 @@ public class MsBuildEvaluator(
             processes
                 .executeRaw(
                     ProcessConfig(
-                        command = listOf("dotnet") + arguments,
+                        command = listOf(tools.cli) + arguments,
                         workingDirectory = folder.path,
-                        environment = mapOf("DOTNET_CLI_UI_LANGUAGE" to "en", "DOTNET_NOLOGO" to "1"),
+                        environment =
+                            tools.environment + mapOf("DOTNET_CLI_UI_LANGUAGE" to "en", "DOTNET_NOLOGO" to "1"),
                         timeoutMillis = TIMEOUT_MS,
                     ),
                 ).getOrThrow()

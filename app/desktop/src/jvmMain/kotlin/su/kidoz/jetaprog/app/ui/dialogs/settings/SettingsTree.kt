@@ -252,7 +252,7 @@ private fun getSubItems(category: SettingsCategory): List<String> =
     when (category) {
         SettingsCategory.APPEARANCE -> listOf("Theme", "Font", "UI Scale")
         SettingsCategory.EDITOR -> listOf("Tabs & Indentation", "Display", "Code Folding", "Editing", "Save Actions")
-        SettingsCategory.LANGUAGES -> listOf("Java", "Kotlin", "Vala", "LSP Servers")
+        SettingsCategory.LANGUAGES -> listOf(".NET", "Java", "Kotlin", "Vala", "LSP Servers")
         SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools")
         SettingsCategory.PLUGINS -> emptyList()
         SettingsCategory.KEYMAP -> listOf("Shortcuts")
@@ -302,7 +302,13 @@ internal fun matchingSettings(
     if (needle.isEmpty()) return emptyList()
     return (searchableRows[category].orEmpty() + getSubItems(category))
         .distinct()
-        .filter { needle in it.searchKey() }
+        .filter {
+            needle in it.searchKey() ||
+                (
+                    it == ".NET" &&
+                        listOf("dotnet", "sdk", "roslyn", "netcoredbg", "csharp").any { alias -> needle in alias }
+                )
+        }
 }
 
 internal fun firstSettingMatch(query: String): SettingsIntent? {

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.settings
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 import su.kidoz.jetaprog.settings.model.Theme
@@ -12,6 +13,24 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DefaultSettingsServiceTest {
+    @Test
+    fun onlyUserSettingsCanSelectDotNetExecutables() =
+        runTest {
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            val chosen = DotNetToolSettings("/sdk/dotnet", "/bin/roslyn", "/bin/debugger")
+            service.updateLanguages(SettingsScope.USER) { copy(dotNet = chosen) }.getOrThrow()
+            service
+                .updateLanguages(
+                    SettingsScope.WORKSPACE,
+                ) { copy(dotNet = chosen.copy(cli = "/project/malicious")) }
+                .getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(chosen, service.getCurrentSettings().languages.dotNet)
+            service.resetToDefaults(SettingsScope.USER, SettingsCategory.LANGUAGES).getOrThrow()
+            assertEquals(DotNetToolSettings(), service.getCurrentSettings().languages.dotNet)
+        }
+
     @Test
     fun initializeExposesTheStoredUserSettings() =
         runTest {

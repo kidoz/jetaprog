@@ -38,6 +38,7 @@ public data class DebugAdapterConfig(
 public class DebugService(
     private val processExecutor: ProcessExecutor,
     private val scope: CoroutineScope,
+    private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
     private val _sessions = MutableStateFlow<Map<String, DebugSession>>(emptyMap())
     private var disposed = false
@@ -228,14 +229,18 @@ public class DebugService(
             workingDirectory = workspacePath,
         )
 
-    private fun getDotNetDebugAdapter(
+    internal fun getDotNetDebugAdapter(
         settings: ConfigurationSettings.DotNetDebug,
         workspacePath: String,
-    ): DebugAdapterConfig =
-        DebugAdapterConfig(
-            command = listOf(settings.adapterCommand) + settings.adapterArguments,
+    ): DebugAdapterConfig {
+        val tools = dotNetTools()
+        val adapter = settings.adapterCommand.takeUnless { it.isBlank() || it == "netcoredbg" } ?: tools.debugger
+        return DebugAdapterConfig(
+            command = listOf(adapter) + settings.adapterArguments,
+            environment = tools.environment,
             workingDirectory = settings.workingDirectory ?: workspacePath,
         )
+    }
 
     private fun getGoDebugAdapter(
         settings: ConfigurationSettings.GoDebug,

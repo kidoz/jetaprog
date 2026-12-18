@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.dotnet.DotNetDiscovery
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.MsBuildEvaluator
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
@@ -47,10 +48,11 @@ internal class DotNetSession(
     processes: ProcessExecutor,
     private val scope: CoroutineScope,
     private val approve: suspend () -> Boolean,
+    private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val changed: suspend (DotNetWorkspace) -> Unit,
 ) {
     private val discovery = DotNetDiscovery(files)
-    private val evaluator = MsBuildEvaluator(processes)
+    private val evaluator get() = MsBuildEvaluator(processes, tools())
     private val preferences by lazy {
         Preferences.userRoot().node("su/kidoz/jetaprog/dotnet/${UUID.nameUUIDFromBytes(root.toByteArray())}")
     }

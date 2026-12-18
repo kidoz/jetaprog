@@ -157,11 +157,24 @@ public data class LanguagesSettings(
     val languageServers: Map<String, LanguageServerConfig> = emptyMap(),
     /** Explicit workspace Java levels keyed by module directory, or "*" for the project. */
     val javaLevels: Map<String, JavaLevelOverride> = emptyMap(),
+    /** Local executable paths. Only the user layer can supply these values. */
+    val dotNet: DotNetToolSettings = DotNetToolSettings(),
 ) {
     public companion object {
         public val DEFAULT: LanguagesSettings = LanguagesSettings()
     }
 }
+
+/** Absolute executable overrides. An empty path enables automatic discovery. */
+@Serializable
+public data class DotNetToolSettings(
+    /** Host that selects the SDK according to global.json. */
+    val cli: String = "",
+    /** Roslyn language server executable. */
+    val roslyn: String = "",
+    /** Default .NET debug adapter. */
+    val debugger: String = "",
+)
 
 /** An explicit Java editor choice. Absence means automatic build detection. */
 @Serializable

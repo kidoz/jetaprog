@@ -64,6 +64,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingLayers
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingTarget
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingLayers
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.AppearancePanel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.DotNetSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.EditorPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.LanguagesPanel
@@ -431,7 +432,18 @@ private fun SettingsPanel(
             }
 
             SettingsCategory.LANGUAGES -> {
-                if (state.selectedSubItem == "Java") {
+                if (state.selectedSubItem == ".NET") {
+                    if (state.isLoading) {
+                        Text("Loading .NET settings…", color = LocalIntelliJColors.current.textSecondary)
+                    } else if (state.activeScope == SettingsScope.USER) {
+                        DotNetSettingsPanel(state.languages.dotNet, state.effectiveSettings.languages.dotNet, onIntent)
+                    } else {
+                        Text(
+                            "Switch to User settings to configure local .NET executables.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                        )
+                    }
+                } else if (state.selectedSubItem == "Java") {
                     if (javaSettings != null) {
                         javaSettings()
                     } else {

@@ -92,9 +92,19 @@ respects `global.json`. The usual defaults are C# 14 for `net10.0` and C# 15 for
 Evaluation and automatic refresh are allowed for the current session. Without sync the IDE
 uses project-file estimates. Explicit launches can run project code.
 
-For semantic assistance, put `roslyn-language-server` on PATH before syncing. For debugging,
-install `netcoredbg` or configure a compatible adapter. The editor also provides offline syntax
-highlighting, symbol navigation and MSBuild XML completions.
+In **Settings → Languages & Frameworks → .NET**, choose **User** scope. Leave the paths
+blank for automatic detection or browse to the executable files. **Check tools** runs
+`dotnet --list-sdks` and checks whether Roslyn and the debugger are executable.
+**Apply** saves these paths for your user account. Workspace settings cannot override
+them. The selected `dotnet` host still uses the project’s SDK pin.
+
+The panel links to the [.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet),
+[Roslyn language server](https://www.nuget.org/packages/roslyn-language-server) and
+[netcoredbg releases](https://github.com/Samsung/netcoredbg/releases). Install the tools
+you need, then check again. A custom debug adapter in a run configuration takes precedence.
+Offline syntax highlighting, symbol navigation and MSBuild XML completions remain available
+without Roslyn.
+
 
 ### AI integration
 - Embedded **Model Context Protocol (MCP)** server exposing IDE tools, resources,

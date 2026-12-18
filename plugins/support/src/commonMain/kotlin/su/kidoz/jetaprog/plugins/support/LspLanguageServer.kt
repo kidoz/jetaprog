@@ -62,6 +62,8 @@ public data class LspServerConfig(
     val languageIds: List<String> = listOf(languageId),
     /** Request diagnostics after document changes. */
     val pullDiagnostics: Boolean = false,
+    /** Environment overrides for the language server process. */
+    val environment: Map<String, String> = emptyMap(),
 )
 
 /**

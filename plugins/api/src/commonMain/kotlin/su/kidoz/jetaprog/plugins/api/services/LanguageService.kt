@@ -355,6 +355,8 @@ public data class LanguageServerConfig(
     val workingDirectory: String? = null,
     /** Request diagnostics after document changes. */
     val pullDiagnostics: Boolean = false,
+    /** Environment overrides for the language server process. */
+    val environment: Map<String, String> = emptyMap(),
 )
 
 /**

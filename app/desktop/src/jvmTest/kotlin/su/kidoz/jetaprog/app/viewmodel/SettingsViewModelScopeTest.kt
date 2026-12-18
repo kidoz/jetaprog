@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.Theme
@@ -108,6 +109,27 @@ public class SettingsViewModelScopeTest {
             viewModel.perform(SettingsIntent.Cancel)
             assertEquals(inherited, shown())
             viewModel.dispose()
+        }
+
+    @Test
+    fun dotNetPathsRespectApplyCancelAndScope() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
+            coEvery { service.updateSettings(SettingsScope.USER, any()) } returns Result.success(Unit)
+            val model = SettingsViewModel(service)
+            model.perform(SettingsIntent.Show)
+            val paths = DotNetToolSettings(cli = java.io.File("local tools/dotnet").absolutePath)
+            model.perform(SettingsIntent.SetDotNetTools(paths))
+            model.perform(SettingsIntent.Apply)
+            assertEquals(paths, model.state.value.languages.dotNet)
+            model.perform(SettingsIntent.SetDotNetTools(DotNetToolSettings()))
+            model.perform(SettingsIntent.Cancel)
+            assertEquals(paths, model.state.value.effectiveSettings.languages.dotNet)
+            model.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            model.perform(SettingsIntent.SetDotNetTools(paths))
+            assertNull(model.state.value.pendingChanges)
+            model.dispose()
         }
 
     @Test

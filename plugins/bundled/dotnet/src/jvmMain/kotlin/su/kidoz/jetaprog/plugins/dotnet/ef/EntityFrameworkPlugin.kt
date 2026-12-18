@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.dotnet.ef
 import io.github.oshai.kotlinlogging.KotlinLogging
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
@@ -24,6 +25,7 @@ private val logger = KotlinLogging.logger {}
  * missing the command output carries the CLI's install hint.
  */
 public class EntityFrameworkPlugin(
+    private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val selection: (() -> DotNetProject?)? = null,
 ) : BasePlugin(
         manifest =
@@ -53,7 +55,7 @@ public class EntityFrameworkPlugin(
         val workspacePath = context.workspace.rootPath ?: return
         logger.info { "Entity Framework Core detected; registering dotnet-ef commands" }
 
-        runner = JvmDotNetRunner(JvmProcessExecutor())
+        runner = JvmDotNetRunner(JvmProcessExecutor(), tools = tools)
         if (selection == null) project = detectProject(workspacePath)
         registerEfCommands()
     }

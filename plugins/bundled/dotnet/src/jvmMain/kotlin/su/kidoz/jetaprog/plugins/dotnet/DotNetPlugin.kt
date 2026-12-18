@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import su.kidoz.jetaprog.build.dotnet.DotNetConfiguration
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
 import su.kidoz.jetaprog.common.fileUri
@@ -35,6 +36,7 @@ private val logger = KotlinLogging.logger {}
  * - .NET CLI build, run, test, restore, publish, and pack commands
  */
 public class DotNetPlugin(
+    private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val selection: (() -> DotNetWorkspace)? = null,
 ) : BasePlugin(
         manifest =
@@ -96,13 +98,13 @@ public class DotNetPlugin(
     private var detected: DotNetProject? = null
     private val serverLock = Mutex()
     private var client: LanguageClient? = null
-    private var opened: String? = null
+    private var opened: Pair<String, DotNetToolchain>? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating .NET plugin" }
 
         val workspacePath = context.workspace.rootPath ?: return
-        _dotNetRunner = JvmDotNetRunner(processExecutor)
+        _dotNetRunner = JvmDotNetRunner(processExecutor, tools = tools)
         if (selection == null) detected = detectProject(workspacePath)
 
         registerLanguages()
@@ -163,14 +165,17 @@ public class DotNetPlugin(
         serverLock.withLock {
             if (_dotNetRunner == null) return
             val file = workspace.entry
-            if (opened != null && opened != file) stopRoslyn()
-            if (file == null || !workspace.evaluated || file == opened) return
+            val host = tools()
+            val requested = file?.let { it to host }
+            if (opened != null && opened != requested) stopRoslyn()
+            if (file == null || !workspace.evaluated || requested == opened) return
             if (!file.endsWith(".csproj", true) && !file.endsWith(".sln", true) && !file.endsWith(".slnx", true)) return
             try {
                 val config =
                     LanguageServerConfig(
                         name = "roslyn-language-server",
-                        command = listOf("roslyn-language-server"),
+                        command = listOf(host.roslyn),
+                        environment = host.environment,
                         args = listOf("--stdio"),
                         pullDiagnostics = true,
                         documentSelector = DocumentSelector(languages = listOf(LanguageId.CSHARP)),
@@ -184,11 +189,11 @@ public class DotNetPlugin(
                 } else {
                     server.sendNotification("solution/open", buildJsonObject { put("solution", uri) })
                 }
-                opened = file
+                opened = requested
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                logger.warn { "Roslyn unavailable. Check roslyn-language-server on PATH. ${error.message}" }
+                logger.warn { "Roslyn unavailable. Check Languages & Frameworks → .NET in Settings. ${error.message}" }
                 stopRoslyn()
             }
         }

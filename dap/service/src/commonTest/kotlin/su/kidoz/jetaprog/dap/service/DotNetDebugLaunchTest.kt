@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.dap.service
 
 import kotlinx.coroutines.CoroutineScope
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.DotNetConfigurationType
 import su.kidoz.jetaprog.platform.process.ProcessConfig
@@ -35,6 +36,18 @@ class DotNetDebugLaunchTest {
         assertEquals("/workspace", launch.cwd)
         assertEquals("Development", launch.env?.get("DOTNET_ENVIRONMENT"))
         assertEquals(true, launch.stopAtEntry)
+    }
+
+    @Test
+    fun adapterUsesSelectedToolchainUnlessConfigurationOverridesIt() {
+        val tools = DotNetToolchain(debugger = "/local tools/netcoredbg", environment = mapOf("DOTNET_ROOT" to "/sdk"))
+        val debug = DebugService(UnusedProcessExecutor, CoroutineScope(EmptyCoroutineContext)) { tools }
+        val defaults = ConfigurationSettings.DotNetDebug()
+        val adapter = debug.getDotNetDebugAdapter(defaults, "/workspace")
+        assertEquals(tools.debugger, adapter.command.first())
+        assertEquals(tools.environment, adapter.environment)
+        val custom = defaults.copy(adapterCommand = "/other/debug")
+        assertEquals("/other/debug", debug.getDotNetDebugAdapter(custom, "/workspace").command.first())
     }
 
     private object UnusedProcessExecutor : ProcessExecutor {

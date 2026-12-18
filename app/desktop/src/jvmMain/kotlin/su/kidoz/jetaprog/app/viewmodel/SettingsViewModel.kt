@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import su.kidoz.jetaprog.app.build.validPaths
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -35,6 +36,12 @@ public class SettingsViewModel(
                     )
                 }
                 handleSetScope(SettingsScope.WORKSPACE)
+            }
+
+            is SettingsIntent.SetDotNetTools -> {
+                if (currentState.activeScope == SettingsScope.USER) {
+                    updateLanguages { copy(dotNet = intent.settings) }
+                }
             }
 
             is SettingsIntent.SetJavaLevel -> {
@@ -496,6 +503,12 @@ public class SettingsViewModel(
 
     private suspend fun handleApply() {
         val pending = currentState.pendingChanges ?: return
+        if (currentState.activeScope == SettingsScope.USER && !pending.languages.dotNet.validPaths()) {
+            emitEffect(
+                SettingsEffect.ShowError("Use absolute paths or clear the fields in Languages & Frameworks → .NET."),
+            )
+            return
+        }
 
         updateState { copy(isLoading = true) }
 

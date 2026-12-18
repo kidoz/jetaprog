@@ -222,7 +222,11 @@ public class DefaultSettingsService(
 
     private fun resolveSettings() {
         val user = merge(ideSettings ?: AllSettings.DEFAULT, userSettingsState.value)
-        resolvedSettingsState.value = merge(user, workspaceSettingsState.value).copy(explicitDefaults = emptySet())
+        val merged = merge(user, workspaceSettingsState.value)
+        // Checked-in workspace settings must never choose programs launched by the IDE.
+        val tools = (userSettingsState.value ?: AllSettings.DEFAULT).languages.dotNet
+        resolvedSettingsState.value =
+            merged.copy(languages = merged.languages.copy(dotNet = tools), explicitDefaults = emptySet())
     }
 
     private fun merge(

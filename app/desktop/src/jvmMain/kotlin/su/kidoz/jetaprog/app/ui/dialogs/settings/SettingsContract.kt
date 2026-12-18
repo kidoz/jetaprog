@@ -9,6 +9,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.CompletionProviderPreference
+import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapSettings
@@ -253,6 +254,12 @@ public sealed interface SettingsIntent : Intent {
     ) : SettingsIntent
 
     // Language settings
+
+    /** Edit executable overrides in user settings. */
+    public data class SetDotNetTools(
+        val settings: DotNetToolSettings,
+    ) : SettingsIntent
+
     public data class SetCompletionPreference(
         val languageId: String,
         val preference: CompletionProviderPreference,

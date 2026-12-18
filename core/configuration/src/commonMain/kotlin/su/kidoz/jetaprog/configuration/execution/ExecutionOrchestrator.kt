@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -36,6 +37,7 @@ import su.kidoz.jetaprog.platform.process.RunningProcess
 public class ExecutionOrchestrator(
     private val processExecutor: ProcessExecutor,
     private val scope: CoroutineScope,
+    private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
     private val taskExecutor = TaskExecutor(processExecutor)
     private val activeSessions = mutableMapOf<String, ExecutionSession>()
@@ -684,9 +686,10 @@ public class ExecutionOrchestrator(
         settings: ConfigurationSettings.DotNetBuild,
         workspacePath: String,
     ): ProcessConfig {
+        val host = dotNetTools()
         val command =
             buildList {
-                add("dotnet")
+                add(host.cli)
                 add("build")
                 settings.targetPath?.let { add(it) }
                 add("--configuration")
@@ -702,7 +705,7 @@ public class ExecutionOrchestrator(
         return ProcessConfig(
             command = command,
             workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = dotNetEnvironment(settings.environment),
+            environment = host.environment + dotNetEnvironment(settings.environment),
         )
     }
 
@@ -710,9 +713,10 @@ public class ExecutionOrchestrator(
         settings: ConfigurationSettings.DotNetRun,
         workspacePath: String,
     ): ProcessConfig {
+        val host = dotNetTools()
         val command =
             buildList {
-                add("dotnet")
+                add(host.cli)
                 add("run")
                 settings.projectPath?.let {
                     add("--project")
@@ -738,7 +742,7 @@ public class ExecutionOrchestrator(
         return ProcessConfig(
             command = command,
             workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = dotNetEnvironment(settings.environment),
+            environment = host.environment + dotNetEnvironment(settings.environment),
         )
     }
 
@@ -746,9 +750,10 @@ public class ExecutionOrchestrator(
         settings: ConfigurationSettings.DotNetTest,
         workspacePath: String,
     ): ProcessConfig {
+        val host = dotNetTools()
         val command =
             buildList {
-                add("dotnet")
+                add(host.cli)
                 add("test")
                 settings.targetPath?.let { add(it) }
                 add("--configuration")
@@ -768,7 +773,7 @@ public class ExecutionOrchestrator(
         return ProcessConfig(
             command = command,
             workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = dotNetEnvironment(settings.environment),
+            environment = host.environment + dotNetEnvironment(settings.environment),
         )
     }
 

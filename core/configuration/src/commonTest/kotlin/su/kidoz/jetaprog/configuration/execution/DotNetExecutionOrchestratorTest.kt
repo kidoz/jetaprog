@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationType
@@ -24,6 +25,25 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class DotNetExecutionOrchestratorTest {
+    @Test
+    fun selectedHostAppliesToBuildRunAndTest() =
+        runTest {
+            val tools = DotNetToolchain(cli = "/custom sdk/dotnet", environment = mapOf("DOTNET_ROOT" to "/custom sdk"))
+            val targets =
+                listOf(
+                    dotNetConfiguration(ConfigurationType.DOTNET_BUILD, ConfigurationSettings.DotNetBuild()),
+                    dotNetConfiguration(ConfigurationType.DOTNET_RUN, ConfigurationSettings.DotNetRun()),
+                    dotNetConfiguration(ConfigurationType.DOTNET_TEST, ConfigurationSettings.DotNetTest()),
+                )
+            for (target in targets) {
+                val executor = CapturingProcessExecutor(ImmediateProcess())
+                val session = ExecutionOrchestrator(executor, this) { tools }.execute(target, "/workspace")
+                assertIs<ExecutionResult.Success>(session.result.filterNotNull().first())
+                assertEquals(tools.cli, executor.lastConfig?.command?.first())
+                assertEquals("/custom sdk", executor.lastConfig?.environment?.get("DOTNET_ROOT"))
+            }
+        }
+
     @Test
     fun `run forwards project configuration arguments and environment`() =
         runTest {

@@ -15,7 +15,8 @@ private val logger = KotlinLogging.logger {}
  */
 public class JvmDotNetRunner(
     private val processExecutor: ProcessExecutor,
-    private val dotNetCommand: String = "dotnet",
+    dotNetCommand: String = "dotnet",
+    private val tools: () -> DotNetToolchain = { DotNetToolchain(cli = dotNetCommand) },
 ) : DotNetRunner {
     private var runningProcess: RunningProcess? = null
 
@@ -160,21 +161,17 @@ public class JvmDotNetRunner(
             }
         }
 
-    override suspend fun info(): Result<String> =
-        processExecutor
-            .execute(listOf(dotNetCommand, "--info"))
+    private suspend fun queryHost(option: String): Result<String> {
+        val host = tools()
+        return processExecutor
+            .execute(listOf(host.cli, option), environment = host.environment)
             .map { it.stdout.ifBlank { it.stderr } }
+    }
+
+    override suspend fun info(): Result<String> = queryHost("--info")
 
     override suspend fun listSdks(): Result<List<String>> =
-        processExecutor
-            .execute(listOf(dotNetCommand, "--list-sdks"))
-            .map { result ->
-                result.stdout
-                    .lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .toList()
-            }
+        queryHost("--list-sdks").map { output -> output.lines().map { it.trim() }.filter { it.isNotEmpty() } }
 
     override fun cancel() {
         runningProcess?.kill()
@@ -186,21 +183,22 @@ public class JvmDotNetRunner(
         buildArgs: MutableList<String>.() -> Unit,
     ): Result<Flow<DotNetOutput>> =
         runCatching {
-            val args = mutableListOf(dotNetCommand).apply(buildArgs)
+            val host = tools()
+            val args = mutableListOf(host.cli).apply(buildArgs)
             logger.debug { "Running: ${args.joinToString(" ")}" }
 
             val config =
                 ProcessConfig(
                     command = args,
                     workingDirectory = workingDirectory,
-                    environment = mapOf("DOTNET_CLI_UI_LANGUAGE" to "en"),
+                    environment = host.environment + mapOf("DOTNET_CLI_UI_LANGUAGE" to "en"),
                 )
 
             val process = processExecutor.start(config).getOrThrow()
             runningProcess = process
 
             flow {
-                emit(DotNetOutput.CommandStarted(dotNetCommand, args.drop(1)))
+                emit(DotNetOutput.CommandStarted(host.cli, args.drop(1)))
                 emitOperationStarted(args)
 
                 val startTime = System.currentTimeMillis()

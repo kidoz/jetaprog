@@ -45,6 +45,7 @@ public actual class LanguageServerManager {
                 TransportConfig.Stdio(
                     command = config.command,
                     workingDirectory = config.workingDirectory,
+                    environment = config.environment,
                 )
             val transport = StdioTransport(transportConfig)
 
