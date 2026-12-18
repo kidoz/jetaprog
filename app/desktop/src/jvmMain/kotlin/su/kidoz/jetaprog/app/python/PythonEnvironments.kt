@@ -96,6 +96,14 @@ internal class PythonEnvironments(
             var directory = active?.parentFile
             while (directory != null && directory != base && directory.toPath().startsWith(base.toPath())) {
                 if (directory.path == owner.project.rootPath) break
+                if (directory.resolve(".venv/pyvenv.cfg").isFile ||
+                    directory.resolve("venv/pyvenv.cfg").isFile ||
+                    directory.resolve("setup.py").isFile ||
+                    directory.resolve("uv.lock").isFile ||
+                    directory.resolve("poetry.lock").isFile
+                ) {
+                    return@withContext projects.read(directory.path)
+                }
                 if (directory.resolve("pyproject.toml").isFile) {
                     val nested = projects.read(directory.path)
                     if (nested.isProject || nested.errors.isNotEmpty()) return@withContext nested

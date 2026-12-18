@@ -95,6 +95,7 @@ import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
 import su.kidoz.jetaprog.app.python.PythonEnvironments
 import su.kidoz.jetaprog.app.python.PythonIntent
+import su.kidoz.jetaprog.app.python.PythonServers
 import su.kidoz.jetaprog.app.python.PythonTools
 import su.kidoz.jetaprog.app.quickfix.KotlinQuickFixService
 import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
@@ -731,15 +732,10 @@ public class ProjectSession(
             BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
             BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) { JavaScriptTypeScriptPlugin() },
             BundledPlugin(PythonPlugin.descriptor()) {
-                languageRegistry.expectSettings("pyright")
-                languageRegistry.expectSettings("pylsp")
-                PythonPlugin { path ->
-                    tools.value
-                        ?.state
-                        ?.value
-                        ?.environment
-                        ?.ruffFor(path)
-                }
+                PythonPlugin(
+                    startProjectServers = { pythonServers.start(sessionScope) },
+                    ruffForDocument = { path -> pythonServers.ruffFor(path) },
+                )
             },
             BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
             BundledPlugin(RustPlugin.descriptor()) { RustPlugin() },
@@ -994,6 +990,9 @@ public class ProjectSession(
         ConfigurationManager(configurationStorage)
 
     private val pythonEnvironments by lazy { PythonEnvironments(projectPath, fileSystem, processExecutor) }
+    private val pythonServers: PythonServers by lazy {
+        PythonServers(languageRegistry, pythonEnvironments, projectPlugins.idleMillis)
+    }
     internal val pythonEnabled =
         MutableStateFlow(PYTHON_ID !in settingsService.getCurrentSettings().plugins.disabledPlugins)
     private val tools = MutableStateFlow<PythonTools?>(null)
@@ -1035,12 +1034,7 @@ public class ProjectSession(
         PythonTools(
             pythonEnvironments,
             processExecutor,
-            configure = { interpreter ->
-                val python = interpreter?.let { mapOf("pythonPath" to it) }.orEmpty()
-                languageRegistry.configureServer("pyright", mapOf("python" to python))
-                val jedi = interpreter?.let { mapOf("environment" to it) }.orEmpty()
-                languageRegistry.configureServer("pylsp", mapOf("pylsp" to mapOf("plugins" to mapOf("jedi" to jedi))))
-            },
+            refreshServers = { pythonServers.refresh() },
             dispatchConfiguration = configurationViewModel::dispatch,
         )
 
@@ -1434,7 +1428,12 @@ public class ProjectSession(
                 refreshPluginScope()
             }
             if (pythonEnabled.value && changed.name in pythonInputs) {
-                tools.value?.dispatch(PythonIntent.Refresh)
+                val model = tools.value
+                if (model != null) {
+                    model.dispatch(PythonIntent.Refresh)
+                } else if (languageRegistry.openDocuments.value.containsValue("python")) {
+                    pythonServers.refresh()
+                }
             }
             if (!event.isDirectory && !dotNet.explicitSelection && isJavaBuildFile(event.path)) {
                 if (!event.path.endsWith("pom.xml")) javaLevelIndex.gradleChanged()

@@ -133,7 +133,7 @@ internal fun PythonEnvironment.operations(
 internal class PythonTools(
     private val environments: PythonEnvironments,
     private val executor: ProcessExecutor,
-    private val configure: suspend (String?) -> Unit,
+    private val refreshServers: () -> Unit,
     private val dispatchConfiguration: (ConfigurationIntent) -> Unit,
 ) : MviViewModel<PythonIntent, PythonToolsState, Effect>(PythonToolsState()) {
     private var operation: Job? = null
@@ -151,7 +151,7 @@ internal class PythonTools(
                         open = false,
                     )
                 }
-                refresh()
+                refresh(onFocus = true)
             }
 
             is PythonIntent.Show -> {
@@ -184,7 +184,8 @@ internal class PythonTools(
         }
     }
 
-    private fun refresh() {
+    private fun refresh(onFocus: Boolean = false) {
+        if (!onFocus) refreshServers()
         resolution?.cancel()
         val path = currentState.path ?: return
         resolution =
@@ -192,7 +193,6 @@ internal class PythonTools(
                 try {
                     val env = environments.resolve(environments.locate(path))
                     updateState { copy(environment = env) }
-                    configure(env.executable)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {

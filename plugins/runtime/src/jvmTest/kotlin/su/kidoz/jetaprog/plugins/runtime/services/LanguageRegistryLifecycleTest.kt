@@ -4,20 +4,88 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.plugins.api.services.TextDocument
+import su.kidoz.jetaprog.plugins.support.DiagnosticsListener
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.plugins.support.LanguageServerManager
 import su.kidoz.jetaprog.plugins.support.LspLanguageServer
 import su.kidoz.jetaprog.plugins.support.LspServerConfig
 import su.kidoz.jetaprog.plugins.support.formatters.CodeFormatter
+import su.kidoz.jetaprog.settings.SettingsService
+import su.kidoz.jetaprog.settings.model.AllSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class LanguageRegistryLifecycleTest {
+    @Test
+    fun projectServersOnlySeeTheirOwnBuffersRequestsAndDiagnostics() =
+        runTest {
+            val manager = mockk<LanguageServerManager>()
+            val settings = mockk<SettingsService>()
+            every { settings.getCurrentSettings() } returns AllSettings.DEFAULT
+            val registry = LanguageRegistry(manager, settings)
+            val a = "file:///repo/main.py"
+            val b = "file:///repo/sub/main.py"
+            val reports = mutableListOf<String>()
+            registry.onDiagnostics { source, uri, _ -> reports += "$source $uri" }
+            registry.notifyDocumentOpened(a, "python", "a")
+            registry.notifyDocumentOpened(b, "python", "b")
+            registry.routeDocuments("python", mapOf(a to "/repo", b to "/repo/sub"))
+
+            suspend fun attach(root: String): Pair<LspLanguageServer, DiagnosticsListener> {
+                val config = LspServerConfig("pyright $root", "python", listOf("pyright"), documentScope = root)
+                val server = mockk<LspLanguageServer>(relaxed = true)
+                every { server.config } returns config
+                val diagnostics = slot<DiagnosticsListener>()
+                every { server.onDiagnostics(capture(diagnostics)) } returns Unit
+                coEvery { manager.startServer(config, any()) } returns server
+                registry.registerLspServer(config, "file://$root")
+                return server to diagnostics.captured
+            }
+            val (outer, emitOuter) = attach("/repo")
+            val (inner, emitInner) = attach("/repo/sub")
+            registry.notifyDocumentChanged(b, "python", "unsaved")
+            registry.notifyDocumentSaved(a, "python")
+            coVerify(exactly = 1) { outer.openDocument(a, "python", "a") }
+            coVerify(exactly = 0) { outer.openDocument(b, any(), any()) }
+            coVerify(exactly = 0) { outer.changeDocument(any(), any()) }
+            coVerify(exactly = 0) { inner.saveDocument(any(), any()) }
+            coVerify(exactly = 1) { inner.changeDocument(b, "unsaved") }
+            val doc = mockk<TextDocument>()
+            every { doc.uri } returns DocumentUri(b)
+            every { doc.languageId } returns LanguageId.PYTHON
+            val outerHover = outer.createHoverProvider()
+            val innerHover = inner.createHoverProvider()
+            registry.provideHover(doc, TextPosition(0, 0))
+            registry.provideDocumentSymbols("python", b)
+            coVerify(exactly = 0) { outerHover.provideHover(any(), any()) }
+            coVerify(exactly = 1) { innerHover.provideHover(doc, any()) }
+            coVerify(exactly = 0) { outer.documentSymbols(any()) }
+            coVerify(exactly = 1) { inner.documentSymbols(b) }
+            emitOuter(b, emptyList())
+            emitInner(b, emptyList())
+            assertEquals(listOf("pyright /repo/sub $b"), reports)
+
+            registry.routeDocuments("python", mapOf(a to "/repo", b to "/repo"))
+            coVerify(exactly = 1) { inner.closeDocument(b) }
+            coVerify(exactly = 1) { outer.openDocument(b, "python", "unsaved") }
+            reports.clear()
+            emitInner(b, emptyList())
+            emitOuter(b, emptyList())
+            assertEquals(listOf("pyright /repo $b"), reports)
+            registry.notifyDocumentClosed(b, "python")
+            coVerify(exactly = 1) { outer.closeDocument(b) }
+            coVerify(exactly = 1) { inner.closeDocument(b) }
+        }
+
     @Test
     fun attachingServerReceivesCurrentBuffersOnceAndSkipsClosedFiles() =
         runTest {

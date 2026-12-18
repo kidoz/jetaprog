@@ -67,6 +67,10 @@ public data class LspServerConfig(
     val pullDiagnostics: Boolean = false,
     /** Environment overrides for the language server process. */
     val environment: Map<String, String> = emptyMap(),
+    /** When set, serve only documents assigned to this project by the registry. */
+    val documentScope: String? = null,
+    /** Workspace configuration available during initialization. */
+    val settings: Map<String, Any?>? = null,
 )
 
 /**
@@ -236,6 +240,7 @@ public class LspLanguageServer(
     public suspend fun closeDocument(uri: String) {
         documentVersions.remove(uri)
         documentContents.remove(uri)
+        documentDiagnostics.remove(uri)
         client.didClose(
             DidCloseTextDocumentParams(
                 textDocument = TextDocumentIdentifier(uri = uri),

@@ -98,6 +98,8 @@ public data class RegisteredProvider<T>(
     val selector: DocumentSelector? = null,
     /** Typed characters that should invoke this provider, on top of the editor defaults. */
     val triggerCharacters: Set<Char> = emptySet(),
+    /** Restrict external providers to the documents owned by their server. */
+    val accepts: ((String) -> Boolean)? = null,
 )
 
 /**
@@ -236,8 +238,9 @@ public class HybridLanguageProvider(
     public fun registerLspCompletionProvider(
         provider: CompletionProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         completionProviders.add(registered)
         completionProviders.sortByDescending { it.priority }
         return Disposable { completionProviders.remove(registered) }
@@ -249,8 +252,9 @@ public class HybridLanguageProvider(
     public fun registerLspHoverProvider(
         provider: HoverProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         hoverProviders.add(registered)
         hoverProviders.sortByDescending { it.priority }
         return Disposable { hoverProviders.remove(registered) }
@@ -262,8 +266,9 @@ public class HybridLanguageProvider(
     public fun registerLspSignatureHelpProvider(
         provider: SignatureHelpProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         signatureHelpProviders.add(registered)
         signatureHelpProviders.sortByDescending { it.priority }
         return Disposable { signatureHelpProviders.remove(registered) }
@@ -275,8 +280,9 @@ public class HybridLanguageProvider(
     public fun registerLspDefinitionProvider(
         provider: DefinitionProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         definitionProviders.add(registered)
         definitionProviders.sortByDescending { it.priority }
         return Disposable { definitionProviders.remove(registered) }
@@ -288,8 +294,9 @@ public class HybridLanguageProvider(
     public fun registerLspReferencesProvider(
         provider: ReferencesProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         referencesProviders.add(registered)
         referencesProviders.sortByDescending { it.priority }
         return Disposable { referencesProviders.remove(registered) }
@@ -301,8 +308,9 @@ public class HybridLanguageProvider(
     public fun registerLspFormattingProvider(
         provider: FormattingProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         formattingProviders.add(registered)
         formattingProviders.sortByDescending { it.priority }
         return Disposable { formattingProviders.remove(registered) }
@@ -314,8 +322,9 @@ public class HybridLanguageProvider(
     public fun registerLspCodeActionProvider(
         provider: CodeActionProvider,
         priority: Int = -1,
+        accepts: ((String) -> Boolean)? = null,
     ): Disposable {
-        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority)
+        val registered = RegisteredProvider(provider, ProviderSource.Lsp, priority, accepts = accepts)
         codeActionProviders.add(registered)
         codeActionProviders.sortByDescending { it.priority }
         return Disposable { codeActionProviders.remove(registered) }
@@ -551,7 +560,8 @@ public class HybridLanguageProvider(
         document: TextDocument,
     ): List<RegisteredProvider<T>> =
         providers.filter { registered ->
-            registered.selector?.matches(document.languageId, document.uri.value) ?: true
+            registered.accepts?.invoke(document.uri.value) != false &&
+                registered.selector?.matches(document.languageId, document.uri.value) != false
         }
 
     private fun languageConfig(): LanguageConfig =

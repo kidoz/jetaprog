@@ -76,12 +76,18 @@ class PluginsPanelUiTest {
                 reports.value =
                     PluginReport(
                         idle.filterNot { it.id == PYTHON_ID } + active + metadata,
-                        listOf(ServerUsage("pyright", 123, 80)),
+                        listOf(
+                            ServerUsage("pyright · /repo/api", 123, 80),
+                            ServerUsage("pyright · /repo/jobs", 456, 29),
+                        ),
                         43,
                     )
             }
             onNodeWithText("${active.name}, Python metadata").assertIsDisplayed()
-            onNodeWithText("pyright · PID 123 · 80 ms CPU time").assertIsDisplayed()
+            val processes =
+                "pyright · /repo/api · PID 123 · 80 ms CPU time\n" +
+                    "pyright · /repo/jobs · PID 456 · 29 ms CPU time"
+            onNodeWithText(processes).assertIsDisplayed()
             onNodeWithText(loaded).assertDoesNotExist()
             onRoot().saveUiArtifacts("plugins-$theme")
             onNodeWithText("pyproject.toml · Active · Open pyproject.toml").performScrollTo().assertIsDisplayed()

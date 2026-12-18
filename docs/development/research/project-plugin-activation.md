@@ -28,8 +28,31 @@ decision. Opening a file can always establish demand outside the selected model.
   delay release. Disabling Python Language Support also disables its metadata
   plugin. Settings apply to open sessions. Project shutdown skips the timer.
 
-Python uses one editor server per session. Bundled classes stay on the desktop
-classpath.
+Bundled classes stay on the desktop classpath.
+
+### Python environments in a mixed solution
+
+[PythonServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/python/PythonServers.kt)
+uses the same project and interpreter resolver as Python tools. Open Python
+files determine which roots need editor servers. For example, opening
+`api/main.py` and `jobs/main.py` with separate project manifests or virtual
+environments starts two Pyright processes. Each receives its own working
+directory, workspace URI and interpreter. If Pyright cannot start for a
+project, JetaProg tries pylsp for that project.
+
+- Files with the same owning root share a process. Members of a detected uv
+  workspace share their workspace environment. A standalone file with no
+  project markers falls back to the open workspace.
+- Each server receives only its assigned open buffers. Moving a document to
+  another owner sends its current text, including unsaved edits. Editor
+  requests and diagnostics follow that assignment. Workspace symbol searches
+  still query all running servers.
+- Changing the interpreter restarts the affected server. Switching focus
+  between files leaves the other environments alone. The Python tools panel
+  follows the focused file.
+- Closing the last tab for one root starts that server’s idle timeout. Reopening
+  a file before expiry reuses the process. **Settings → Plugins** lists the
+  server name, owning root, PID and available CPU time for each process.
 
 ## Configure automatic unloading
 
@@ -203,15 +226,19 @@ core. These short samples are useful for spotting large changes. They cannot
 establish a leak or a statistically significant speedup.
 
 [PluginServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginServerLiveTest.kt)
-requires `pyright-langserver` and `clangd` on PATH. It opens the same solution
+requires `pyright-langserver`, `clangd` and Python with the `venv` module
+on PATH (`python3` on Unix, `python` on Windows). It opens the same solution
 with unrelated Python and C files beside it. It verifies that no server starts
 until a document opens, that Pyright survives a brief idle period, exits after
 the last Python tab closes, and starts again on reopen. It also checks that
 both server processes exit after project close. The `PLUGIN_SERVER` log lines
 give the observed PIDs. A second check opens a workspace with the plugin
 timeout set to **Never**, closes a Python tab, then applies a one-second
-timeout and verifies that both Pyright and Python tools unload. The tests
-fail if the required server is missing.
+timeout and verifies that both Pyright and Python tools unload. A third
+check creates two temporary virtual environments without pip, verifies the
+interpreter and PID of each server, closes one file and queries symbols in
+the other. Reopening the closed file must start a new process while the
+other process stays alive.
 Both tasks are separate from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
@@ -394,7 +421,7 @@ invalidate stale results.
 ## Regression tests
 
 ```sh
-./gradlew :app:desktop:jvmTest --tests '*ProjectPluginsTest' \
+./gradlew :app:desktop:jvmTest --tests '*ProjectPluginsTest' --tests '*PythonServersTest' \
   :plugins:runtime:jvmTest --tests '*PluginLifecycleTest' --tests '*LanguageRegistryLifecycleTest' \
   :plugins:bundled:cfamily:jvmTest --tests '*CFamilyPluginTest'
 ```

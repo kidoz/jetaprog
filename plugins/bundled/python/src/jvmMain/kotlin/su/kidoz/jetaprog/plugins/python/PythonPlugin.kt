@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.plugins.python
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
@@ -25,10 +27,12 @@ private val logger = KotlinLogging.logger {}
  * - Code formatting
  */
 public class PythonPlugin(
+    private val startProjectServers: (() -> Job)? = null,
     private val ruffForDocument: (String) -> String? = { null },
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
+    private var projectServers: Job? = null
     private var client: LanguageClient? = null
 
     override suspend fun onActivate() {
@@ -71,49 +75,45 @@ public class PythonPlugin(
         val ruffProvider = RuffLintProvider(ruffForDocument = ruffForDocument)
         context.lint.registerProvider(ruffProvider).also { context.subscriptions.add(it) }
 
-        // Try to start Pyright language server if available
-        try {
-            val lspConfig =
-                LanguageServerConfig(
-                    name = "pyright",
-                    command = listOf("pyright-langserver"),
-                    args = listOf("--stdio"),
-                    documentSelector = selector,
-                    workingDirectory = workspacePath,
-                )
-            client = context.languages.startLanguageServer(lspConfig)
-            logger.info { "Pyright language server started" }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            logger.warn { "Failed to start Pyright: ${e.message}. Trying Pylsp..." }
-            try {
-                val pylspConfig =
-                    LanguageServerConfig(
-                        name = "pylsp",
-                        command = listOf("pylsp"),
-                        documentSelector = selector,
-                        workingDirectory = workspacePath,
-                    )
-                client = context.languages.startLanguageServer(pylspConfig)
-                logger.info { "Pylsp language server started" }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e2: Exception) {
-                logger.warn { "No Python language server available: ${e2.message}" }
+        projectServers = startProjectServers?.invoke()
+        if (projectServers == null) {
+            // Hosts without project routing use a single server for the workspace.
+            for ((name, command) in serverCommands) {
+                try {
+                    client =
+                        context.languages.startLanguageServer(
+                            LanguageServerConfig(
+                                name = name,
+                                command = command.take(1),
+                                args = command.drop(1),
+                                documentSelector = selector,
+                                workingDirectory = workspacePath,
+                            ),
+                        )
+                    break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    logger.warn { "Cannot start $name: ${error.message}" }
+                }
             }
         }
-
         logger.info { "Python plugin activated" }
     }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         client?.stop()
         client = null
         logger.info { "Deactivating Python plugin" }
     }
 
     public companion object {
+        /** Server commands in preference order, with the same fallback for each project. */
+        public val serverCommands: Map<String, List<String>> =
+            mapOf("pyright" to listOf("pyright-langserver", "--stdio"), "pylsp" to listOf("pylsp"))
+
         /** Metadata available before a project creates this plugin. */
         public fun descriptor(): PluginManifest =
             PluginManifest(
