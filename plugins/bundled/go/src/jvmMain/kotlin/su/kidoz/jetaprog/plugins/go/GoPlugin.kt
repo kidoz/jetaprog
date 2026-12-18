@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.go
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import su.kidoz.jetaprog.build.go.GoModuleParser
 import su.kidoz.jetaprog.build.go.GoOperation
 import su.kidoz.jetaprog.build.go.GoProject
@@ -20,8 +21,8 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.go.lint.GolangciLintProvider
 import su.kidoz.jetaprog.plugins.support.formatters.ExternalStdioFormatter
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
+import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
 private val logger = KotlinLogging.logger {}
 
@@ -45,50 +46,7 @@ public class GoPlugin(
     private val lintCommand: String = DEFAULT_LINT_COMMAND,
     private val goCommand: String = DEFAULT_GO_COMMAND,
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Go Language Support",
-                version = "1.0.0",
-                description = PLUGIN_DESCRIPTION,
-                activationEvents =
-                    listOf(
-                        "onLanguage:go",
-                        "workspaceContains:*.go",
-                        "workspaceContains:go.mod",
-                        "workspaceContains:go.work",
-                    ),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = LanguageId.GO.value,
-                                    extensions = GO_EXTENSIONS,
-                                    aliases = listOf("Go", "Golang"),
-                                ),
-                                LanguageContribution(
-                                    id = LanguageId.GO_MOD.value,
-                                    filenames = listOf("go.mod"),
-                                    aliases = listOf("Go Module"),
-                                ),
-                                LanguageContribution(
-                                    id = LanguageId.GO_WORK.value,
-                                    filenames = listOf("go.work"),
-                                    aliases = listOf("Go Workspace"),
-                                ),
-                                LanguageContribution(
-                                    id = LanguageId.GO_SUM.value,
-                                    filenames = listOf("go.sum"),
-                                    aliases = listOf("Go Checksum"),
-                                ),
-                            ),
-                        commands =
-                            COMMANDS.map { (id, title) ->
-                                CommandContribution(command = id, title = title, category = "Go")
-                            },
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private var languageClient: LanguageClient? = null
     private var runner: GoRunner? = null
@@ -191,7 +149,7 @@ public class GoPlugin(
                         workingDirectory = workspacePath,
                     ),
             )
-        context.subscriptions.add(FormatterRegistry.register(formatter))
+        context.subscriptions.add(context.formatters.register(formatter))
         context.languages
             .registerDocumentFormattingProvider(selector) { document, options ->
                 when (val result = formatter.format(document.getText(), options)) {
@@ -257,12 +215,62 @@ public class GoPlugin(
                     ),
                 )
             logger.info { "gopls started" }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             logger.warn { "gopls is unavailable: ${error.message}" }
         }
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Go Language Support",
+                version = "1.0.0",
+                description = PLUGIN_DESCRIPTION,
+                activationEvents =
+                    listOf(
+                        "onLanguage:go",
+                        "onLanguage:go.mod",
+                        "onLanguage:go.work",
+                        "workspaceContains:*.go",
+                        "workspaceContains:go.mod",
+                        "workspaceContains:go.work",
+                    ),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = LanguageId.GO.value,
+                                    extensions = GO_EXTENSIONS,
+                                    aliases = listOf("Go", "Golang"),
+                                ),
+                                LanguageContribution(
+                                    id = LanguageId.GO_MOD.value,
+                                    filenames = listOf("go.mod"),
+                                    aliases = listOf("Go Module"),
+                                ),
+                                LanguageContribution(
+                                    id = LanguageId.GO_WORK.value,
+                                    filenames = listOf("go.work"),
+                                    aliases = listOf("Go Workspace"),
+                                ),
+                                LanguageContribution(
+                                    id = LanguageId.GO_SUM.value,
+                                    filenames = listOf("go.sum"),
+                                    aliases = listOf("Go Checksum"),
+                                ),
+                            ),
+                        commands =
+                            COMMANDS.map { (id, title) ->
+                                CommandContribution(command = id, title = title, category = "Go")
+                            },
+                    ),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.go"
 

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.vala
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.build.meson.JvmMesonRunner
@@ -14,6 +15,7 @@ import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 
@@ -32,25 +34,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class ValaPlugin :
     BasePlugin(
-        manifest =
-            PluginManifest(
-                id = "su.kidoz.jetaprog.vala",
-                name = "Vala Language Support",
-                version = "1.0.0",
-                description = "Vala language support with Language Server integration",
-                activationEvents = listOf("onLanguage:vala", "workspaceContains:meson.build"),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "vala",
-                                    extensions = listOf(".vala", ".vapi"),
-                                    aliases = listOf("Vala", "vala"),
-                                ),
-                            ),
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private val processExecutor = JvmProcessExecutor()
     private var _mesonRunner: MesonRunner? = null
@@ -66,6 +50,8 @@ public class ValaPlugin :
      */
     public var mesonProject: MesonProject? = null
         private set
+
+    private var client: LanguageClient? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating Vala plugin" }
@@ -117,8 +103,10 @@ public class ValaPlugin :
                     documentSelector = selector,
                     workingDirectory = workspacePath,
                 )
-            context.languages.startLanguageServer(lspConfig)
+            client = context.languages.startLanguageServer(lspConfig)
             logger.info { "Vala Language Server started" }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             logger.warn { "Failed to start vala-language-server: ${e.message}. Trying vls..." }
             try {
@@ -129,8 +117,10 @@ public class ValaPlugin :
                         documentSelector = selector,
                         workingDirectory = workspacePath,
                     )
-                context.languages.startLanguageServer(vlsConfig)
+                client = context.languages.startLanguageServer(vlsConfig)
                 logger.info { "VLS started" }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e2: Exception) {
                 logger.warn { "No Vala language server available: ${e2.message}" }
             }
@@ -272,6 +262,8 @@ public class ValaPlugin :
         }
 
     override suspend fun onDeactivate() {
+        client?.stop()
+        client = null
         logger.info { "Deactivating Vala plugin" }
         _mesonRunner?.cancel()
         _mesonRunner = null
@@ -279,6 +271,27 @@ public class ValaPlugin :
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = "su.kidoz.jetaprog.vala",
+                name = "Vala Language Support",
+                version = "1.0.0",
+                description = "Vala language support with Language Server integration",
+                activationEvents = listOf("onLanguage:vala", "onLanguage:vapi", "workspaceContains:meson.build"),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = "vala",
+                                    extensions = listOf(".vala", ".vapi"),
+                                    aliases = listOf("Vala", "vala"),
+                                ),
+                            ),
+                    ),
+            )
+
         /** Default command to start the Vala Language Server. */
         public const val DEFAULT_COMMAND: String = "vala-language-server"
 

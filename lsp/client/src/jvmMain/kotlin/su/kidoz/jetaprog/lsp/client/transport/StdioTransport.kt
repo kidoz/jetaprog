@@ -154,6 +154,9 @@ private fun parseMessage(content: String): JsonRpcMessage {
 public class StdioTransport(
     private val config: TransportConfig.Stdio,
 ) : LspTransport {
+    /** OS identifier of this transport's live server, for project diagnostics. */
+    public val processId: Long? get() = process?.takeIf { it.isAlive }?.pid()
+
     private var process: Process? = null
     private var writer: BufferedWriter? = null
     private var input: BufferedInputStream? = null

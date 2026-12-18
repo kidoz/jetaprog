@@ -100,8 +100,33 @@ tasks.register<Test>("uiTest") {
 
 // Real provider calls are explicitly opt-in and use disposable Git checkouts.
 tasks.named<Test>("jvmTest") {
-    exclude("**/AgentRecoveryLiveTest*")
+    exclude("**/AgentRecoveryLiveTest*", "**/PluginStartupBenchmark*", "**/PluginServerLiveTest*")
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
+}
+
+// Keep wall-clock measurements and real external binaries out of the default test suite.
+val pluginChecks = mapOf("pluginBenchmark" to "PluginStartupBenchmark", "pluginServerTest" to "PluginServerLiveTest")
+pluginChecks.forEach { (task, suite) ->
+    tasks.register<Test>(task) {
+        group = "verification"
+        description =
+            if (task == "pluginBenchmark") {
+                "Measures C# project opening and idle resource use."
+            } else {
+                "Exercises real Pyright and clangd processes."
+            }
+        val desktopTests = tasks.named<Test>("jvmTest").get()
+        testClassesDirs = desktopTests.testClassesDirs
+        classpath = desktopTests.classpath
+        javaLauncher.set(desktopTests.javaLauncher)
+        useJUnitPlatform()
+        filter { includeTestsMatching("*$suite") }
+        maxParallelForks = 1
+        outputs.upToDateWhen { false }
+        testLogging.showStandardStreams = true
+        systemProperty("java.awt.headless", "true")
+        systemProperty("user.home", temporaryDir.resolve("home").absolutePath)
+    }
 }
 
 tasks.register<Test>("liveAgentRecoveryTest") {

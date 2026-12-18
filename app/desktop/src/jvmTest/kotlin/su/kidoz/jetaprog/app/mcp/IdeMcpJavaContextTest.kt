@@ -93,7 +93,7 @@ class IdeMcpJavaContextTest {
             val session = mockk<ProjectSession>()
             every { session.projectPath } returns root.path
             every { session.gitViewModel.state } returns MutableStateFlow(GitState())
-            every { session.gradleViewModel.state } returns MutableStateFlow(GradleState())
+            every { session.currentBuild() } returns GradleState()
             every { session.editorViewModel.state } returns
                 MutableStateFlow(
                     EditorState(activeDocumentUri = DocumentUri.file(path)),

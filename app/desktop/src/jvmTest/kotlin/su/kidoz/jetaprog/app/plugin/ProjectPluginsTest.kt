@@ -1,0 +1,221 @@
+package su.kidoz.jetaprog.app.plugin
+
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.app.viewmodel.ConfigurationViewModel
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.configuration.ConfigurationIntent
+import su.kidoz.jetaprog.configuration.ConfigurationManager
+import su.kidoz.jetaprog.configuration.ConfigurationStorage
+import su.kidoz.jetaprog.configuration.ConfigurationStorageData
+import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
+import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
+import su.kidoz.jetaprog.plugins.api.services.LanguageService
+import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
+import su.kidoz.jetaprog.plugins.python.PythonPlugin
+import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
+import su.kidoz.jetaprog.plugins.runtime.activation.LazyPluginActivator
+import su.kidoz.jetaprog.plugins.runtime.activation.PluginActivator
+import su.kidoz.jetaprog.plugins.runtime.context.ServiceContainer
+import su.kidoz.jetaprog.plugins.runtime.manager.BundledPlugin
+import su.kidoz.jetaprog.plugins.runtime.manager.JvmPluginManager
+import su.kidoz.jetaprog.plugins.runtime.services.WorkspaceServiceImpl
+import su.kidoz.jetaprog.plugins.rust.RustPlugin
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProjectPluginsTest {
+    @Test
+    fun pythonIsDemandDrivenAndCanReturnAfterReleaseOrDisable() =
+        runTest {
+            val services = mockk<ServiceContainer>(relaxed = true)
+            val client = mockk<LanguageClient>(relaxed = true)
+            val languages = mockk<LanguageService>(relaxed = true)
+            every { services.languages } returns languages
+            every { services.workspace.rootPath } returns "/demo"
+            coEvery { languages.startLanguageServer(any()) } returns client
+            val events = ActivationEventServiceImpl(services.workspace)
+            lateinit var manager: JvmPluginManager
+            val lazy =
+                LazyPluginActivator(
+                    events,
+                    mockk(relaxed = true),
+                    PluginActivator { manager.activatePlugin(it) },
+                    backgroundScope,
+                )
+            manager = JvmPluginManager(services, lazy)
+            var constructed = 0
+            val bundles =
+                listOf(
+                    BundledPlugin(PythonPlugin.descriptor()) {
+                        constructed++
+                        PythonPlugin()
+                    },
+                    BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
+                )
+            val documents =
+                MutableStateFlow(
+                    mapOf(
+                        "file:///demo/Program.cs" to "csharp",
+                        "file:///demo/Cargo.toml" to "toml",
+                    ),
+                )
+            val disabled = MutableStateFlow(emptySet<String>())
+            val host = ProjectPlugins(manager, bundles, idleMillis = 100)
+            val commands = MutableStateFlow(0)
+            host.start(backgroundScope, documents, disabled, commands, emptySet())
+            runCurrent()
+
+            suspend fun status(id: String) =
+                host.diagnostics
+                    .first()
+                    .single { it.id == id }
+                    .detail
+            assertTrue(status(PYTHON_ID).startsWith("Inactive"))
+            assertEquals(0, constructed)
+            assertTrue(manager.activePlugins.value.isEmpty())
+            documents.value = mapOf("file:///demo/pyproject.toml" to "toml")
+            runCurrent()
+            assertTrue(manager.isPluginActive(METADATA_ID))
+            assertTrue("Open pyproject.toml" in status(METADATA_ID))
+            coVerify(exactly = 0) { languages.startLanguageServer(any()) }
+
+            val first = mapOf("file:///demo/a.py" to "python")
+            documents.value = first + ("file:///demo/b.pyi" to "python")
+            runCurrent()
+            documents.value = first
+            advanceTimeBy(150)
+            assertEquals(1, constructed)
+            assertTrue("Open Python document" in status(PYTHON_ID))
+            assertTrue("Started in" in status(PYTHON_ID))
+            assertFalse(manager.isPluginActive(METADATA_ID))
+            documents.value = emptyMap()
+            advanceTimeBy(50)
+            documents.value = first
+            advanceTimeBy(150)
+            coVerify(exactly = 0) { client.stop() }
+            commands.value = 1
+            documents.value = emptyMap()
+            advanceTimeBy(150)
+            assertTrue(manager.isPluginActive(PYTHON_ID))
+            commands.value = 0
+            advanceTimeBy(150)
+            assertNull(manager.getPlugin(PYTHON_ID))
+            coVerify(exactly = 1) { client.stop() }
+            documents.value = first
+            runCurrent()
+            assertEquals(2, constructed)
+            disabled.value = setOf(PYTHON_ID)
+            runCurrent()
+            assertTrue(manager.manifests.isEmpty())
+            assertEquals("Disabled in settings", status(PYTHON_ID))
+            assertEquals("Required plugin disabled", status(METADATA_ID))
+            coVerify(exactly = 2) { client.stop() }
+            disabled.value = emptySet()
+            runCurrent()
+            assertTrue(manager.isPluginActive(PYTHON_ID))
+            coVerify(exactly = 3) { languages.startLanguageServer(any()) }
+            host.stop()
+            manager.shutdown()
+            coVerify(exactly = 3) { client.stop() }
+        }
+
+    @Test
+    fun configurationDiscoveryOnlyChecksPythonOnceThereIsEvidence() =
+        runTest {
+            val root = Files.createTempDirectory("plugin-configs").toFile()
+            val disk = JvmFileSystem()
+            var checks = 0
+            val files =
+                object : FileSystem by disk {
+                    override suspend fun exists(path: String): Boolean {
+                        if (path.endsWith(".py") || File(path).name in pythonInputs) checks++
+                        return disk.exists(path)
+                    }
+                }
+            val storage = mockk<ConfigurationStorage>()
+            coEvery { storage.load(any()) } returns Result.success(ConfigurationStorageData())
+            val scan = ProjectPluginScan(WorkspaceServiceImpl(files, root.path, mockk()), mockk(), emptyList())
+            var enabled = false
+            val vm =
+                ConfigurationViewModel(
+                    ConfigurationManager(storage),
+                    mockk(),
+                    mockk(),
+                    ConfigurationDiscovery(ProjectDetector(files)),
+                    mockk(),
+                    mockk(),
+                    discoverPython = { enabled },
+                )
+            try {
+                root.resolve("App.sln").createNewFile()
+                root.resolve("Program.cs").createNewFile()
+                enabled = scan.detect(null).python
+                vm.perform(ConfigurationIntent.Initialize(root.path))
+                assertEquals(0, checks)
+                root.resolve("main.py").createNewFile()
+                enabled = scan.detect(null).python
+                val result = vm.perform(ConfigurationIntent.Initialize(root.path))
+                assertTrue(result.configurations.any { it.id.value.startsWith("python:") })
+                val initial = checks
+                assertTrue(initial > 0)
+                vm.perform(ConfigurationIntent.RefreshPython)
+                assertEquals(initial * 2, checks)
+                enabled = false
+                val disabled = vm.perform(ConfigurationIntent.RefreshPython)
+                assertFalse(disabled.configurations.any { it.id.value.startsWith("python:") })
+                assertEquals(initial * 2, checks)
+            } finally {
+                vm.dispose()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun explicitSolutionExcludesSiblingProjectsAndEnvironmentContents() =
+        runTest {
+            val root = Files.createTempDirectory("plugin-features").toFile()
+            try {
+                root.resolve("App.sln").createNewFile()
+                root.resolve(".venv/lib").mkdirs()
+                root.resolve(".venv/lib/Cargo.toml").createNewFile()
+                root.resolve("tools").mkdir()
+                root.resolve("tools/main.py").createNewFile()
+                val scan =
+                    ProjectPluginScan(
+                        WorkspaceServiceImpl(JvmFileSystem(), root.path, mockk()),
+                        mockk(),
+                        listOf(DotNetPlugin.descriptor(), RustPlugin.descriptor(), PythonPlugin.descriptor()),
+                    )
+                val onlyDotNet = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
+                assertEquals(onlyDotNet, scan.detect(null))
+                root.resolve("pyproject.toml").createNewFile()
+                root.resolve("tools/Cargo.toml").createNewFile()
+                assertTrue(scan.detect(null).python)
+                assertTrue(RustPlugin.descriptor().id in scan.detect(null).plugins)
+                assertEquals(onlyDotNet, scan.detect(DotNetWorkspace(entry = root.resolve("App.sln").path)))
+                root.resolve("pyproject.toml").delete()
+                assertFalse(scan.detect(null).python)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+}

@@ -1,12 +1,15 @@
 package su.kidoz.jetaprog.plugins.support
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.lsp.client.LspClient
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
 import su.kidoz.jetaprog.lsp.client.transport.StdioTransport
 import su.kidoz.jetaprog.lsp.client.transport.TransportConfig
+import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -15,7 +18,14 @@ private val logger = KotlinLogging.logger {}
  */
 public actual class LanguageServerManager {
     private val mutex = Mutex()
-    private val servers = mutableMapOf<String, LspLanguageServerEntry>()
+    private val servers = ConcurrentHashMap<String, LspLanguageServerEntry>()
+
+    /** Initialized server processes still alive in this session, keyed by server name. */
+    public fun runningProcesses(): Map<String, Long> =
+        servers.entries
+            .mapNotNull { (name, entry) ->
+                entry.transport.processId?.let { name to it }
+            }.toMap()
 
     private data class LspLanguageServerEntry(
         val server: LspLanguageServer,
@@ -49,14 +59,14 @@ public actual class LanguageServerManager {
                 )
             val transport = StdioTransport(transportConfig)
 
-            // Start the transport
-            transport.start()
-
-            // Create client
             val client = LspClient(transport, clientConfig)
-
-            // Start the client (initializes the server)
-            client.start()
+            try {
+                transport.start()
+                client.start()
+            } catch (failure: Exception) {
+                withContext(NonCancellable) { client.stop() }
+                throw failure
+            }
 
             logger.info { "LSP server ${config.name} initialized" }
             logger.debug { "Server capabilities: ${client.serverCapabilities}" }

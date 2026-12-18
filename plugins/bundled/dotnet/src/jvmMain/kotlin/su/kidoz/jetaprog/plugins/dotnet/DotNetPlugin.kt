@@ -39,46 +39,7 @@ public class DotNetPlugin(
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val selection: (() -> DotNetWorkspace)? = null,
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = ".NET Language Support",
-                version = "1.0.0",
-                description = ".NET support with Roslyn LSP and dotnet CLI integration",
-                activationEvents =
-                    listOf(
-                        "onLanguage:csharp",
-                        "workspaceContains:*.sln",
-                        "workspaceContains:*.slnx",
-                        "workspaceContains:*.csproj",
-                        "workspaceContains:*.dplproj",
-                    ),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "csharp",
-                                    extensions = listOf(".cs", ".csx"),
-                                    aliases = listOf("C#", "csharp"),
-                                ),
-                                LanguageContribution(
-                                    id = "msbuild",
-                                    extensions =
-                                        listOf(
-                                            ".csproj",
-                                            ".fsproj",
-                                            ".vbproj",
-                                            ".dplproj",
-                                            ".props",
-                                            ".targets",
-                                            ".slnx",
-                                        ),
-                                    aliases = listOf("MSBuild", ".NET Project"),
-                                ),
-                            ),
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private val processExecutor = JvmProcessExecutor()
     private var _dotNetRunner: DotNetRunner? = null
@@ -293,6 +254,48 @@ public class DotNetPlugin(
             equals("--release", ignoreCase = true)
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = ".NET Language Support",
+                version = "1.0.0",
+                description = ".NET support with Roslyn LSP and dotnet CLI integration",
+                activationEvents =
+                    listOf(
+                        "onLanguage:csharp",
+                        "workspaceContains:*.sln",
+                        "workspaceContains:*.slnx",
+                        "workspaceContains:*.csproj",
+                        "workspaceContains:*.dplproj",
+                    ),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = "csharp",
+                                    extensions = listOf(".cs", ".csx"),
+                                    aliases = listOf("C#", "csharp"),
+                                ),
+                                LanguageContribution(
+                                    id = "msbuild",
+                                    extensions =
+                                        listOf(
+                                            ".csproj",
+                                            ".fsproj",
+                                            ".vbproj",
+                                            ".dplproj",
+                                            ".props",
+                                            ".targets",
+                                            ".slnx",
+                                        ),
+                                    aliases = listOf("MSBuild", ".NET Project"),
+                                ),
+                            ),
+                    ),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet"
     }

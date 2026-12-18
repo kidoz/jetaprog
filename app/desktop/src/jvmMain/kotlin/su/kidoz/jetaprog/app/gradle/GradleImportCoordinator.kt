@@ -56,9 +56,7 @@ public class GradleImportCoordinator(
     public val state: StateFlow<GradleSyncState> = mutableState.asStateFlow()
 
     /** Whether the workspace root declares a Gradle build. */
-    public suspend fun isGradleProject(): Boolean =
-        listOf("settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle")
-            .any { fileSystem.exists("$projectPath/$it") }
+    public suspend fun isGradleProject(): Boolean = hasGradleBuild(fileSystem, projectPath)
 
     /**
      * Imports the Gradle model only, without reconciliation.
@@ -131,3 +129,10 @@ public class GradleImportCoordinator(
         @SerialName("testRoots") val testRoots: List<String> = emptyList(),
     )
 }
+
+internal suspend fun hasGradleBuild(
+    fileSystem: FileSystem,
+    projectPath: String,
+): Boolean =
+    listOf("settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle")
+        .any { fileSystem.exists("$projectPath/$it") }

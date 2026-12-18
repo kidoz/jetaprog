@@ -1,9 +1,17 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.build.meson.MesonOptions
 import su.kidoz.jetaprog.build.meson.MesonProject
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
+import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -14,6 +22,33 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class CFamilyPluginTest {
+    @Test
+    fun clangdIsSharedOnlyWithinOneProjectSession() =
+        runTest {
+            fun window(client: LanguageClient): PluginContext {
+                val service = mockk<LanguageService>()
+                coEvery { service.startLanguageServer(any()) } returns client
+                return mockk { every { languages } returns service }
+            }
+
+            val first = mockk<LanguageClient>(relaxed = true)
+            val second = mockk<LanguageClient>(relaxed = true)
+            val a = window(first)
+            val b = window(second)
+            val options = ClangdOptions()
+            assertTrue(ClangdCoordinator.acquire(a, "/shared", "c", options))
+            assertTrue(ClangdCoordinator.acquire(a, "/shared", "cpp", options))
+            assertTrue(ClangdCoordinator.acquire(b, "/shared", "c", options))
+            val firstService = a.languages
+            coVerify(exactly = 1) { firstService.startLanguageServer(any()) }
+            ClangdCoordinator.release(a.languages, "c")
+            ClangdCoordinator.release(b.languages, "c")
+            coVerify(exactly = 0) { first.stop() }
+            coVerify(exactly = 1) { second.stop() }
+            ClangdCoordinator.release(a.languages, "cpp")
+            coVerify(exactly = 1) { first.stop() }
+        }
+
     @Test
     fun cPluginDeclaresTheCLanguageAndItsExtensions() {
         val manifest = CPlugin().manifest

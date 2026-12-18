@@ -63,7 +63,12 @@ internal class DotNetSession(
     private var refresh: Job? = null
     private var pendingFiles: Job? = null
 
+    /** Opening a folder may auto-select a build entry. Only explicit opens narrow the plugin scope. */
+    @Volatile var explicitSelection: Boolean = false
+        private set
+
     suspend fun initialize(file: String?) {
+        explicitSelection = file != null
         val selected = file ?: withContext(Dispatchers.IO) { preferences.get("entry", null) }
         val workspace = withContext(Dispatchers.Default) { discovery.scan(root, selected) }
         mutable.value = restored(workspace)
@@ -118,6 +123,7 @@ internal class DotNetSession(
                         }
                     currentCoroutineContext().ensureActive()
                     next.entry?.let { preferences.put("entry", it) }
+                    if (intent is DotNetIntent.Open) explicitSelection = true
                     mutable.value = next
                     changed(next)
                 }

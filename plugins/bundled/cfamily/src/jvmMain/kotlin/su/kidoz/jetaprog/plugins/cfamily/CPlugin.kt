@@ -20,7 +20,16 @@ import su.kidoz.jetaprog.plugins.api.PluginManifest
 public class CPlugin(
     cStandard: CStandard = CStandard.LATEST,
 ) : CFamilyPlugin(
-        manifest =
+        manifest = descriptor(),
+        languageId = LanguageId.C,
+        commandPrefix = "c",
+        extensions = CFamilyFiles.C_EXTENSIONS + CFamilyFiles.C_HEADER_EXTENSIONS,
+        aliases = listOf("C"),
+        cStandard = cStandard,
+    ) {
+    public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
             PluginManifest(
                 id = PLUGIN_ID,
                 name = "C Language Support",
@@ -53,14 +62,8 @@ public class CPlugin(
                                 CommandContribution("c.writeClangdConfig", "Write .clangd Config", CATEGORY),
                             ),
                     ),
-            ),
-        languageId = LanguageId.C,
-        commandPrefix = "c",
-        extensions = CFamilyFiles.C_EXTENSIONS + CFamilyFiles.C_HEADER_EXTENSIONS,
-        aliases = listOf("C"),
-        cStandard = cStandard,
-    ) {
-    public companion object {
+            )
+
         /** The plugin identifier used by the plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.c"
 

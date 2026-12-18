@@ -50,8 +50,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.plugin.PluginReport
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
@@ -86,6 +88,7 @@ public fun SettingsDialog(
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
     effectiveShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcuts,
+    pluginReports: Flow<PluginReport>? = null,
     javaSettings: (@Composable () -> Unit)? = null,
 ) {
     if (!state.isVisible) return
@@ -199,6 +202,7 @@ public fun SettingsDialog(
                                     onIntent = onIntent,
                                     panelShortcuts = effectiveShortcuts,
                                     javaSettings = javaSettings,
+                                    pluginReports = pluginReports,
                                     modifier =
                                         Modifier
                                             .weight(1f)
@@ -408,6 +412,7 @@ private fun SettingsPanel(
     onIntent: (SettingsIntent) -> Unit,
     panelShortcuts: Map<String, KeyboardShortcut>,
     javaSettings: (@Composable () -> Unit)?,
+    pluginReports: Flow<PluginReport>?,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -471,6 +476,7 @@ private fun SettingsPanel(
 
             SettingsCategory.PLUGINS -> {
                 PluginsPanel(
+                    reports = pluginReports,
                     settings = state.effectiveSettings.plugins,
                     onIntent = onIntent,
                 )

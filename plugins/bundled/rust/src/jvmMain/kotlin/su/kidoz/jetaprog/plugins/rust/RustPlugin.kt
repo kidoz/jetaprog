@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.rust
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.build.cargo.CargoOutput
@@ -15,6 +16,7 @@ import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 
@@ -35,25 +37,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class RustPlugin :
     BasePlugin(
-        manifest =
-            PluginManifest(
-                id = "su.kidoz.jetaprog.rust",
-                name = "Rust Language Support",
-                version = "1.0.0",
-                description = "Rust language support with rust-analyzer and Cargo integration",
-                activationEvents = listOf("onLanguage:rust", "workspaceContains:Cargo.toml"),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "rust",
-                                    extensions = listOf(".rs"),
-                                    aliases = listOf("Rust", "rust"),
-                                ),
-                            ),
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private val processExecutor = JvmProcessExecutor()
     private var _cargoRunner: CargoRunner? = null
@@ -69,6 +53,8 @@ public class RustPlugin :
      */
     public var cargoProject: CargoProject? = null
         private set
+
+    private var client: LanguageClient? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating Rust plugin" }
@@ -117,8 +103,10 @@ public class RustPlugin :
                     documentSelector = selector,
                     workingDirectory = workspacePath,
                 )
-            context.languages.startLanguageServer(lspConfig)
+            client = context.languages.startLanguageServer(lspConfig)
             logger.info { "rust-analyzer started" }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             logger.warn { "Failed to start rust-analyzer: ${e.message}" }
             logger.info { "Install rust-analyzer: rustup component add rust-analyzer" }
@@ -386,6 +374,8 @@ public class RustPlugin :
         }
 
     override suspend fun onDeactivate() {
+        client?.stop()
+        client = null
         logger.info { "Deactivating Rust plugin" }
         _cargoRunner?.cancel()
         _cargoRunner = null
@@ -393,6 +383,27 @@ public class RustPlugin :
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = "su.kidoz.jetaprog.rust",
+                name = "Rust Language Support",
+                version = "1.0.0",
+                description = "Rust language support with rust-analyzer and Cargo integration",
+                activationEvents = listOf("onLanguage:rust", "workspaceContains:Cargo.toml"),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = "rust",
+                                    extensions = listOf(".rs"),
+                                    aliases = listOf("Rust", "rust"),
+                                ),
+                            ),
+                    ),
+            )
+
         /** Default command to start rust-analyzer. */
         public const val DEFAULT_COMMAND: String = "rust-analyzer"
     }

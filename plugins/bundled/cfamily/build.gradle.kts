@@ -16,6 +16,10 @@ kotlin {
                 implementation(libs.coroutines.core)
             }
         }
+        jvmTest.dependencies {
+            implementation(libs.mockk)
+            implementation(libs.coroutines.test)
+        }
         jvmMain {
             dependencies {
                 implementation(projects.core.platform)

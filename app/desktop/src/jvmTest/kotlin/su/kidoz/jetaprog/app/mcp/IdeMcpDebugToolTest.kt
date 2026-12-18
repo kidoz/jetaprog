@@ -198,6 +198,7 @@ class IdeMcpDebugToolTest {
         val project = mockk<ProjectSession>()
         every { project.projectPath } returns projectPath
         every { project.debugViewModel } returns debug
+        every { project.currentDebug() } answers { debug.state.value }
         every { project.editorViewModel } returns editor
         return project
     }

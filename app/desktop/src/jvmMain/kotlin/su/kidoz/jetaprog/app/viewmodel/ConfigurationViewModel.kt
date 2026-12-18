@@ -60,16 +60,40 @@ import java.io.File
 /**
  * ViewModel for run configuration management.
  */
-public class ConfigurationViewModel(
+public class ConfigurationViewModel internal constructor(
     private val configurationManager: ConfigurationManager,
     private val processExecutor: ProcessExecutor,
-    private val gradleExecutionService: GradleExecutionService,
+    private val gradleExecutionService: Lazy<GradleExecutionService>,
     private val configurationDiscovery: ConfigurationDiscovery,
     private val executionOrchestrator: ExecutionOrchestrator,
-    private val debugService: DebugService,
-    private val dotNet: () -> DotNetWorkspace = { DotNetWorkspace() },
-    private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration = { config, _ -> config },
+    private val debugService: Lazy<DebugService>,
+    private val dotNet: () -> DotNetWorkspace,
+    private val discoverPython: () -> Boolean,
+    private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration,
 ) : MviViewModel<ConfigurationIntent, ConfigurationState, ConfigurationEffect>(ConfigurationState()) {
+    /** Construct a standalone configuration model with existing execution services. */
+    public constructor(
+        configurationManager: ConfigurationManager,
+        processExecutor: ProcessExecutor,
+        gradleExecutionService: GradleExecutionService,
+        configurationDiscovery: ConfigurationDiscovery,
+        executionOrchestrator: ExecutionOrchestrator,
+        debugService: DebugService,
+        dotNet: () -> DotNetWorkspace = { DotNetWorkspace() },
+        discoverPython: () -> Boolean = { true },
+        prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration = { config, _ -> config },
+    ) : this(
+        configurationManager,
+        processExecutor,
+        lazyOf(gradleExecutionService),
+        configurationDiscovery,
+        executionOrchestrator,
+        lazyOf(debugService),
+        dotNet,
+        discoverPython,
+        prepareTarget,
+    )
+
     private var projectPath: String = ""
     private var debugSessionId: String? = null
     private var executionSessionId: String? = null
@@ -271,7 +295,7 @@ public class ConfigurationViewModel(
 
         emitEffect(ConfigurationEffect.DebugConfigurationStarted(config))
 
-        debugService
+        debugService.value
             .startDebugSession(
                 configuration = debugTarget,
                 workspacePath = projectPath,
@@ -521,7 +545,8 @@ public class ConfigurationViewModel(
         val project = GradleProject(rootPath = projectPath)
         return try {
             var exitCode = 0
-            gradleExecutionService.runTask(project, settings.taskPath, args, settings.environment).collect { event ->
+            val gradle = gradleExecutionService.value
+            gradle.runTask(project, settings.taskPath, args, settings.environment).collect { event ->
                 when (event) {
                     is GradleExecutionEvent.Output -> {
                         val output = event.value
@@ -705,7 +730,7 @@ public class ConfigurationViewModel(
             }
         return try {
             var exitCode = 0
-            gradleExecutionService
+            gradleExecutionService.value
                 .runTask(GradleProject(rootPath = rootPath), settings.task, args, settings.environment)
                 .collect { event ->
                     when (event) {
@@ -1020,12 +1045,12 @@ public class ConfigurationViewModel(
         }
 
     private suspend fun stopConfiguration() {
-        gradleExecutionService.cancel()
+        if (gradleExecutionService.isInitialized()) gradleExecutionService.value.cancel()
         executionSessionId?.let(executionOrchestrator::stop)
         executionSessionId = null
         executionJob?.cancel(CancellationException("Run configuration stopped"))
         debugSessionId?.let { sessionId ->
-            debugService.stopSession(sessionId)
+            debugService.value.stopSession(sessionId)
             debugSessionId = null
         }
         updateState {
@@ -1176,7 +1201,7 @@ public class ConfigurationViewModel(
     private suspend fun createRecommendedConfiguration() {
         val recommendedType = detectRecommendedType()
         if (recommendedType == null) {
-            val suggested = configurationDiscovery.pythonConfigurations(projectPath).firstOrNull()
+            val suggested = pythonTargets().firstOrNull()
             if (suggested != null) {
                 val existing = currentState.configurations.firstOrNull { it.id == suggested.id }
                 return openDialog(existing ?: suggested.copy(id = ConfigurationId.generate()))
@@ -1819,9 +1844,12 @@ public class ConfigurationViewModel(
             }
         }
 
+    private suspend fun pythonTargets(): List<RunConfiguration> =
+        if (discoverPython()) configurationDiscovery.pythonConfigurations(projectPath) else emptyList()
+
     private suspend fun refreshPython() {
         if (projectPath.isBlank()) return
-        val newState = configurationManager.refreshPython(configurationDiscovery.pythonConfigurations(projectPath))
+        val newState = configurationManager.refreshPython(pythonTargets())
         updateState {
             copy(configurations = newState.configurations, activeConfigurationId = newState.activeConfigurationId)
         }
@@ -1853,6 +1881,8 @@ public class ConfigurationViewModel(
             configurationDiscovery.discoverConfigurations(
                 projectPath = projectPath,
                 existingNames = existingNames,
+                // Generated Python targets are reconciled exactly once below.
+                includePython = false,
             )
 
         // Add all discovered configurations

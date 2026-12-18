@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.CompletionProviderPreference
 import su.kidoz.jetaprog.settings.model.LanguageConfig
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Provider source indicating where a feature is provided from.
@@ -111,13 +112,13 @@ public class HybridLanguageProvider(
     private val config: HybridProviderConfig,
     private val settingsService: SettingsService,
 ) {
-    private val completionProviders = mutableListOf<RegisteredProvider<CompletionProvider>>()
-    private val hoverProviders = mutableListOf<RegisteredProvider<HoverProvider>>()
-    private val signatureHelpProviders = mutableListOf<RegisteredProvider<SignatureHelpProvider>>()
-    private val definitionProviders = mutableListOf<RegisteredProvider<DefinitionProvider>>()
-    private val referencesProviders = mutableListOf<RegisteredProvider<ReferencesProvider>>()
-    private val formattingProviders = mutableListOf<RegisteredProvider<FormattingProvider>>()
-    private val codeActionProviders = mutableListOf<RegisteredProvider<CodeActionProvider>>()
+    private val completionProviders = CopyOnWriteArrayList<RegisteredProvider<CompletionProvider>>()
+    private val hoverProviders = CopyOnWriteArrayList<RegisteredProvider<HoverProvider>>()
+    private val signatureHelpProviders = CopyOnWriteArrayList<RegisteredProvider<SignatureHelpProvider>>()
+    private val definitionProviders = CopyOnWriteArrayList<RegisteredProvider<DefinitionProvider>>()
+    private val referencesProviders = CopyOnWriteArrayList<RegisteredProvider<ReferencesProvider>>()
+    private val formattingProviders = CopyOnWriteArrayList<RegisteredProvider<FormattingProvider>>()
+    private val codeActionProviders = CopyOnWriteArrayList<RegisteredProvider<CodeActionProvider>>()
 
     /**
      * Register an in-process completion provider.

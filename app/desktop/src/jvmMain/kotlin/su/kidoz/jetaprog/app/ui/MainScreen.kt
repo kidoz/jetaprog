@@ -573,14 +573,20 @@ private fun MainScreenContent(
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
     val editorSettings by session.editorViewModel.settings.collectAsState()
-    val python by session.pythonTools.state.collectAsState()
+    val pythonEnabled by session.pythonEnabled.collectAsState()
+    val pythonTools by session.pythonTools.collectAsState()
+    val python = pythonTools?.state?.collectAsState()?.value
     val pythonPath =
         workspace.activeDocumentUri?.value?.filePath()?.takeIf {
-            workspace.languageId == LanguageId.PYTHON ||
-                File(it).name in setOf("pyproject.toml", "uv.lock", "poetry.lock", "uv.toml")
+            pythonEnabled && (
+                workspace.languageId == LanguageId.PYTHON ||
+                    File(it).name in setOf("pyproject.toml", "uv.lock", "poetry.lock", "uv.toml")
+            )
         }
-    LaunchedEffect(session, pythonPath) { session.pythonTools.dispatch(PythonIntent.Focus(pythonPath)) }
-    if (python.open) {
+    LaunchedEffect(session, pythonPath, workspace.languageId) {
+        session.focusPython(pythonPath?.takeIf { workspace.languageId == LanguageId.PYTHON })
+    }
+    if (python?.open == true) {
         PythonToolsDialog(
             state = python,
             dirty =
@@ -592,7 +598,7 @@ private fun MainScreenContent(
                 editor.value.content
                     .lineSequence()
                     .any { it.trimEnd() == "# /// script" },
-            dispatch = session.pythonTools::dispatch,
+            dispatch = { pythonTools?.dispatch(it) },
         )
     }
     val javaLevels by session.javaLevels.collectAsState()
@@ -650,14 +656,17 @@ private fun MainScreenContent(
     LaunchedEffect(terminalIds) {
         viewports.terminals.keys.retainAll(terminalIds.toSet())
     }
-    val build = session.gradleViewModel.state
+    val buildModel by session.buildPanel.current.collectAsState()
+    val build = buildModel?.state ?: session.initialBuild
     val gradleState by remember(build) {
         build.map { it.workspaceBuild() }.distinctUntilChanged()
     }.collectAsState(remember(build) { build.value.workspaceBuild() })
-    val gradleSyncState by session.gradleImportCoordinator.state.collectAsState()
+    val sync by session.gradleSync.current.collectAsState()
+    val gradleSyncState = sync?.state?.collectAsState()?.value ?: GradleSyncState.Idle
     val configurationState by session.configurationViewModel.state.collectAsState()
     val gitState by session.gitViewModel.state.collectAsState()
-    val debugState by session.debugViewModel.state.collectAsState()
+    val debugger by session.debugger.current.collectAsState()
+    val debugState = debugger?.state?.collectAsState()?.value ?: session.idleDebugState
     val openDebugLocation: (SourceLocation) -> Unit = { location ->
         session.editorViewModel.dispatch(
             EditorIntent.NavigateTo(
@@ -696,6 +705,12 @@ private fun MainScreenContent(
         )
     }
     val panelOnly = shortWorkspace && selectedBottomTab != null
+    LaunchedEffect(session, selectedActivityItem, selectedBottomTab) {
+        if (selectedActivityItem == ActivityBarItem.DEBUG || selectedBottomTab == BottomTab.DEBUGGER) {
+            session.debugger.activate()
+        }
+        if (selectedBottomTab == BottomTab.BUILD) session.requestGradle()
+    }
     LaunchedEffect(selectedBottomTab) {
         session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
     }
@@ -2133,10 +2148,10 @@ private fun MainScreenContent(
                                                     pythonPath,
                                                     editorState.content,
                                                     activeTab.isDirty,
-                                                    python.environment,
+                                                    python?.environment,
                                                 ) {
                                                     if (pythonPath != null && !activeTab.isDirty &&
-                                                        python.environment?.executable != null
+                                                        python?.environment?.executable != null
                                                     ) {
                                                         pytestTargets(pythonPath, editorState.content)
                                                     } else {
@@ -2147,7 +2162,7 @@ private fun MainScreenContent(
                                                 node,
                                                 debug,
                                                 ->
-                                                session.pythonTools.dispatch(PythonIntent.Launch(node, debug))
+                                                pythonTools?.dispatch(PythonIntent.Launch(node, debug))
                                             },
                                         )
                                     }
@@ -2391,8 +2406,8 @@ private fun MainScreenContent(
             WorkspaceStatusBar(
                 editor = editor,
                 javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
-                pythonLabel = if (pythonPath != null) python.environment?.label ?: "Python" else null,
-                onPythonClick = { session.pythonTools.dispatch(PythonIntent.Show(true)) },
+                pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
+                onPythonClick = { session.focusPython(pythonPath, show = true) },
                 onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
                 lineCache = lineCache,
                 showingEditor = showingEditor,
@@ -2458,6 +2473,7 @@ private fun MainScreenContent(
         // Settings Dialog
         SettingsDialog(
             state = settingsState,
+            pluginReports = session.pluginReports,
             javaSettings = {
                 val editable = settingsState.activeScope == SettingsScope.WORKSPACE
                 JavaSettingsPanel(
@@ -2472,9 +2488,7 @@ private fun MainScreenContent(
                     editable = editable && !settingsState.isLoading,
                     onIntent = app.settingsViewModel::dispatch,
                     sync =
-                        if (gradleSyncState is GradleSyncState.Failed ||
-                            gradleSyncState is GradleSyncState.Synchronized
-                        ) {
+                        if (gradleState.project != null && gradleSyncState != GradleSyncState.Syncing) {
                             session::syncGradleProject
                         } else {
                             null
@@ -3078,10 +3092,9 @@ private fun IntelliJMenuBar(
                     MenuEntry(
                         "Build Project",
                         enabled =
-                            gradleState.project?.tasks.orEmpty().any {
-                                it.path.removePrefix(":") ==
-                                    "build"
-                            },
+                            gradleState.project?.tasks?.let { tasks ->
+                                tasks.isEmpty() || tasks.any { it.path.removePrefix(":") == "build" }
+                            } == true,
                     ) {
                         session.gradleViewModel.dispatch(GradleIntent.RunTask("build"))
                         onOpenBuildTab()

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.kotlin
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -21,7 +22,7 @@ import su.kidoz.jetaprog.plugins.kotlin.providers.KotlinCompletionProvider
 import su.kidoz.jetaprog.plugins.kotlin.providers.KotlinPsiCompletionProvider
 import su.kidoz.jetaprog.plugins.kotlin.providers.KotlinSemanticCompletionProvider
 import su.kidoz.jetaprog.plugins.kotlin.providers.KotlinSemanticDefinitionProvider
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
+import su.kidoz.jetaprog.plugins.support.formatters.formatters
 import java.io.File
 
 private val logger = KotlinLogging.logger {}
@@ -42,25 +43,7 @@ public class KotlinPlugin(
     private val sharedSemanticAnalyzer: KotlinSemanticAnalyzer? = null,
     private val sharedSymbolIndex: KotlinSymbolIndex? = null,
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Kotlin Language Support",
-                version = "1.0.0",
-                description = "Kotlin language support including code completion, navigation, and formatting",
-                activationEvents = listOf("onLanguage:kotlin"),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "kotlin",
-                                    extensions = listOf(".kt", ".kts"),
-                                    aliases = listOf("Kotlin", "kt"),
-                                ),
-                            ),
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private var kotlinLanguageService: KotlinLanguageService? = null
     private var kotlinFormatter: KotlinFormatter? = null
@@ -164,7 +147,7 @@ public class KotlinPlugin(
         // Register formatting provider
         val formatter = KotlinFormatter()
         kotlinFormatter = formatter
-        FormatterRegistry.register(formatter)
+        context.subscriptions.add(context.formatters.register(formatter))
 
         context.languages
             .registerDocumentFormattingProvider(
@@ -234,6 +217,7 @@ public class KotlinPlugin(
             kotlinLanguageClient = client
             logger.info { "Kotlin LSP started with command '$command'" }
         }.onFailure { error ->
+            if (error is CancellationException) throw error
             logger.warn(error) { "Failed to start Kotlin LSP with command '$command'" }
         }
     }
@@ -266,6 +250,27 @@ public class KotlinPlugin(
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Kotlin Language Support",
+                version = "1.0.0",
+                description = "Kotlin language support including code completion, navigation, and formatting",
+                activationEvents = listOf("onLanguage:kotlin"),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = "kotlin",
+                                    extensions = listOf(".kt", ".kts"),
+                                    aliases = listOf("Kotlin", "kt"),
+                                ),
+                            ),
+                    ),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.kotlin"
 

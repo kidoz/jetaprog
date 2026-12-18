@@ -17,16 +17,22 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  */
 public class ProjectDetector(
     private val fileSystem: FileSystem,
-    private val pythonProjects: PythonProjects = PythonProjects(fileSystem),
+    pythonProjects: PythonProjects? = null,
+    pythonFactory: () -> PythonProjects = { PythonProjects(fileSystem) },
     private val dotNetWorkspace: (() -> DotNetWorkspace)? = null,
 ) {
+    private val pythonProjects by lazy { pythonProjects ?: pythonFactory() }
+
     /**
      * Detect all project types in the given directory.
      *
      * @param projectPath The root path to scan.
      * @return List of detected projects (a directory may contain multiple project types).
      */
-    public suspend fun detectProjects(projectPath: String): List<DetectedProject> {
+    public suspend fun detectProjects(
+        projectPath: String,
+        includePython: Boolean = true,
+    ): List<DetectedProject> {
         val detected = mutableListOf<DetectedProject>()
 
         // Check for Gradle project
@@ -42,7 +48,7 @@ public class ProjectDetector(
         detectMeson(projectPath)?.let { detected.add(it) }
 
         // Check for Python projects (Poetry, UV, pyproject.toml, setup.py)
-        detected.addAll(detectPython(projectPath))
+        if (includePython) detected.addAll(detectPython(projectPath))
 
         // Check for .NET projects (solution or project file)
         detectDotNet(projectPath)?.let { detected.add(it) }

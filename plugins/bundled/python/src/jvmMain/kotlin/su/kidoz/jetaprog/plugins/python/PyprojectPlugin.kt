@@ -32,13 +32,7 @@ import java.io.File
 /** Local pyproject assistance that works before Python or a language server is installed. */
 public class PyprojectPlugin :
     BasePlugin(
-        PluginManifest(
-            id = "su.kidoz.jetaprog.pyproject",
-            name = "Python project metadata",
-            version = "1.0.0",
-            description = "Completion, validation and script navigation in pyproject.toml",
-            activationEvents = listOf("onLanguage:toml"),
-        ),
+        descriptor(),
     ) {
     override suspend fun onActivate() {
         val selector = DocumentSelector(languages = listOf(LanguageId.TOML))
@@ -102,6 +96,18 @@ public class PyprojectPlugin :
     }
 
     override suspend fun onDeactivate(): Unit = Unit
+
+    public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = "su.kidoz.jetaprog.pyproject",
+                name = "Python project metadata",
+                version = "1.0.0",
+                description = "Completion, validation and script navigation in pyproject.toml",
+                activationEvents = listOf("onFileName:pyproject.toml"),
+            )
+    }
 }
 
 private fun isManifest(uri: String): Boolean = File(uri.filePath()).name == "pyproject.toml"

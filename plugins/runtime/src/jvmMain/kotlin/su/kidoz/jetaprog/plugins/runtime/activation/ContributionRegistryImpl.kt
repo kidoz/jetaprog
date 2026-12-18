@@ -14,7 +14,7 @@ private val logger = KotlinLogging.logger {}
 private data class PluginContributions(
     val manifest: PluginManifest,
     val disposables: DisposableCollection = DisposableCollection(),
-    var activated: Boolean = false,
+    @Volatile var activated: Boolean = false,
 )
 
 /**
@@ -53,12 +53,7 @@ public class ContributionRegistryImpl(
                     logger.info { "Stub command '$commandId' invoked, activating plugin '$pluginId'" }
                     onCommandActivation(commandId)
 
-                    // Re-execute the command now that the plugin should have registered the real handler
-                    // Note: The real handler should now be registered, so we need to call executeCommand
-                    // However, we need to be careful about recursion. The plugin's real handler
-                    // should have replaced this stub by now.
-                    if (pluginContributions.activated) {
-                        // CommandService exposes a vararg API; this boundary must adapt the handler list.
+                    if (pluginContributions.activated && commandService.hasCommand(commandId)) {
                         @Suppress("SpreadOperator")
                         commandService.executeCommand(commandId, *args.toTypedArray())
                     } else {
@@ -83,13 +78,10 @@ public class ContributionRegistryImpl(
             return
         }
 
+        // A missing handler must not recursively dispatch the stub. Registrations remove
+        // only their own handler, so disposing a replaced stub leaves the real one intact.
+        pluginContributions.disposables.dispose()
         pluginContributions.activated = true
-        logger.debug { "Marked contributions as activated for plugin: $pluginId" }
-
-        // Note: We don't dispose the stub command registrations here.
-        // The plugin's real command registration will override them.
-        // If the CommandService supports replacement, the stubs will be replaced.
-        // Otherwise, the stub will check `activated` flag and re-invoke.
     }
 
     override fun unregisterContributions(pluginId: String) {

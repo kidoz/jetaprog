@@ -25,19 +25,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class KotlinMultiplatformPlugin :
     BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Kotlin Multiplatform Support",
-                version = "1.0.0",
-                description = "Kotlin Multiplatform detection, target discovery, and Gradle task commands",
-                activationEvents =
-                    listOf(
-                        "workspaceContains:build.gradle",
-                        "workspaceContains:build.gradle.kts",
-                    ),
-                dependencies = mapOf(KotlinPlugin.PLUGIN_ID to "*"),
-            ),
+        manifest = descriptor(),
     ) {
     private var runner: GradleTaskRunner? = null
     private var project: GradleProject? = null
@@ -148,6 +136,25 @@ public class KotlinMultiplatformPlugin :
     }
 
     public companion object {
+        /** Cheap build-file evidence used before constructing Kotlin tooling. */
+        public fun appliesTo(script: String): Boolean =
+            KotlinMultiplatformBuildScript.appliesMultiplatformPlugin(script)
+
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Kotlin Multiplatform Support",
+                version = "1.0.0",
+                description = "Kotlin Multiplatform detection, target discovery, and Gradle task commands",
+                activationEvents =
+                    listOf(
+                        "workspaceContains:build.gradle",
+                        "workspaceContains:build.gradle.kts",
+                    ),
+                dependencies = mapOf(KotlinPlugin.PLUGIN_ID to "*"),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.kotlin.multiplatform"
 

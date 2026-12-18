@@ -126,6 +126,7 @@ private val logger = KotlinLogging.logger {}
  * @param activationEvents Service for firing activation triggers when documents open.
  * @param lintService Service running registered lint rules to produce editor diagnostics.
  * @param quickFixProvider Supplies quick fixes for the caret position (Alt+Enter).
+ * @param formatters Registry shared with the plugins in this project.
  * @param javaLevel Resolves the effective language level for Java completion and quick fixes.
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
@@ -145,6 +146,7 @@ public class EditorViewModel(
     private val pluginEditorService: EditorServiceImpl? = null,
     private val workspacePath: String? = null,
     completionStatistics: CompletionStatistics? = null,
+    private val formatters: FormatterRegistry = FormatterRegistry,
     private val javaLevel: (String) -> LanguageLevel? = { null },
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
     private val completionUsage = completionStatistics ?: CompletionStatistics()
@@ -223,11 +225,11 @@ public class EditorViewModel(
         BuiltinLexers.registerAll()
 
         // Register formatters
-        FormatterRegistry.register(KotlinFormatter())
-        FormatterRegistry.register(JsonFormatter())
-        FormatterRegistry.register(XmlFormatter())
-        FormatterRegistry.register(YamlFormatter())
-        FormatterRegistry.setDefaultFormatter(DefaultFormatter())
+        formatters.register(KotlinFormatter())
+        formatters.register(JsonFormatter())
+        formatters.register(XmlFormatter())
+        formatters.register(YamlFormatter())
+        formatters.setDefaultFormatter(DefaultFormatter())
 
         // Observe token changes from the layered highlighter
         viewModelScope.launch {
@@ -3880,7 +3882,7 @@ public class EditorViewModel(
         val version = currentState.documentVersion
         val content = currentState.content
         val language = currentState.languageId
-        val formatter = FormatterRegistry.getFormatter(language)
+        val formatter = formatters.getFormatter(language)
         if (formatter == null) {
             emitEffect(EditorEffect.FormattingFailed("No formatter available for ${language.displayName}"))
             return
@@ -3965,7 +3967,7 @@ public class EditorViewModel(
 
         viewModelScope.launch {
             // Fire language opened trigger (may activate pending plugins)
-            activationEvents?.fireLanguageOpened(languageId.value)
+            activationEvents?.fireLanguageOpened(languageId.value, File(uriValue.filePath()).name)
 
             registry?.notifyDocumentOpened(uriValue, languageId.value, content)
             pluginDocument(uri, languageId, content).let { document ->

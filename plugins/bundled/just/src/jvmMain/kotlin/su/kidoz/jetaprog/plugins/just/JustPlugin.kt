@@ -23,8 +23,8 @@ import su.kidoz.jetaprog.plugins.api.services.HoverProvider
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.support.formatters.ExternalStdioFormatter
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
+import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
 private val logger = KotlinLogging.logger {}
 
@@ -44,28 +44,7 @@ public class JustPlugin(
     private val justCommand: String = DEFAULT_JUST_COMMAND,
     private val platform: JustPlatform = currentPlatform(),
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "just",
-                version = "1.0.0",
-                description = PLUGIN_DESCRIPTION,
-                activationEvents =
-                    listOf(
-                        "onLanguage:just",
-                        "workspaceContains:justfile",
-                        "workspaceContains:.justfile",
-                        "workspaceContains:*.just",
-                    ),
-                contributes =
-                    Contributions(
-                        languages = listOf(languageContribution()),
-                        commands =
-                            COMMANDS.map { (id, title) ->
-                                CommandContribution(command = id, title = title, category = "just")
-                            },
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     /** Reads the justfiles of a project, for its features, its checks, and its commands. */
     private val loader = JustProjectLoader(fileSystem)
@@ -164,7 +143,7 @@ public class JustPlugin(
                 displayName = "just --fmt",
                 workingDirectory = workspacePath,
             )
-        keep(FormatterRegistry.register(formatter))
+        keep(context.formatters.register(formatter))
         keep(
             context.languages.registerDocumentFormattingProvider(selector) { document, options ->
                 when (val result = formatter.format(document.getText(), options)) {
@@ -190,6 +169,30 @@ public class JustPlugin(
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "just",
+                version = "1.0.0",
+                description = PLUGIN_DESCRIPTION,
+                activationEvents =
+                    listOf(
+                        "onLanguage:just",
+                        "workspaceContains:justfile",
+                        "workspaceContains:.justfile",
+                        "workspaceContains:*.just",
+                    ),
+                contributes =
+                    Contributions(
+                        languages = listOf(languageContribution()),
+                        commands =
+                            COMMANDS.map { (id, title) ->
+                                CommandContribution(command = id, title = title, category = "just")
+                            },
+                    ),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.just"
 

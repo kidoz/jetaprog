@@ -28,8 +28,9 @@ public class ConfigurationDiscovery(
     public suspend fun discoverConfigurations(
         projectPath: String,
         existingNames: Set<String> = emptySet(),
+        includePython: Boolean = true,
     ): List<RunConfiguration> {
-        val detectedProjects = projectDetector.detectProjects(projectPath)
+        val detectedProjects = projectDetector.detectProjects(projectPath, includePython)
         val configurations = mutableListOf<RunConfiguration>()
 
         for (project in detectedProjects) {

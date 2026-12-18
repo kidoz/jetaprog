@@ -9,6 +9,7 @@ import su.kidoz.jetaprog.editor.navigation.SearchScope
  * This implementation uses hash maps for O(1) exact lookups and
  * efficient prefix/pattern matching for incremental search.
  *
+ * @param prepareRead Populates the requested file or, for a null path, the workspace before a lookup.
  * @param openFilesProvider Returns the currently open file paths; backs the
  *   [SearchScope.OPEN_FILES] scope.
  * @param activeFileProvider Returns the active file path, if any; backs the
@@ -17,6 +18,7 @@ import su.kidoz.jetaprog.editor.navigation.SearchScope
 public class InMemorySymbolIndex(
     private val openFilesProvider: () -> Set<String> = { emptySet() },
     private val activeFileProvider: () -> String? = { null },
+    private val prepareRead: suspend (String?) -> Unit = {},
 ) : SymbolIndex {
     private val lock = Any()
 
@@ -35,10 +37,19 @@ public class InMemorySymbolIndex(
     override val fileCount: Int
         get() = synchronized(lock) { fileToSymbols.size }
 
+    private suspend fun prepare(scope: SearchScope) {
+        when (scope) {
+            SearchScope.FILE -> activeFileProvider()?.let { prepareRead(it) }
+            SearchScope.OPEN_FILES -> openFilesProvider().forEach { prepareRead(it) }
+            else -> prepareRead(null)
+        }
+    }
+
     override suspend fun findByName(
         name: String,
         scope: SearchScope,
     ): List<IndexedSymbol> {
+        prepare(scope)
         val lowerName = name.lowercase()
         return synchronized(lock) {
             (nameIndex[lowerName]?.toList() ?: emptyList())
@@ -54,6 +65,7 @@ public class InMemorySymbolIndex(
     ): List<IndexedSymbol> {
         if (prefix.isEmpty()) return emptyList()
 
+        prepare(scope)
         val lowerPrefix = prefix.lowercase()
         val results = mutableListOf<IndexedSymbol>()
 
@@ -84,6 +96,7 @@ public class InMemorySymbolIndex(
     ): List<IndexedSymbolMatch> {
         if (pattern.isEmpty() || limit <= 0) return emptyList()
 
+        prepare(scope)
         val matcher = PatternMatcher(pattern)
         val results = mutableListOf<IndexedSymbolMatch>()
         val active = if (scope == SearchScope.FILE) activeFileProvider() else null
@@ -120,6 +133,7 @@ public class InMemorySymbolIndex(
         scope: SearchScope,
         limit: Int,
     ): List<IndexedSymbol> {
+        prepare(scope)
         val results = mutableListOf<IndexedSymbol>()
 
         synchronized(lock) {
@@ -138,17 +152,15 @@ public class InMemorySymbolIndex(
         return results
     }
 
-    override suspend fun getFileSymbols(filePath: String): List<IndexedSymbol> =
-        synchronized(lock) {
-            fileToSymbols[filePath]
-                ?.sortedBy { it.offset }
-                .orEmpty()
-        }
+    override suspend fun getFileSymbols(filePath: String): List<IndexedSymbol> {
+        prepareRead(filePath)
+        return synchronized(lock) { fileToSymbols[filePath]?.sortedBy { it.offset }.orEmpty() }
+    }
 
-    override suspend fun getIndexedFiles(): List<String> =
-        synchronized(lock) {
-            fileToSymbols.keys.toList()
-        }
+    override suspend fun getIndexedFiles(): List<String> {
+        prepareRead(null)
+        return synchronized(lock) { fileToSymbols.keys.toList() }
+    }
 
     override fun indexFile(
         filePath: String,

@@ -9,10 +9,12 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -23,9 +25,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -41,6 +45,7 @@ import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.build.DotNetSession
+import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
@@ -53,22 +58,33 @@ import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
 import su.kidoz.jetaprog.app.gradle.TrustedGradleExecutionService
+import su.kidoz.jetaprog.app.gradle.hasGradleBuild
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
 import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.library.LibraryIntent
+import su.kidoz.jetaprog.app.library.LibraryStore
+import su.kidoz.jetaprog.app.library.LibraryViewModel
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.app.navigation.DiskFileContentProvider
 import su.kidoz.jetaprog.app.navigation.EmbeddedServerDocumentSync
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
+import su.kidoz.jetaprog.app.navigation.SessionIndex
 import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
+import su.kidoz.jetaprog.app.plugin.PYTHON_ID
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
+import su.kidoz.jetaprog.app.plugin.ProjectFeatures
+import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
+import su.kidoz.jetaprog.app.plugin.ProjectPlugins
+import su.kidoz.jetaprog.app.plugin.pluginReports
+import su.kidoz.jetaprog.app.plugin.pythonInputs
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
 import su.kidoz.jetaprog.app.python.PythonEnvironments
@@ -81,6 +97,7 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
+import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
@@ -100,10 +117,12 @@ import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.app.viewmodel.attentionSessions
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
 import su.kidoz.jetaprog.app.viewmodel.repositoryRelativePath
+import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.JvmGradleExecutionService
 import su.kidoz.jetaprog.build.gradle.importer.GradleClasspathResolver
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.filePath
@@ -111,6 +130,7 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
+import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.JvmConfigurationStorage
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
@@ -143,6 +163,7 @@ import su.kidoz.jetaprog.lsp.server.EmbeddedServerRegistry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
+import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
@@ -167,7 +188,7 @@ import su.kidoz.jetaprog.plugins.runtime.activation.ContributionRegistryImpl
 import su.kidoz.jetaprog.plugins.runtime.activation.LazyPluginActivator
 import su.kidoz.jetaprog.plugins.runtime.activation.PluginActivator
 import su.kidoz.jetaprog.plugins.runtime.context.ServiceContainer
-import su.kidoz.jetaprog.plugins.runtime.lifecycle.PluginState
+import su.kidoz.jetaprog.plugins.runtime.manager.BundledPlugin
 import su.kidoz.jetaprog.plugins.runtime.manager.JvmPluginManager
 import su.kidoz.jetaprog.plugins.runtime.services.CommandServiceImpl
 import su.kidoz.jetaprog.plugins.runtime.services.EditorServiceImpl
@@ -256,7 +277,9 @@ public class ProjectSession(
     }
 
     private val gradleExecutionService =
-        TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
+        lazy {
+            TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
+        }
     private val dotNetLocator = DotNetTools()
     private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
     private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope, dotNetTools)
@@ -308,7 +331,32 @@ public class ProjectSession(
      * Local Kotlin symbol index powering Go to Class/Symbol, file structure and
      * declaration navigation until a real language server is registered.
      */
-    private val kotlinSymbolIndex: KotlinSymbolIndex = KotlinSymbolIndex()
+    private val kotlinSymbolIndex = KotlinSymbolIndex(fileSystem, ::prepareKotlinRead)
+    internal val kotlinIndex =
+        SessionIndex(
+            sessionScope,
+            scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
+            update = { path ->
+                if (indexableFile(path)) kotlinSymbolIndex.indexFile(path) else kotlinSymbolIndex.removeFile(path)
+            },
+        )
+
+    private suspend fun prepareKotlinRead(path: String?) {
+        if (path == null) {
+            if (projectPlugins.features.value.kotlin || kotlinIndex.started) kotlinIndex.prepare(null)
+        } else if (isKotlinSource(path)) {
+            kotlinIndex.prepare(path)
+        }
+    }
+
+    private fun isKotlinSource(path: String): Boolean = path.endsWith(".kt") || path.endsWith(".kts")
+
+    private suspend fun indexableFile(path: String): Boolean {
+        if (WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return false
+        val root = fileSystem.canonicalize(projectPath).getOrNull() ?: return false
+        val file = fileSystem.canonicalize(path).getOrNull() ?: return false
+        return isCanonicalPathInside(root, file) && fileSystem.isFile(file)
+    }
 
     /**
      * Classpath-aware Kotlin semantic analyzer shared between the Kotlin plugin
@@ -325,6 +373,7 @@ public class ProjectSession(
      */
     private val workspaceSymbolIndex =
         InMemorySymbolIndex(
+            prepareRead = ::prepareWorkspaceRead,
             // The index stores plain paths while tabs expose file:// URIs; compare like with like.
             openFilesProvider = {
                 editorViewModel.state.value.tabs
@@ -351,7 +400,26 @@ public class ProjectSession(
             registerExtractor(JustSymbolExtractor())
         }
 
-    private val workspaceSymbolIndexService = WorkspaceSymbolIndexService(workspaceSymbolIndexer)
+    private val workspaceSymbolIndexService = WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem)
+    internal val workspaceIndex =
+        SessionIndex(
+            sessionScope,
+            scan = { workspaceSymbolIndexService.indexWorkspace(projectPath) },
+            update = { path ->
+                if (indexableFile(
+                        path,
+                    )
+                ) {
+                    workspaceSymbolIndexService.indexFile(path)
+                } else {
+                    workspaceSymbolIndex.removeFile(path)
+                }
+            },
+        )
+
+    private suspend fun prepareWorkspaceRead(path: String?) {
+        if (path == null || workspaceSymbolIndexer.canIndex(path)) workspaceIndex.prepare(path)
+    }
 
     private val indexedSymbolSearch = IndexedSymbolSearch(workspaceSymbolIndex, kotlinSymbolIndex)
 
@@ -434,7 +502,7 @@ public class ProjectSession(
         CommandPaletteViewModel(
             listCommandIds = { commandService.getCommands() },
             listManifests = {
-                pluginManager.installedPlugins.value.mapNotNull { pluginManager.getPlugin(it.id)?.manifest }
+                pluginManager.manifests
             },
             executeCommand = { id -> commandService.executeCommand(id) },
         )
@@ -610,6 +678,78 @@ public class ProjectSession(
         )
     }
 
+    private val bundles by lazy {
+        listOf(
+            BundledPlugin(KotlinPlugin.descriptor()) {
+                KotlinPlugin(
+                    classpathProvider = { kotlinClasspathResolver?.workspaceClasspath().orEmpty() },
+                    sharedSemanticAnalyzer = kotlinSemanticAnalyzer,
+                    sharedSymbolIndex = kotlinSymbolIndex,
+                )
+            },
+            BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
+            BundledPlugin(CPlugin.descriptor()) { CPlugin() },
+            BundledPlugin(CppPlugin.descriptor()) { CppPlugin() },
+            BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(dotNetTools) { dotNet.state.value } },
+            BundledPlugin(EntityFrameworkPlugin.descriptor()) {
+                EntityFrameworkPlugin(dotNetTools) { dotNet.state.value.project(projectPath) }
+            },
+            BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin() },
+            BundledPlugin(GoPlugin.descriptor()) { GoPlugin() },
+            BundledPlugin(JavaPlugin.descriptor()) { JavaPlugin() },
+            BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
+            BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) { JavaScriptTypeScriptPlugin() },
+            BundledPlugin(PythonPlugin.descriptor()) {
+                languageRegistry.expectSettings("pyright")
+                languageRegistry.expectSettings("pylsp")
+                PythonPlugin { path ->
+                    tools.value
+                        ?.state
+                        ?.value
+                        ?.environment
+                        ?.ruffFor(path)
+                }
+            },
+            BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
+            BundledPlugin(RustPlugin.descriptor()) { RustPlugin() },
+            BundledPlugin(ValaPlugin.descriptor()) { ValaPlugin() },
+            BundledPlugin(JustPlugin.descriptor()) { JustPlugin(fileSystem) },
+        )
+    }
+
+    private val projectPlugins by lazy { ProjectPlugins(pluginManager, bundles) }
+    internal val pluginReports by lazy {
+        pluginReports(projectPlugins.diagnostics, languageServerManager, ::loadedFeatures)
+    }
+
+    internal fun loadedFeatures(): List<String> =
+        buildList {
+            if (debugger.current.value != null) add("Debugger")
+            if (gradleExecutionService.isInitialized()) add("Gradle")
+            if (tests.current.value != null) add("Test Explorer")
+            if (packages.current.value != null) add("NuGet")
+            if (workspaceIndex.started) add("Workspace index")
+            if (kotlinIndex.started) add("Kotlin index")
+            if (tools.value != null) add("Python tools")
+        }
+
+    private val pluginScan by lazy {
+        ProjectPluginScan(
+            workspaceService,
+            buildModelService,
+            bundles.map { it.manifest },
+        )
+    }
+    private val pluginRefresh = Channel<Unit>(Channel.CONFLATED)
+    private var pluginRefreshJob: Job? = null
+
+    private suspend fun scanPlugins(): ProjectFeatures =
+        pluginScan.detect(dotNet.state.value.takeIf { dotNet.explicitSelection })
+
+    private fun refreshPluginScope() {
+        pluginRefresh.trySend(Unit)
+    }
+
     private val pluginManager: JvmPluginManager by lazy {
         JvmPluginManager(serviceContainer, lazyActivator)
     }
@@ -627,7 +767,7 @@ public class ProjectSession(
             settingsService = settingsService,
             navigationService = navigationService,
             languageRegistry = languageRegistry,
-            activationEvents = activationEventService,
+            formatters = languageRegistry.formatters,
             lintService = lintService,
             quickFixProvider = kotlinQuickFixService,
             javaLevel = { path -> buildModelService.languageLevel(path, "java") },
@@ -644,22 +784,39 @@ public class ProjectSession(
     public val terminalViewModel: TerminalViewModel =
         TerminalViewModel(defaultWorkingDirectory = projectPath)
 
-    /**
-     * The Gradle view model.
-     */
-    public val gradleViewModel: GradleViewModel =
-        GradleViewModel(gradleExecutionService)
+    // Metadata keeps Build and Reload available before the user requests Gradle execution.
+    internal val initialBuild = MutableStateFlow(GradleState())
+    internal val buildPanel =
+        SessionFeature {
+            GradleViewModel(gradleExecutionService.value, initialBuild.value.project)
+        }
+    internal val gradleSync =
+        SessionFeature {
+            GradleImportCoordinator(projectPath, fileSystem, gradleExecutionService.value)
+        }
 
-    /**
-     * Imports the project structure from Gradle (Tooling API) and reconciles it
-     * against `.jetaprog` metadata to surface stale or missing modules.
-     */
-    public val gradleImportCoordinator: GradleImportCoordinator =
-        GradleImportCoordinator(
-            projectPath = projectPath,
-            fileSystem = fileSystem,
-            executionService = gradleExecutionService,
-        )
+    /** The build panel, created on the first build action. */
+    public val gradleViewModel: GradleViewModel get() = buildPanel.value
+
+    /** The project import coordinator, created only for a Gradle import. */
+    public val gradleImportCoordinator: GradleImportCoordinator get() = gradleSync.value
+
+    internal fun currentBuild(): GradleState =
+        buildPanel.current.value
+            ?.state
+            ?.value ?: initialBuild.value
+
+    private val gradleStartup =
+        lazy {
+            sessionScope.launch(start = CoroutineStart.LAZY) {
+                gradleViewModel.dispatch(GradleIntent.RefreshTasks)
+                loadGradleModel()
+            }
+        }
+
+    internal fun requestGradle() {
+        if (initialBuild.value.project != null && !dotNet.explicitSelection) gradleStartup.value.start()
+    }
 
     /**
      * Persistence for the `.jetaprog` project directory (workspace state, config files).
@@ -669,7 +826,7 @@ public class ProjectSession(
 
     /**
      * The Kotlin compile classpath derived from the Gradle import, populated
-     * asynchronously after the project opens. Fed to the Kotlin plugin for
+     * asynchronously on the first Gradle or JVM source request. Fed to the Kotlin plugin for
      * classpath-aware analysis.
      */
     @Volatile
@@ -691,29 +848,18 @@ public class ProjectSession(
     private var javaRefresh: Job? = null
 
     internal val dotNet: DotNetSession =
-        DotNetSession(projectPath, fileSystem, processExecutor, sessionScope, approveDotNet) { workspace ->
+        DotNetSession(
+            projectPath,
+            fileSystem,
+            processExecutor,
+            sessionScope,
+            approveDotNet,
             dotNetTools,
+        ) { workspace ->
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
-            val previous = languageServerManager.getServer("roslyn-language-server")
-            dotNetPlugin.synchronize(workspace)
-            val server = languageServerManager.getServer("roslyn-language-server")
-            if (server != null && server !== previous) {
-                // Sync can be requested after opening and editing a C# buffer.
-                withContext(Dispatchers.Main) {
-                    for (tab in editorViewModel.state.value.tabs) {
-                        val uri = tab.uri.value
-                        if (!uri.startsWith("file:") ||
-                            !(uri.endsWith(".cs", true) || uri.endsWith(".csx", true))
-                        ) {
-                            continue
-                        }
-                        val content = editorViewModel.openDocumentContent(uri.filePath()) ?: continue
-                        server.openDocument(uri, "csharp", content)
-                    }
-                }
-            }
+            (pluginManager.getPlugin(DotNetPlugin.PLUGIN_ID) as? DotNetPlugin)?.synchronize(workspace)
+            refreshPluginScope()
         }
-    private val dotNetPlugin: DotNetPlugin by lazy { DotNetPlugin { dotNet.state.value } }
 
     /** Shared Java compatibility context for ACP turns and MCP project queries. */
     internal fun javaAgentContext(files: List<String>): String? =
@@ -824,8 +970,36 @@ public class ProjectSession(
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
 
-    private val pythonEnvironments = PythonEnvironments(projectPath, fileSystem, processExecutor)
-    internal val pythonTools by lazy {
+    private val pythonEnvironments by lazy { PythonEnvironments(projectPath, fileSystem, processExecutor) }
+    internal val pythonEnabled =
+        MutableStateFlow(PYTHON_ID !in settingsService.getCurrentSettings().plugins.disabledPlugins)
+    private val tools = MutableStateFlow<PythonTools?>(null)
+    internal val pythonTools = tools.asStateFlow()
+    private var releaseTools: Job? = null
+
+    /** Called on the editor dispatcher. Metadata files resolve an environment only on explicit request. */
+    internal fun focusPython(
+        path: String?,
+        show: Boolean = false,
+    ) {
+        releaseTools?.cancel()
+        if (path == null || !pythonEnabled.value) {
+            val current = tools.value ?: return
+            current.dispatch(PythonIntent.Focus(null))
+            releaseTools =
+                sessionScope.launch(Dispatchers.Main) {
+                    if (pythonEnabled.value) delay(30_000L)
+                    current.state.first { !it.busy }
+                    if (tools.compareAndSet(current, null)) current.dispose()
+                }
+            return
+        }
+        val model = tools.value ?: createPythonTools().also { tools.value = it }
+        if (model.state.value.path != path) model.dispatch(PythonIntent.Focus(path))
+        if (show) model.dispatch(PythonIntent.Show(true))
+    }
+
+    private fun createPythonTools(): PythonTools =
         PythonTools(
             pythonEnvironments,
             processExecutor,
@@ -837,31 +1011,31 @@ public class ProjectSession(
             },
             dispatchConfiguration = configurationViewModel::dispatch,
         )
-    }
 
-    private var pythonRefresh: Job? = null
     private val projectDetector: ProjectDetector =
-        ProjectDetector(fileSystem, pythonEnvironments.projects) { dotNet.state.value }
+        ProjectDetector(fileSystem, pythonFactory = { pythonEnvironments.projects }) { dotNet.state.value }
 
     private val configurationDiscovery: ConfigurationDiscovery =
         ConfigurationDiscovery(projectDetector)
 
-    private val debugService: DebugService =
-        DebugService(
-            processExecutor = processExecutor,
-            scope = sessionScope,
-        )
+    private val debugService =
+        lazy {
+            DebugService(
                 dotNetTools = dotNetTools,
+                processExecutor = processExecutor,
+                scope = sessionScope,
+            )
+        }
+    internal val debugger = SessionFeature { DebugViewModel(debugService.value, projectPath, fileSystem) }
+    internal val idleDebugState = DebugUiState()
 
-    /**
-     * The debugger view model, driving the Debug perspective from [debugService].
-     */
-    public val debugViewModel: DebugViewModel =
-        DebugViewModel(
-            debugService = debugService,
-            projectPath = projectPath,
-            fileSystem = fileSystem,
-        )
+    internal fun currentDebug(): DebugUiState =
+        debugger.current.value
+            ?.state
+            ?.value ?: idleDebugState
+
+    /** The debugger is shared by the gutter, the debug panel and configuration launches. */
+    public val debugViewModel: DebugViewModel get() = debugger.value
 
     /**
      * The configuration view model.
@@ -873,9 +1047,23 @@ public class ProjectSession(
             gradleExecutionService = gradleExecutionService,
             configurationDiscovery = configurationDiscovery,
             dotNet = { dotNet.state.value },
-            prepareTarget = { config, debug -> dotNet.prepare(pythonEnvironments.prepare(config, debug)) },
+            discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
+            prepareTarget = { config, debug ->
+                when (config.settings) {
+                    is ConfigurationSettings.Python, is ConfigurationSettings.Uv, is ConfigurationSettings.Poetry -> {
+                        check(
+                            pythonEnabled.value,
+                        ) { "Enable Python Language Support in Settings → Plugins to run this target." }
+                        pythonEnvironments.prepare(config, debug)
+                    }
+
+                    else -> {
+                        dotNet.prepare(config)
+                    }
+                }
+            },
             executionOrchestrator = executionOrchestrator,
-            debugService = debugService,
+            debugService = lazy { debugService.value.also { debugger.activate() } },
         )
 
     // ========================================================================
@@ -892,7 +1080,7 @@ public class ProjectSession(
         report: suspend (ProjectOpeningStage) -> Unit,
         entry: String? = null,
     ) {
-        dotNet.initialize(entry)
+        if (entry != null) dotNet.initialize(entry)
         report(ProjectOpeningStage.RESTORING_SESSIONS)
         agentSessionHost.restore()
         report(ProjectOpeningStage.LOADING_PLUGINS)
@@ -932,63 +1120,50 @@ public class ProjectSession(
             .load(projectPath)
             .onSuccess { lintService.setConfiguration(it) }
 
-        // Initialize Gradle with current project
-        if (gradleImportCoordinator.isGradleProject()) {
-            gradleViewModel.dispatch(GradleIntent.Initialize(projectPath))
+        if (!dotNet.explicitSelection && hasGradleBuild(fileSystem, projectPath)) {
+            initialBuild.value = GradleState(project = GradleProject(rootPath = projectPath))
         }
 
-        // Initialize configuration manager
+        val features =
+            pluginScan.detect(dotNet.state.value.takeIf { dotNet.explicitSelection }) {
+                if (!dotNet.explicitSelection) dotNet.initialize(null)
+            }
+        projectPlugins.features.value = features
         configurationViewModel.dispatch(ConfigurationIntent.Initialize(projectPath))
-
-        // Advertise settings support even when Python activates before the first file finishes resolving.
-        languageRegistry.configureServer("pyright", emptyMap())
-        languageRegistry.configureServer("pylsp", emptyMap())
-
-        // Register bundled plugins (lazy activation handled by LazyPluginActivator).
-        // Plugins disabled in settings are not registered at all, so neither the
-        // eager activation below nor lazy activation triggers can start them.
-        val disabledPlugins = settingsService.getCurrentSettings().plugins.disabledPlugins
-        val bundledPlugins =
-            listOf(
-                KotlinPlugin(
-                    classpathProvider = { kotlinClasspathResolver?.workspaceClasspath().orEmpty() },
-                    sharedSemanticAnalyzer = kotlinSemanticAnalyzer,
-                    sharedSymbolIndex = kotlinSymbolIndex,
-                ),
-                KotlinMultiplatformPlugin(),
-                CPlugin(),
-                CppPlugin(),
-                dotNetPlugin,
-                EntityFrameworkPlugin { dotNet.state.value.project(projectPath) },
-                DotPrologPlugin(),
-                GoPlugin(),
-                JavaPlugin(),
-                SpringPlugin(),
-                JavaScriptTypeScriptPlugin(),
-                PythonPlugin { path ->
-                    pythonTools.state.value.environment
-                        ?.ruffFor(path)
-                },
-                PyprojectPlugin(),
-                RustPlugin(),
-                ValaPlugin(),
-                JustPlugin(fileSystem),
-            )
-        pluginManager.registerBundledPlugins(bundledPlugins, disabledPlugins)
-
-        // Activate plugins that should start immediately (empty or * activation events)
-        pluginManager.installedPlugins.value
-            .filter { it.state == PluginState.Loaded }
-            .forEach { pluginManager.activatePlugin(it.id) }
-
-        // Start listening for activation triggers
+        val disabled = settingsService.plugins.map { it.disabledPlugins }.distinctUntilChanged()
+        projectPlugins.start(
+            sessionScope,
+            languageRegistry.openDocuments,
+            disabled,
+            commandService.runningCommands,
+            settingsService.getCurrentSettings().plugins.disabledPlugins,
+        )
         lazyActivator.start()
-
-        // Fire startup finished event (activates plugins with onStartupFinished)
         activationEventService.fireStartupFinished()
-
-        // File hints remain available while Gradle sync is pending or disabled.
-        sessionScope.launch { javaLevelIndex.refresh() }
+        sessionScope.launch {
+            disabled.collect { ids ->
+                val enabled = PYTHON_ID !in ids
+                if (enabled != pythonEnabled.value) {
+                    pythonEnabled.value = enabled
+                    if (!enabled) withContext(Dispatchers.Main) { focusPython(null) }
+                    configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+                }
+            }
+        }
+        pluginRefreshJob =
+            sessionScope.launch {
+                pluginRefresh.receiveAsFlow().collectLatest {
+                    delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
+                    val previous = projectPlugins.features.value
+                    val next = scanPlugins()
+                    projectPlugins.features.value = next
+                    if (pythonEnabled.value && (previous.python || next.python)) {
+                        configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+                    }
+                    if (!previous.java && next.java) javaLevelIndex.refresh()
+                }
+            }
+        if (features.java) sessionScope.launch { javaLevelIndex.refresh() }
         sessionScope.launch(Dispatchers.Main) {
             combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
                 levels to choices
@@ -997,18 +1172,17 @@ public class ProjectSession(
                 agentSessionViewModel.refreshJavaReview()
             }
         }
-        sessionScope.launch { loadGradleModel() }
-
-        // Build the Kotlin symbol index in the background so Go to Class/Symbol,
-        // file structure and declaration navigation work without a language server.
-        sessionScope.launch { kotlinSymbolIndex.indexDirectory(projectPath) }
-
-        // Build the generic workspace symbol index for the other extractor-backed
-        // languages (Java, TypeScript/JavaScript, Go, C#, SQL, Prolog) — their LSP-free fallback.
-        sessionScope.launch { workspaceSymbolIndexService.indexWorkspace(projectPath) }
         sessionScope.launch {
             settingsService.languages.map { it.dotNet }.distinctUntilChanged().drop(1).collect {
                 if (dotNet.state.value.entry != null) dotNet.dispatch(DotNetIntent.Refresh)
+            }
+        }
+        if (initialBuild.value.project != null) {
+            sessionScope.launch {
+                languageRegistry.openDocuments.first { documents ->
+                    documents.values.any { it == "java" || it == "kotlin" || it == "groovy" }
+                }
+                requestGradle()
             }
         }
 
@@ -1038,8 +1212,7 @@ public class ProjectSession(
      */
     public fun reindexFile(path: String) {
         if (WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return
-        sessionScope.launch { kotlinSymbolIndex.indexFile(path) }
-        sessionScope.launch { workspaceSymbolIndexService.indexFile(path) }
+        sessionScope.launch { updateSymbolIndexes(path) }
     }
 
     /**
@@ -1195,18 +1368,14 @@ public class ProjectSession(
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
                 agentSessionViewModel.invalidateCheckEvidence()
             }
-            if (!event.isDirectory &&
-                File(event.path).name in setOf("pyproject.toml", "uv.lock", "poetry.lock", ".python-version", "uv.toml")
-            ) {
-                pythonRefresh?.cancel()
-                pythonRefresh =
-                    sessionScope.launch {
-                        delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
-                        pythonTools.dispatch(PythonIntent.Refresh)
-                        configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
-                    }
+            val changed = File(event.path)
+            if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
+                refreshPluginScope()
             }
-            if (!event.isDirectory && isJavaBuildFile(event.path)) {
+            if (pythonEnabled.value && changed.name in pythonInputs) {
+                tools.value?.dispatch(PythonIntent.Refresh)
+            }
+            if (!event.isDirectory && !dotNet.explicitSelection && isJavaBuildFile(event.path)) {
                 if (!event.path.endsWith("pom.xml")) javaLevelIndex.gradleChanged()
                 javaRefresh?.cancel()
                 javaRefresh =
@@ -1225,17 +1394,12 @@ public class ProjectSession(
     private suspend fun reindexChangedFile(event: FileSystemEvent) {
         val path = event.path
         if (event.isDirectory || WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return
-        when (event.type) {
-            FileSystemEventType.DELETED -> {
-                workspaceSymbolIndexService.indexFile(path)
-                kotlinSymbolIndex.removeFile(path)
-            }
+        updateSymbolIndexes(path)
+    }
 
-            else -> {
-                workspaceSymbolIndexService.indexFile(path)
-                kotlinSymbolIndex.indexFile(path)
-            }
-        }
+    private suspend fun updateSymbolIndexes(path: String) {
+        if (isKotlinSource(path)) kotlinIndex.changed(path)
+        if (workspaceSymbolIndexer.canIndex(path)) workspaceIndex.changed(path)
     }
 
     /** Unsaved editor changes also invalidate command results, before a disk event arrives. */
@@ -1399,6 +1563,7 @@ public class ProjectSession(
                     kotlinClasspathResolver = GradleClasspathResolver(projectPath, model)
                 }
         javaLevelIndex.imported(result)
+        if (result.isSuccess) refreshPluginScope()
     }
 
     /**
@@ -1406,7 +1571,11 @@ public class ProjectSession(
      * The previous successful model remains active if synchronization fails.
      */
     public fun syncGradleProject() {
-        sessionScope.launch { loadGradleModel() }
+        if (!gradleStartup.isInitialized() && initialBuild.value.project != null) {
+            requestGradle()
+        } else {
+            sessionScope.launch { loadGradleModel() }
+        }
     }
 
     private fun agentFileSearch(service: NavigationService): suspend (String) -> List<MentionMatch> =
@@ -1515,9 +1684,11 @@ public class ProjectSession(
             library.dispose()
         }
         agentSessionHost.shutdown()
-        gradleExecutionService.cancel()
+        if (gradleExecutionService.isInitialized()) gradleExecutionService.value.cancel()
         executionOrchestrator.dispose()
         if (saveWorkspace) saveWorkspaceState()
+        pluginRefreshJob?.cancelAndJoin()
+        projectPlugins.stop()
         pluginManager.shutdown()
         embeddedServerRegistry.shutdownAll()
         kotlinSemanticAnalyzer.dispose()
@@ -1525,14 +1696,15 @@ public class ProjectSession(
         editorViewModel.dispose()
         commandPaletteViewModel.dispose()
         terminalViewModel.dispose()
-        gradleViewModel.dispose()
+        buildPanel.current.value?.dispose()
         textSearchViewModel.dispose()
         gitViewModel.dispose()
-        pythonTools.dispose()
+        releaseTools?.cancel()
+        tools.value?.dispose()
         configurationViewModel.dispose()
-        debugViewModel.dispose()
+        debugger.current.value?.dispose()
         databaseViewModel.dispose()
-        debugService.dispose()
+        if (debugService.isInitialized()) debugService.value.dispose()
         embeddedServerRegistry.dispose()
         sessionScope.cancel()
     }
@@ -1540,7 +1712,7 @@ public class ProjectSession(
     override fun dispose() {
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
-        debugService.dispose()
+        if (debugService.isInitialized()) debugService.value.dispose()
         sessionScope.cancel()
     }
 

@@ -21,7 +21,16 @@ import su.kidoz.jetaprog.plugins.api.PluginManifest
 public class CppPlugin(
     cppStandard: CppStandard = CppStandard.LATEST,
 ) : CFamilyPlugin(
-        manifest =
+        manifest = descriptor(),
+        languageId = LanguageId.CPP,
+        commandPrefix = "cpp",
+        extensions = CFamilyFiles.CPP_EXTENSIONS + CFamilyFiles.CPP_HEADER_EXTENSIONS,
+        aliases = listOf("C++"),
+        cppStandard = cppStandard,
+    ) {
+    public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
             PluginManifest(
                 id = PLUGIN_ID,
                 name = "C++ Language Support",
@@ -54,14 +63,8 @@ public class CppPlugin(
                                 CommandContribution("cpp.writeClangdConfig", "Write .clangd Config", CATEGORY),
                             ),
                     ),
-            ),
-        languageId = LanguageId.CPP,
-        commandPrefix = "cpp",
-        extensions = CFamilyFiles.CPP_EXTENSIONS + CFamilyFiles.CPP_HEADER_EXTENSIONS,
-        aliases = listOf("C++"),
-        cppStandard = cppStandard,
-    ) {
-    public companion object {
+            )
+
         /** The plugin identifier used by the plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.cpp"
 

@@ -15,10 +15,12 @@ import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 /**
  * Index of Kotlin symbols for a project.
  *
+ * @param prepareRead Populates a file or the entire project (null) before reading symbols.
  * @param fileSystem Reads sources. Symbolic links are indexed only when their target stays in the root.
  */
 public class KotlinSymbolIndex(
     private val fileSystem: FileSystem = JvmFileSystem(),
+    private val prepareRead: suspend (String?) -> Unit = {},
 ) {
     private val mutex = Mutex()
     private var indexedRoot: String? = null
@@ -94,11 +96,19 @@ public class KotlinSymbolIndex(
             }
         }
 
+    private suspend fun <T> read(
+        path: String? = null,
+        block: () -> T,
+    ): T {
+        prepareRead(path)
+        return mutex.withLock { block() }
+    }
+
     /**
      * Finds symbols by name.
      */
     public suspend fun findByName(name: String): List<KotlinSymbol> =
-        mutex.withLock {
+        read {
             symbolsByName[name]?.toList() ?: emptyList()
         }
 
@@ -106,7 +116,7 @@ public class KotlinSymbolIndex(
      * Finds a symbol by fully qualified name.
      */
     public suspend fun findByFqName(fqName: String): KotlinSymbol? =
-        mutex.withLock {
+        read {
             symbolsByFqName[fqName]
         }
 
@@ -117,7 +127,7 @@ public class KotlinSymbolIndex(
         query: String,
         limit: Int = 50,
     ): List<KotlinSymbol> =
-        mutex.withLock {
+        read {
             val matcher = CamelHumpMatcher(query)
             symbolsByName.entries
                 .filter { matcher.matches(it.key) }
@@ -129,7 +139,7 @@ public class KotlinSymbolIndex(
      * Gets all symbols in a file.
      */
     public suspend fun getFileSymbols(filePath: String): List<KotlinSymbol> =
-        mutex.withLock {
+        read(filePath) {
             symbolsByFile[filePath]?.toList() ?: emptyList()
         }
 
@@ -140,7 +150,7 @@ public class KotlinSymbolIndex(
         filePath: String,
         position: TextPosition,
     ): KotlinSymbol? =
-        mutex.withLock {
+        read(filePath) {
             symbolsByFile[filePath]?.find { symbol ->
                 position.line >= symbol.nameRange.start.line &&
                     position.line <= symbol.nameRange.end.line &&

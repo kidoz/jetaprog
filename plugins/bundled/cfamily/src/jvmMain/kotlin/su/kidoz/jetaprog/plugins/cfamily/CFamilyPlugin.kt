@@ -6,7 +6,7 @@ import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
+import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
 private val logger = KotlinLogging.logger {}
 
@@ -79,11 +79,13 @@ public abstract class CFamilyPlugin(
         buildSupport = support
         logger.info { "Detected ${support.kind} build system at $root" }
 
-        FormatterRegistry.register(
-            ClangFormatFormatter(
-                languageId = languageId,
-                workspacePath = root,
-                clangFormatPath = clangFormatExecutable,
+        context.subscriptions.add(
+            context.formatters.register(
+                ClangFormatFormatter(
+                    languageId = languageId,
+                    workspacePath = root,
+                    clangFormatPath = clangFormatExecutable,
+                ),
             ),
         )
 
@@ -159,7 +161,7 @@ public abstract class CFamilyPlugin(
         logger.info { "Deactivating ${manifest.name}" }
         buildSupport?.cancel()
         buildSupport = null
-        workspacePath?.let { ClangdCoordinator.release(it, manifest.id) }
+        ClangdCoordinator.release(context.languages, manifest.id)
         workspacePath = null
         isLanguageServerRunning = false
     }

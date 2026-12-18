@@ -1,5 +1,9 @@
 package su.kidoz.jetaprog.plugins.runtime.services
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.plugins.api.services.CommandService
 import su.kidoz.jetaprog.plugins.api.services.TextEditor
@@ -17,6 +21,11 @@ public class CommandServiceImpl(
     private val activationEvents: ActivationEventService? = null,
     private val getActiveEditor: () -> TextEditor? = { null },
 ) : CommandService {
+    private val executions = MutableStateFlow(0)
+
+    /** Keep command providers alive until their last in-flight invocation returns. */
+    public val runningCommands: StateFlow<Int> = executions.asStateFlow()
+
     private val commands = ConcurrentHashMap<String, suspend (args: List<Any?>) -> Any?>()
     private val textEditorCommands =
         ConcurrentHashMap<String, suspend (editor: TextEditor, edit: TextEditorEdit, args: List<Any?>) -> Unit>()
@@ -26,7 +35,7 @@ public class CommandServiceImpl(
         handler: suspend (args: List<Any?>) -> Any?,
     ): Disposable {
         commands[id] = handler
-        return Disposable { commands.remove(id) }
+        return Disposable { commands.remove(id, handler) }
     }
 
     override fun registerTextEditorCommand(
@@ -34,12 +43,24 @@ public class CommandServiceImpl(
         handler: suspend (editor: TextEditor, edit: TextEditorEdit, args: List<Any?>) -> Unit,
     ): Disposable {
         textEditorCommands[id] = handler
-        return Disposable { textEditorCommands.remove(id) }
+        return Disposable { textEditorCommands.remove(id, handler) }
     }
 
     override suspend fun executeCommand(
         id: String,
         vararg args: Any?,
+    ): Any? {
+        executions.update { it + 1 }
+        try {
+            return invoke(id, args)
+        } finally {
+            executions.update { it - 1 }
+        }
+    }
+
+    private suspend fun invoke(
+        id: String,
+        args: Array<out Any?>,
     ): Any? {
         // Fire command invoked trigger (may activate pending plugins)
         activationEvents?.fireCommandInvoked(id)

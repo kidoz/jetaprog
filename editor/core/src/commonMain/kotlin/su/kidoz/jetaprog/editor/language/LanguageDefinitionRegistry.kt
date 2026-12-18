@@ -21,40 +21,48 @@ public object LanguageDefinitionRegistry {
     private var extensionIndex: Map<String, LanguageId> = emptyMap()
     private var extensionSuffixes: List<String> = emptyList()
 
+    private class Registration(
+        val definition: LanguageDefinition,
+    )
+
+    private val registrations = mutableListOf<Registration>()
+
     init {
-        BuiltinLanguageDefinitions.all.forEach { merge(it) }
-        rebuildIndexes()
+        rebuild()
     }
 
-    /**
-     * Registers a definition, merging it with any existing definition for the same language.
-     *
-     * @return a disposable that restores the previous definition (or removes the language
-     *   if it was unknown before).
-     */
+    /** Merge a contribution until its owner is disposed, independent of window close order. */
+    @Synchronized
     public fun register(definition: LanguageDefinition): Disposable {
-        val key = definition.id.value
-        val previous = definitions[key]
+        val registration = Registration(definition)
+        registrations.add(registration)
         merge(definition)
         rebuildIndexes()
-        return Disposable {
-            if (previous != null) {
-                definitions[key] = previous
-            } else {
-                definitions.remove(key)
-            }
-            rebuildIndexes()
-        }
+        return Disposable { unregister(registration) }
+    }
+
+    @Synchronized
+    private fun unregister(registration: Registration) {
+        if (registrations.remove(registration)) rebuild()
+    }
+
+    private fun rebuild() {
+        definitions.clear()
+        BuiltinLanguageDefinitions.all.forEach { merge(it) }
+        registrations.forEach { merge(it.definition) }
+        rebuildIndexes()
     }
 
     /**
      * Returns the definition for a language, or null if the language is unknown.
      */
+    @Synchronized
     public fun find(id: LanguageId): LanguageDefinition? = definitions[id.value]
 
     /**
      * Returns all registered definitions in registration order.
      */
+    @Synchronized
     public fun all(): List<LanguageDefinition> = definitions.values.toList()
 
     /**
@@ -63,6 +71,7 @@ public object LanguageDefinitionRegistry {
      * Exact filename matches (e.g. `meson.build`) take precedence over extension matches.
      * Returns null when no definition claims the file.
      */
+    @Synchronized
     public fun detect(fileName: String): LanguageId? {
         val lower = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase()
         filenameIndex[lower]?.let { return it }
@@ -73,11 +82,13 @@ public object LanguageDefinitionRegistry {
     /**
      * Detects a language from a bare file extension (with or without a leading dot).
      */
+    @Synchronized
     public fun detectByExtension(extension: String): LanguageId? = extensionIndex[normalizeExtension(extension)]
 
     /**
      * Returns the lexer identifier for a language, or null when it has no lexer.
      */
+    @Synchronized
     public fun lexerIdFor(id: LanguageId): String? = definitions[id.value]?.lexerId
 
     private fun merge(definition: LanguageDefinition) {

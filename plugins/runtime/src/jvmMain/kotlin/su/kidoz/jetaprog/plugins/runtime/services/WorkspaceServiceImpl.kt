@@ -164,20 +164,29 @@ public class WorkspaceServiceImpl(
             ),
         )
 
-    /** A single registration pass, with no results retained across project opens. */
-    internal suspend fun matchingFilePatterns(patterns: Set<String>): Set<String> =
+    /** Match basename globs and optional exact project-relative paths in one contained traversal. */
+    public suspend fun matchingFilePatterns(
+        patterns: Set<String>,
+        relativePaths: Set<String> = emptySet(),
+        inspect: (FileEntry) -> Unit = {},
+    ): Set<String> =
         withContext(Dispatchers.IO) {
-            if (patterns.isEmpty()) return@withContext emptySet()
+            if (patterns.isEmpty() && relativePaths.isEmpty()) return@withContext emptySet()
+            val exact = relativePaths.associateBy { File(workspacePath, it).path }.toMutableMap()
             val pending = patterns.associateWith { filePattern(it).toPattern().matcher("") }.toMutableMap()
             ContainedFileWalker(fileSystem).walk(
                 rootPath = workspacePath,
-                onDirectory = { !ScanExclusions.isExcludedDirectoryName(it.name) },
+                onDirectory = { !ScanExclusions.isExcludedDirectoryName(it.name) && it.name !in ignoredEnvironments },
             ) { entry ->
+                inspect(entry)
+                exact.remove(entry.path)
                 pending.values.removeAll { it.reset(entry.name).matches() }
-                pending.isNotEmpty()
+                pending.isNotEmpty() || exact.isNotEmpty()
             }
-            patterns - pending.keys
+            (patterns - pending.keys) + (relativePaths - exact.values.toSet())
         }
+
+    private val ignoredEnvironments = setOf(".venv", "venv", ".tox", "__pycache__", ".nox")
 
     private fun matchesPattern(
         name: String,

@@ -1,12 +1,15 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
+import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -101,7 +104,7 @@ internal data class ClangdOptions(
 }
 
 /**
- * Starts at most one clangd per workspace.
+ * Starts at most one clangd per project session, including windows on the same folder.
  *
  * The C and C++ plugins are separate so either can be enabled on its own, but clangd
  * handles both languages in a single process and indexing a project twice would be
@@ -110,7 +113,13 @@ internal data class ClangdOptions(
  */
 internal object ClangdCoordinator {
     private val mutex = Mutex()
-    private val activeUsers = mutableMapOf<String, MutableSet<String>>()
+
+    private class Session(
+        val client: LanguageClient,
+        val users: MutableSet<String>,
+    )
+
+    private val sessions = mutableMapOf<LanguageService, Session>()
 
     /** The LSP server name; also the key [su.kidoz.jetaprog.plugins.support.LanguageServerManager] dedupes on. */
     const val SERVER_NAME: String = "clangd"
@@ -130,9 +139,10 @@ internal object ClangdCoordinator {
         options: ClangdOptions,
     ): Boolean =
         mutex.withLock {
-            val users = activeUsers.getOrPut(workspacePath) { mutableSetOf() }
-            if (users.isNotEmpty()) {
-                users.add(pluginId)
+            val languages = context.languages
+            val session = sessions[languages]
+            if (session != null) {
+                session.users.add(pluginId)
                 logger.debug { "clangd already running for $workspacePath; attached $pluginId" }
                 return@withLock true
             }
@@ -147,29 +157,31 @@ internal object ClangdCoordinator {
                 )
 
             try {
-                context.languages.startLanguageServer(config)
-                users.add(pluginId)
+                val client = languages.startLanguageServer(config)
+                sessions[languages] = Session(client, mutableSetOf(pluginId))
                 logger.info { "clangd started for $workspacePath" }
                 true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                activeUsers.remove(workspacePath)
                 logger.warn { "Failed to start clangd: ${e.message}" }
                 false
             }
         }
 
     /**
-     * Releases [pluginId]'s claim on clangd for [workspacePath].
+     * Releases [pluginId]'s claim on clangd in the session owning [languages].
      */
     suspend fun release(
-        workspacePath: String,
+        languages: LanguageService,
         pluginId: String,
     ) {
         mutex.withLock {
-            val users = activeUsers[workspacePath] ?: return@withLock
-            users.remove(pluginId)
-            if (users.isEmpty()) {
-                activeUsers.remove(workspacePath)
+            val session = sessions[languages] ?: return@withLock
+            session.users.remove(pluginId)
+            if (session.users.isEmpty()) {
+                sessions.remove(languages)
+                session.client.stop()
             }
         }
     }

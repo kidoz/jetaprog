@@ -74,7 +74,13 @@ public sealed interface ActivationEvent {
         val raw: String,
     ) : ActivationEvent
 
+    /** Activate only when the opened document has this exact basename. */
+    public data class OnFileName(
+        val name: String,
+    ) : ActivationEvent
+
     public companion object {
+        private const val PREFIX_FILE_NAME = "onFileName:"
         private const val PREFIX_ON_LANGUAGE = "onLanguage:"
         private const val PREFIX_ON_COMMAND = "onCommand:"
         private const val PREFIX_WORKSPACE_CONTAINS = "workspaceContains:"
@@ -88,6 +94,7 @@ public sealed interface ActivationEvent {
          * - `*` → [Always]
          * - `onStartupFinished` → [OnStartupFinished]
          * - `onLanguage:<languageId>` → [OnLanguage]
+         * - `onFileName:<basename>` → [OnFileName]
          * - `onCommand:<commandId>` → [OnCommand]
          * - `workspaceContains:<glob>` → [WorkspaceContains]
          * - anything else → [Unknown]
@@ -103,6 +110,10 @@ public sealed interface ActivationEvent {
 
                 event == EVENT_STARTUP_FINISHED -> {
                     OnStartupFinished
+                }
+
+                event.startsWith(PREFIX_FILE_NAME) -> {
+                    OnFileName(event.removePrefix(PREFIX_FILE_NAME))
                 }
 
                 event.startsWith(PREFIX_ON_LANGUAGE) -> {

@@ -17,6 +17,8 @@ public sealed interface ActivationTrigger {
          * The language identifier of the opened file.
          */
         val languageId: String,
+        /** Basename of the opened document when available. */
+        val fileName: String? = null,
     ) : ActivationTrigger
 
     /**
@@ -65,7 +67,10 @@ public interface ActivationEventService {
      *
      * @param languageId The language identifier (e.g., "kotlin", "python").
      */
-    public suspend fun fireLanguageOpened(languageId: String)
+    public suspend fun fireLanguageOpened(
+        languageId: String,
+        fileName: String? = null,
+    )
 
     /**
      * Fires a trigger when a command is invoked.

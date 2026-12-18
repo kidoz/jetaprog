@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.runtime.activation
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -45,11 +46,6 @@ public class LazyPluginActivator(
      */
     private val pendingPlugins = mutableMapOf<String, List<ActivationEvent>>()
 
-    /**
-     * Set of plugin IDs that have been activated to avoid double-activation.
-     */
-    private val activatedPlugins = mutableSetOf<String>()
-
     private var triggerListenerJob: Job? = null
 
     /**
@@ -60,7 +56,7 @@ public class LazyPluginActivator(
      */
     public fun start() {
         triggerListenerJob =
-            scope.launch {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 activationEventService.triggers.collect { trigger ->
                     handleTrigger(trigger)
                 }
@@ -167,6 +163,10 @@ public class LazyPluginActivator(
         trigger: ActivationTrigger,
     ): Boolean =
         when {
+            event is ActivationEvent.OnFileName && trigger is ActivationTrigger.LanguageOpened -> {
+                event.name == trigger.fileName
+            }
+
             event is ActivationEvent.OnLanguage && trigger is ActivationTrigger.LanguageOpened -> {
                 event.languageId == trigger.languageId
             }
@@ -192,21 +192,21 @@ public class LazyPluginActivator(
      * Activates a plugin if it's still pending.
      */
     private suspend fun activateIfPending(pluginId: String) {
-        val shouldActivate =
-            mutex.withLock {
-                if (activatedPlugins.contains(pluginId)) {
-                    false
-                } else {
-                    pendingPlugins.remove(pluginId)
-                    activatedPlugins.add(pluginId)
-                    true
-                }
-            }
-
-        if (shouldActivate) {
+        if (isPending(pluginId)) {
             pluginActivator.activatePlugin(pluginId)
-            contributionRegistry.activateContributions(pluginId)
         }
+    }
+
+    /** Retire pending triggers only after the manager has installed all providers successfully. */
+    internal suspend fun activated(pluginId: String) {
+        mutex.withLock { pendingPlugins.remove(pluginId) }
+        contributionRegistry.activateContributions(pluginId)
+    }
+
+    /** Restore command stubs and document triggers after release or a failed activation. */
+    internal suspend fun reset(manifest: PluginManifest) {
+        unregister(manifest.id)
+        registerForLazyActivation(manifest, emptySet())
     }
 
     /**
@@ -217,7 +217,6 @@ public class LazyPluginActivator(
     public suspend fun unregister(pluginId: String) {
         mutex.withLock {
             pendingPlugins.remove(pluginId)
-            activatedPlugins.remove(pluginId)
         }
         contributionRegistry.unregisterContributions(pluginId)
     }

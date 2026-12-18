@@ -110,7 +110,9 @@ class IdeMcpSensitiveToolTest {
         val project = mockk<ProjectSession>()
         every { project.projectPath } returns root.canonicalPath
         every { project.gradleViewModel } returns gradle
+        every { project.currentBuild() } answers { gradle.state.value }
         every { project.debugViewModel } returns debug
+        every { project.currentDebug() } answers { debug.state.value }
         every { project.editorViewModel } returns editor
         return project
     }

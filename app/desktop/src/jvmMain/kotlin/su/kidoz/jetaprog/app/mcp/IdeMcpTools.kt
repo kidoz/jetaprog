@@ -392,7 +392,7 @@ public fun registerIdeTools(
             val task = args.string("task") ?: return@Tool missing("task")
             if (!GradleTaskPath.isValid(task)) return@Tool ToolResult.Error("Not a Gradle task path: $task")
             val session = currentSession() ?: return@Tool text("No project is open.")
-            if (session.gradleViewModel.state.value.isRunning) {
+            if (session.currentBuild().isRunning) {
                 return@Tool ToolResult.Error("A Gradle task is already running")
             }
             val description = "Run Gradle task $task"
@@ -416,7 +416,7 @@ public fun registerIdeTools(
                 currentSession()
                     ?: return@Resource ResourceContent.Text("No project is open.")
             val editor = session.editorViewModel.state.value
-            val gradle = session.gradleViewModel.state.value
+            val gradle = session.currentBuild()
             ResourceContent.Text(
                 buildString {
                     appendLine("project: ${session.projectPath}")
@@ -498,9 +498,8 @@ private suspend fun debugAction(
     if (action != "status" && action != "breakpoint" && action !in DEBUG_CONTROL) {
         return ToolResult.Error("Unknown debug action: $action")
     }
-    val debugger = session.debugViewModel
     if (action == "status") {
-        return text(formatDebug(session.projectPath, debugger.state.value))
+        return text(formatDebug(session.projectPath, session.currentDebug()))
     }
     if (action == "breakpoint") {
         val line = args.string("line")?.toIntOrNull()
@@ -522,10 +521,10 @@ private suspend fun debugAction(
         val description = "Toggle breakpoint in ${file.name}:$line"
         if (!approve(McpSensitiveAction.EDIT, description)) return denied(description)
         val stored = editorFilePath(session)?.takeIf { samePath(it, absolute) } ?: absolute
-        val state = debugger.perform(DebugIntent.ToggleBreakpoint(stored, line))
+        val state = session.debugViewModel.perform(DebugIntent.ToggleBreakpoint(stored, line))
         return text("requested: breakpoint\n" + formatDebug(session.projectPath, state))
     }
-    val current = debugger.state.value
+    val current = session.currentDebug()
     if (!current.hasSession) {
         return text("No debug session is running.\n" + formatDebug(session.projectPath, current))
     }
@@ -540,7 +539,7 @@ private suspend fun debugAction(
             "step_into" -> DebugIntent.StepInto
             else -> DebugIntent.StepOut
         }
-    val state = debugger.perform(intent)
+    val state = session.debugViewModel.perform(intent)
     return text("requested: $action\n" + formatDebug(session.projectPath, state))
 }
 

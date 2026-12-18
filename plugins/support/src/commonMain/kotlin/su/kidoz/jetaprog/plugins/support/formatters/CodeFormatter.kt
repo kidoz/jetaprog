@@ -3,8 +3,10 @@ package su.kidoz.jetaprog.plugins.support.formatters
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Result of a formatting operation.
@@ -69,8 +71,11 @@ public interface CodeFormatter {
 /**
  * Registry for code formatters.
  */
-public object FormatterRegistry {
-    private val formatters = mutableMapOf<LanguageId, CodeFormatter>()
+public open class FormatterRegistry {
+    /** Fallback for standalone editors and plugin hosts without a project registry. */
+    public companion object : FormatterRegistry()
+
+    private val formatters = ConcurrentHashMap<LanguageId, CodeFormatter>()
     private var defaultFormatter: CodeFormatter? = null
 
     /**
@@ -128,3 +133,13 @@ public object FormatterRegistry {
         defaultFormatter = null
     }
 }
+
+/** Optional extension for language services that own project-specific formatters. */
+public interface FormatterHost {
+    /** Formatters belonging to this project only. */
+    public val formatters: FormatterRegistry
+}
+
+/** The registry used by this plugin's editor. */
+public val PluginContext.formatters: FormatterRegistry
+    get() = (languages as? FormatterHost)?.formatters ?: FormatterRegistry

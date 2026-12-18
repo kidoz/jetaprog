@@ -28,20 +28,7 @@ public class EntityFrameworkPlugin(
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val selection: (() -> DotNetProject?)? = null,
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Entity Framework Core Support",
-                version = "1.0.0",
-                description = "Entity Framework Core detection and dotnet-ef commands",
-                activationEvents =
-                    listOf(
-                        "workspaceContains:*.sln",
-                        "workspaceContains:*.slnx",
-                        "workspaceContains:*.csproj",
-                    ),
-                dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
-            ),
+        manifest = descriptor(),
     ) {
     private var runner: DotNetRunner? = null
     private var project: DotNetProject? = null
@@ -109,6 +96,22 @@ public class EntityFrameworkPlugin(
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Entity Framework Core Support",
+                version = "1.0.0",
+                description = "Entity Framework Core detection and dotnet-ef commands",
+                activationEvents =
+                    listOf(
+                        "workspaceContains:*.sln",
+                        "workspaceContains:*.slnx",
+                        "workspaceContains:*.csproj",
+                    ),
+                dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet.ef"
 

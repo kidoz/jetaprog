@@ -1,0 +1,329 @@
+# Loading plugins and features per project or solution
+
+Research and proposal · 18 December 2026 · Reviewed the working tree based on `1b1fb667`
+
+**Keep file recognition available everywhere. Create a plugin only when a project
+needs one of its features.** For a C# solution with no Python use, this means zero
+Python plugin instances, tool view models, environment lookups, Python-specific
+discovery passes or Python processes. Opening a helper script should still work
+immediately. Closing the solution should release everything it started.
+
+## Implemented behavior
+
+[ProjectPlugins](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectPlugins.kt)
+tracks workspace markers, open documents, settings and running commands. The
+desktop registers manifests and factories for the 16 bundles. An explicit .NET
+selection limits automatic activation to its model. Opening a folder uses a
+shared scan with exclusions. Relevant file and selection changes refresh the
+decision. Opening a file can always establish demand outside the selected model.
+
+- Opening a C# solution leaves Python idle. Opening `Cargo.toml` also leaves it
+  idle. Opening `pyproject.toml` enables local metadata features. In folder mode,
+  recognized root files can trigger Python run configuration discovery.
+- Opening a Python source file requests language support. Late servers receive
+  the current text of still-open documents, including unsaved edits. Python
+  tools resolve an environment on source focus or explicit request.
+- Unused plugins release their instances and providers after 30 seconds.
+  Reopening a file cancels the timer. Active dependencies and running commands
+  delay release. Disabling Python Language Support also disables its metadata
+  plugin. Settings apply to open sessions. Project shutdown skips the timer.
+
+The idle period is an initial default pending performance measurements.
+Python uses one editor server per session. Bundled classes stay on the desktop
+classpath. The following research records the original baseline and design.
+
+## Inspect a running project
+
+Open **Settings → Plugins** in the project window. The summary shows active
+bundles and heap used by the whole IDE. Each plugin row shows its live state,
+the current reason for keeping it active, and elapsed activation time, including
+provider startup. The checkbox controls whether the plugin may run. An enabled
+plugin can be inactive. Python and its metadata provider share a checkbox and
+have separate status lines. Settings edits affect live status once applied.
+
+The panel samples external language servers once per second while visible.
+Each entry shows the process ID and, when available, CPU time accumulated by
+that process since it started. An active plugin can provide local features
+even if no external server is running. The panel omits embedded servers and
+does not attribute shared JVM heap to individual plugins.
+
+## Feature activation within a project
+
+The project window can display idle state without constructing each tool.
+In **Settings → Plugins**, the loaded features line appears once one of the
+following features has started. The feature list is sampled once per second
+while the panel is open. A loaded tool can be idle. Its presence does not mean
+a build or debug adapter is running.
+
+| Feature | First use |
+| --- | --- |
+| Debugger | Opening a debug panel, changing a breakpoint, or launching a debug target. Existing debugger preferences also restore the model so saved breakpoints appear in the gutter. |
+| Workspace index | A project-wide symbol lookup or navigation fallback that needs the index. File structure and file-scoped queries can read individual files. |
+| Kotlin index | A Kotlin project symbol lookup when the workspace scan found Kotlin sources or scripts. |
+| Gradle | A build or sync request, opening the Build panel in a Gradle workspace, or opening a Java, Kotlin or Groovy document in that workspace. Import and task discovery retain the existing trust check. |
+| NuGet and Test Explorer | Opening the corresponding tool. Selecting a solution does not open either one. |
+| Python tools | Focusing a Python source file or explicitly requesting the tools. |
+
+Folder detection still reads workspace markers and Java compatibility metadata.
+An explicit .NET entry loads its solution model immediately. Folder mode starts
+.NET discovery only after the shared scan encounters a project or solution.
+Build and debug status requests through MCP can read idle state.
+
+The first project search waits for the relevant scans. Concurrent searches
+share each scan, and canceling a query leaves the scan available to other
+callers. Subsequent file events maintain the populated indexes. The debugger,
+build tools and indexes are session-scoped once loaded. They are released at
+project close. The 30-second idle timer applies to plugins and Python tools.
+
+```sh
+./gradlew :app:desktop:jvmTest --tests '*SessionFeaturesTest' --tests '*SessionIndexTest'
+```
+
+## Reproduce the measurements
+
+Run these optional tasks separately from other builds for less timing noise.
+
+```sh
+./gradlew :app:desktop:pluginBenchmark --console=plain
+./gradlew :app:desktop:pluginServerTest --console=plain
+```
+
+[PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
+creates one temporary `.slnx`, one C# project and one source file. Each
+`PLUGIN_SAMPLE` times `openProject` in a headless desktop instance, including
+MCP startup. Run 0 opens the solution for the first time in that worker.
+Runs 1–7 reopen it after closing the previous session. The test checks that
+only .NET activates, the loaded features list is empty, and Python tools and
+external servers stay idle.
+It leaves the project unevaluated. JVM launch, rendering, trusted builds and
+Roslyn indexing are outside this measurement.
+
+The test waits 500 ms after opening, requests garbage collection and samples
+used JVM heap 250 ms later. Idle CPU is the process CPU time consumed during
+the next second divided by elapsed time, expressed as a percentage of one
+core. These short samples are useful for spotting large changes. They cannot
+establish a leak or a statistically significant speedup.
+
+[PluginServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginServerLiveTest.kt)
+requires `pyright-langserver` and `clangd` on PATH. It opens the same solution
+with unrelated Python and C files beside it. It verifies that no server starts
+until a document opens, that Pyright survives a brief idle period, exits after
+the last Python tab closes, and starts again on reopen. It also checks that
+both server processes exit after project close. The `PLUGIN_SERVER` log lines
+give the observed PIDs. The test fails if the required server is missing.
+Both tasks are separate from routine JVM tests.
+
+### Feature activation check on 18 December 2026
+
+All eight opens of the C# fixture activated only .NET and reported no loaded
+features or external servers. The live test also confirmed Pyright shutdown
+after the idle period, restart on reopen, and shutdown of both Pyright and
+clangd at project close. Other builds ran concurrently, so this run checks
+activation and cleanup only.
+
+### Local validation before feature-level deferral on 18 December 2026
+
+The headless fixture ran on an Apple M4 Max using macOS arm64 and the JDK 26
+test toolchain. The working tree was based on `b9db4ae0`. One control run
+used the existing demand-driven plugin host before adding diagnostics. Three
+subsequent workers included diagnostics. Each reopened the same fixture seven
+times. The control had no live report assertion. Both variants checked that
+Python tools and its language server stayed idle.
+
+| Measurement | Before diagnostics | With diagnostics |
+| --- | ---: | ---: |
+| First open per worker | 171 ms | 295, 323, 404 ms |
+| Reopen median | 16.33 ms | 16.64 ms |
+| Reopen range | 12.77–27.14 ms | 13.33–31.13 ms |
+| Median used heap after reopen | 26.11 MiB | 26.05 MiB |
+| Median idle CPU after reopen | 0.13% | 0.15% |
+
+The 95th percentile of the 21 instrumented reopens was 27.00 ms using the
+nearest rank. First opens were slower than the single control. Concurrent
+builds and variation in embedded MCP startup make the cause uncertain.
+Ktor reported 106 ms of startup in the control and 182–282 ms in the other
+benchmark workers. Repeat on an idle host before setting a performance budget.
+
+The live check passed with Pyright 1.1.414 and Apple clangd 21.0.0. Only
+the .NET plugin was active on solution open. The first Pyright process exited
+after the idle period. Reopening the file produced a new process. Both it and
+clangd exited on project close. This checks direct server processes only.
+
+## Baseline before implementation
+
+| Action | Observed behavior |
+| --- | --- |
+| Open a project | [ProjectSession](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt) constructs 16 plugin objects before [JvmPluginManager](../../../plugins/runtime/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/runtime/manager/JvmPluginManager.kt) filters disabled IDs. Enabled plugins share one scan for workspace patterns. Many objects remain pending. |
+| Open a C# document | Both Python plugins remain pending. No Python server request. |
+| Open any TOML document, including `Cargo.toml` | [PyprojectPlugin](../../../plugins/bundled/python/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/python/PyprojectPlugin.kt) activates on `onLanguage:toml`. Its providers check the filename only after activation. |
+| Open a Python document | [PythonPlugin](../../../plugins/bundled/python/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/python/PythonPlugin.kt) registers formatting and Ruff lint support and requests Pyright, falling back to pylsp on failure. Registering a provider alone does not run Ruff. |
+| Deactivate Python, then open another Python document | The plugin drops subscriptions but never calls the returned language client's `stop()`. The next language event leaves the plugin deactivated. Full session shutdown separately calls [LanguageRegistry](../../../plugins/support/src/commonMain/kotlin/su/kidoz/jetaprog/plugins/support/LanguageRegistry.kt)'s `shutdown()`. |
+
+**Previous workaround.** In Settings, select the **Workspace** scope, open
+**Plugins**, disable **Python Language Support**, apply and reopen the project.
+[DefaultSettingsService](../../../core/settings/src/jvmMain/kotlin/su/kidoz/jetaprog/settings/DefaultSettingsService.kt) combines disabled IDs across scopes. The session reads
+the result during registration. This prevents activation of
+`su.kidoz.jetaprog.python`. The separate `su.kidoz.jetaprog.pyproject` ID is
+missing from [BundledPluginCatalog](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/BundledPluginCatalog.kt), and desktop discovery and tools have their
+own entry points. Workspace settings also apply to other solutions in that folder.
+
+### Evidence and limits
+
+Two temporary JVM probes exercised the original code without changing production sources.
+
+- **Activation.** Registered both real Python plugins with the real manager and
+  [LazyPluginActivator](../../../plugins/runtime/src/commonMain/kotlin/su/kidoz/jetaprog/plugins/runtime/activation/LazyPluginActivator.kt), mocked host services and a successful mock language client.
+  After starting the collector, emitted `csharp`, `toml`, `python`, explicitly
+  deactivated Python and emitted `python` again, draining the test scheduler
+  between actions. The table reports those states. There was one server start
+  request and zero client stops before session shutdown. This tests the lifecycle
+  contract without launching a real server.
+- **Discovery.** In a directory containing only `App.sln` and `Program.cs`, a
+  counting wrapper around `JvmFileSystem.exists` recorded **10 Python path checks**
+  in `discoverConfigurations` and **the same 10 again** in `pythonConfigurations`.
+  These are the two calls [ConfigurationViewModel](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/ConfigurationViewModel.kt) makes on successful initialization
+  with no saved configurations. With saved configurations it still refreshes Python.
+  The paths were `pyproject.toml`, `.python-version`, `uv.lock`, `poetry.lock`,
+  `setup.py`, `main.py`, `app.py`, `__main__.py`, `src/main.py` and `src/__main__.py`.
+  Physical disk reads and elapsed time were outside the scope of this probe.
+
+There is also work outside the manager. [MainScreen](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/MainScreen.kt) reads `session.pythonTools`
+unconditionally, forcing lazy initialization. [PythonTools](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/python/PythonTools.kt) skips resolution for
+a null path, but focusing a manifest or lockfile can trigger environment lookup.
+Shutdown also accesses the lazy property. Merely changing plugin activation
+events would leave these paths intact.
+
+The same issue extends beyond Python. `ProjectSession` schedules Kotlin symbol
+indexing and Java language-level discovery independently of plugin activation.
+Audit those jobs separately and preserve cross-language search when deferring
+indexing. A count of active plugins alone cannot show how much work was saved.
+
+## Proposed activation rules
+
+Treat a workspace as a set of independently useful features. A single “project
+language” would miss mixed repositories and standalone files.
+
+| Signal | Enable | Keep idle |
+| --- | --- | --- |
+| C# solution with only unrelated TOML or an unopened `tools/release.py` | Built-in file recognition and relevant solution features | All Python services |
+| Open a file named exactly `pyproject.toml` | Local completion, validation and script navigation, even for an invalid manifest | Interpreter discovery, Ruff execution and language servers |
+| Recognized Python project or entry point in scope | Generate run suggestions once from saved metadata, preserving uv workspace membership | Interpreter and server until requested |
+| Open or restore `.py`, `.pyi` or `.pyw` | Editing providers and one server for the owning environment. Resolve the environment when needed | Unrelated projects and tools |
+| Explicit Python run, debug, test or tools action without an editor | Only the requested execution or environment services | Editor language server |
+| Last consumer goes away | Keep descriptors available for reactivation | Stop unused services after a short, cancellable idle period |
+
+**Choose the scope first.** For an open folder, reuse the existing
+[WorkspaceServiceImpl](../../../plugins/runtime/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/runtime/services/WorkspaceServiceImpl.kt) traversal and [ScanExclusions](../../../core/platform/src/commonMain/kotlin/su/kidoz/jetaprog/platform/filesystem/ScanExclusions.kt). Record relevant relative
+paths and owning roots, since today's matcher returns only matched basename
+patterns. Skip Python virtual environments and caches during automatic detection.
+Use [ProjectDetector](../../../core/configuration/src/commonMain/kotlin/su/kidoz/jetaprog/configuration/discovery/ProjectDetector.kt) and [PythonProjects](../../../build-system/python/src/commonMain/kotlin/su/kidoz/jetaprog/build/python/PythonProjects.kt) for actual project semantics. A
+Ruff-only manifest is useful to edit but insufficient to create run targets.
+
+For a selected solution, follow [DotNetSession](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/build/DotNetSession.kt)'s selected entry and targets,
+including linked sources where known. Ignore unrelated sibling projects for
+automatic activation. If membership is uncertain, defer expensive work until a
+document or action establishes demand. Switching solutions in the same folder
+must recompute membership. An open file or running task keeps its own services
+even if its project leaves the selection. Reuse [ProjectFileObserver](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectFileObserver.kt) for
+debounced additions, removals and renames. Reconcile after branch changes or
+missed events without adding a recursive scan per plugin.
+
+**Respect user choices.** Default to automatic activation. Keep existing disabled
+IDs authoritative over every trigger, including dependencies and explicit actions.
+Offer one Python family switch covering both IDs and desktop integrations.
+Preserve saved run configurations and explain why an action is unavailable.
+Detection should neither execute project code nor grant permission to run it.
+
+## Implementation order
+
+1. **Start with Python.** Add an exact filename event to [ActivationEvent](../../../plugins/runtime/src/commonMain/kotlin/su/kidoz/jetaprog/plugins/runtime/activation/ActivationEvent.kt) and
+   pass the document path from [EditorViewModel](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/EditorViewModel.kt). Replace the broad TOML trigger.
+   Share the discovery result between initial configuration loading and refresh.
+   Gate Python tools, watcher callbacks, execution preparation and cleanup on
+   demand. Use the existing lazy library disposal check in `ProjectSession` as a
+   model. Keep the existing server activation rule for Python documents.
+2. **Register descriptions and factories.** Give the settings UI, command palette
+   and runtime one source of manifest data. Replace the palette's
+   `getPlugin(id)?.manifest` lookup with descriptor access. Store a per-session
+   factory alongside each manifest and call it only after policy and dependency
+   checks. Keep [BuiltinLanguageDefinitions](../../../editor/core/src/commonMain/kotlin/su/kidoz/jetaprog/editor/language/BuiltinLanguageDefinitions.kt) available before activation. Apply
+   this pattern next to broad triggers such as `meson.build` matching C, C++ and
+   Vala, or `build.gradle.kts` matching Spring and Kotlin Multiplatform. Check the
+   actual project model before activating framework dependencies.
+3. **Make activation repeatable.** Let the manager own the transition
+   `Pending → Activating → Active → Deactivating → Pending`. Concurrent requests
+   for one plugin await the same result. Avoid holding the manager-wide mutex
+   during plugin callbacks. Today the lazy activator marks a plugin activated
+   before checking success. Publish handlers only on success, roll back partial
+   registrations, restore command stubs and allow a deliberate retry. Reject
+   missing or disabled required dependencies and cycles. Stop dependents first.
+   Avoid using `uninstallPlugin` for idling. It reacquires the same mutex through
+   `deactivatePlugin` for an active entry.
+4. **Own each resource before enabling live unload.** Keep the language client
+   and await `stop()` as [DotNetPlugin](../../../plugins/bundled/dotnet/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/dotnet/DotNetPlugin.kt) does for Roslyn. [LanguageServiceImpl](../../../plugins/runtime/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/runtime/services/LanguageServiceImpl.kt)
+   removes providers and stops the server. Use scoped ownership for shared
+   servers because [LanguageServerManager](../../../plugins/support/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/support/LanguageServerManager.kt) currently keys by name. Scope formatter
+   registrations to the session and keep global language metadata immutable.
+   [FormatterRegistry](../../../plugins/support/src/commonMain/kotlin/su/kidoz/jetaprog/plugins/support/formatters/CodeFormatter.kt) and [LanguageDefinitionRegistry](../../../editor/core/src/commonMain/kotlin/su/kidoz/jetaprog/editor/language/LanguageDefinitionRegistry.kt) currently restore previous
+   global registrations, which can restore stale state when windows close out
+   of order. Cancel jobs, clear diagnostics, dispose subscriptions and release
+   the instance even on failure. Propagate cancellation through server fallback.
+5. **Connect live changes.** Track open documents, in-flight operations, active
+   dependents and relevant project metadata separately. A manifest can keep
+   discovery active without pinning a server. Reconcile on settings or solution
+   changes. Drain or explicitly cancel active work before stopping its resources.
+   Close immediately on session shutdown. Until cleanup is proven for a plugin,
+   apply its disable switch on project reopen.
+
+A first-open race deserves a dedicated test. The editor emits a language event
+and then forwards the buffer to currently registered servers. Emission does
+not wait for server readiness. On attachment, synchronize each still-open
+document exactly once with its latest unsaved content, as the session already
+does for late Roslyn startup. A close or solution switch during startup must
+invalidate stale results.
+
+## Alternatives and precedent
+
+| Option | Assessment |
+| --- | --- |
+| Keep today's manual switches | Useful immediately. Requires per-workspace maintenance and leaves desktop features running independently. |
+| **Use per-session factories and disposable services** | Recommended. [VS Code activation events](https://code.visualstudio.com/api/references/activation-events) separate language, command and workspace triggers. [Workspace disablement](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_disable-an-extension) is a separate choice. [IntelliJ project services](https://plugins.jetbrains.com/docs/intellij/plugin-services.html) demonstrate lazy creation and cancellation tied to project and plugin lifetimes. |
+| Load separate JARs in disposable class loaders | Revisit for independent plugin installation or measured class retention. Bundles are [desktop dependencies](../../../app/desktop/build.gradle.kts). [Java 26 §12.7](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.7) ties class unloading to loader reclamation. [IntelliJ dynamic plugins](https://plugins.jetbrains.com/docs/intellij/dynamic-plugins.html) document the cleanup and leak checks involved. Releasing instances and external processes is sufficient for the first iteration. |
+
+## Regression tests
+
+```sh
+./gradlew :app:desktop:jvmTest --tests '*ProjectPluginsTest' \
+  :plugins:runtime:jvmTest --tests '*PluginLifecycleTest' --tests '*LanguageRegistryLifecycleTest' \
+  :plugins:bundled:cfamily:jvmTest --tests '*CFamilyPluginTest'
+```
+
+These tests exercise project selection and discovery with temporary files,
+and lifecycle and document replay with simulated language clients.
+They do not measure startup performance or launch external language servers.
+
+## Additional verification
+
+- Repeat the two probes as regression tests. Assert zero Python construction,
+  dedicated probes and process starts for the C# fixture. Count shared traversal
+  separately. Check an unrelated TOML file and an ignored virtual environment.
+- Open two Python files concurrently. Expect one server, both current buffers
+  synchronized, no stop after closing just one, one stop after the last user
+  leaves, and one fresh activation on reopen. Repeat with failed startup.
+- Switch between two solutions sharing a folder, edit a helper script, change
+  branches, disable Python during a run and close two windows in both orders.
+  Check for lost edits, stale diagnostics, duplicate handlers, orphan processes
+  and wrong-environment formatting.
+- Compare cold and warm project opening, first Python completion latency,
+  background CPU and retained heap on identical checkouts before and after.
+  Choose the idle delay from measured restart cost. No speedup is assumed.
+
+Existing checks passed for [BundledPluginRegistrationTest](../../../plugins/runtime/src/jvmTest/kotlin/su/kidoz/jetaprog/plugins/runtime/manager/BundledPluginRegistrationTest.kt), [PythonDiscoveryTest](../../../core/configuration/src/jvmTest/kotlin/su/kidoz/jetaprog/configuration/discovery/PythonDiscoveryTest.kt)
+and the metadata completion case in [PythonIntegrationTest](../../../plugins/bundled/python/src/jvmTest/kotlin/su/kidoz/jetaprog/plugins/python/PythonIntegrationTest.kt). The additional
+probes were temporary and are not part of this test command.
+
+```sh
+./gradlew :plugins:runtime:jvmTest --tests '*BundledPluginRegistrationTest' \
+  :core:configuration:jvmTest --tests '*PythonDiscoveryTest' \
+  :plugins:bundled:python:jvmTest --tests '*PythonIntegrationTest.projectCompletionRespectsItsTable'
+```

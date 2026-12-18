@@ -12,8 +12,8 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.support.formatters.ExternalStdioFormatter
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
+import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
 private val logger = KotlinLogging.logger {}
 
@@ -28,30 +28,7 @@ public class JavaPlugin(
     private val languageServerCommand: String = DEFAULT_LANGUAGE_SERVER_COMMAND,
     private val formatterCommand: String = DEFAULT_FORMATTER_COMMAND,
 ) : BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Java Language Support",
-                version = "1.0.0",
-                description = "Java support with Eclipse JDT LS, navigation, diagnostics, and formatting",
-                activationEvents =
-                    listOf(
-                        "onLanguage:java",
-                        "workspaceContains:*.java",
-                        "workspaceContains:pom.xml",
-                    ),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = LanguageId.JAVA.value,
-                                    extensions = JAVA_EXTENSIONS,
-                                    aliases = listOf("Java"),
-                                ),
-                            ),
-                    ),
-            ),
+        manifest = descriptor(),
     ) {
     private var languageClient: LanguageClient? = null
 
@@ -81,7 +58,7 @@ public class JavaPlugin(
                 displayName = "google-java-format",
                 workingDirectory = workspacePath,
             )
-        context.subscriptions.add(FormatterRegistry.register(formatter))
+        context.subscriptions.add(context.formatters.register(formatter))
         context.languages
             .registerDocumentFormattingProvider(selector) { document, options ->
                 when (val result = formatter.format(document.getText(), options)) {
@@ -116,6 +93,32 @@ public class JavaPlugin(
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Java Language Support",
+                version = "1.0.0",
+                description = "Java support with Eclipse JDT LS, navigation, diagnostics, and formatting",
+                activationEvents =
+                    listOf(
+                        "onLanguage:java",
+                        "workspaceContains:*.java",
+                        "workspaceContains:pom.xml",
+                    ),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = LanguageId.JAVA.value,
+                                    extensions = JAVA_EXTENSIONS,
+                                    aliases = listOf("Java"),
+                                ),
+                            ),
+                    ),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.java"
 

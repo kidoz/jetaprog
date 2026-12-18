@@ -21,6 +21,9 @@ import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpProvider
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.plugins.support.LspServerConfig
+import su.kidoz.jetaprog.plugins.support.formatters.FormatterHost
+import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Implementation of LanguageService that delegates to LanguageRegistry.
@@ -30,7 +33,9 @@ import su.kidoz.jetaprog.plugins.support.LspServerConfig
 public class LanguageServiceImpl(
     private val languageRegistry: LanguageRegistry,
     private val workspacePath: String,
-) : LanguageService {
+) : LanguageService,
+    FormatterHost {
+    override val formatters: FormatterRegistry get() = languageRegistry.formatters
     private val diagnosticCollections = mutableListOf<DiagnosticCollectionImpl>()
 
     override fun registerLanguage(config: LanguageConfiguration): Disposable =
@@ -196,6 +201,7 @@ public class LanguageServiceImpl(
                 languageId = languageIds.first(),
                 command = config.command + config.args,
                 workingDirectory = config.workingDirectory,
+                environment = config.environment,
                 pullDiagnostics = config.pullDiagnostics,
                 initializationOptions = config.initializationOptions,
                 languageIds = languageIds,
@@ -229,9 +235,9 @@ private class LanguageClientImpl(
     private val registry: LanguageRegistry,
     private val registration: Disposable,
 ) : LanguageClient {
-    private var running = true
+    private val running = AtomicBoolean(true)
 
-    override val isRunning: Boolean get() = running
+    override val isRunning: Boolean get() = running.get()
 
     override suspend fun <T> sendRequest(
         method: String,
@@ -252,8 +258,11 @@ private class LanguageClientImpl(
     }
 
     override suspend fun stop() {
-        running = false
-        registration.dispose()
-        registry.stopLspServer(serverName)
+        if (!running.compareAndSet(true, false)) return
+        try {
+            registration.dispose()
+        } finally {
+            registry.stopLspServer(serverName)
+        }
     }
 }

@@ -21,9 +21,12 @@ public class ActivationEventServiceImpl(
 
     override val triggers: Flow<ActivationTrigger> = _triggers.asSharedFlow()
 
-    override suspend fun fireLanguageOpened(languageId: String) {
+    override suspend fun fireLanguageOpened(
+        languageId: String,
+        fileName: String?,
+    ) {
         logger.debug { "Firing activation trigger: LanguageOpened($languageId)" }
-        _triggers.emit(ActivationTrigger.LanguageOpened(languageId))
+        _triggers.emit(ActivationTrigger.LanguageOpened(languageId, fileName))
     }
 
     override suspend fun fireCommandInvoked(commandId: String) {

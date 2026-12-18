@@ -4,7 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.lint.config.LintConfiguration
 import su.kidoz.jetaprog.lint.model.LintFix
 import su.kidoz.jetaprog.lint.model.LintResult
@@ -17,14 +19,17 @@ import kotlin.time.TimeSource
  * Default implementation of [LintEngine].
  */
 public class DefaultLintEngine : LintEngine {
-    private val rules = mutableMapOf<LintRuleId, LintRule>()
+    // Plugin activation can overlap editor lint jobs. Readers iterate a stable, ordered snapshot.
+    private val registry = MutableStateFlow<Map<LintRuleId, LintRule>>(emptyMap())
+    private val rules: Map<LintRuleId, LintRule> get() = registry.value
 
     override fun registerRule(rule: LintRule) {
-        rules[rule.descriptor.id] = rule
+        val id = rule.descriptor.id
+        registry.update { it + (id to rule) }
     }
 
     override fun unregisterRule(ruleId: LintRuleId) {
-        rules.remove(ruleId)
+        registry.update { it - ruleId }
     }
 
     override fun getRules(): List<LintRule> = rules.values.toList()
@@ -146,8 +151,9 @@ public class DefaultLintEngine : LintEngine {
         result: LintResult,
         configuration: LintConfiguration,
     ): LintFix? {
+        val snapshot = rules
         val rule =
-            rules[result.ruleId] ?: rules.values.find { it.descriptor.id.value == result.data["fixRule"] }
+            snapshot[result.ruleId] ?: snapshot.values.find { it.descriptor.id.value == result.data["fixRule"] }
                 ?: return null
 
         val context =

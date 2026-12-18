@@ -76,4 +76,8 @@ public data class PluginInfo(
      * The path to the plugin.
      */
     val path: String,
+    /** Wall time of this activation, including provider startup. */
+    val activationMillis: Long? = null,
+    /** The last activation rolled back and may be retried on subsequent demand. */
+    val activationFailed: Boolean = false,
 )

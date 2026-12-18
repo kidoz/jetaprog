@@ -21,20 +21,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class SpringPlugin :
     BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "Spring Boot Support",
-                version = "1.0.0",
-                description = "Spring Boot detection and configuration-key completion",
-                activationEvents =
-                    listOf(
-                        "workspaceContains:build.gradle",
-                        "workspaceContains:build.gradle.kts",
-                        "workspaceContains:pom.xml",
-                    ),
-                dependencies = mapOf(JavaPlugin.PLUGIN_ID to "*"),
-            ),
+        manifest = descriptor(),
     ) {
     override suspend fun onActivate() {
         if (!context.build.hasDependency(SPRING_BOOT_GROUP)) {
@@ -83,6 +70,22 @@ public class SpringPlugin :
     }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "Spring Boot Support",
+                version = "1.0.0",
+                description = "Spring Boot detection and configuration-key completion",
+                activationEvents =
+                    listOf(
+                        "workspaceContains:build.gradle",
+                        "workspaceContains:build.gradle.kts",
+                        "workspaceContains:pom.xml",
+                    ),
+                dependencies = mapOf(JavaPlugin.PLUGIN_ID to "*"),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.spring"
 

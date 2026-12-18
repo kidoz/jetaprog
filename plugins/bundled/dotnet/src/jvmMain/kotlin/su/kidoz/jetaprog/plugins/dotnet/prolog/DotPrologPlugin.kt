@@ -30,30 +30,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class DotPrologPlugin :
     BasePlugin(
-        manifest =
-            PluginManifest(
-                id = PLUGIN_ID,
-                name = "DotProlog Support",
-                version = "1.0.0",
-                description = "DotProlog project detection, Prolog language registration, and dotnet CLI commands",
-                activationEvents =
-                    listOf(
-                        "onLanguage:dotprolog",
-                        "workspaceContains:*.dplproj",
-                    ),
-                contributes =
-                    Contributions(
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "dotprolog",
-                                    extensions = listOf(".pl", ".dpli"),
-                                    aliases = listOf("DotProlog", "Prolog"),
-                                ),
-                            ),
-                    ),
-                dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
-            ),
+        manifest = descriptor(),
     ) {
     private var runner: DotNetRunner? = null
     private var project: DotNetProject? = null
@@ -174,6 +151,32 @@ public class DotPrologPlugin :
         }
 
     public companion object {
+        /** Metadata available before a project creates this plugin. */
+        public fun descriptor(): PluginManifest =
+            PluginManifest(
+                id = PLUGIN_ID,
+                name = "DotProlog Support",
+                version = "1.0.0",
+                description = "DotProlog project detection, Prolog language registration, and dotnet CLI commands",
+                activationEvents =
+                    listOf(
+                        "onLanguage:dotprolog",
+                        "workspaceContains:*.dplproj",
+                    ),
+                contributes =
+                    Contributions(
+                        languages =
+                            listOf(
+                                LanguageContribution(
+                                    id = "dotprolog",
+                                    extensions = listOf(".pl", ".dpli"),
+                                    aliases = listOf("DotProlog", "Prolog"),
+                                ),
+                            ),
+                    ),
+                dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
+            )
+
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet.prolog"
 

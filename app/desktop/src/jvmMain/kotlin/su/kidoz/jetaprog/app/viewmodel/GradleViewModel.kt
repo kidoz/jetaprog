@@ -30,8 +30,9 @@ import su.kidoz.jetaprog.common.Disposable
  */
 public class GradleViewModel(
     private val executionService: GradleExecutionService,
+    initialProject: GradleProject? = null,
 ) : Disposable {
-    private val _state = MutableStateFlow(GradleState())
+    private val _state = MutableStateFlow(GradleState(project = initialProject))
     public val state: StateFlow<GradleState> = _state.asStateFlow()
 
     private val viewModelScope =

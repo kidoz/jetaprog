@@ -14,14 +14,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
 import su.kidoz.jetaprog.app.plugin.BundledPluginCatalog
+import su.kidoz.jetaprog.app.plugin.METADATA_ID
+import su.kidoz.jetaprog.app.plugin.PYTHON_ID
+import su.kidoz.jetaprog.app.plugin.PluginReport
+import su.kidoz.jetaprog.app.plugin.PluginStatus
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -40,13 +47,40 @@ public fun PluginsPanel(
     settings: PluginsSettings,
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
+    reports: Flow<PluginReport>? = null,
 ) {
+    val report = reports?.collectAsState(initial = null)?.value
+    val statuses = report?.plugins.orEmpty().associateBy { it.id }
     Column(
         modifier =
             modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
     ) {
+        if (report != null) ProjectActivity(report)
+        // Installed Plugins section
+        SettingSection(title = "INSTALLED PLUGINS") {
+            Text(
+                text = "Plugins start on demand. Disabling one also disables its dependent features.",
+                color = LocalIntelliJColors.current.textMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = Spacing.md.dp),
+            )
+
+            BundledPluginCatalog.plugins.forEach { plugin ->
+                PluginRow(
+                    name = plugin.name,
+                    description = plugin.description,
+                    status = statuses[plugin.id],
+                    metadata = if (plugin.id == PYTHON_ID) statuses[METADATA_ID] else null,
+                    version = plugin.version,
+                    isBundled = true,
+                    isEnabled = plugin.id !in settings.disabledPlugins,
+                    onToggle = { enabled -> onIntent(SettingsIntent.TogglePlugin(plugin.id, enabled)) },
+                )
+            }
+        }
+
         // Update Policy section
         SettingSection(title = "UPDATE POLICY") {
             SettingRow(
@@ -75,28 +109,6 @@ public fun PluginsPanel(
             }
         }
 
-        // Installed Plugins section
-        SettingSection(title = "INSTALLED PLUGINS") {
-            Text(
-                text = "Manage installed plugins. Disabled plugins will not be loaded on startup.",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(bottom = Spacing.md.dp),
-            )
-
-            // Bundled plugins (hardcoded for now)
-            BundledPluginCatalog.plugins.forEach { plugin ->
-                PluginRow(
-                    name = plugin.name,
-                    description = plugin.description,
-                    version = plugin.version,
-                    isBundled = true,
-                    isEnabled = plugin.id !in settings.disabledPlugins,
-                    onToggle = { enabled -> onIntent(SettingsIntent.TogglePlugin(plugin.id, enabled)) },
-                )
-            }
-        }
-
         // Disabled Plugins section
         if (settings.disabledPlugins.isNotEmpty()) {
             SettingSection(title = "DISABLED PLUGINS") {
@@ -118,6 +130,8 @@ public fun PluginsPanel(
 private fun PluginRow(
     name: String,
     description: String,
+    status: PluginStatus?,
+    metadata: PluginStatus?,
     version: String,
     isBundled: Boolean,
     isEnabled: Boolean,
@@ -183,6 +197,8 @@ private fun PluginRow(
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+                if (status != null) ActivityLine(status)
+                if (metadata != null) ActivityLine(metadata, "pyproject.toml · ")
             }
         }
 
@@ -191,4 +207,55 @@ private fun PluginRow(
             onCheckedChange = onToggle,
         )
     }
+}
+
+@Composable
+private fun ProjectActivity(report: PluginReport) {
+    val colors = LocalIntelliJColors.current
+    val active = report.plugins.filter { it.active }
+    SettingSection(title = "CURRENT PROJECT") {
+        Text(
+            text = "${active.size} of ${report.plugins.size} plugins active · IDE heap ${report.heapMiB} MiB",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        if (active.isNotEmpty()) {
+            Text(
+                text = active.joinToString { it.name },
+                color = colors.accent,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (report.loadedFeatures.isNotEmpty()) {
+            Text(
+                text = "Loaded features · " + report.loadedFeatures.joinToString(),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        val servers =
+            report.servers.joinToString("\n") { server ->
+                val cpu = server.cpuMillis?.let { " · $it ms CPU time" }.orEmpty()
+                "${server.name} · PID ${server.pid}$cpu"
+            }
+        Text(
+            text = servers.ifEmpty { "No external language servers running" },
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun ActivityLine(
+    status: PluginStatus,
+    prefix: String = "",
+) {
+    val colors = LocalIntelliJColors.current
+    Text(
+        text = prefix + status.detail,
+        color = if (status.active) colors.accent else colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier.padding(top = Spacing.xxs.dp),
+    )
 }

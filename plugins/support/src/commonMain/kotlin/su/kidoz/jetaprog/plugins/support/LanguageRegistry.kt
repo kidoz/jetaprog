@@ -2,6 +2,13 @@ package su.kidoz.jetaprog.plugins.support
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -39,7 +46,10 @@ import su.kidoz.jetaprog.plugins.api.services.SignatureHelpContext
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpProvider
 import su.kidoz.jetaprog.plugins.api.services.TextDocument
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
+import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import su.kidoz.jetaprog.settings.SettingsService
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Central registry for language features.
@@ -51,9 +61,24 @@ public class LanguageRegistry(
     private val serverManager: LanguageServerManager,
     private val settingsService: SettingsService,
 ) {
-    private val providers = mutableMapOf<String, HybridLanguageProvider>()
-    private val lspServers = mutableMapOf<String, LspLanguageServer>()
-    private val serverSettings = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+    /** Formatters are scoped to this editor session. */
+    public val formatters: FormatterRegistry = FormatterRegistry()
+
+    private val sync = Mutex()
+    private val contents = mutableMapOf<String, String>()
+    private val languages = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Open file URIs and their detected language IDs. Edits do not change this flow. */
+    public val openDocuments: StateFlow<Map<String, String>> = languages.asStateFlow()
+
+    private val providers = ConcurrentHashMap<String, HybridLanguageProvider>()
+    private val lspServers = ConcurrentHashMap<String, LspLanguageServer>()
+    private val serverSettings = ConcurrentHashMap<String, JsonObject>()
+
+    /** Advertise settings support even when interpreter discovery is still in progress. */
+    public fun expectSettings(name: String) {
+        serverSettings.putIfAbsent(name, JsonObject(emptyMap()))
+    }
 
     /** Retain settings across lazy activation and notify an already running server. */
     public suspend fun configureServer(
@@ -61,12 +86,14 @@ public class LanguageRegistry(
         settings: Map<String, Any?>,
     ) {
         val json = settings.toJsonObject()
-        if (serverSettings.put(name, json) != json) lspServers[name]?.updateSettings(json)
+        sync.withLock {
+            if (serverSettings.put(name, json) != json) lspServers[name]?.updateSettings(json)
+        }
     }
 
-    private val diagnosticsListeners = mutableListOf<SourcedDiagnosticsListener>()
-    private val workspaceEditListeners = mutableListOf<WorkspaceEditListener>()
-    private val documentSyncListeners = mutableListOf<DocumentSyncListener>()
+    private val diagnosticsListeners = CopyOnWriteArrayList<SourcedDiagnosticsListener>()
+    private val workspaceEditListeners = CopyOnWriteArrayList<WorkspaceEditListener>()
+    private val documentSyncListeners = CopyOnWriteArrayList<DocumentSyncListener>()
 
     /**
      * Subscribes [listener] to the document lifecycle the editor reports. Embedded
@@ -93,7 +120,7 @@ public class LanguageRegistry(
      * Get or create a hybrid provider for a language.
      */
     private fun getOrCreateProvider(languageId: String): HybridLanguageProvider =
-        providers.getOrPut(languageId) {
+        providers.computeIfAbsent(languageId) {
             HybridLanguageProvider(
                 HybridProviderConfig(
                     languageId = languageId,
@@ -228,8 +255,6 @@ public class LanguageRegistry(
             )
 
         val server = serverManager.startServer(config, clientConfig)
-        lspServers[config.name] = server
-        serverSettings[config.name]?.takeIf { it != clientConfig.settings }?.let { server.updateSettings(it) }
 
         val disposables = mutableListOf<Disposable>()
 
@@ -284,18 +309,39 @@ public class LanguageRegistry(
 
         // Forward diagnostics, tagged with the server name so diagnostics from multiple
         // servers covering the same language never overwrite each other.
+        val reported = ConcurrentHashMap.newKeySet<String>()
         server.onDiagnostics { uri, diagnostics ->
-            diagnosticsListeners.forEach { it.invoke(config.name, uri, diagnostics) }
+            if (lspServers[config.name] === server) {
+                if (diagnostics.isEmpty()) reported.remove(uri) else reported.add(uri)
+                diagnosticsListeners.forEach { it.invoke(config.name, uri, diagnostics) }
+            }
         }
         server.onWorkspaceEdit { label, edit ->
             workspaceEditListeners.anyApplied { listener -> listener(label, edit) }
         }
 
-        return Disposable {
-            disposables.forEach { it.dispose() }
-            lspServers.remove(config.name)
-            // Note: Server lifecycle is managed separately
+        val registration =
+            Disposable {
+                lspServers.remove(config.name, server)
+                disposables.forEach { it.dispose() }
+                reported.forEach { uri -> diagnosticsListeners.forEach { it(config.name, uri, emptyList()) } }
+            }
+        try {
+            // Serialize attachment with open/change/close. Edits made while the server
+            // was starting are included in didOpen, not sent ahead of it.
+            sync.withLock {
+                lspServers[config.name] = server
+                serverSettings[config.name]?.takeIf { it != clientConfig.settings }?.let { server.updateSettings(it) }
+                for ((uri, language) in languages.value) {
+                    if (language in config.languageIds) server.openDocument(uri, language, contents.getValue(uri))
+                }
+            }
+        } catch (failure: Exception) {
+            registration.dispose()
+            withContext(NonCancellable) { serverManager.stopServer(config.name) }
+            throw failure
         }
+        return registration
     }
 
     /** Forward an extension notification only to the named server in this workspace. */
@@ -319,6 +365,16 @@ public class LanguageRegistry(
      * Whether a running LSP server is registered for the given language.
      */
     public fun hasLspServer(languageId: String): Boolean = lspServers.values.any { languageId in it.config.languageIds }
+
+    /** Return the server only after the open document has caught up with the editor. */
+    public suspend fun synchronizedServer(
+        name: String,
+        uri: String,
+        content: String,
+    ): LspLanguageServer? =
+        sync.withLock {
+            lspServers[name]?.takeIf { it.isRunning && contents[uri] == content }
+        }
 
     /**
      * Structure of the document at [uri] from the external server covering [languageId].
@@ -409,9 +465,14 @@ public class LanguageRegistry(
         languageId: String,
         content: String,
     ) {
-        lspServers.values
-            .filter { languageId in it.config.languageIds }
-            .forEach { it.openDocument(uri, languageId, content) }
+        sync.withLock {
+            if (uri in contents) return
+            contents[uri] = content
+            languages.value = languages.value + (uri to languageId)
+            lspServers.values
+                .filter { languageId in it.config.languageIds }
+                .forEach { it.openDocument(uri, languageId, content) }
+        }
         forEachSyncListener { it.documentOpened(uri, languageId, content) }
     }
 
@@ -423,9 +484,13 @@ public class LanguageRegistry(
         languageId: String,
         content: String,
     ) {
-        lspServers.values
-            .filter { languageId in it.config.languageIds }
-            .forEach { it.changeDocument(uri, content) }
+        sync.withLock {
+            if (uri !in contents) return
+            contents[uri] = content
+            lspServers.values
+                .filter { languageId in it.config.languageIds }
+                .forEach { it.changeDocument(uri, content) }
+        }
         forEachSyncListener { it.documentChanged(uri, languageId, content) }
     }
 
@@ -437,9 +502,11 @@ public class LanguageRegistry(
         languageId: String,
         content: String? = null,
     ) {
-        lspServers.values
-            .filter { languageId in it.config.languageIds }
-            .forEach { it.saveDocument(uri, content) }
+        sync.withLock {
+            lspServers.values
+                .filter { languageId in it.config.languageIds }
+                .forEach { it.saveDocument(uri, content) }
+        }
         forEachSyncListener { it.documentSaved(uri, languageId, content) }
     }
 
@@ -450,9 +517,13 @@ public class LanguageRegistry(
         uri: String,
         languageId: String,
     ) {
-        lspServers.values
-            .filter { languageId in it.config.languageIds }
-            .forEach { it.closeDocument(uri) }
+        sync.withLock {
+            contents.remove(uri)
+            languages.value = languages.value - uri
+            lspServers.values
+                .filter { languageId in it.config.languageIds }
+                .forEach { it.closeDocument(uri) }
+        }
         forEachSyncListener { it.documentClosed(uri, languageId) }
     }
 
@@ -571,6 +642,10 @@ public class LanguageRegistry(
      * Stop all LSP servers and clean up.
      */
     public suspend fun shutdown() {
+        sync.withLock {
+            contents.clear()
+            languages.value = emptyMap()
+        }
         serverManager.stopAll()
         lspServers.clear()
         providers.clear()
