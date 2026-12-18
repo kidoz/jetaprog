@@ -39,9 +39,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.panels.SearchOptionToggle
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.FindMatch
+import su.kidoz.jetaprog.editor.search.TextSearchMatcher
+import su.kidoz.jetaprog.editor.search.TextSearchQuery
 
 internal data class DiskHit(
     val row: Int,
@@ -52,10 +55,11 @@ internal data class DiskHit(
 /** Search the source text before whitespace rendering. Visit each aligned row from left to right. */
 internal fun findDiskMatches(
     diff: DiskDiff,
-    query: String,
+    query: TextSearchQuery,
     checkActive: () -> Unit = {},
 ): List<DiskHit> {
-    if (query.isEmpty()) return emptyList()
+    // Compile once per search, using the same literal escaping and word boundaries as Find in Files.
+    val matcher = TextSearchMatcher.compile(query)?.toPattern()?.matcher("") ?: return emptyList()
     val hits = mutableListOf<DiskHit>()
 
     fun scan(
@@ -63,12 +67,9 @@ internal fun findDiskMatches(
         disk: Boolean,
         text: String,
     ) {
-        var offset = 0
-        while (offset <= text.length - query.length) {
-            val start = text.indexOf(query, offset, ignoreCase = true)
-            if (start < 0) break
-            offset = start + query.length
-            hits += DiskHit(row, disk, FindMatch(start, offset))
+        matcher.reset(text)
+        while (matcher.find()) {
+            hits += DiskHit(row, disk, FindMatch(matcher.start(), matcher.end()))
             if (hits.size % 512 == 0) checkActive()
         }
     }
@@ -122,12 +123,12 @@ internal class DiskMatches(
 }
 
 internal class DiskSearch {
-    var query by mutableStateOf<String?>(null)
+    var query by mutableStateOf<TextSearchQuery?>(null)
     val field = FocusRequester()
     var focused by mutableStateOf(false)
 
     fun open() {
-        if (query == null) query = "" else field.requestFocus()
+        if (query == null) query = TextSearchQuery("") else field.requestFocus()
     }
 
     fun close(safe: FocusRequester) {
@@ -165,11 +166,11 @@ internal class DiskSearch {
 @Composable
 internal fun rememberDiskMatches(
     diff: DiskDiff?,
-    query: String?,
+    query: TextSearchQuery?,
     large: Boolean,
     list: LazyListState,
 ): DiskMatches? {
-    if (diff == null || query.isNullOrEmpty()) return null
+    if (diff == null || query == null || query.query.isEmpty()) return null
     var matches by remember(diff, query) {
         mutableStateOf(if (large) null else DiskMatches(findDiskMatches(diff, query)))
     }
@@ -192,7 +193,8 @@ internal fun DiskSearchBar(
     matches: DiskMatches?,
     safe: FocusRequester,
 ) {
-    val query = search.query ?: return
+    val request = search.query ?: return
+    val query = request.query
     val colors = LocalIntelliJColors.current
     LaunchedEffect(search) { search.field.requestFocus() }
     val count = matches?.hits?.size ?: 0
@@ -222,7 +224,7 @@ internal fun DiskSearchBar(
     ) {
         IntelliJTextField(
             value = query,
-            onValueChange = { search.query = it },
+            onValueChange = { search.query = request.copy(query = it) },
             modifier = Modifier.weight(1f),
             placeholder = "Find in both panes",
             inputModifier =
@@ -239,6 +241,18 @@ internal fun DiskSearchBar(
                     )
                 }
             },
+        )
+        SearchOptionToggle(
+            label = "Aa",
+            description = "Match case",
+            selected = request.caseSensitive,
+            onToggle = { search.query = request.copy(caseSensitive = !request.caseSensitive) },
+        )
+        SearchOptionToggle(
+            label = "W",
+            description = "Whole words",
+            selected = request.wholeWord,
+            onToggle = { search.query = request.copy(wholeWord = !request.wholeWord) },
         )
         ToolWindowButton(
             Icons.Filled.KeyboardArrowUp,

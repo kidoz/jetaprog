@@ -526,7 +526,7 @@ private fun ReplacementExample(
 }
 
 @Composable
-private fun SearchOptionToggle(
+internal fun SearchOptionToggle(
     label: String,
     description: String,
     selected: Boolean,
