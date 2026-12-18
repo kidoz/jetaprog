@@ -92,6 +92,18 @@ respects `global.json`. The usual defaults are C# 14 for `net10.0` and C# 15 for
 Evaluation and automatic refresh are allowed for the current session. Without sync the IDE
 uses project-file estimates. Explicit launches can run project code.
 
+For a trusted workspace, run **Sync .NET**, then choose a project or a NuGet
+reference in **Solution Explorer** and click **Manage NuGet packages**. Search
+the configured feeds, optionally include prereleases, or use **Versions** to
+choose a release. Review and confirm an install, update or removal. JetaProg
+uses the selected .NET 10 or 11 SDK and refreshes the solution after the change.
+
+If the project uses central package management, the review shows the active
+`Directory.Packages.props` and lists known projects sharing the version being
+changed. Removal keeps the shared version. Save affected files first. Edit
+imported references, overrides and versions that differ across target
+frameworks directly in their declaring files.
+
 In **Settings → Languages & Frameworks → .NET**, choose **User** scope. Leave the paths
 blank for automatic detection or browse to the executable files. **Check tools** runs
 `dotnet --list-sdks` and checks whether Roslyn and the debugger are executable.

@@ -47,6 +47,7 @@ import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
+import su.kidoz.jetaprog.app.build.NuGetViewModel
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
 import su.kidoz.jetaprog.app.build.java.agentContext
@@ -860,6 +861,8 @@ public class ProjectSession(
             (pluginManager.getPlugin(DotNetPlugin.PLUGIN_ID) as? DotNetPlugin)?.synchronize(workspace)
             refreshPluginScope()
         }
+    internal val packages = SessionFeature { NuGetViewModel(dotNet, ::editorHasUnsavedBuffer, ::reloadWorkspaceFiles) }
+    internal val nuGet get() = packages.value
 
     /** Shared Java compatibility context for ACP turns and MCP project queries. */
     internal fun javaAgentContext(files: List<String>): String? =
@@ -1679,6 +1682,7 @@ public class ProjectSession(
      * Shuts down all project-scoped services in order. Disable [saveWorkspace] for failed startup.
      */
     public suspend fun shutdown(saveWorkspace: Boolean = true) {
+        packages.current.value?.dispose()
         agentAttention.close()
         if (libraryDelegate.isInitialized()) {
             library.dispose()
@@ -1710,6 +1714,7 @@ public class ProjectSession(
     }
 
     override fun dispose() {
+        packages.current.value?.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
         if (debugService.isInitialized()) debugService.value.dispose()

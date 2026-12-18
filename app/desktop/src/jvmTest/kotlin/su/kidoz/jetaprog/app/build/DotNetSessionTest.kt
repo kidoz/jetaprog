@@ -6,6 +6,7 @@ import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.PackageReference
+import su.kidoz.jetaprog.build.dotnet.nuGetChange
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationType
@@ -20,6 +21,7 @@ import java.util.prefs.Preferences
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -82,6 +84,60 @@ class DotNetSessionTest {
             assertNotNull(manager.updateConfiguration(edited).getOrThrow())
             assertEquals(listOf(edited), manager.refreshDotNet(emptyList()).configurations)
             assertEquals(listOf(edited), storage.load(root.path).getOrThrow().configurations)
+        }
+
+    @Test
+    fun nuGetRemovalRechecksSharedVersionAndRefreshesTheSolution() =
+        runBlocking {
+            val installed =
+                processes
+                    .execute(listOf("dotnet", "--list-sdks"), workingDirectory = root.path)
+                    .getOrNull()
+                    ?.stdout
+                    .orEmpty()
+            val major =
+                listOf("11", "10").firstOrNull { sdk -> installed.lines().any { it.startsWith("$sdk.") } }
+                    ?: return@runBlocking
+            val app = root.resolve("App.csproj")
+            val solution = root.resolve("App.slnx")
+            val props = root.resolve("Directory.Packages.props")
+            solution.writeText("""<Solution><Project Path="App.csproj"/></Solution>""")
+            app.writeText(
+                """<Project Sdk="Microsoft.NET.Sdk">
+                <PropertyGroup><TargetFramework>net$major.0</TargetFramework></PropertyGroup>
+                <ItemGroup><PackageReference Include="Sample.Widget"/></ItemGroup></Project>""",
+            )
+            props.writeText(
+                """<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                </PropertyGroup>
+                <ItemGroup><PackageVersion Include="Sample.Widget" Version="1.0.0"/></ItemGroup></Project>""",
+            )
+            root.resolve("NuGet.Config").writeText(
+                """<configuration><packageSources><clear/></packageSources></configuration>""",
+            )
+            val changes = Channel<DotNetWorkspace>(Channel.UNLIMITED)
+            val model = DotNetSession(root.path, fs, processes, this, { true }) { changes.send(it) }
+            model.initialize(solution.path)
+            assertFailsWith<IllegalStateException> { model.searchPackages("Sample", false, false) }
+            model.dispatch(DotNetIntent.Sync)
+            val synced = withTimeout(30000) { changes.receive() }
+            val removal = synced.nuGetChange(app.path, "Sample.Widget", null)
+            assertFailsWith<IllegalStateException> { model.applyPackage(removal) { it == app.path } }
+            val original = props.readText()
+            props.writeText(original.replace("1.0.0", "2.0.0"))
+            assertFailsWith<IllegalStateException> { model.applyPackage(removal) { false } }
+            assertTrue("Sample.Widget" in app.readText())
+            props.writeText(original)
+            model.applyPackage(removal) { false }
+            val refreshed = withTimeout(30000) { changes.receive() }
+            assertNull(refreshed.problem)
+            assertTrue(
+                refreshed.targets
+                    .single()
+                    .packages
+                    .isEmpty(),
+            )
+            assertEquals(original, props.readText())
         }
 
     @Test

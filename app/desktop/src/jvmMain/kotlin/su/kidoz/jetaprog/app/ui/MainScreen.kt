@@ -71,6 +71,8 @@ import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.build.DotNetSelection
+import su.kidoz.jetaprog.app.build.NuGetDialog
+import su.kidoz.jetaprog.app.build.NuGetIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -573,6 +575,10 @@ private fun MainScreenContent(
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
     val editorSettings by session.editorViewModel.settings.collectAsState()
+    session.packages.current
+        .collectAsState()
+        .value
+        ?.let { NuGetDialog(it, session.dotNet, session.projectPath) }
     val pythonEnabled by session.pythonEnabled.collectAsState()
     val pythonTools by session.pythonTools.collectAsState()
     val python = pythonTools?.state?.collectAsState()?.value

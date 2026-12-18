@@ -18,7 +18,10 @@ import su.kidoz.jetaprog.build.dotnet.DotNetTarget
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.MsBuildEvaluator
+import su.kidoz.jetaprog.build.dotnet.NuGetChange
+import su.kidoz.jetaprog.build.dotnet.NuGetClient
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
+import su.kidoz.jetaprog.build.dotnet.nuGetChange
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -51,6 +54,7 @@ internal class DotNetSession(
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val changed: suspend (DotNetWorkspace) -> Unit,
 ) {
+) : NuGetSession,
     private val discovery = DotNetDiscovery(files)
     private val evaluator get() = MsBuildEvaluator(processes, tools())
     private val preferences by lazy {
@@ -161,6 +165,45 @@ internal class DotNetSession(
             )
         ) {
             dispatch(DotNetIntent.Refresh)
+        }
+    }
+
+    override suspend fun searchPackages(
+        term: String,
+        prerelease: Boolean,
+        exact: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val current = state.value
+        check(current.evaluated && current.problem == null && !current.loading) { "Sync .NET before searching." }
+        NuGetClient(processes, tools()).search(requireNotNull(current.entry), term, prerelease, exact)
+    }
+
+    /** Serialize writes with solution refreshes and recheck ownership before running the SDK. */
+    override suspend fun applyPackage(
+        change: NuGetChange,
+        dirty: (String) -> Boolean,
+    ) {
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = state.value
+                check(
+                    trusted && current.evaluated && !current.loading && current.problem == null &&
+                        current.entry == change.entry && current.targets.any { it.path == change.project },
+                ) { "Sync .NET and review the change again." }
+                val host = tools()
+                val fresh = MsBuildEvaluator(processes, host).evaluate(current)
+                check(fresh.nuGetChange(change.project, change.id, change.version) == change) {
+                    "Package settings changed. Sync .NET and review the change again."
+                }
+                val unsaved = change.files.firstOrNull(dirty)
+                check(unsaved == null) { "Save $unsaved before changing packages." }
+                try {
+                    NuGetClient(processes, host).apply(change)
+                } finally {
+                    // A partial restore can leave edits even when the SDK returns an error.
+                    dispatch(DotNetIntent.Refresh)
+                }
+            }
         }
     }
 

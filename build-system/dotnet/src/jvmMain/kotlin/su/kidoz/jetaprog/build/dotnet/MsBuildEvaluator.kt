@@ -107,7 +107,8 @@ public class MsBuildEvaluator(
         const val ERROR_LIMIT = 800
         const val PROPERTIES =
             "NETCoreSdkVersion,TargetFramework,TargetFrameworks,LangVersion,OutputType," +
-                "IsTestProject,AssemblyName,TargetPath,ProjectAssetsFile,ManagePackageVersionsCentrally,UsingMicrosoftNETSdkWeb"
+                "IsTestProject,AssemblyName,TargetPath,ProjectAssetsFile,ManagePackageVersionsCentrally," +
+                "DirectoryPackagesPropsPath,UsingMicrosoftNETSdkWeb"
     }
 }
 
@@ -129,7 +130,8 @@ private class Evaluation(
     fun target(project: File): DotNetTarget {
         val framework = properties.value("TargetFramework")
         val sdk = if (properties.value("UsingMicrosoftNETSdkWeb").toBoolean()) "Microsoft.NET.Sdk.Web" else ""
-        val packages = packages(project, framework)
+        val policy = policy(project)
+        val packages = packages(project, framework, policy)
         return DotNetTarget(
             path = project.path,
             framework = framework,
@@ -143,17 +145,40 @@ private class Evaluation(
             output = properties.value("TargetPath"),
             sources = items("Compile").mapNotNull { it.value("FullPath") }.toSet(),
             packages = packages,
+            nuGet = policy,
             references = items("ProjectReference").mapNotNull { it.value("FullPath") },
             sdk = sdk,
         )
     }
 
+    private fun policy(project: File): NuGetPolicy {
+        val central = properties.value("ManagePackageVersionsCentrally").toBoolean()
+        val path = properties.value("DirectoryPackagesPropsPath")?.takeIf { central }
+        val restricted = mutableSetOf<String>()
+        val pins = mutableMapOf<String, String>()
+        if (central) {
+            for (item in items("PackageVersion")) {
+                val id = item.value("Identity")?.lowercase() ?: continue
+                if (item.value("DefiningProjectFullPath") != path || id in pins) restricted.add(id)
+                item.value("Version")?.let { pins[id] = it }
+            }
+        }
+        for (item in items("PackageReference")) {
+            val id = item.value("Identity")?.lowercase() ?: continue
+            if (item.value("DefiningProjectFullPath") != project.path ||
+                item.value("IsImplicitlyDefined").toBoolean() || item.value("VersionOverride") != null
+            ) {
+                restricted.add(id)
+            }
+        }
+        return NuGetPolicy(central, path, pins, restricted)
+    }
+
     private fun packages(
         project: File,
         framework: String?,
+        policy: NuGetPolicy,
     ): List<PackageReference> {
-        val central = properties.value("ManagePackageVersionsCentrally").toBoolean()
-        val versions = items("PackageVersion").associate { it.value("Identity")?.lowercase() to it.value("Version") }
         val assets = properties.value("ProjectAssetsFile")?.let { File(it) }
         val resolved =
             if (assets != null && assets.isFile && assets.lastModified() >= project.lastModified()) {
@@ -164,7 +189,7 @@ private class Evaluation(
         return items("PackageReference").mapNotNull { item ->
             val id = item.value("Identity") ?: return@mapNotNull null
             val requested =
-                item.value("VersionOverride") ?: item.value("Version") ?: versions[id.lowercase()]?.takeIf { central }
+                item.value("VersionOverride") ?: item.value("Version") ?: policy.versions[id.lowercase()]
             PackageReference(id, requested, resolved[id.lowercase()])
         }
     }

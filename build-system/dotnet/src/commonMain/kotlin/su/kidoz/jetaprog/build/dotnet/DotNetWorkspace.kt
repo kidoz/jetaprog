@@ -16,6 +16,8 @@ public data class DotNetTarget(
     val packages: List<PackageReference> = emptyList(),
     val references: List<String> = emptyList(),
     val sdk: String = "",
+    /** Version ownership and shared package pins from MSBuild. */
+    val nuGet: NuGetPolicy = NuGetPolicy(),
 ) {
     /** True for an application the IDE can start directly. */
     public val runnable: Boolean get() =
