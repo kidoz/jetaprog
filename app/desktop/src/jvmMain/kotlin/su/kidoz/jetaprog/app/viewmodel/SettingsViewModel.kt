@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import su.kidoz.jetaprog.app.build.validPaths
+import su.kidoz.jetaprog.app.mcp.McpConnections
+import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -18,6 +20,11 @@ import su.kidoz.jetaprog.settings.model.SettingField
  */
 public class SettingsViewModel(
     private val settingsService: SettingsService,
+    private val connections: () -> McpConnections? = { null },
+    private val endpointStatus: () -> String = { "No project open" },
+    private val retryMcp: suspend () -> Unit = {},
+    private val shouldRetryMcp: () -> Boolean = { false },
+    private val newAgentChat: () -> Unit = {},
 ) : MviViewModel<SettingsIntent, SettingsState, SettingsEffect>(SettingsState()) {
     override suspend fun handleIntent(intent: SettingsIntent) {
         when (intent) {
@@ -211,6 +218,30 @@ public class SettingsViewModel(
             }
 
             // MCP Servers
+            SettingsIntent.RetryMcp -> {
+                retryMcp()
+                refreshMcp()
+            }
+
+            SettingsIntent.NewMcpChat -> {
+                if (!currentState.hasUnsavedChanges) {
+                    newAgentChat()
+                    handleHide()
+                }
+            }
+
+            is SettingsIntent.TrustMcp -> {
+                if (currentState.tools.mcpServers[intent.id] == intent.config) {
+                    connections()?.approve(intent.id, intent.config, intent.allow)
+                    handleCancelEditingMcpServer()
+                    refreshMcp()
+                }
+            }
+
+            is SettingsIntent.RestrictMcp -> {
+                updateTools { copy(disabledMcpEntries = intent.disabled) }
+            }
+
             is SettingsIntent.AddMcpServer -> {
                 handleAddMcpServer()
             }
@@ -307,21 +338,24 @@ public class SettingsViewModel(
     }
 
     private fun handleHide() {
-        updateState { copy(isVisible = false) }
+        updateState { copy(isVisible = false, editingMcpServer = null) }
     }
 
     private fun handleSelectCategory(category: SettingsCategory) {
         updateState { copy(selectedCategory = category, selectedSubItem = null) }
+        if (category == SettingsCategory.TOOLS) refreshMcp()
     }
 
     private fun handleSelectSubItem(intent: SettingsIntent.SelectSubItem) {
         updateState { copy(selectedCategory = intent.category ?: selectedCategory, selectedSubItem = intent.subItem) }
+        if (currentState.selectedCategory == SettingsCategory.TOOLS) refreshMcp()
     }
 
     private suspend fun handleSetScope(scope: su.kidoz.jetaprog.settings.SettingsScope) {
         updateState {
             copy(
                 activeScope = scope,
+                editingMcpServer = null,
                 // In-flight edits belong to the scope being edited; carrying them
                 // into the other scope would save them to the wrong layer.
                 pendingChanges = null,
@@ -426,6 +460,20 @@ public class SettingsViewModel(
         }
     }
 
+    private fun refreshMcp() {
+        val active = connections()
+        val entries = currentState.tools.mcpServers
+        updateState {
+            copy(
+                mcpEndpoint = endpointStatus(),
+                hasMcpProject = active != null,
+                retryMcpAvailable = active != null && shouldRetryMcp(),
+                mcpStatus = entries.mapValues { (id, config) -> active?.status(id, config) ?: "Open a project" },
+                trustedMcp = entries.filter { (id, config) -> active?.isTrusted(id, config) == true }.keys,
+            )
+        }
+    }
+
     private fun handleAddMcpServer() {
         updateState {
             copy(
@@ -444,7 +492,7 @@ public class SettingsViewModel(
     }
 
     private fun handleEditMcpServer(id: String) {
-        val server = currentState.tools.mcpServers[id] ?: return
+        val server = currentState.effectiveSettings.tools.mcpServers[id] ?: return
         updateState {
             copy(
                 editingMcpServer =
@@ -465,7 +513,14 @@ public class SettingsViewModel(
 
     private fun handleSaveEditingMcpServer() {
         val editing = currentState.editingMcpServer ?: return
+        if (editing.config.issue() != null) return
         val id = editing.id ?: generateServerId(editing.config.name)
+        if (currentState.effectiveSettings.tools.mcpServers.any { (key, entry) ->
+                key != id && entry.name.equals(editing.config.name, true)
+            }
+        ) {
+            return
+        }
 
         updateTools {
             copy(mcpServers = mcpServers + (id to editing.config))
@@ -523,6 +578,9 @@ public class SettingsViewModel(
         settingsService
             .updateSettings(currentState.activeScope) { pending }
             .onSuccess {
+                currentState.tools.mcpServers.forEach { (id, config) ->
+                    if (pending.tools.mcpServers[id] != config) connections()?.approve(id, config, false)
+                }
                 updateState {
                     copy(
                         appearance = pending.appearance,
@@ -538,6 +596,7 @@ public class SettingsViewModel(
                         isLoading = false,
                     )
                 }
+                refreshMcp()
                 emitEffect(SettingsEffect.SettingsSaved)
                 emitEffect(SettingsEffect.ShowSuccess("Settings saved"))
             }.onFailure { error ->
@@ -625,6 +684,7 @@ public class SettingsViewModel(
             }
         updateState { copy(otherLayers = others) }
         handleLoadSettings(raw)
+        refreshMcp()
     }
 
     private fun generateServerId(name: String): String {
@@ -633,7 +693,7 @@ public class SettingsViewModel(
                 .lowercase()
                 .replace(Regex("[^a-z0-9]+"), "-")
                 .trim('-')
-        val existing = currentState.tools.mcpServers.keys
+        val existing = currentState.effectiveSettings.tools.mcpServers.keys
         var id = base
         var counter = 1
         while (id in existing) {

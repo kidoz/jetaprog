@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.app.mcp.McpSensitiveAction
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.dialogs.filepicker.FilePickerViewModel
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
@@ -168,7 +169,15 @@ public class JetaProgApplication(
     /**
      * The settings view model (global).
      */
-    public val settingsViewModel: SettingsViewModel = SettingsViewModel(settingsService)
+    public val settingsViewModel: SettingsViewModel =
+        SettingsViewModel(
+            settingsService,
+            connections = { _session.value?.mcpConnections },
+            endpointStatus = { endpointStatus() },
+            retryMcp = { retryMcp() },
+            shouldRetryMcp = { !mcpServer.running || clientConfig == null },
+            newAgentChat = { _session.value?.agentSessionViewModel?.dispatch(AgentIntent.NewChat) },
+        )
 
     /**
      * The clone repository view model (global).
@@ -285,7 +294,10 @@ public class JetaProgApplication(
 
         report(ProjectOpeningStage.PREPARING_PROJECT)
         stopSession()
-        val server = newProjectMcpServer(mcpPort)
+        val server =
+            newProjectMcpServer(mcpPort) { name ->
+                name !in settingsService.getCurrentSettings().tools.disabledMcpEntries
+            }
         mcpServer = server
         var starting: ProjectSession? = null
         try {
@@ -313,11 +325,12 @@ public class JetaProgApplication(
                     val reason = generateSequence<Throwable>(failure) { it.cause }.last()
                     val message =
                         if (reason is BindException) {
-                            "Local port $mcpPort is busy. To use MCP, free the port and reopen the project."
+                            "Port $mcpPort is busy. Retry on a free port in Settings > Tools."
                         } else {
                             reason.message
                         }
-                    notificationCenter.warning(title = "MCP integration unavailable", message = message)
+                    val title = if (server.running) "MCP client config unavailable" else "MCP integration unavailable"
+                    notificationCenter.warning(title = title, message = message)
                 }
                 _session.value = newSession
             }
@@ -330,6 +343,32 @@ public class JetaProgApplication(
                     starting?.shutdown(saveWorkspace = false)
                     settingsService.initialize(null)
                 }
+            }
+        }
+    }
+
+    private fun endpointStatus(): String =
+        when {
+            _session.value == null -> "No project open"
+            !mcpServer.running -> "Server unavailable"
+            clientConfig == null -> "Listening at ${mcpServer.endpoint} · Private configuration unavailable"
+            else -> "Listening at ${mcpServer.endpoint} · ${clientConfig?.path}"
+        }
+
+    private suspend fun retryMcp() {
+        transitions.run {
+            val session = _session.value ?: return@run
+            val server = mcpServer
+            try {
+                withContext(Dispatchers.IO) {
+                    if (!server.running) server.start(useAvailablePort = true)
+                    val endpoint = server.endpoint ?: return@withContext
+                    clientConfig =
+                        writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
+                }
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                notificationCenter.warning(title = "MCP retry failed", message = failure.message)
             }
         }
     }
@@ -347,8 +386,8 @@ public class JetaProgApplication(
             // Stop accepting requests before releasing the callbacks that capture the session.
             with(mcpServer) {
                 stop()
-                tools.list().forEach { tools.unregister(it.name) }
-                resources.list().forEach { resources.unregister(it.uri) }
+                tools.clear()
+                resources.clear()
                 prompts.list().forEach { prompts.unregister(it.name) }
             }
             clientConfig?.let { file ->
@@ -663,12 +702,17 @@ internal fun mcpClientConfigJson(
 
 private val MCP_CONFIG_JSON = Json { prettyPrint = true }
 
-internal fun newProjectMcpServer(port: Int = SseConfig().port): EmbeddedMcpServer =
+internal fun newProjectMcpServer(
+    port: Int = SseConfig().port,
+    allowed: (String) -> Boolean = { true },
+): EmbeddedMcpServer =
     EmbeddedMcpServer(
         McpServerConfig(
             transports = TransportsConfig(sse = SseConfig(port = port)),
             security = SecurityConfig(authenticationEnabled = true, authToken = UUID.randomUUID().toString()),
         ),
+        allowTool = allowed,
+        allowResource = allowed,
     )
 
 /** Keep the generated client configuration entirely outside the user's checkout. */

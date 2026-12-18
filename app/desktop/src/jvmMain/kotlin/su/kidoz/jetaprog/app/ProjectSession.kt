@@ -73,6 +73,7 @@ import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.library.LibraryIntent
 import su.kidoz.jetaprog.app.library.LibraryStore
 import su.kidoz.jetaprog.app.library.LibraryViewModel
+import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.app.navigation.DiskFileContentProvider
 import su.kidoz.jetaprog.app.navigation.EmbeddedServerDocumentSync
@@ -915,14 +916,18 @@ public class ProjectSession(
     private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processExecutor, fileSystem)
 
     /**
-     * The agent (ACP) session view model for the main checkout.
+     * MCP approvals are held only while this project is open.
      */
+    internal val mcpConnections = McpConnections(effective = { settingsService.getCurrentSettings().tools.mcpServers })
+
+    /** Main checkout agent, with per-project server approvals. */
     public val agentSessionViewModel: AgentSessionViewModel =
         AgentSessionViewModel(
             projectPath = projectPath,
             fileSystem = fileSystem,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, projectPath),
             ideMcpEndpoint = ideMcpEndpoint,
+            mcpConnections = mcpConnections,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
             javaContext = ::javaAgentContext,
             javaBuildLevel = { path -> javaLevels.value.buildLevelFor(path) },

@@ -339,6 +339,7 @@ public class DefaultSettingsService(
                 ),
             // Merge maps: user as base, workspace overrides same keys
             mcpServers = user.mcpServers + workspace.mcpServers,
+            disabledMcpEntries = user.disabledMcpEntries + workspace.disabledMcpEntries,
             externalTools = user.externalTools + workspace.externalTools,
         )
 

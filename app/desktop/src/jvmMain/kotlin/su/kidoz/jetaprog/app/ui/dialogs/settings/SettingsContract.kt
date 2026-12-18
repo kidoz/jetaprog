@@ -96,6 +96,14 @@ public data class SettingsState(
      * MCP server currently being edited (null = not editing).
      */
     val editingMcpServer: EditingMcpServer? = null,
+    /** Live connection summary. No credential values are stored here. */
+    val mcpEndpoint: String = "No project open",
+    /** Whether the active project can retry an unavailable endpoint or private configuration. */
+    val retryMcpAvailable: Boolean = false,
+    /** Whether an agent chat can be started for an open checkout. */
+    val hasMcpProject: Boolean = false,
+    val mcpStatus: Map<String, String> = emptyMap(),
+    val trustedMcp: Set<String> = emptySet(),
 ) : State {
     /**
      * Get the effective settings (pending changes or current).
@@ -271,6 +279,25 @@ public sealed interface SettingsIntent : Intent {
     ) : SettingsIntent
 
     // MCP Servers
+
+    /** Retry a failed bind on a free port or rebuild the private configuration. */
+    public data object RetryMcp : SettingsIntent
+
+    /** Start a new ACP conversation with the applied server choices. */
+    public data object NewMcpChat : SettingsIntent
+
+    /** Approve the reviewed server for this checkout, or revoke its approval. */
+    public data class TrustMcp(
+        val id: String,
+        val config: McpServerConfig,
+        val allow: Boolean,
+    ) : SettingsIntent
+
+    /** Select the embedded entries disabled at this scope. */
+    public data class RestrictMcp(
+        val disabled: Set<String>,
+    ) : SettingsIntent
+
     public data object AddMcpServer : SettingsIntent
 
     public data class EditMcpServer(

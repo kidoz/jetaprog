@@ -286,8 +286,9 @@ To check breakpoints, local variables and stepping with both SDKs, set
 - Structured agent forms with editable answers and explicit send/decline/cancel controls
 - File and line-range review comments collected into an editable revision request;
   collected comments persist with the conversation draft
-- MCP tools cover file access, project context, diagnostics/inspections, search, debug,
-  run-configuration discovery, and Gradle tasks; resources expose project/editor context
+- [Configure MCP connections and tools](docs/how-to/mcp.md) in Settings → Tools.
+  Choose which IDE tools and resources clients can use, review external servers
+  for agent sessions, follow definitions and references, and track Gradle results by run ID.
 
 ### Java compatibility fixes over MCP
 

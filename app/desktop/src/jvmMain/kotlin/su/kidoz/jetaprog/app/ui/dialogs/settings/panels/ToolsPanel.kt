@@ -18,22 +18,34 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.mcp.issue
+import su.kidoz.jetaprog.app.mcp.mcpActions
+import su.kidoz.jetaprog.app.mcp.mcpEntries
+import su.kidoz.jetaprog.app.mcp.mcpJava
+import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingRow
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.model.McpServerConfig
+import su.kidoz.jetaprog.settings.model.McpTransport
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 
 /**
@@ -45,6 +57,7 @@ public fun ToolsPanel(
     editingServer: EditingMcpServer?,
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
+    state: SettingsState = SettingsState(),
 ) {
     Column(
         modifier =
@@ -99,10 +112,14 @@ public fun ToolsPanel(
             )
         }
 
+        EmbeddedMcpPanel(settings, state, onIntent)
+
         // MCP Servers section
-        SettingSection(title = "MCP SERVERS") {
+        SettingSection(title = "EXTERNAL MCP SERVERS") {
             Text(
-                text = "Configure Model Context Protocol (MCP) servers for AI integration.",
+                text =
+                    "Apply changes, then edit a server to review and approve it for this project. " +
+                        "Start a new chat to send approved servers to the agent.",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(bottom = Spacing.md.dp),
@@ -112,6 +129,7 @@ public fun ToolsPanel(
             settings.mcpServers.forEach { (id, server) ->
                 McpServerRow(
                     server = server,
+                    status = state.mcpStatus[id] ?: "Apply changes",
                     onEdit = { onIntent(SettingsIntent.EditMcpServer(id)) },
                     onRemove = { onIntent(SettingsIntent.RemoveMcpServer(id)) },
                     onToggle = { enabled -> onIntent(SettingsIntent.ToggleMcpServer(id, enabled)) },
@@ -132,9 +150,19 @@ public fun ToolsPanel(
         if (editingServer != null) {
             McpServerEditPanel(
                 editingServer = editingServer,
+                state = state,
+                onIntent = onIntent,
                 onUpdate = { onIntent(SettingsIntent.UpdateEditingMcpServer(it)) },
                 onSave = { onIntent(SettingsIntent.SaveEditingMcpServer) },
                 onCancel = { onIntent(SettingsIntent.CancelEditingMcpServer) },
+            )
+        }
+
+        if (state.hasMcpProject) {
+            IntelliJButton(
+                text = "Start new agent chat",
+                enabled = !state.hasUnsavedChanges && editingServer == null,
+                onClick = { onIntent(SettingsIntent.NewMcpChat) },
             )
         }
 
@@ -168,6 +196,7 @@ public fun ToolsPanel(
 @Composable
 private fun McpServerRow(
     server: McpServerConfig,
+    status: String,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -178,7 +207,7 @@ private fun McpServerRow(
             modifier
                 .fillMaxWidth()
                 .padding(vertical = Spacing.xs.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                 .background(LocalIntelliJColors.current.surfaceContainer)
                 .padding(Spacing.sm.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -199,7 +228,7 @@ private fun McpServerRow(
                     fontSize = 13.sp,
                 )
                 Text(
-                    text = "${server.command} ${server.args.joinToString(" ")}",
+                    text = "${server.transport} · $status",
                     color = LocalIntelliJColors.current.textMuted,
                     fontSize = 11.sp,
                 )
@@ -228,6 +257,8 @@ private fun McpServerRow(
 @Composable
 private fun McpServerEditPanel(
     editingServer: EditingMcpServer,
+    state: SettingsState,
+    onIntent: (SettingsIntent) -> Unit,
     onUpdate: (McpServerConfig) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
@@ -238,7 +269,7 @@ private fun McpServerEditPanel(
             modifier
                 .fillMaxWidth()
                 .padding(top = Spacing.lg.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
                 .background(LocalIntelliJColors.current.surfaceElevated)
                 .padding(Spacing.md.dp),
     ) {
@@ -257,45 +288,83 @@ private fun McpServerEditPanel(
             modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm.dp),
         )
 
-        IntelliJTextField(
-            value = editingServer.config.command,
-            onValueChange = { onUpdate(editingServer.config.copy(command = it)) },
-            label = "Command",
-            placeholder = "Command to start the server",
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm.dp),
-        )
-
-        IntelliJTextField(
-            value = editingServer.config.args.joinToString(" "),
-            onValueChange = {
-                onUpdate(
-                    editingServer.config.copy(
-                        args =
-                            it.split(" ").filter { a ->
-                                a.isNotBlank()
-                            },
-                    ),
-                )
-            },
-            label = "Arguments",
-            placeholder = "Command-line arguments",
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm.dp),
-        )
-
-        IntelliJTextField(
-            value = editingServer.config.workingDirectory ?: "",
-            onValueChange = { onUpdate(editingServer.config.copy(workingDirectory = it.ifBlank { null })) },
-            label = "Working Directory",
-            placeholder = "Optional working directory",
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm.dp),
-        )
-
+        val config = editingServer.config
+        val id = editingServer.id
+        val duplicate =
+            state.effectiveSettings.tools.mcpServers.any { (key, entry) ->
+                key != id && entry.name.equals(config.name, true)
+            }
+        val issue = if (duplicate) "Duplicate name" else config.issue()
         IntelliJCheckbox(
-            checked = editingServer.config.autoStart,
-            onCheckedChange = { onUpdate(editingServer.config.copy(autoStart = it)) },
-            label = "Auto-start with IDE",
-            modifier = Modifier.padding(bottom = Spacing.md.dp),
+            checked = config.transport == McpTransport.HTTP,
+            onCheckedChange = {
+                onUpdate(config.copy(transport = if (it) McpTransport.HTTP else McpTransport.STDIO))
+            },
+            label = "Streamable HTTP",
         )
+        if (config.transport == McpTransport.HTTP) {
+            IntelliJTextField(
+                value = config.url,
+                onValueChange = { onUpdate(config.copy(url = it)) },
+                label = "Endpoint URL",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            IntelliJTextField(
+                value = config.tokenVariable,
+                onValueChange = { onUpdate(config.copy(tokenVariable = it)) },
+                label = "Bearer token environment variable (optional)",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            IntelliJTextField(
+                value = config.command,
+                onValueChange = { onUpdate(config.copy(command = it)) },
+                label = "Executable",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            config.args.forEachIndexed { index, arg ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IntelliJTextField(
+                        value = arg,
+                        onValueChange = { value ->
+                            onUpdate(config.copy(args = config.args.toMutableList().apply { set(index, value) }))
+                        },
+                        label = "Argument ${index + 1}",
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = {
+                        onUpdate(config.copy(args = config.args.filterIndexed { pos, _ -> pos != index }))
+                    }) {
+                        Icon(Icons.Default.Delete, "Remove argument ${index + 1}")
+                    }
+                }
+            }
+            IntelliJButton(text = "Add argument", onClick = { onUpdate(config.copy(args = config.args + "")) })
+            if (config.env.isNotEmpty()) {
+                McpNote("Environment names · ${config.env.keys.joinToString()}")
+            }
+        }
+        issue?.let { McpNote(it) }
+        if (config.autoStart || config.workingDirectory != null ||
+            config.transport !in setOf(McpTransport.STDIO, McpTransport.HTTP)
+        ) {
+            IntelliJButton(text = "Reset legacy options to stdio", onClick = {
+                onUpdate(config.copy(workingDirectory = null, autoStart = false, transport = McpTransport.STDIO))
+            })
+        }
+        if (id != null && !state.hasUnsavedChanges && state.tools.mcpServers[id] == config) {
+            val trusted = id in state.trustedMcp
+            if (trusted || state.mcpStatus[id] == "Needs approval") {
+                McpNote(
+                    "${state.activeScope} settings · The agent can run this command or access this endpoint " +
+                        "with your permissions. Approval ends when the project closes.",
+                )
+                IntelliJButton(
+                    text = if (trusted) "Revoke approval" else "Approve for this project",
+                    onClick = { onIntent(SettingsIntent.TrustMcp(id, config, !trusted)) },
+                )
+            }
+        }
 
         Row(
             horizontalArrangement = Arrangement.End,
@@ -311,8 +380,69 @@ private fun McpServerEditPanel(
                 text = "Save",
                 onClick = onSave,
                 style = ButtonStyle.PRIMARY,
-                enabled = editingServer.config.name.isNotBlank() && editingServer.config.command.isNotBlank(),
+                enabled = issue == null,
             )
+        }
+    }
+}
+
+@Composable
+private fun McpNote(message: String) {
+    Text(
+        message,
+        color = LocalIntelliJColors.current.textSecondary,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(vertical = Spacing.sm.dp),
+    )
+}
+
+@Composable
+private fun EmbeddedMcpPanel(
+    settings: ToolsSettings,
+    state: SettingsState,
+    onIntent: (SettingsIntent) -> Unit,
+) {
+    val disabled = settings.disabledMcpEntries
+    var expanded by remember { mutableStateOf(false) }
+    SettingSection(title = "EMBEDDED MCP SERVER") {
+        McpNote(state.mcpEndpoint)
+        if (state.retryMcpAvailable) {
+            IntelliJButton(text = "Retry connection", onClick = { onIntent(SettingsIntent.RetryMcp) })
+        }
+        val restricted =
+            state.otherLayers.values
+                .flatMap { it.tools.disabledMcpEntries }
+                .toSet()
+        val active = mcpEntries - disabled - restricted
+        McpNote(
+            "Enabled across scopes · " + active.count { it !in mcpResources } + " tools and " +
+                active.count { it in mcpResources } + " resources. Refresh your client after applying changes.",
+        )
+        if (restricted.isNotEmpty()) McpNote("Restricted by another scope · " + restricted.sorted().joinToString())
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            IntelliJButton(text = "Inspection", onClick = {
+                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources + mcpJava))
+            })
+            IntelliJButton(text = "Inspection + Java", onClick = {
+                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources))
+            })
+            IntelliJButton(text = "All", onClick = { onIntent(SettingsIntent.RestrictMcp(emptySet())) })
+        }
+        IntelliJCheckbox(
+            checked = expanded,
+            onCheckedChange = { expanded = it },
+            label = "Show individual tools and resources",
+        )
+        if (expanded) {
+            mcpEntries.forEach { name ->
+                IntelliJCheckbox(
+                    checked = name !in disabled,
+                    label = name,
+                    onCheckedChange = { enabled ->
+                        onIntent(SettingsIntent.RestrictMcp(if (enabled) disabled - name else disabled + name))
+                    },
+                )
+            }
         }
     }
 }

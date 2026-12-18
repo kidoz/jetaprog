@@ -471,6 +471,7 @@ private fun SettingsPanel(
                 ToolsPanel(
                     settings = state.effectiveSettings.tools,
                     editingServer = state.editingMcpServer,
+                    state = state,
                     onIntent = onIntent,
                 )
             }

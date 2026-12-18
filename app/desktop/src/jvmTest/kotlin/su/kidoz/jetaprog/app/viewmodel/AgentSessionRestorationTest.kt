@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
@@ -33,6 +34,7 @@ import su.kidoz.jetaprog.app.agent.AgentNavigationState
 import su.kidoz.jetaprog.app.agent.AgentNavigationStore
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
+import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.Block
@@ -41,6 +43,8 @@ import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.settings.model.McpServerConfig
+import su.kidoz.jetaprog.settings.model.McpTransport
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -55,6 +59,7 @@ private class RestoringAgentTransport(
     private val canLoad: Boolean = true,
     private val rejectLoad: Boolean = false,
     private val pauseLoad: Boolean = false,
+    private val http: Boolean = false,
 ) : AcpTransport {
     val inbound = Channel<String>(Channel.UNLIMITED)
     val requests = mutableListOf<JsonObject>()
@@ -73,7 +78,8 @@ private class RestoringAgentTransport(
         val id = request["id"] ?: return
         when (request.getValue("method").jsonPrimitive.content) {
             "initialize" -> {
-                reply(id, """{"protocolVersion":1,"agentCapabilities":{"loadSession":$canLoad}}""")
+                val capabilities = """{"loadSession":$canLoad,"mcpCapabilities":{"http":$http}}"""
+                reply(id, """{"protocolVersion":1,"agentCapabilities":$capabilities}""")
             }
 
             "session/new" -> {
@@ -866,11 +872,67 @@ class AgentSessionRestorationTest {
             )
         }
 
-    private fun viewModel(agent: RestoringAgentTransport): AgentSessionViewModel =
+    @Test
+    fun mcpForwardingUsesFreshApprovedSettingsOnBothRequests() =
+        runTest {
+            val record = savedRecord()
+            history.save(record)
+            val local = McpServerConfig(name = "local", command = "helper", args = listOf("two words", ""))
+            val remote =
+                McpServerConfig(
+                    name = "remote",
+                    command = "",
+                    url = "https://example.org/mcp",
+                    transport = McpTransport.HTTP,
+                    tokenVariable = "TEST",
+                )
+            var configs = mapOf("local" to local, "remote" to remote, "off" to local.copy(enabled = false))
+            var credential = "first"
+            val servers = McpConnections({ configs }, { credential })
+            assertTrue(servers.resolve(true).isEmpty())
+            configs.forEach { (id, config) -> servers.approve(id, config, true) }
+            assertEquals(listOf("local"), servers.resolve(false).map { it.name })
+            val agent = RestoringAgentTransport(http = true)
+            val vm = viewModel(agent, servers)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            credential = "second"
+            configs = configs + ("local" to local.copy(command = "changed"))
+            vm.dispatch(AgentIntent.RestoreSession(record.id))
+            runCurrent()
+
+            fun entries(method: String) =
+                agent.requests
+                    .single { it["method"]?.jsonPrimitive?.content == method }
+                    .getValue("params")
+                    .jsonObject
+                    .getValue("mcpServers")
+                    .jsonArray
+                    .map { it.jsonObject }
+            val created = entries("session/new")
+            assertEquals(
+                listOf("jetaprog", "local", "remote"),
+                created.map { it.getValue("name").jsonPrimitive.content },
+            )
+            assertEquals(local.args, created[1].getValue("args").jsonArray.map { it.jsonPrimitive.content })
+            assertTrue(created.last().toString().contains("Bearer first"))
+            val restored = entries("session/load")
+            assertEquals(listOf("jetaprog", "remote"), restored.map { it.getValue("name").jsonPrimitive.content })
+            assertTrue(restored.last().toString().contains("Bearer second"))
+            servers.approve("remote", remote, false)
+            assertTrue(servers.resolve(true).isEmpty())
+        }
+
+    private fun viewModel(
+        agent: RestoringAgentTransport,
+        servers: McpConnections? = null,
+    ): AgentSessionViewModel =
         AgentSessionViewModel(
             "/project",
             fileSystem,
             transportFactory = { agent },
+            mcpConnections = servers,
+            ideMcpEndpoint = { IdeMcpEndpoint("http://127.0.0.1:1234/mcp", "session") },
             editorContext = { EditorSnippet("Main.kt", "/project/Main.kt", "val savedSelection = 1") },
         ).also { viewModels += it }
 

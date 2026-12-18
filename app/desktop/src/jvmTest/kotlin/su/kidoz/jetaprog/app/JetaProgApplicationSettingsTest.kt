@@ -3,16 +3,20 @@ package su.kidoz.jetaprog.app
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.McpServerConfig
 import su.kidoz.jetaprog.settings.model.Theme
+import su.kidoz.jetaprog.settings.model.ToolsSettings
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
 import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.nio.file.Files
@@ -105,6 +109,48 @@ class JetaProgApplicationSettingsTest {
                 assertTrue(server.prompts.list().isEmpty())
             } finally {
                 app.shutdown()
+            }
+        }
+
+    @Test
+    fun savedMcpPolicyAndApprovalsFollowTheOpenCheckout() =
+        runBlocking {
+            val root = Files.createTempDirectory("mcp-scopes").toRealPath().toFile()
+            val storage = InMemorySettingsStorage()
+            val server = McpServerConfig(name = "local", command = "helper", args = listOf("two words"))
+            val tools = ToolsSettings(mcpServers = mapOf("local" to server), disabledMcpEntries = setOf("debug"))
+            storage.documents[USER] = AllSettings.DEFAULT.copy(tools = tools)
+            val app = JetaProgApplication(settingsStorage = storage, mcpPort = 0)
+            try {
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val vm = app.settingsViewModel
+                vm.perform(SettingsIntent.Show)
+                assertEquals("Needs approval", vm.state.value.mcpStatus["local"])
+                assertTrue(session.mcpConnections.resolve(false).isEmpty())
+                vm.perform(SettingsIntent.TrustMcp("local", server, true))
+                assertEquals(
+                    "local",
+                    session.mcpConnections
+                        .resolve(false)
+                        .single()
+                        .name,
+                )
+                vm.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+                vm.perform(SettingsIntent.RestrictMcp(setOf("write_file", "jetaprog://editor/active")))
+                vm.perform(SettingsIntent.Apply)
+                assertNull(app.mcpServer.tools.get("debug"))
+                assertNull(app.mcpServer.tools.get("write_file"))
+                assertNull(app.mcpServer.resources.get("jetaprog://editor/active"))
+                assertNotNull(app.mcpServer.tools.get("read_file"))
+                app.closeProject()
+                app.openProject(root.path)
+                val reopened = assertNotNull(app.session.value)
+                assertTrue(reopened.mcpConnections.resolve(false).isEmpty())
+                assertNull(app.mcpServer.tools.get("write_file"))
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
             }
         }
 

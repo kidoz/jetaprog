@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import java.net.BindException
@@ -22,7 +23,7 @@ import kotlin.test.assertTrue
 
 class ProjectOpeningTest {
     @Test
-    fun occupiedMcpPortLeavesTheProjectUsableWithoutPublishingAnEndpoint() =
+    fun occupiedMcpPortLeavesTheProjectUsableAndRetryBindsAnAvailablePort() =
         runBlocking {
             val port = McpServerConfig().transports.sse.port
             val listener =
@@ -45,6 +46,14 @@ class ProjectOpeningTest {
                         app.notificationCenter.notifications.value.any {
                             it.title == "MCP integration unavailable" && it.message?.contains(port.toString()) == true
                         },
+                    )
+                    app.settingsViewModel.perform(SettingsIntent.RetryMcp)
+                    assertTrue(app.mcpServer.running)
+                    val bound = java.net.URI(assertNotNull(app.mcpServer.endpoint))
+                    assertTrue(bound.port > 0 && bound.port != port)
+                    assertTrue(
+                        app.settingsViewModel.state.value.mcpEndpoint
+                            .contains(bound.toString()),
                     )
                     app.closeProject()
                     assertNull(app.session.value)

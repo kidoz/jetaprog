@@ -19,6 +19,8 @@ public data class ToolsSettings(
      * Custom external tool definitions.
      */
     val externalTools: List<ExternalToolConfig> = emptyList(),
+    /** Hidden embedded tools and resource URIs. Restrictions combine across scopes. */
+    val disabledMcpEntries: Set<String> = emptySet(),
 ) {
     public companion object {
         public val DEFAULT: ToolsSettings = ToolsSettings()
@@ -216,6 +218,10 @@ public data class McpServerConfig(
      * Transport protocol.
      */
     val transport: McpTransport = McpTransport.STDIO,
+    /** HTTP endpoint without credentials. */
+    val url: String = "",
+    /** Optional environment variable holding the HTTP bearer token. */
+    val tokenVariable: String = "",
     /**
      * Connection timeout in milliseconds.
      */
@@ -234,6 +240,7 @@ public enum class McpTransport {
     STDIO,
     SSE,
     WEBSOCKET,
+    HTTP,
 }
 
 /**

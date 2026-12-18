@@ -11,6 +11,7 @@ editing a small Kotlin file and checking the saved result.
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)
+- [Configure MCP connections and tools](how-to/mcp.md)
 - [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
 
 ## Reference
@@ -30,6 +31,7 @@ editing a small Kotlin file and checking the saved result.
 
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
 - **Research** · [Loading plugins and features per project or solution](development/research/project-plugin-activation.md)
+- **Research** · [Improving MCP connections, edits and tool results](development/research/mcp-integration.md)
 - **Research** · [Scratches, notes and snippets across projects](development/research/scratches-notes-snippets.md)
 - **Reference** · [Desktop font resources, code and licenses](development/reference/fonts.md)
 - **How-to** · [Verify a replacement editor font](development/how-to/verify-editor-fonts.md)

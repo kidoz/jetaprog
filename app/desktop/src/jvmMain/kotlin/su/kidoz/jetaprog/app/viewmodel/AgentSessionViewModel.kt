@@ -143,6 +143,7 @@ import su.kidoz.jetaprog.app.build.java.JavaAgentDiagnostic
 import su.kidoz.jetaprog.app.build.java.JavaAgentValidation
 import su.kidoz.jetaprog.app.build.java.MAX_JAVA_FINDINGS
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
+import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.ui.agent.AgentCommand
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentEditorAvailability
@@ -320,6 +321,7 @@ public class AgentSessionViewModel(
     private val javaBuildLevel: (String) -> LanguageLevel? = { null },
     private val openJavaFinding: (EditorIntent) -> Unit = {},
     private val openDocumentContent: (String) -> String? = { null },
+    private val mcpConnections: McpConnections? = null,
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1521,6 +1523,7 @@ public class AgentSessionViewModel(
                             ),
                     )
                 } ?: throw IllegalStateException("The agent did not create a session")
+            mcpConnections?.sessionReady()
             sessionId = session.sessionId
             conversationSessionId = session.sessionId
             if (_state.value.restoration is SessionRestoration.TranscriptOnly) {
@@ -3504,6 +3507,7 @@ public class AgentSessionViewModel(
                 transcriptOnly("The agent did not finish restoring this conversation.")
                 return
             }
+            mcpConnections?.sessionReady()
             sessionId = savedSession
             conversationSessionId = savedSession
             applySessionModels(loaded.models)
@@ -5773,12 +5777,12 @@ public class AgentSessionViewModel(
     /**
      * The IDE's embedded MCP server, described for the agent's own MCP client.
      *
-     * Empty when the server is not running, in which case the agent falls back to
-     * plain file access.
+     * Approved external servers remain independent of the embedded HTTP endpoint.
      */
     private fun ideMcpServers(supportsHttp: Boolean): List<McpServer> {
-        if (!supportsHttp) return emptyList()
-        val endpoint = ideMcpEndpoint() ?: return emptyList()
+        val external = mcpConnections?.resolve(supportsHttp).orEmpty()
+        if (!supportsHttp) return external
+        val endpoint = ideMcpEndpoint() ?: return external
         return listOf(
             McpServer.Http(
                 name = IDE_MCP_SERVER_NAME,
@@ -5788,7 +5792,7 @@ public class AgentSessionViewModel(
                         ?.let { listOf(HttpHeader(name = "Authorization", value = "Bearer $it")) }
                         .orEmpty(),
             ),
-        )
+        ) + external
     }
 }
 
