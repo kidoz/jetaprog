@@ -45,6 +45,8 @@ import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.database.JvmDatabaseProfileStore
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
@@ -222,13 +224,8 @@ public class JetaProgApplication(
 
     private val projectTransitions =
         ProjectTransitionGuard(
-            hasUnsavedChanges = {
-                _session.value
-                    ?.editorViewModel
-                    ?.state
-                    ?.value
-                    ?.hasUnsavedChanges == true
-            },
+            hasUnsavedChanges = { editorForTransition()?.hasUnsavedChanges == true },
+            reviewPreview = { _session.value?.editorViewModel?.reviewTransitionPreview() == true },
             saveAll = {
                 val currentSession = _session.value ?: return@ProjectTransitionGuard false
                 val savedState = currentSession.editorViewModel.perform(EditorIntent.SaveAll)
@@ -378,8 +375,14 @@ public class JetaProgApplication(
         welcomeViewModel.dispatch(WelcomeIntent.Refresh)
     }
 
-    internal fun requestExit(onExit: () -> Unit) {
-        appScope.launch { transitions.run { projectTransitions.requestExit(onExit) } }
+    internal suspend fun editorForTransition(): EditorState? = _session.value?.editorViewModel?.stateForTransition()
+
+    internal suspend fun requestExit(onExit: () -> Unit) {
+        transitions.run { projectTransitions.requestExit(onExit) }
+    }
+
+    internal suspend fun reviewPendingProjectTransition() {
+        transitions.run { projectTransitions.reviewPending() }
     }
 
     internal fun cancelPendingProjectTransition() {
@@ -527,11 +530,16 @@ internal sealed interface PendingProjectTransition {
     public data object Exit : PendingProjectTransition
 }
 
+/** Prefer the visible preview, then follow tab order for previews in other files. */
+internal val EditorState.previewToReview: EditorTab?
+    get() = activeTab?.takeIf { it.replacementPreview != null } ?: tabs.firstOrNull { it.replacementPreview != null }
+
 internal class ProjectTransitionGuard(
-    private val hasUnsavedChanges: () -> Boolean,
+    private val hasUnsavedChanges: suspend () -> Boolean,
     private val saveAll: suspend () -> Boolean,
     private val openProjectAction: suspend (String) -> Unit,
     private val closeProjectAction: suspend () -> Unit,
+    private val reviewPreview: suspend () -> Boolean = { false },
 ) {
     private val _pending = MutableStateFlow<PendingProjectTransition?>(null)
     public val pending: StateFlow<PendingProjectTransition?> = _pending.asStateFlow()
@@ -544,7 +552,7 @@ internal class ProjectTransitionGuard(
         request(PendingProjectTransition.CloseProject)
     }
 
-    public fun requestExit(onExit: () -> Unit) {
+    public suspend fun requestExit(onExit: () -> Unit) {
         if (_pending.value != null) return
         if (hasUnsavedChanges()) {
             _pending.compareAndSet(null, PendingProjectTransition.Exit)
@@ -557,14 +565,19 @@ internal class ProjectTransitionGuard(
         _pending.value = null
     }
 
-    public suspend fun discardPending(): PendingProjectTransition? {
-        val transition = takePending() ?: return null
-        return resume(transition)
+    suspend fun reviewPending() {
+        if (takePending() != null) reviewPreview()
     }
 
-    public suspend fun saveAllAndResumePending(): PendingProjectTransition? {
+    public suspend fun discardPending(): PendingProjectTransition? = resolvePending(save = false)
+
+    public suspend fun saveAllAndResumePending(): PendingProjectTransition? = resolvePending(save = true)
+
+    private suspend fun resolvePending(save: Boolean): PendingProjectTransition? {
         val transition = takePending() ?: return null
-        if (!saveAll()) return null
+        // A preview can arrive between displaying the ordinary prompt and handling its response.
+        if (reviewPreview()) return null
+        if (save && !saveAll()) return null
         return resume(transition)
     }
 

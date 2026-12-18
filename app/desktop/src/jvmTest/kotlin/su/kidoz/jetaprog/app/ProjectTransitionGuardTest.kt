@@ -126,28 +126,30 @@ class ProjectTransitionGuardTest {
         }
 
     @Test
-    fun cleanExitInvokesCallbackWithoutPrompt() {
-        val harness = TransitionHarness(dirty = false)
-        var exitCount = 0
+    fun cleanExitInvokesCallbackWithoutPrompt() =
+        runTest {
+            val harness = TransitionHarness(dirty = false)
+            var exitCount = 0
 
-        harness.guard.requestExit { exitCount++ }
+            harness.guard.requestExit { exitCount++ }
 
-        assertEquals(1, exitCount)
-        assertNull(harness.guard.pending.value)
-    }
+            assertEquals(1, exitCount)
+            assertNull(harness.guard.pending.value)
+        }
 
     @Test
-    fun dirtyExitCanBeCancelledWithoutInvokingCallback() {
-        val harness = TransitionHarness(dirty = true)
-        var exitCount = 0
-        harness.guard.requestExit { exitCount++ }
-        assertEquals(PendingProjectTransition.Exit, harness.guard.pending.value)
+    fun dirtyExitCanBeCancelledWithoutInvokingCallback() =
+        runTest {
+            val harness = TransitionHarness(dirty = true)
+            var exitCount = 0
+            harness.guard.requestExit { exitCount++ }
+            assertEquals(PendingProjectTransition.Exit, harness.guard.pending.value)
 
-        harness.guard.cancelPending()
+            harness.guard.cancelPending()
 
-        assertEquals(0, exitCount)
-        assertNull(harness.guard.pending.value)
-    }
+            assertEquals(0, exitCount)
+            assertNull(harness.guard.pending.value)
+        }
 
     @Test
     fun exitIsReturnedOnlyAfterDiscardOrSuccessfulSave() =

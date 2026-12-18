@@ -18,10 +18,39 @@ internal class ProjectWindows {
     private val recents = RecentProjectsService()
     private val bounds = WindowStateStore()
     private val windows = mutableStateListOf<ProjectWindow>()
+    private var checkingQuit = false
     val open: List<ProjectWindow> get() = windows
 
     init {
         newWindow()
+    }
+
+    /** Keep every window visible until unresolved previews have been dealt with. */
+    suspend fun requestQuit() {
+        if (checkingQuit) return
+        checkingQuit = true
+        try {
+            val snapshot = windows.toList()
+            // Drain earlier editor commands in every window, then inspect all current states together.
+            for (window in snapshot) window.app.editorForTransition()
+            if (snapshot != windows) return
+            val busy = windows.firstOrNull { it.choice != null || it.app.pendingProjectTransition.value != null }
+            if (busy != null) {
+                busy.focus()
+                return
+            }
+            val target =
+                windows.firstOrNull { it.editor?.previewToReview != null }
+                    ?: windows.firstOrNull { it.editor?.hasUnsavedChanges == true }
+            if (target == null) {
+                windows.clear()
+            } else {
+                target.focus()
+                target.confirmQuit()
+            }
+        } finally {
+            checkingQuit = false
+        }
     }
 
     private fun newWindow(path: String? = null) {
@@ -66,6 +95,30 @@ internal class ProjectWindows {
         var choice by mutableStateOf<String?>(null)
             private set
         private var opening = initialPath
+
+        val editor
+            get() =
+                app.session.value
+                    ?.editorViewModel
+                    ?.state
+                    ?.value
+        var quitting by mutableStateOf(false)
+            private set
+
+        suspend fun confirmQuit() {
+            quitting = true
+            app.requestExit(::close)
+        }
+
+        fun cancelTransition() {
+            quitting = false
+            app.cancelPendingProjectTransition()
+        }
+
+        suspend fun reviewTransition() {
+            quitting = false
+            app.reviewPendingProjectTransition()
+        }
 
         fun owns(target: File): Boolean {
             val pending = app.pendingProjectTransition.value as? PendingProjectTransition.OpenProject
@@ -127,7 +180,12 @@ internal class ProjectWindows {
                     } else {
                         app.discardPendingProjectTransition()
                     }
-                if (resumed is PendingProjectTransition.Exit) close()
+                val continueQuit = quitting
+                quitting = false
+                if (resumed is PendingProjectTransition.Exit) {
+                    close()
+                    if (continueQuit) requestQuit()
+                }
             }
         }
 

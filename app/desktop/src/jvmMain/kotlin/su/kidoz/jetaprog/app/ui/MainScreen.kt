@@ -86,6 +86,7 @@ import su.kidoz.jetaprog.app.keymap.VcsActions
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
+import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.pytestTargets
@@ -2602,6 +2603,8 @@ internal fun ProjectTransitionDialog(
     onSaveAll: () -> Unit,
     modifier: Modifier = Modifier,
     lastWindow: Boolean = true,
+    editor: EditorState? = null,
+    onReview: () -> Unit = onCancel,
 ) {
     val (title, message) =
         when (transition) {
@@ -2624,16 +2627,35 @@ internal fun ProjectTransitionDialog(
                 }
             }
         }
+    val preview = editor?.previewToReview
     Box(modifier = modifier) {
-        ConfirmationDialog(
-            title = title,
-            message = message,
-            confirmLabel = "Discard",
-            onConfirm = onDiscard,
-            onDismiss = onCancel,
-            alternateLabel = "Save All",
-            onAlternate = onSaveAll,
-        )
+        if (preview != null) {
+            val count = editor.tabs.count { it.replacementPreview != null }
+            val summary =
+                if (count == 1) {
+                    "${preview.name} has a pending replacement."
+                } else {
+                    "$count files have pending replacements. Review ${preview.name} first."
+                }
+            ConfirmationDialog(
+                title = title,
+                message = "$summary Choose Replace or Cancel in the editor, then try again.",
+                confirmLabel = "Review draft",
+                onConfirm = onReview,
+                onDismiss = onCancel,
+                destructive = false,
+            )
+        } else {
+            ConfirmationDialog(
+                title = title,
+                message = message,
+                confirmLabel = "Discard",
+                onConfirm = onDiscard,
+                onDismiss = onCancel,
+                alternateLabel = "Save All",
+                onAlternate = onSaveAll,
+            )
+        }
     }
 }
 

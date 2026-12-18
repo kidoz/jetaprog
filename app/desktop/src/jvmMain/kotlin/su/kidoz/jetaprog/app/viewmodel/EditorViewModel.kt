@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
+import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.project.gitignorePathAt
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
 import su.kidoz.jetaprog.app.refactoring.RenamePlan
@@ -1172,6 +1173,12 @@ public class EditorViewModel(
         )
         return true
     }
+
+    /** Wait for queued typing before deciding whether a window or project can close. */
+    internal suspend fun stateForTransition(): EditorState = withIntentLock { currentState }
+
+    internal suspend fun reviewTransitionPreview(): Boolean =
+        withIntentLock { reviewPreview(currentState.previewToReview, "leaving this project") }
 
     /** Capture the source after earlier editor intents, before starting symbol analysis. */
     internal suspend fun renameSource(): EditorState? =

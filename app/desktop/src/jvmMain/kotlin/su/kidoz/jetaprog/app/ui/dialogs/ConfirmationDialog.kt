@@ -70,7 +70,12 @@ public fun ConfirmationDialog(
                 IntelliJButton(
                     text = confirmLabel,
                     onClick = onConfirm,
-                    style = if (destructive) ButtonStyle.DANGER else ButtonStyle.SECONDARY,
+                    style =
+                        when {
+                            destructive -> ButtonStyle.DANGER
+                            onAlternate != null -> ButtonStyle.SECONDARY
+                            else -> ButtonStyle.PRIMARY
+                        },
                 )
                 if (alternateLabel != null && onAlternate != null) {
                     IntelliJButton(

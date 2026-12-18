@@ -51,6 +51,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -72,6 +73,7 @@ import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.window.WindowBounds
 import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.awt.Cursor
+import java.awt.Desktop
 import java.awt.Window
 import java.io.File
 import kotlin.math.roundToInt
@@ -90,10 +92,26 @@ internal fun DesktopWindows(
     windows: ProjectWindows,
     onLastClose: () -> Unit,
 ) {
+    val desktopScope = rememberCoroutineScope()
+    DisposableEffect(windows) {
+        val desktop =
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().takeIf { it.isSupported(Desktop.Action.APP_QUIT_HANDLER) }
+            } else {
+                null
+            }
+        desktop?.setQuitHandler { _, response ->
+            // The OS must not terminate the process while a project is waiting for a decision.
+            response.cancelQuit()
+            desktopScope.launch { windows.requestQuit() }
+        }
+        onDispose { desktop?.setQuitHandler(null) }
+    }
     if (windows.open.isEmpty()) LaunchedEffect(Unit) { onLastClose() }
     windows.open.forEach { projectWindow ->
         key(projectWindow) {
-            IdeWindow(projectWindow, lastWindow = windows.open.size == 1)
+            // Quit can continue in another window after this one leaves the composition.
+            IdeWindow(projectWindow, desktopScope, lastWindow = windows.open.size == 1)
         }
     }
 }
@@ -101,6 +119,7 @@ internal fun DesktopWindows(
 @Composable
 private fun IdeWindow(
     projectWindow: ProjectWindows.ProjectWindow,
+    transitionScope: CoroutineScope,
     lastWindow: Boolean,
 ) {
     val app = projectWindow.app
@@ -111,7 +130,6 @@ private fun IdeWindow(
     val windowState = rememberMainWindowState(restoredBounds)
     val iconPainter = rememberJetaProgIcon()
 
-    val transitionScope = rememberCoroutineScope()
     val pendingTransition by app.pendingProjectTransition.collectAsState()
     // The stored appearance setting picks the palette, from the first frame on; SYSTEM follows the OS.
     val appearance by app.appearanceSettings.collectAsState(initial = app.currentAppearance)
@@ -122,7 +140,7 @@ private fun IdeWindow(
             Theme.SYSTEM -> isSystemInDarkTheme()
         }
     val requestExit: () -> Unit = {
-        app.requestExit(projectWindow::close)
+        transitionScope.launch { app.requestExit(projectWindow::close) }
     }
 
     val customFrame = DefaultKeymap.isMac
@@ -195,13 +213,21 @@ private fun IdeWindow(
                                 )
                             }
                             pendingTransition?.let { transition ->
+                                val session by app.session.collectAsState()
                                 ProjectTransitionDialog(
                                     transition = transition,
-                                    lastWindow = lastWindow,
+                                    lastWindow = lastWindow || projectWindow.quitting,
+                                    editor =
+                                        session
+                                            ?.editorViewModel
+                                            ?.state
+                                            ?.collectAsState()
+                                            ?.value,
+                                    onReview = { transitionScope.launch { projectWindow.reviewTransition() } },
                                     onDiscard = {
                                         transitionScope.launch { projectWindow.resumeTransition(saveAll = false) }
                                     },
-                                    onCancel = app::cancelPendingProjectTransition,
+                                    onCancel = projectWindow::cancelTransition,
                                     onSaveAll = {
                                         transitionScope.launch { projectWindow.resumeTransition(saveAll = true) }
                                     },
