@@ -34,6 +34,8 @@ internal class ProjectLanguageServers<T : Any>(
     private val rootOf: (T) -> String,
     private val resolveDocument: suspend (path: String, knownRoots: Map<String, T>) -> T,
     private val configurations: (T) -> List<LspServerConfig>,
+    // Several packages can share a server but require separate ownership lookups.
+    private val lookupKey: (T) -> String = rootOf,
 ) {
     private class Instance(
         val configurations: List<LspServerConfig>,
@@ -136,11 +138,11 @@ internal class ProjectLanguageServers<T : Any>(
         refresh: Boolean,
     ): Map<String, T> {
         val result = if (refresh) mutableMapOf() else documents.filterKeys { it in uris }.toMutableMap()
-        val byRoot = result.values.associateBy(rootOf).toMutableMap()
+        val known = result.values.associateBy(lookupKey).toMutableMap()
         for (uri in uris - result.keys) {
             try {
-                val project = resolveDocument(uri.filePath(), byRoot)
-                byRoot[rootOf(project)] = project
+                val project = resolveDocument(uri.filePath(), known)
+                known[lookupKey(project)] = project
                 result[uri] = project
             } catch (cancelled: CancellationException) {
                 throw cancelled

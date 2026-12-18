@@ -63,10 +63,10 @@ Opening or restoring a JavaScript or TypeScript source tab activates the
 plugin. This includes JSX, TSX, CommonJS and ECMAScript modules.
 
 [ProjectLanguageServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectLanguageServers.kt)
-manages both Python and frontend servers. It tracks open files by owning root,
+manages Python, frontend and Rust servers. It tracks open files by owning root,
 routes unsaved buffers and starts an independent idle timer when the last
 source tab for a root closes. The **Plugins and Python tools** timeout in
-**Settings → Performance** applies to both. **Settings → Plugins** shows the
+**Settings → Performance** applies to all three. **Settings → Plugins** shows the
 project path, PID and available CPU time for each server.
 
 For each open frontend source, JetaProg walks up to the nearest directory
@@ -81,6 +81,27 @@ Prettier receives the actual file path and the owning working directory,
 so per-package settings and file overrides apply even to unsaved changes.
 The IDE uses the configured launcher commands and does not install tools
 or package dependencies when a project opens.
+
+### Rust projects and Cargo workspaces
+
+Opening a folder, solution, `Cargo.toml` or `Cargo.lock` leaves Rust support
+inactive. The command palette lists the eight Cargo commands before activation.
+Running one loads the plugin without starting `rust-analyzer`. A Rust source,
+manifest or lockfile selects its nearest Cargo project within the open folder.
+With another tab focused, commands use the folder's own manifest if present.
+
+[Rust server management](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/RustRoot.kt)
+starts an analyzer when a Rust source tab opens or is restored. For a nested
+package, `cargo locate-project --workspace --offline` identifies its workspace.
+Open files in the same package reuse that lookup. A change to `Cargo.toml`
+refreshes ownership. If Cargo is unavailable or returns a manifest outside
+the open folder, the package directory is the fallback. Sources without a
+manifest use the open folder, or their containing directory if outside it.
+
+Workspace members share one analyzer. Independent and excluded packages use
+separate processes. Closing the last Rust source for one workspace starts
+its idle timer even when a Cargo manifest remains open. Project close stops
+all analyzers immediately.
 
 ## Configure automatic unloading
 
@@ -236,6 +257,7 @@ Run these optional tasks separately from other builds for less timing noise.
 ./gradlew :app:desktop:pluginBenchmark --console=plain
 ./gradlew :app:desktop:pluginServerTest --console=plain
 ./gradlew :app:desktop:frontendServerTest --console=plain
+./gradlew :app:desktop:rustServerTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -274,8 +296,13 @@ requires Node, `typescript-language-server`, TypeScript and Prettier on PATH.
 It opens a C# solution with two frontend projects, checks that JSON files
 start no servers, resolves a TypeScript path alias, and compares formatting
 under different Prettier configurations. The `FRONTEND_SERVER` log lines
-show which process is shared, stopped and restarted. All three tasks are
-separate from routine JVM tests.
+show which process is shared, stopped and restarted.
+
+[RustServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/RustServerLiveTest.kt)
+requires Cargo, rustc and `rust-analyzer` on PATH. It runs `cargo check` from
+a member manifest, checks symbols from two members and one excluded crate,
+and verifies independent release, restart and shutdown using the PIDs in
+the `RUST_SERVER` log. All four tasks run separately from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 

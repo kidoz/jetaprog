@@ -2,16 +2,22 @@ package su.kidoz.jetaprog.plugins.rust
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.cargo.CargoOutput
 import su.kidoz.jetaprog.build.cargo.CargoProfile
 import su.kidoz.jetaprog.build.cargo.CargoProject
 import su.kidoz.jetaprog.build.cargo.CargoRunner
 import su.kidoz.jetaprog.build.cargo.JvmCargoRunner
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
+import su.kidoz.jetaprog.plugins.api.CommandContribution
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
@@ -19,6 +25,7 @@ import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
+import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
@@ -35,8 +42,9 @@ private val logger = KotlinLogging.logger {}
  * - Inlay hints for types and parameters
  * - Code actions and quick fixes
  */
-public class RustPlugin :
-    BasePlugin(
+public class RustPlugin(
+    private val startProjectServers: (() -> Job)? = null,
+) : BasePlugin(
         manifest = descriptor(),
     ) {
     private val processExecutor = JvmProcessExecutor()
@@ -54,6 +62,7 @@ public class RustPlugin :
     public var cargoProject: CargoProject? = null
         private set
 
+    private var projectServers: Job? = null
     private var client: LanguageClient? = null
 
     override suspend fun onActivate() {
@@ -92,13 +101,23 @@ public class RustPlugin :
                 ),
             ).also { context.subscriptions.add(it) }
 
-        // Try to start rust-analyzer
+        registerCargoCommands()
+        projectServers = startProjectServers?.invoke()
+        if (projectServers == null && context.editor.activeEditor
+                ?.document
+                ?.languageId == LanguageId.RUST
+        ) {
+            startStandaloneServer(workspacePath)
+        }
+    }
+
+    private suspend fun startStandaloneServer(workspacePath: String) {
         val selector = DocumentSelector(languages = listOf(LanguageId.RUST))
 
         try {
             val lspConfig =
                 LanguageServerConfig(
-                    name = "rust-analyzer",
+                    name = DEFAULT_COMMAND,
                     command = listOf(DEFAULT_COMMAND),
                     documentSelector = selector,
                     workingDirectory = workspacePath,
@@ -111,108 +130,53 @@ public class RustPlugin :
             logger.warn { "Failed to start rust-analyzer: ${e.message}" }
             logger.info { "Install rust-analyzer: rustup component add rust-analyzer" }
         }
+    }
 
-        // Register commands
-        registerCargoCommands()
-
-        logger.info { "Rust plugin activated" }
+    private suspend fun selectedProject(): CargoProject? {
+        val workspace = context.workspace.rootPath ?: return null
+        val uri =
+            context.editor.activeEditor
+                ?.document
+                ?.uri
+        val file = uri?.value?.filePath()?.let(::File)
+        val selected = file?.takeIf { it.extension == "rs" || it.name == "Cargo.toml" || it.name == "Cargo.lock" }
+        return withContext(Dispatchers.IO) {
+            val path = selected?.path ?: "$workspace/Cargo.toml"
+            RustProjects.packageRoot(workspace, path)?.let { CargoProject(rootPath = it) }
+        }
     }
 
     private fun registerCargoCommands() {
-        // Register cargo.build command
-        context.commands
-            .registerCommand("cargo.build") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val release = args.getOrNull(0) == "release"
-                val profile = if (release) CargoProfile.RELEASE else CargoProfile.DEBUG
-                logger.info { "Running cargo build (release=$release)" }
-                executeCargoCommand { cargoRunner.build(project, profile = profile) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.run command
-        context.commands
-            .registerCommand("cargo.run") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val release = args.contains("--release")
-                val profile = if (release) CargoProfile.RELEASE else CargoProfile.DEBUG
-                val runArgs = args.filterIsInstance<String>().filter { it != "--release" }
-                logger.info { "Running cargo run with args: $runArgs" }
-                executeCargoCommand { cargoRunner.run(project, profile = profile, args = runArgs) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.test command
-        context.commands
-            .registerCommand("cargo.test") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val testName = args.getOrNull(0) as? String
-                logger.info { "Running cargo test: ${testName ?: "all"}" }
-                executeCargoCommand { cargoRunner.test(project, testName = testName) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.check command
-        context.commands
-            .registerCommand("cargo.check") {
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                logger.info { "Running cargo check" }
-                executeCargoCommand { cargoRunner.check(project) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.clippy command
-        context.commands
-            .registerCommand("cargo.clippy") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val fix = args.contains("--fix")
-                logger.info { "Running cargo clippy (fix=$fix)" }
-                executeCargoCommand { cargoRunner.clippy(project, fix = fix) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.fmt command
-        context.commands
-            .registerCommand("cargo.fmt") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val check = args.contains("--check")
-                logger.info { "Running cargo fmt (check=$check)" }
-                executeCargoCommand { cargoRunner.fmt(project, check = check) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.doc command
-        context.commands
-            .registerCommand("cargo.doc") { args ->
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                val open = args.contains("--open")
-                logger.info { "Running cargo doc (open=$open)" }
-                executeCargoCommand { cargoRunner.doc(project, open = open) }
-            }.also { context.subscriptions.add(it) }
-
-        // Register cargo.clean command
-        context.commands
-            .registerCommand("cargo.clean") {
-                val project = cargoProject ?: return@registerCommand "No Cargo project found"
-                logger.info { "Running cargo clean" }
-                executeCargoCommand { cargoRunner.clean(project) }
-            }.also { context.subscriptions.add(it) }
+        register("cargo.build") { project, args ->
+            val profile = if (args.firstOrNull() == "release") CargoProfile.RELEASE else CargoProfile.DEBUG
+            cargoRunner.build(project, profile = profile)
+        }
+        register("cargo.run") { project, args ->
+            val profile = if ("--release" in args) CargoProfile.RELEASE else CargoProfile.DEBUG
+            val runArgs = args.filterIsInstance<String>().filter { it != "--release" }
+            cargoRunner.run(project, profile = profile, args = runArgs)
+        }
+        register("cargo.test") { project, args -> cargoRunner.test(project, testName = args.firstOrNull() as? String) }
+        register("cargo.check") { project, _ -> cargoRunner.check(project) }
+        register("cargo.clippy") { project, args -> cargoRunner.clippy(project, fix = "--fix" in args) }
+        register("cargo.fmt") { project, args -> cargoRunner.fmt(project, check = "--check" in args) }
+        register("cargo.doc") { project, args -> cargoRunner.doc(project, open = "--open" in args) }
+        register("cargo.clean") { project, _ -> cargoRunner.clean(project) }
     }
 
-    /**
-     * Executes a cargo command and collects the output.
-     *
-     * @param command The suspend function that runs the cargo command.
-     * @return The combined output as a string, or an error message.
-     */
-    private fun executeCargoCommand(command: suspend () -> Result<kotlinx.coroutines.flow.Flow<CargoOutput>>): String =
-        runBlocking {
-            command().fold(
-                onSuccess = { flow ->
-                    val outputs = flow.toList()
-                    outputs.joinToString("\n") { output ->
-                        formatCargoOutput(output)
-                    }
-                },
-                onFailure = { error ->
-                    "Command failed: ${error.message}"
-                },
-            )
-        }
+    private fun register(
+        id: String,
+        run: suspend (CargoProject, List<Any?>) -> Result<Flow<CargoOutput>>,
+    ) {
+        context.commands
+            .registerCommand(id) { args ->
+                val project = selectedProject() ?: return@registerCommand "No Cargo project found"
+                run(project, args).fold(
+                    onSuccess = { it.toList().joinToString("\n", transform = ::formatCargoOutput) },
+                    onFailure = { "Command failed: ${it.message}" },
+                )
+            }.also { context.subscriptions.add(it) }
+    }
 
     /**
      * Formats a CargoOutput for display.
@@ -374,6 +338,8 @@ public class RustPlugin :
         }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         client?.stop()
         client = null
         logger.info { "Deactivating Rust plugin" }
@@ -383,6 +349,18 @@ public class RustPlugin :
     }
 
     public companion object {
+        private val commands =
+            listOf(
+                "cargo.build" to "Build",
+                "cargo.run" to "Run",
+                "cargo.test" to "Test",
+                "cargo.check" to "Check",
+                "cargo.clippy" to "Clippy",
+                "cargo.fmt" to "Format",
+                "cargo.doc" to "Generate Documentation",
+                "cargo.clean" to "Clean",
+            )
+
         /** Metadata available before a project creates this plugin. */
         public fun descriptor(): PluginManifest =
             PluginManifest(
@@ -390,9 +368,13 @@ public class RustPlugin :
                 name = "Rust Language Support",
                 version = "1.0.0",
                 description = "Rust language support with rust-analyzer and Cargo integration",
-                activationEvents = listOf("onLanguage:rust", "workspaceContains:Cargo.toml"),
+                activationEvents = listOf("onLanguage:rust"),
                 contributes =
                     Contributions(
+                        commands =
+                            commands.map { (id, title) ->
+                                CommandContribution(command = id, title = title, category = "Cargo")
+                            },
                         languages =
                             listOf(
                                 LanguageContribution(

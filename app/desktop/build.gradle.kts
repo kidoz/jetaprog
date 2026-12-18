@@ -105,6 +105,7 @@ tasks.named<Test>("jvmTest") {
         "**/PluginStartupBenchmark*",
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
+        "**/RustServerLiveTest*",
     )
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
@@ -115,6 +116,7 @@ val pluginChecks =
         "pluginBenchmark" to "PluginStartupBenchmark",
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
+        "rustServerTest" to "RustServerLiveTest",
     )
 pluginChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
@@ -122,6 +124,7 @@ pluginChecks.forEach { (task, suite) ->
         description =
             when (task) {
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "rustServerTest" -> "Exercises Cargo commands and rust-analyzer in separate workspaces."
                 "frontendServerTest" -> "Exercises TypeScript language servers and Prettier in separate packages."
                 else -> "Exercises real Pyright and clangd processes."
             }

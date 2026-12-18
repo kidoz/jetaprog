@@ -91,9 +91,11 @@ import su.kidoz.jetaprog.app.plugin.ProjectFeatures
 import su.kidoz.jetaprog.app.plugin.ProjectLanguageServers
 import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
 import su.kidoz.jetaprog.app.plugin.ProjectPlugins
+import su.kidoz.jetaprog.app.plugin.RustRoot
 import su.kidoz.jetaprog.app.plugin.javaScriptServers
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.pythonInputs
+import su.kidoz.jetaprog.app.plugin.rustServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
 import su.kidoz.jetaprog.app.python.PythonEnvironments
@@ -666,7 +668,7 @@ public class ProjectSession(
         ActivationEventServiceImpl(workspaceService)
     }
 
-    private val commandService: CommandServiceImpl by lazy {
+    internal val commandService: CommandServiceImpl by lazy {
         CommandServiceImpl(activationEventService)
     }
 
@@ -744,7 +746,9 @@ public class ProjectSession(
                 )
             },
             BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
-            BundledPlugin(RustPlugin.descriptor()) { RustPlugin() },
+            BundledPlugin(RustPlugin.descriptor()) {
+                RustPlugin(startProjectServers = { rustServers.start(sessionScope) })
+            },
             BundledPlugin(ValaPlugin.descriptor()) { ValaPlugin() },
             BundledPlugin(JustPlugin.descriptor()) { JustPlugin(fileSystem) },
         )
@@ -998,6 +1002,10 @@ public class ProjectSession(
 
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
+
+    private val rustServers: ProjectLanguageServers<RustRoot> by lazy {
+        rustServers(projectPath, languageRegistry, projectPlugins.idleMillis, processExecutor)
+    }
 
     private val frontendServers: ProjectLanguageServers<String> by lazy {
         javaScriptServers(projectPath, languageRegistry, projectPlugins.idleMillis)
@@ -1440,6 +1448,9 @@ public class ProjectSession(
             val changed = File(event.path)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
+            }
+            if (changed.name == "Cargo.toml" && "rust" in languageRegistry.openDocuments.value.values) {
+                rustServers.refresh()
             }
             if (changed.name in JavaScriptProjects.markers &&
                 languageRegistry.openDocuments.value.values
