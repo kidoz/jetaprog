@@ -14,6 +14,7 @@ public data class PaletteCommand(
     val id: String,
     val title: String,
     val category: String? = null,
+    internal val ideAction: Boolean = false,
 ) {
     /** The label shown in the palette, e.g. `C++: Build`. */
     public val displayName: String

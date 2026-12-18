@@ -4,9 +4,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import su.kidoz.jetaprog.app.command.CommandCatalog
 import su.kidoz.jetaprog.app.command.CommandPaletteEffect
+import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
+import su.kidoz.jetaprog.app.command.PaletteCommand
+import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.FileActions
+import su.kidoz.jetaprog.app.keymap.IdeActions
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.notification.NotificationCenter
+import su.kidoz.jetaprog.app.ui.toolWindowItemFor
 
 /**
  * Hosts the command palette and reports what a command produced.
@@ -19,6 +30,8 @@ import su.kidoz.jetaprog.app.notification.NotificationCenter
 public fun CommandPaletteHost(
     viewModel: CommandPaletteViewModel,
     notificationCenter: NotificationCenter,
+    shortcuts: Map<String, KeyboardShortcut>,
+    performIdeAction: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -49,9 +62,41 @@ public fun CommandPaletteHost(
         }
     }
 
+    // Keep plugin commands separate, even when a plugin uses a built-in action ID.
+    val actions =
+        remember {
+            IdeActions.ALL
+                .filter {
+                    toolWindowItemFor(it) != null || it in
+                        setOf(
+                            FileActions.SETTINGS,
+                            FileActions.OPEN_PROJECT,
+                            FileActions.OPEN_FILE,
+                            FileActions.SAVE,
+                            FileActions.SAVE_AS,
+                            RunActions.RUN,
+                            RunActions.DEBUG,
+                            RunActions.STOP,
+                        )
+                }.map { PaletteCommand(it, ACTION_DISPLAY_NAMES.getValue(it), "IDE", ideAction = true) }
+        }
+    val commands =
+        remember(state.results, state.query) {
+            CommandCatalog.filter(actions + state.results, state.query)
+        }
     CommandPalette(
-        state = state,
-        onIntent = viewModel::dispatch,
+        state = state.copy(results = commands),
+        shortcut = { command ->
+            if (command.ideAction) shortcuts[command.id]?.toDisplayString(DefaultKeymap.isMac) else null
+        },
+        onIntent = { intent ->
+            if (intent is CommandPaletteIntent.Execute && intent.command.ideAction) {
+                viewModel.dispatch(CommandPaletteIntent.Hide)
+                performIdeAction(intent.command.id)
+            } else {
+                viewModel.dispatch(intent)
+            }
+        },
     )
 }
 

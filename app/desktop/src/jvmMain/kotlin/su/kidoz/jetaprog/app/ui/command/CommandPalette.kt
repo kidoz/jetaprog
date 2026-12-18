@@ -69,6 +69,7 @@ public fun CommandPalette(
     state: CommandPaletteState,
     onIntent: (CommandPaletteIntent) -> Unit,
     modifier: Modifier = Modifier,
+    shortcut: (PaletteCommand) -> String? = { null },
 ) {
     if (!state.isVisible) return
 
@@ -132,6 +133,7 @@ public fun CommandPalette(
                         itemsIndexed(state.results) { index, command ->
                             CommandRow(
                                 command = command,
+                                shortcut = shortcut(command),
                                 isSelected = index == selectedIndex,
                                 onClick = { onIntent(CommandPaletteIntent.Execute(command)) },
                             )
@@ -265,6 +267,7 @@ private fun PaletteInput(
 @Composable
 private fun CommandRow(
     command: PaletteCommand,
+    shortcut: String?,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -293,7 +296,14 @@ private fun CommandRow(
         )
 
         Text(
-            text = command.id,
+            text =
+                shortcut ?: if (isSelected) {
+                    command.id
+                } else if (command.ideAction) {
+                    "IDE"
+                } else {
+                    "Plugin"
+                },
             modifier = Modifier.weight(0.7f),
             textAlign = TextAlign.End,
             color = if (isSelected) LocalIntelliJColors.current.textPrimary else LocalIntelliJColors.current.textMuted,

@@ -2470,6 +2470,8 @@ private fun MainScreenContent(
 
         // Command palette over everything the active plugins registered.
         CommandPaletteHost(
+            shortcuts = shortcuts,
+            performIdeAction = performIdeAction,
             viewModel = session.commandPaletteViewModel,
             notificationCenter = notificationCenter,
         )
