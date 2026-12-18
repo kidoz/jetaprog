@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -47,6 +50,10 @@ public fun McpApprovalHost(requests: McpApprovalRequests) {
             )
             Text(
                 text = current.message,
+                modifier =
+                    Modifier
+                        .heightIn(max = Dimensions.dialogFilePickerListHeight.dp)
+                        .verticalScroll(rememberScrollState()),
                 color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 12.sp,
                 fontFamily = JetaProgFonts.codeFont,

@@ -8,6 +8,8 @@ import su.kidoz.jetaprog.build.gradle.test.GradleTestRun
  * State for the Gradle build panel.
  */
 public data class GradleState(
+    /** Identity of the latest invocation, including after completion or cancellation. */
+    val runId: String? = null,
     /** The current Gradle project. */
     val project: GradleProject? = null,
     /** Whether a task is currently running. */

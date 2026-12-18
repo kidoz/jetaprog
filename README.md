@@ -303,7 +303,7 @@ To check breakpoints, local variables and stepping with both SDKs, set
    `[startOffset, endOffset)` with `newText`. Run `validate_java` again before
    using `write_file`. All three inspection tools leave files unchanged.
 
-The JSON response arrives as MCP text. It includes the original `summary`, the
+The JSON response arrives as MCP text and `structuredContent`. It includes the original `summary`, the
 file's build `level` when known, and `sourceSha256` for drafts within the size
 limit. Check `status` before using the results.
 
@@ -339,7 +339,7 @@ preview two local variable type replacements.
 }
 ```
 
-Both fix tools return JSON as MCP text. A batch includes `before` and `after`
+Both fix tools return JSON as MCP text and `structuredContent`. A batch includes `before` and `after`
 validation summaries and one entry in `results` per location, in request order.
 Check each status. An `available` batch may skip overlapping or unverified fixes,
 marked `no_fix`. Apply the single combined `edits` array once. A top-level

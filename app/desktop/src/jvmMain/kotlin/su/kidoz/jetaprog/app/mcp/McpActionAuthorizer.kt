@@ -10,6 +10,9 @@ public enum class McpSensitiveAction {
     /** Writing a project file or changing a breakpoint. Uses the Edit policy. */
     EDIT,
 
+    /** Replacing a file without a caller-provided base requires an explicit diff review. */
+    REVIEW,
+
     /** Running Gradle or controlling a debug session. Uses the Run policy. */
     RUN,
 }
@@ -18,7 +21,7 @@ public enum class McpSensitiveAction {
  * Applies the project's agent permission policy to an MCP tool call.
  *
  * Ask suspends in [ask] until the user allows or denies the action. Auto allows it.
- * Never denies it. A missing policy asks.
+ * Never denies it. A missing policy asks. A replacement without a base hash always requires review.
  *
  * @param permissions The current per-kind policies for the open project.
  * @param ask Shows the approval and returns the user's decision.
@@ -36,14 +39,14 @@ public class McpActionAuthorizer(
         action: McpSensitiveAction,
         description: String,
     ): Boolean {
-        if (fullAccess()) return true
+        if (action != McpSensitiveAction.REVIEW && fullAccess()) return true
         val kind =
             when (action) {
-                McpSensitiveAction.EDIT -> PermissionKind.EDIT
+                McpSensitiveAction.EDIT, McpSensitiveAction.REVIEW -> PermissionKind.EDIT
                 McpSensitiveAction.RUN -> PermissionKind.RUN
             }
         return when (permissions()[kind] ?: PermissionPolicy.ASK) {
-            PermissionPolicy.AUTO -> true
+            PermissionPolicy.AUTO -> action != McpSensitiveAction.REVIEW || ask(description)
             PermissionPolicy.NEVER -> false
             PermissionPolicy.ASK -> ask(description)
         }

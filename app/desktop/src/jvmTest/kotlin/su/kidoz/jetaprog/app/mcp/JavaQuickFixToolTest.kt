@@ -117,13 +117,17 @@ class JavaQuickFixToolTest {
             }
         val rpc = requireNotNull(dispatcher.handle(request)).getValue("result").jsonObject
         assertEquals(JsonPrimitive(false), rpc["isError"])
-        return rpc
-            .getValue("content")
-            .jsonArray
-            .single()
-            .jsonObject
-            .getValue("text")
-            .jsonPrimitive.content
+        val text =
+            rpc
+                .getValue("content")
+                .jsonArray
+                .single()
+                .jsonObject
+                .getValue("text")
+                .jsonPrimitive.content
+        val structured = rpc.getValue("structuredContent").jsonObject
+        if (text.startsWith("{")) assertEquals(structured.toString(), text)
+        return text
     }
 
     private suspend fun diagnostics(

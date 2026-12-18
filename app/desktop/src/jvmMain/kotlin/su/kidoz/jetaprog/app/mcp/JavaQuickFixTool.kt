@@ -18,8 +18,8 @@ import su.kidoz.jetaprog.app.build.java.buildLevelFor
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.build.java.verifyJavaFixes
 import su.kidoz.jetaprog.editor.quickfix.TextReplacement
+import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.tools.Tool
-import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
@@ -45,6 +45,8 @@ internal fun javaQuickFixTool(
                 "Use the same path and full content. Returns JSON with status available or no_fix. " +
                 "Check sourceSha256 against the UTF-8 draft, apply edits in order and revalidate before writing.",
         inputSchema = fixSchema(batch),
+        annotations = ToolAnnotations(readOnlyHint = true),
+        outputSchema = javaOutputSchema(validation = false),
     ) { args ->
         val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
         val path =
@@ -84,7 +86,7 @@ internal fun javaQuickFixTool(
         if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
             return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
         }
-        ToolResult.Success(listOf(ToolContent.Text(response.toString())))
+        structured(response)
     }
 
 private fun fixSchema(batch: Boolean): JsonObject =

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.appendOutputLine
 import su.kidoz.jetaprog.build.gradle.GradleDiagnostic
 import su.kidoz.jetaprog.build.gradle.GradleDiagnosticsParser
@@ -24,6 +26,7 @@ import su.kidoz.jetaprog.build.gradle.state.OutputLine
 import su.kidoz.jetaprog.build.gradle.state.OutputType
 import su.kidoz.jetaprog.build.gradle.test.GradleTestRun
 import su.kidoz.jetaprog.common.Disposable
+import java.util.UUID
 
 /**
  * ViewModel for the Gradle build panel.
@@ -79,6 +82,16 @@ public class GradleViewModel internal constructor(
         }
     }
 
+    /** Claim an idle panel on its owning dispatcher. Never cancel a build started during approval. */
+    internal suspend fun startReviewedTask(taskPath: String): String? =
+        withContext(Dispatchers.Main) {
+            if (_state.value.project == null || _state.value.isRunning || buildJob?.isActive == true) {
+                return@withContext null
+            }
+            runTask(taskPath, emptyList())
+            _state.value.runId
+        }
+
     private suspend fun runTask(
         taskPath: String,
         args: List<String>,
@@ -88,10 +101,12 @@ public class GradleViewModel internal constructor(
         // Cancel any existing build
         buildJob?.cancelAndJoin()
 
+        val runId = UUID.randomUUID().toString()
         // Clear previous output and diagnostics
         _state.update {
             it.copy(
                 isRunning = true,
+                runId = runId,
                 runningTask = taskPath,
                 output = emptyList(),
                 diagnostics = emptyList(),

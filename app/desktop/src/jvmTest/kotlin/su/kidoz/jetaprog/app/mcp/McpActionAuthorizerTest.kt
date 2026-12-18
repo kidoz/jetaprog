@@ -32,6 +32,23 @@ class McpActionAuthorizerTest {
         }
 
     @Test
+    fun unversionedReplacementRequiresReviewEvenWithAutomaticEdits() =
+        runTest {
+            var asked = false
+            val authorizer =
+                McpActionAuthorizer(
+                    permissions = { mapOf(PermissionKind.EDIT to PermissionPolicy.AUTO) },
+                    ask = {
+                        asked = true
+                        false
+                    },
+                    fullAccess = { true },
+                )
+            assertFalse(authorizer.allow(McpSensitiveAction.REVIEW, "Review Main.kt"))
+            assertTrue(asked)
+        }
+
+    @Test
     fun askUsesTheUsersDecision() =
         runTest {
             val authorizer =

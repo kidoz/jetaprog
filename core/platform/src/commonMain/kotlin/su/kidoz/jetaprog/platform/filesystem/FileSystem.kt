@@ -113,6 +113,13 @@ public interface FileSystem {
         charset: String = "UTF-8",
     ): Result<Unit>
 
+    /** Replace a matching UTF-8 snapshot, or create exclusively when [expected] is null. */
+    public suspend fun writeReviewedText(
+        path: String,
+        content: String,
+        expected: String?,
+    ): Result<Boolean> = Result.failure(UnsupportedOperationException("Conditional writes unavailable"))
+
     /**
      * Deletes a file or empty directory.
      * @param path The path to delete

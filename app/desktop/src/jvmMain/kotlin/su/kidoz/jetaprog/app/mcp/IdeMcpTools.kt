@@ -18,7 +18,6 @@ import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.build.gradle.GradleTaskPath
-import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
@@ -37,6 +36,7 @@ import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.mcp.server.prompts.Prompt
 import su.kidoz.jetaprog.mcp.server.prompts.PromptArgument
+import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.resources.Resource
 import su.kidoz.jetaprog.mcp.server.resources.ResourceContent
 import su.kidoz.jetaprog.mcp.server.tools.Tool
@@ -80,20 +80,30 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "read_file",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Read a text file from the open project. Paths may be relative to the project root.",
-            inputSchema = objectSchema("path" to "File path to read", required = listOf("path")),
+            inputSchema =
+                objectSchema(
+                    "path" to "File path to read",
+                    "source" to "disk (default) or editor. Line bounds are one-based and inclusive.",
+                    required = listOf("path"),
+                ) {
+                    positiveField("startLine")
+                    positiveField("endLine")
+                    pageFields()
+                },
         ) { args ->
-            val path = args.string("path") ?: return@Tool missing("path")
-            fileSystem.readText(resolve(path)).fold(
-                onSuccess = { text(it) },
-                onFailure = { ToolResult.Error("Failed to read $path: ${it.message}") },
-            )
+            val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            val path = args.sourceString("path") ?: return@Tool missing("path")
+            session.readMcpFile(fileSystem, resolve(path), args)
         },
     )
 
     server.tools.register(
         Tool(
             name = "validate_java",
+            annotations = ToolAnnotations(readOnlyHint = true),
+            outputSchema = javaOutputSchema(validation = true),
             description =
                 "Check Java syntax and platform APIs against the file's build without writing. " +
                     "Set format to json and follow nextPage as page. Use java_quick_fix at one location " +
@@ -134,7 +144,8 @@ public fun registerIdeTools(
             if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
                 return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
             }
-            text(if (format == "json") report.validationJson(content, level).toString() else report.summary)
+            val data = report.validationJson(content, level)
+            structured(data, if (format == "json") data.toString() else report.summary)
         },
     )
 
@@ -144,16 +155,18 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "write_file",
+            annotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true),
             description = "Write (create or overwrite) a text file in the open project.",
             inputSchema =
                 objectSchema(
                     "path" to "File path to write",
                     "content" to "Full new file contents",
+                    "expectedSha256" to "Base sourceSha256 from read_file or 'missing' for create only.",
                     required = listOf("path", "content"),
                 ),
         ) { args ->
             val path = args.string("path") ?: return@Tool missing("path")
-            val content = args.string("content") ?: return@Tool missing("content")
+            val content = args.sourceString("content") ?: return@Tool missing("content")
             val resolved = resolve(path)
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
             val report =
@@ -162,13 +175,27 @@ public fun registerIdeTools(
                 } else {
                     null
                 }
-            val description = listOfNotNull("Write ${File(resolved).name}", report?.warning).joinToString("\n")
-            if (!approve(McpSensitiveAction.EDIT, description)) return@Tool denied(description)
-            if (currentSession() !== session || resolve(path) != resolved) {
-                return@Tool ToolResult.Error("The write target changed during approval.")
+            if (session.dirtyEditor(resolved)) return@Tool ToolResult.Error("File has unsaved edits.")
+            val before = if (fileSystem.exists(resolved)) fileSystem.readText(resolved).getOrThrow() else null
+            val expected = args.sourceString("expectedSha256")
+            if (expected != null && expected != (before?.let(::sourceSha256) ?: "missing")) {
+                return@Tool ToolResult.Error("Stale base. Read the file again.")
             }
-            fileSystem.writeText(resolved, content).fold(
-                onSuccess = {
+            val action = if (before != null && expected == null) McpSensitiveAction.REVIEW else McpSensitiveAction.EDIT
+            val relative = File(resolved).relativeTo(File(session.projectPath).canonicalFile).invariantSeparatorsPath
+            val title = "Write $relative"
+            val diff = writePreview(before, content)
+            if (diff.length > 128 * 1024) return@Tool ToolResult.Error("Diff too large to review. Send a smaller edit.")
+            val description = listOfNotNull(title, report?.warning, diff).joinToString("\n")
+            if (!approve(action, description)) return@Tool denied(title)
+            if (currentSession() !== session || resolve(path) != resolved || session.dirtyEditor(resolved) ||
+                server.tools.get("write_file") == null
+            ) {
+                return@Tool ToolResult.Error("The write target or permission changed during approval.")
+            }
+            fileSystem.writeReviewedText(resolved, content, before).fold(
+                onSuccess = { written ->
+                    if (!written) return@Tool ToolResult.Error("File changed during approval. Read it again.")
                     // Writes arrive from an external agent; make them visible rather than silent.
                     logger.info { "MCP write_file: $resolved (${content.length} chars)" }
                     onDestructiveTool("Agent wrote ${File(resolved).name}")
@@ -182,13 +209,18 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "list_directory",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "List the entries of a directory in the open project.",
-            inputSchema = objectSchema("path" to "Directory path to list", required = listOf("path")),
+            inputSchema = objectSchema("path" to "Directory path to list", required = listOf("path")) { pageFields() },
         ) { args ->
             val path = args.string("path") ?: return@Tool missing("path")
             fileSystem.listDirectory(resolve(path)).fold(
                 onSuccess = { entries ->
-                    text(entries.joinToString("\n") { (if (it.isDirectory) "[dir]  " else "[file] ") + it.name })
+                    val page = McpPage("directory:" + resolve(path), args.sourceString("cursor"))
+                    entries.sortedBy { it.name }.forEach {
+                        page.add((if (it.isDirectory) "[dir]  " else "[file] ") + it.name)
+                    }
+                    page.finish("Empty directory.")
                 },
                 onFailure = { ToolResult.Error("Failed to list $path: ${it.message}") },
             )
@@ -198,6 +230,7 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "project_info",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Get the project name, path, branch and Java levels, optionally for a specific source file.",
             inputSchema = objectSchema("path" to "Optional project-relative Java file path", required = emptyList()),
         ) { args ->
@@ -218,6 +251,7 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "git_status",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Get the Git status of the open project: branch, staged and unstaged changes.",
             inputSchema = objectSchema(required = emptyList()),
         ) {
@@ -234,29 +268,27 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "get_diagnostics",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Get current errors and warnings across the open workspace.",
-            inputSchema = objectSchema(required = emptyList()),
-        ) {
+            inputSchema = objectSchema(required = emptyList()) { pageFields() },
+        ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
-            val diagnostics = session.editorViewModel.state.value.workspaceDiagnostics
-            if (diagnostics.isEmpty()) {
-                text("No workspace problems.")
-            } else {
-                text(
-                    diagnostics.joinToString("\n") { workspaceDiagnostic ->
-                        val diagnostic = workspaceDiagnostic.diagnostic
-                        val tag = if (diagnostic.severity == DiagnosticSeverity.ERROR) "ERROR" else "WARN"
-                        val path = workspaceDiagnostic.uri.value.filePath()
-                        "[$tag] $path:${diagnostic.range.start.line + 1}: ${diagnostic.message}"
-                    },
+            val page = McpPage("diagnostics:" + session.projectPath, args.sourceString("cursor"))
+            session.editorViewModel.state.value.workspaceDiagnostics.forEach { item ->
+                val diagnostic = item.diagnostic
+                val tag = if (diagnostic.severity == DiagnosticSeverity.ERROR) "ERROR" else "WARN"
+                page.add(
+                    "[$tag] ${item.uri.value.filePath()}:${diagnostic.range.start.line + 1}: ${diagnostic.message}",
                 )
             }
+            page.finish("No workspace problems.")
         },
     )
 
     server.tools.register(
         Tool(
             name = "run_inspection",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description =
                 "Run code inspections on one project file and return each finding's severity, rule, file, and line.",
             inputSchema =
@@ -310,7 +342,9 @@ public fun registerIdeTools(
                 ),
         ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
-            debugAction(session, args, ::resolve, approve)
+            debugAction(session, args, ::resolve) { action, message ->
+                approve(action, message) && currentSession() === session && server.tools.get("debug") != null
+            }
         },
     )
 
@@ -334,41 +368,53 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "search_text",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Search project files for literal text and return matching file names and lines.",
             inputSchema =
                 objectSchema(
                     "query" to "Literal text to find",
                     "path" to "Optional project-relative directory (defaults to project root)",
                     required = listOf("query"),
-                ),
+                ) { pageFields() },
         ) { args ->
-            val query = args.string("query") ?: return@Tool missing("query")
+            val query = args.string("query")?.takeIf { it.isNotEmpty() } ?: return@Tool missing("query")
             val session = currentSession() ?: return@Tool text("No project is open.")
             val projectRoot = File(session.projectPath)
             val searchRoot = resolve(args.string("path") ?: ".")
-            val matches = mutableListOf<String>()
+            val page = McpPage("search:$searchRoot", args.sourceString("cursor"))
+            page.revision(query)
+            var skipped = 0
             ContainedFileWalker(fileSystem).walk(
                 rootPath = searchRoot,
                 onDirectory = { entry -> entry.name !in SEARCH_EXCLUDED_DIRECTORIES },
             ) { entry ->
-                if (matches.size >= MAX_SEARCH_RESULTS) return@walk false
-                if (entry.size !in 1..MAX_SEARCH_FILE_BYTES) return@walk true
-                val content = fileSystem.readText(entry.path).getOrNull() ?: return@walk true
-                content.lineSequence().forEachIndexed { index, line ->
-                    if (matches.size >= MAX_SEARCH_RESULTS) return@forEachIndexed
-                    if (query in line) {
-                        matches += "${projectRelativePath(projectRoot, entry.path)}:${index + 1}:$line"
+                if (entry.size == 0L) return@walk true
+                val content =
+                    if (entry.size in 1..MAX_SEARCH_FILE_BYTES) {
+                        fileSystem.readText(entry.path).getOrNull()
+                    } else {
+                        null
+                    }
+                if (content == null) {
+                    skipped++
+                } else {
+                    val relative = projectRelativePath(projectRoot, entry.path)
+                    page.revision(relative)
+                    page.revision(content)
+                    content.lineSequence().forEachIndexed { index, line ->
+                        if (query in line) page.add("$relative:${index + 1}:$line")
                     }
                 }
-                matches.size < MAX_SEARCH_RESULTS
+                true
             }
-            text(matches.joinToString("\n").ifEmpty { "No matches." })
+            page.finish("No matches.", skipped)
         },
     )
 
     server.tools.register(
         Tool(
             name = "search_symbol",
+            annotations = ToolAnnotations(readOnlyHint = true),
             description = "Search indexed symbol names and return each match's name, kind, file, and line.",
             inputSchema =
                 objectSchema(
@@ -386,7 +432,7 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "run_gradle_task",
-            description = "Start a Gradle task in the open project; inspect build and test state afterward.",
+            description = "Start a Gradle task and use the returned runId with build_status.",
             inputSchema = objectSchema("task" to "Gradle task path", required = listOf("task")),
         ) { args ->
             val task = args.string("task") ?: return@Tool missing("task")
@@ -397,13 +443,35 @@ public fun registerIdeTools(
             }
             val description = "Run Gradle task $task"
             if (!approve(McpSensitiveAction.RUN, description)) return@Tool denied(description)
-            logger.info { "MCP run_gradle_task: $task" }
+            if (currentSession() !== session || server.tools.get("run_gradle_task") == null) {
+                return@Tool ToolResult.Error("Project or permission changed.")
+            }
+            val id =
+                session.gradleViewModel.startReviewedTask(task)
+                    ?: return@Tool ToolResult.Error("Gradle is unavailable or busy.")
             onDestructiveTool("Agent started $description")
-            session.gradleViewModel
-                .dispatch(GradleIntent.RunTask(task))
-            text("Started Gradle task: $task")
+            structured(
+                buildJsonObject {
+                    put("runId", id)
+                    put("task", task)
+                },
+            )
         },
     )
+
+    server.tools.register(
+        Tool(
+            name = "build_status",
+            description = "Read status, diagnostics and test failures for a run_gradle_task runId.",
+            annotations = ToolAnnotations(readOnlyHint = true),
+            inputSchema = objectSchema("runId" to "Build invocation ID", required = listOf("runId")),
+        ) { args ->
+            val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            buildStatus(session.currentBuild(), args.sourceString("runId") ?: return@Tool missing("runId"))
+        },
+    )
+    server.tools.register(navigationTool(false, currentSession))
+    server.tools.register(navigationTool(true, currentSession))
 
     server.resources.register(
         Resource(
@@ -465,7 +533,7 @@ public fun registerIdeTools(
     )
 }
 
-private fun objectSchema(
+internal fun objectSchema(
     vararg properties: Pair<String, String>,
     required: List<String>,
     additionalFields: JsonObjectBuilder.() -> Unit = {},

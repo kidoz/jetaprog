@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
@@ -18,6 +19,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -40,6 +43,19 @@ class GradleExecutionFeedbackTest {
         model.dispose()
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun reviewedRunClaimsAnIdlePanelAndExpiresOnNextInvocation() =
+        runTest {
+            every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }
+            val first = assertNotNull(model.startReviewedTask(":test"))
+            assertNull(model.startReviewedTask(":other"))
+            assertEquals(first, model.state.value.runId)
+            model.dispatch(GradleIntent.CancelTask)
+            assertEquals(first, model.state.value.runId)
+            model.dispatch(GradleIntent.RunTask(":test"))
+            assertNotEquals(first, model.state.value.runId)
+        }
 
     @Test
     fun launchFailureIsReportedAsFailed() {

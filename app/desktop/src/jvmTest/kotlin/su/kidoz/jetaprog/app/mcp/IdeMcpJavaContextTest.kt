@@ -42,10 +42,12 @@ class IdeMcpJavaContextTest {
             every { session.javaLevels } returns MutableStateFlow(JavaLevels(root.invariantSeparatorsPath, scopes))
             val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
             val fs = mockk<FileSystem>()
+            every { session.editorViewModel.state } returns MutableStateFlow(EditorState())
+            coEvery { fs.exists(any()) } returns false
             val writes = mutableListOf<String>()
-            coEvery { fs.writeText(any(), any(), any()) } answers {
+            coEvery { fs.writeReviewedText(any(), any(), null) } answers {
                 writes.add(firstArg())
-                Result.success(Unit)
+                Result.success(true)
             }
             val prompts = mutableListOf<String>()
             var allow = false

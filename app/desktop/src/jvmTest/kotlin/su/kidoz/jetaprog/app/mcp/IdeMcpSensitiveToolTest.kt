@@ -4,7 +4,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -14,7 +13,6 @@ import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.app.viewmodel.DebugViewModel
 import su.kidoz.jetaprog.app.viewmodel.EditorViewModel
 import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
-import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
@@ -33,7 +31,7 @@ class IdeMcpSensitiveToolTest {
             val root = File(System.getProperty("java.io.tmpdir"), "mcp-gate-${System.nanoTime()}").apply { mkdirs() }
             try {
                 val fileSystem = mockk<FileSystem>()
-                coEvery { fileSystem.writeText(any(), any(), any()) } returns Result.success(Unit)
+                coEvery { fileSystem.exists(any()) } returns false
                 val gradle = mockk<GradleViewModel>(relaxed = true)
                 every { gradle.state } returns MutableStateFlow(GradleState())
                 val debug = mockk<DebugViewModel>(relaxed = true)
@@ -54,7 +52,7 @@ class IdeMcpSensitiveToolTest {
                         },
                     )
                 assertEquals(ToolResult.Error("The user denied: Write A.kt"), write)
-                coVerify(exactly = 0) { fileSystem.writeText(any(), any(), any()) }
+                coVerify(exactly = 0) { fileSystem.writeReviewedText(any(), any(), any()) }
 
                 val option =
                     tools.execute(
@@ -65,7 +63,7 @@ class IdeMcpSensitiveToolTest {
 
                 val task = tools.execute("run_gradle_task", buildJsonObject { put("task", "clean") })
                 assertEquals(ToolResult.Error("The user denied: Run Gradle task clean"), task)
-                verify(exactly = 0) { gradle.dispatch(any()) }
+                coVerify(exactly = 0) { gradle.startReviewedTask(any()) }
 
                 val step = tools.execute("debug", buildJsonObject { put("action", "step_over") })
                 assertEquals(ToolResult.Error("The user denied: Debug step_over"), step)
@@ -91,10 +89,11 @@ class IdeMcpSensitiveToolTest {
                         true
                     }.tools
 
+                coEvery { gradle.startReviewedTask(":app:test") } returns "run-1"
                 val result = tools.execute("run_gradle_task", buildJsonObject { put("task", ":app:test") })
 
                 assertIs<ToolResult.Success>(result)
-                verify { gradle.dispatch(GradleIntent.RunTask(":app:test")) }
+                coVerify { gradle.startReviewedTask(":app:test") }
             } finally {
                 root.deleteRecursively()
             }

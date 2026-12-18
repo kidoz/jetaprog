@@ -4,11 +4,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -16,6 +19,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchEvent
 import java.nio.file.WatchKey
@@ -79,6 +83,29 @@ public class JvmFileSystem(
         content: String,
         expected: String,
     ): Result<Boolean> = writeText(path, content, "UTF-8", expected)
+
+    private val reviewLock = Mutex()
+
+    override suspend fun writeReviewedText(
+        path: String,
+        content: String,
+        expected: String?,
+    ): Result<Boolean> =
+        reviewLock.withLock {
+            if (expected != null) return@withLock replaceExistingText(path, content, expected)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = Paths.get(path).toAbsolutePath()
+                    Files.createDirectories(target.parent)
+                    try {
+                        Files.writeString(target, content, StandardOpenOption.CREATE_NEW)
+                        true
+                    } catch (_: FileAlreadyExistsException) {
+                        false
+                    }
+                }
+            }
+        }
 
     private suspend fun writeText(
         path: String,
