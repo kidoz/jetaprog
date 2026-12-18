@@ -10,6 +10,7 @@ kotlin {
                 api(projects.core.common)
                 api(projects.core.platform)
                 implementation(libs.coroutines.core)
+                implementation(libs.serialization.json)
             }
         }
         jvmMain {

@@ -10,6 +10,8 @@ public data class DotNetProject(
     val solutionPath: String? = null,
     /** Optional project file path. */
     val projectPath: String? = null,
+    /** Explicit startup framework, distinct from solution-wide builds. */
+    val targetFramework: String? = null,
 ) {
     /**
      * Preferred target path for solution-level commands.

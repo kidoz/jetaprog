@@ -8,6 +8,8 @@ public data class PackageReference(
     val id: String,
     /** Requested version, when specified inline. */
     val version: String? = null,
+    /** Version from the last restore, when available. */
+    val restoredVersion: String? = null,
 )
 
 /**

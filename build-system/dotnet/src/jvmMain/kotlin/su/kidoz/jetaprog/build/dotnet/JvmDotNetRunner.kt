@@ -63,6 +63,10 @@ public class JvmDotNetRunner(
                 add(it)
             }
             addConfiguration(configuration)
+            project.targetFramework?.let {
+                add("--framework")
+                add(it)
+            }
             if (arguments.isNotEmpty()) {
                 add("--")
                 addAll(arguments)
