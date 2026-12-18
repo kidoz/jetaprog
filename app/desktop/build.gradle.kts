@@ -100,20 +100,30 @@ tasks.register<Test>("uiTest") {
 
 // Real provider calls are explicitly opt-in and use disposable Git checkouts.
 tasks.named<Test>("jvmTest") {
-    exclude("**/AgentRecoveryLiveTest*", "**/PluginStartupBenchmark*", "**/PluginServerLiveTest*")
+    exclude(
+        "**/AgentRecoveryLiveTest*",
+        "**/PluginStartupBenchmark*",
+        "**/PluginServerLiveTest*",
+        "**/FrontendServerLiveTest*",
+    )
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
 
 // Keep wall-clock measurements and real external binaries out of the default test suite.
-val pluginChecks = mapOf("pluginBenchmark" to "PluginStartupBenchmark", "pluginServerTest" to "PluginServerLiveTest")
+val pluginChecks =
+    mapOf(
+        "pluginBenchmark" to "PluginStartupBenchmark",
+        "pluginServerTest" to "PluginServerLiveTest",
+        "frontendServerTest" to "FrontendServerLiveTest",
+    )
 pluginChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
         group = "verification"
         description =
-            if (task == "pluginBenchmark") {
-                "Measures C# project opening and idle resource use."
-            } else {
-                "Exercises real Pyright and clangd processes."
+            when (task) {
+                "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "frontendServerTest" -> "Exercises TypeScript language servers and Prettier in separate packages."
+                else -> "Exercises real Pyright and clangd processes."
             }
         val desktopTests = tasks.named<Test>("jvmTest").get()
         testClassesDirs = desktopTests.testClassesDirs

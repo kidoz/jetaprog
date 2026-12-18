@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.plugins.javascript
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
@@ -11,10 +13,8 @@ import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
-import su.kidoz.jetaprog.plugins.support.formatters.ExternalStdioFormatter
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
 import su.kidoz.jetaprog.plugins.support.formatters.formatters
-import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
@@ -24,13 +24,16 @@ private val logger = KotlinLogging.logger {}
  *
  * @property languageServerCommand typescript-language-server launcher command.
  * @property formatterCommand Prettier launcher command.
+ * @property startProjectServers Optional host support for separate project servers.
  */
 public class JavaScriptTypeScriptPlugin(
-    private val languageServerCommand: String = DEFAULT_LANGUAGE_SERVER_COMMAND,
+    private val languageServerCommand: String = LANGUAGE_SERVER_NAME,
     private val formatterCommand: String = DEFAULT_FORMATTER_COMMAND,
+    private val startProjectServers: (() -> Job)? = null,
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
+    private var projectServers: Job? = null
     private var languageClient: LanguageClient? = null
 
     override suspend fun onActivate() {
@@ -40,9 +43,12 @@ public class JavaScriptTypeScriptPlugin(
         registerLanguage(LanguageId.JAVASCRIPT, JAVASCRIPT_EXTENSIONS, listOf("JavaScript", "JS"))
         registerLanguage(LanguageId.TYPESCRIPT, TYPESCRIPT_EXTENSIONS, listOf("TypeScript", "TS"))
 
+        registerFormatter(LanguageId.JAVASCRIPT, workspacePath)
+        registerFormatter(LanguageId.TYPESCRIPT, workspacePath)
+        projectServers = startProjectServers?.invoke()
+        if (projectServers != null) return
+
         val selector = DocumentSelector(languages = listOf(LanguageId.JAVASCRIPT, LanguageId.TYPESCRIPT))
-        registerFormatter(LanguageId.JAVASCRIPT, "js", workspacePath)
-        registerFormatter(LanguageId.TYPESCRIPT, "ts", workspacePath)
 
         try {
             languageClient =
@@ -80,23 +86,21 @@ public class JavaScriptTypeScriptPlugin(
 
     private fun registerFormatter(
         languageId: LanguageId,
-        probeExtension: String,
         workspacePath: String,
     ) {
-        val probePath = File(workspacePath, "jetaprog-format-probe.$probeExtension").absolutePath
-        val formatter =
-            ExternalStdioFormatter(
-                languageId = languageId,
-                command = listOf(formatterCommand, "--stdin-filepath", probePath),
-                displayName = "Prettier",
-                workingDirectory = workspacePath,
-            )
+        val formatter = PrettierFormatter(languageId, formatterCommand, workspacePath)
         context.subscriptions.add(context.formatters.register(formatter))
         context.languages
             .registerDocumentFormattingProvider(
                 selector = DocumentSelector(languages = listOf(languageId)),
                 provider = { document, options ->
-                    when (val result = formatter.format(document.getText(), options)) {
+                    when (
+                        val result =
+                            formatter.format(
+                                document.getText(),
+                                options.copy(documentUri = document.uri.value),
+                            )
+                    ) {
                         is FormattingResult.Success -> result.edits
                         is FormattingResult.Failure -> emptyList()
                     }
@@ -105,6 +109,8 @@ public class JavaScriptTypeScriptPlugin(
     }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         languageClient?.stop()
         languageClient = null
         logger.info { "Deactivating JavaScript and TypeScript plugin" }
@@ -122,16 +128,6 @@ public class JavaScriptTypeScriptPlugin(
                     listOf(
                         "onLanguage:javascript",
                         "onLanguage:typescript",
-                        "workspaceContains:package.json",
-                        "workspaceContains:tsconfig.json",
-                        "workspaceContains:*.js",
-                        "workspaceContains:*.mjs",
-                        "workspaceContains:*.cjs",
-                        "workspaceContains:*.jsx",
-                        "workspaceContains:*.ts",
-                        "workspaceContains:*.mts",
-                        "workspaceContains:*.cts",
-                        "workspaceContains:*.tsx",
                     ),
                 contributes =
                     Contributions(
@@ -160,8 +156,8 @@ public class JavaScriptTypeScriptPlugin(
         /** TypeScript module and TSX extensions handled by the plugin. */
         public val TYPESCRIPT_EXTENSIONS: List<String> = listOf(".ts", ".mts", ".cts", ".tsx")
 
-        private const val LANGUAGE_SERVER_NAME = "typescript-language-server"
-        private const val DEFAULT_LANGUAGE_SERVER_COMMAND = "typescript-language-server"
+        /** Name and default executable of the editor language server. */
+        public const val LANGUAGE_SERVER_NAME: String = "typescript-language-server"
         private const val DEFAULT_FORMATTER_COMMAND = "prettier"
     }
 }

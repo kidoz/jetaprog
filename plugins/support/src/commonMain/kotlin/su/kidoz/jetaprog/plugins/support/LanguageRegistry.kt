@@ -76,7 +76,7 @@ public class LanguageRegistry(
     private val owners = ConcurrentHashMap<String, Map<String, String>>()
 
     private fun LspServerConfig.accepts(uri: String): Boolean =
-        documentScope == null || owners[languageId]?.get(uri) == documentScope
+        documentScope == null || languageIds.any { owners[it]?.get(uri) == documentScope }
 
     /** Transfer open buffers between project servers, preserving the latest unsaved text. */
     public suspend fun routeDocuments(
@@ -89,7 +89,7 @@ public class LanguageRegistry(
                 if (language != languageId || previous[uri] == assignments[uri]) continue
                 for (server in lspServers.values) {
                     val scope = server.config.documentScope ?: continue
-                    if (server.config.languageId != languageId) continue
+                    if (languageId !in server.config.languageIds) continue
                     if (scope == previous[uri]) {
                         server.closeDocument(uri)
                         diagnosticsListeners.forEach { it(server.config.name, uri, emptyList()) }

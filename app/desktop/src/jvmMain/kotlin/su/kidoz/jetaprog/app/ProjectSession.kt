@@ -87,8 +87,10 @@ import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.PYTHON_ID
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.plugin.ProjectFeatures
+import su.kidoz.jetaprog.app.plugin.ProjectLanguageServers
 import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
 import su.kidoz.jetaprog.app.plugin.ProjectPlugins
+import su.kidoz.jetaprog.app.plugin.javaScriptServers
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.pythonInputs
 import su.kidoz.jetaprog.app.project.ProjectFileActions
@@ -183,6 +185,7 @@ import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
+import su.kidoz.jetaprog.plugins.javascript.JavaScriptProjects
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
 import su.kidoz.jetaprog.plugins.just.JustPlugin
 import su.kidoz.jetaprog.plugins.just.JustSymbolExtractor
@@ -730,7 +733,9 @@ public class ProjectSession(
             BundledPlugin(GoPlugin.descriptor()) { GoPlugin() },
             BundledPlugin(JavaPlugin.descriptor()) { JavaPlugin() },
             BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
-            BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) { JavaScriptTypeScriptPlugin() },
+            BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) {
+                JavaScriptTypeScriptPlugin(startProjectServers = { frontendServers.start(sessionScope) })
+            },
             BundledPlugin(PythonPlugin.descriptor()) {
                 PythonPlugin(
                     startProjectServers = { pythonServers.start(sessionScope) },
@@ -988,6 +993,10 @@ public class ProjectSession(
 
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
+
+    private val frontendServers: ProjectLanguageServers<String> by lazy {
+        javaScriptServers(projectPath, languageRegistry, projectPlugins.idleMillis)
+    }
 
     private val pythonEnvironments by lazy { PythonEnvironments(projectPath, fileSystem, processExecutor) }
     private val pythonServers: PythonServers by lazy {
@@ -1426,6 +1435,12 @@ public class ProjectSession(
             val changed = File(event.path)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
+            }
+            if (changed.name in JavaScriptProjects.markers &&
+                languageRegistry.openDocuments.value.values
+                    .any { it == "javascript" || it == "typescript" }
+            ) {
+                frontendServers.refresh()
             }
             if (pythonEnabled.value && changed.name in pythonInputs) {
                 val model = tools.value

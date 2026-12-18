@@ -54,6 +54,34 @@ project, JetaProg tries pylsp for that project.
   a file before expiry reuses the process. **Settings → Plugins** lists the
   server name, owning root, PID and available CPU time for each process.
 
+### JavaScript and TypeScript in a mixed solution
+
+Opening a folder with frontend sources, a C# solution containing a web app,
+or a JSON manifest leaves the JavaScript and TypeScript plugin inactive.
+JSON editing and Node run configuration discovery remain available.
+Opening or restoring a JavaScript or TypeScript source tab activates the
+plugin. This includes JSX, TSX, CommonJS and ECMAScript modules.
+
+[ProjectLanguageServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectLanguageServers.kt)
+manages both Python and frontend servers. It tracks open files by owning root,
+routes unsaved buffers and starts an independent idle timer when the last
+source tab for a root closes. The **Plugins and Python tools** timeout in
+**Settings → Performance** applies to both. **Settings → Plugins** shows the
+project path, PID and available CPU time for each server.
+
+For each open frontend source, JetaProg walks up to the nearest directory
+with `tsconfig.json`, `jsconfig.json` or `package.json`, stopping at the
+workspace root. Without a marker, the workspace is the fallback. Files
+outside the workspace use their containing directory. Creating or removing
+a marker triggers a new ownership check for open sources.
+
+JavaScript and TypeScript share one `typescript-language-server` process
+per root. JSX and TSX buffers use their React language IDs on the wire.
+Prettier receives the actual file path and the owning working directory,
+so per-package settings and file overrides apply even to unsaved changes.
+The IDE uses the configured launcher commands and does not install tools
+or package dependencies when a project opens.
+
 ## Configure automatic unloading
 
 Open **Settings → Performance**. Choose **Workspace** to change one project or
@@ -207,6 +235,7 @@ Run these optional tasks separately from other builds for less timing noise.
 ```sh
 ./gradlew :app:desktop:pluginBenchmark --console=plain
 ./gradlew :app:desktop:pluginServerTest --console=plain
+./gradlew :app:desktop:frontendServerTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -239,7 +268,14 @@ check creates two temporary virtual environments without pip, verifies the
 interpreter and PID of each server, closes one file and queries symbols in
 the other. Reopening the closed file must start a new process while the
 other process stays alive.
-Both tasks are separate from routine JVM tests.
+
+[FrontendServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/FrontendServerLiveTest.kt)
+requires Node, `typescript-language-server`, TypeScript and Prettier on PATH.
+It opens a C# solution with two frontend projects, checks that JSON files
+start no servers, resolves a TypeScript path alias, and compares formatting
+under different Prettier configurations. The `FRONTEND_SERVER` log lines
+show which process is shared, stopped and restarted. All three tasks are
+separate from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 
@@ -423,7 +459,8 @@ invalidate stale results.
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*ProjectPluginsTest' --tests '*PythonServersTest' \
   :plugins:runtime:jvmTest --tests '*PluginLifecycleTest' --tests '*LanguageRegistryLifecycleTest' \
-  :plugins:bundled:cfamily:jvmTest --tests '*CFamilyPluginTest'
+  :plugins:bundled:cfamily:jvmTest --tests '*CFamilyPluginTest' \
+  :plugins:bundled:javascript:jvmTest --tests '*JavaScriptTypeScriptPluginTest'
 ```
 
 These tests exercise project selection and discovery with temporary files,

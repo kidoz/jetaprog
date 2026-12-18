@@ -71,6 +71,8 @@ public data class LspServerConfig(
     val documentScope: String? = null,
     /** Workspace configuration available during initialization. */
     val settings: Map<String, Any?>? = null,
+    /** File extension to protocol language ID, for dialects sharing an editor language. */
+    val languageIdOverrides: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -177,7 +179,7 @@ public class LspLanguageServer(
                 textDocument =
                     TextDocumentItem(
                         uri = uri,
-                        languageId = languageId,
+                        languageId = config.languageIdOverrides[uri.substringAfterLast('.').lowercase()] ?: languageId,
                         version = version,
                         text = content,
                     ),

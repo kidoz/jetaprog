@@ -23,6 +23,7 @@ import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
 import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
@@ -208,11 +209,20 @@ class ProjectPluginsTest {
                 root.resolve(".venv/lib/Cargo.toml").createNewFile()
                 root.resolve("tools").mkdir()
                 root.resolve("tools/main.py").createNewFile()
+                root.resolve("tools/package.json").createNewFile()
+                root.resolve("tools/tsconfig.json").createNewFile()
+                root.resolve("tools/index.tsx").createNewFile()
+                root.resolve("tools/vendor.js").createNewFile()
                 val scan =
                     ProjectPluginScan(
                         WorkspaceServiceImpl(JvmFileSystem(), root.path, mockk()),
                         mockk(),
-                        listOf(DotNetPlugin.descriptor(), RustPlugin.descriptor(), PythonPlugin.descriptor()),
+                        listOf(
+                            DotNetPlugin.descriptor(),
+                            RustPlugin.descriptor(),
+                            PythonPlugin.descriptor(),
+                            JavaScriptTypeScriptPlugin.descriptor(),
+                        ),
                     )
                 val onlyDotNet = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
                 assertEquals(onlyDotNet, scan.detect(null))

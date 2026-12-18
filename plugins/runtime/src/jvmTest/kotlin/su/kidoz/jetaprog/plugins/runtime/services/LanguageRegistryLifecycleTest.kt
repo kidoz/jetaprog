@@ -26,6 +26,42 @@ import kotlin.test.assertNull
 
 class LanguageRegistryLifecycleTest {
     @Test
+    fun sharedServerRoutesBothLanguagesAndReplaysMovedBuffersOnlyOnce() =
+        runTest {
+            val manager = mockk<LanguageServerManager>()
+            val registry = LanguageRegistry(manager, mockk())
+            val config =
+                LspServerConfig(
+                    "ts",
+                    "typescript",
+                    listOf("typescript-language-server"),
+                    languageIds = listOf("typescript", "javascript"),
+                    documentScope = "/web",
+                )
+            val server = mockk<LspLanguageServer>(relaxed = true)
+            every { server.config } returns config
+            coEvery { manager.startServer(config, any()) } returns server
+            val js = "file:///web/src/main.js"
+            val ts = "file:///web/component.tsx"
+            registry.notifyDocumentOpened(js, "javascript", "old")
+            registry.notifyDocumentOpened(ts, "typescript", "view")
+            registry.routeDocuments("typescript", mapOf(ts to "/web"))
+            registry.routeDocuments("javascript", mapOf(js to "/web/src"))
+            val registration = registry.registerLspServer(config, "file:///web")
+            coVerify(exactly = 1) { server.openDocument(ts, "typescript", "view") }
+            registry.notifyDocumentChanged(js, "javascript", "fresh")
+            coVerify(exactly = 0) { server.changeDocument(any(), any()) }
+            repeat(2) { registry.routeDocuments("javascript", mapOf(js to "/web")) }
+            coVerify(exactly = 1) { server.openDocument(js, "javascript", "fresh") }
+            registry.notifyDocumentChanged(js, "javascript", "edited")
+            coVerify(exactly = 1) { server.changeDocument(js, "edited") }
+            registry.routeDocuments("javascript", mapOf(js to "/web/src"))
+            coVerify(exactly = 1) { server.closeDocument(js) }
+            coVerify(exactly = 0) { server.closeDocument(ts) }
+            registration.dispose()
+        }
+
+    @Test
     fun projectServersOnlySeeTheirOwnBuffersRequestsAndDiagnostics() =
         runTest {
             val manager = mockk<LanguageServerManager>()
