@@ -190,6 +190,8 @@ import su.kidoz.jetaprog.app.ui.panels.GitPanel
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
+import su.kidoz.jetaprog.app.ui.panels.SolutionExplorer
+import su.kidoz.jetaprog.app.ui.panels.SolutionView
 import su.kidoz.jetaprog.app.ui.panels.TerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.TestExplorer
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
@@ -247,6 +249,7 @@ import java.io.File
 private val SIDEBAR_PANEL_ITEMS =
     setOf(
         ActivityBarItem.PROJECT,
+        ActivityBarItem.SOLUTION,
         ActivityBarItem.TEST_EXPLORER,
         ActivityBarItem.SEARCH,
         ActivityBarItem.VCS,
@@ -807,6 +810,11 @@ private fun MainScreenContent(
         }
 
     val currentProjectPath = session.projectPath
+    val dotNetWorkspace by session.dotNet.state.collectAsState()
+    val solutionView = remember(session, dotNetWorkspace.entry) { SolutionView() }
+    val showSolution =
+        dotNetWorkspace.entries.isNotEmpty() ||
+            selectedActivityItem == ActivityBarItem.SOLUTION || selectedActivityItem == ActivityBarItem.TEST_EXPLORER
     val notificationCenter = app.notificationCenter
 
     // Closing a worktree session goes the safe way: what its folder holds decides whether
@@ -1270,6 +1278,7 @@ private fun MainScreenContent(
         ) {
             // Top menu bar
             IntelliJMenuBar(
+                showSolution = showSolution,
                 recentActions = recentActions,
                 menuFocus = menuFocus,
                 lineCommands = lineCommands,
@@ -1383,11 +1392,13 @@ private fun MainScreenContent(
                                 }.toMap()
                         }
                     ActivityBar(
+                        showSolution = showSolution,
                         shortcuts = stripeShortcuts,
                         selectedItem = selectedActivityItem,
                         onItemClick = { item ->
                             when (item) {
                                 ActivityBarItem.PROJECT,
+                                ActivityBarItem.SOLUTION,
                                 ActivityBarItem.TEST_EXPLORER,
                                 ActivityBarItem.SEARCH,
                                 ActivityBarItem.VCS,
@@ -1578,6 +1589,25 @@ private fun MainScreenContent(
                                         navigate = { path, line ->
                                             session.editorViewModel.dispatch(
                                                 EditorIntent.NavigateTo(path = path, position = TextPosition(line, 0)),
+                                            )
+                                        },
+                                        modifier = panelModifier,
+                                    )
+                                }
+
+                                ActivityBarItem.SOLUTION -> {
+                                    SolutionExplorer(
+                                        root = currentProjectPath,
+                                        workspace = dotNetWorkspace,
+                                        view = solutionView,
+                                        activePath = workspace.activeDocumentUri?.value?.filePath(),
+                                        dispatch = session.dotNet::dispatch,
+                                        managePackages = { project, id ->
+                                            session.nuGet.dispatch(NuGetIntent.Open(project, id))
+                                        },
+                                        open = { path ->
+                                            session.editorViewModel.dispatch(
+                                                EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
                                             )
                                         },
                                         modifier = panelModifier,
@@ -2906,6 +2936,7 @@ internal fun ProjectTransitionDialog(
 @Composable
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun IntelliJMenuBar(
+    showSolution: Boolean,
     recentActions: RecentProjectActions,
     menuFocus: MenuFocus,
     lineCommands: EditorLineCommands,
@@ -2994,6 +3025,7 @@ private fun IntelliJMenuBar(
             MenuEntry(ActivityBarItem.TEST_EXPLORER.label) {
                 toggleActivityItem(ActivityBarItem.TEST_EXPLORER)
             }
+        val solutionEntry = MenuEntry(ActivityBarItem.SOLUTION.label) { toggleActivityItem(ActivityBarItem.SOLUTION) }
         MenuBarItem(
             text = "View",
             entries =
@@ -3003,6 +3035,7 @@ private fun IntelliJMenuBar(
                         "Project",
                         keymapShortcut(ToolWindowActions.PROJECT),
                     ) { toggleActivityItem(ActivityBarItem.PROJECT) },
+                    solutionEntry,
                     testEntry,
                     MenuEntry(
                         "Find in Files",
@@ -3059,6 +3092,7 @@ private fun IntelliJMenuBar(
                         session.library.dispatch(LibraryIntent.Create(LibraryKind.NOTE))
                         onSelectBottomTab(BottomTab.LIBRARY)
                     },
+                ).filterNot { (it === solutionEntry || it === testEntry) && !showSolution },
         )
         MenuBarItem(
             text = "Navigate",

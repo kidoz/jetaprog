@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
@@ -71,6 +72,7 @@ public enum class ActivityBarItem(
     public val label: String,
 ) {
     PROJECT(Icons.Default.Folder, "Project"),
+    SOLUTION(Icons.Default.Layers, "Solution Explorer"),
     TEST_EXPLORER(Icons.Default.Science, "Test Explorer"),
     SEARCH(Icons.Default.Search, "Search"),
     BUILD(Icons.Default.Build, "Build"),
@@ -108,6 +110,7 @@ public data class ActivityBadge(
  * @param onItemClick Receives the item of the button that was clicked.
  * @param modifier Layout modifiers for the bar.
  * @param badges The badge of each item whose tool window holds something new.
+ * @param showSolution Expose Solution Explorer and Test Explorer for .NET workspaces.
  * @param shortcuts Current platform key labels for actions that have a binding.
  */
 @Composable
@@ -118,12 +121,16 @@ public fun ActivityBar(
     badges: Map<ActivityBarItem, ActivityBadge> = emptyMap(),
     activeOutput: ActivityBarItem? = null,
     shortcuts: Map<ActivityBarItem, String> = emptyMap(),
+    showSolution: Boolean = false,
 ) {
     BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
         val colors = LocalIntelliJColors.current
         val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL)
         val items =
-            ActivityBarItem.entries.filterNot { it in outputs || it == ActivityBarItem.SETTINGS } +
+            ActivityBarItem.entries.filterNot {
+                val dotNetItem = it == ActivityBarItem.SOLUTION || it == ActivityBarItem.TEST_EXPLORER
+                it in outputs || it == ActivityBarItem.SETTINGS || (dotNetItem && !showSolution)
+            } +
                 outputs + ActivityBarItem.SETTINGS
         val slotHeight = Dimensions.activityBarWidth.dp
         val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp - 1.dp) / slotHeight).toInt().coerceAtLeast(1)

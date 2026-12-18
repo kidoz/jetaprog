@@ -687,7 +687,7 @@ private fun ProjectFileActionDialogs(
     }
 }
 
-private fun KeyEvent.opensTreeFilter(): Boolean {
+internal fun KeyEvent.opensTreeFilter(): Boolean {
     if (isAltPressed || isShiftPressed) return false
     val shortcut = isMetaPressed || isCtrlPressed
     return if (shortcut) key == Key.F else key == Key.Slash
@@ -708,18 +708,19 @@ private fun List<ProjectEntry>.navigationTarget(
     }
 
 @Composable
-private fun ProjectTreeFilter(
+internal fun ProjectTreeFilter(
     focus: FocusRequester,
     query: String,
     onChange: (String) -> Unit,
     onClose: () -> Unit,
     onNavigate: () -> Unit,
+    placeholder: String = "Filter expanded folders",
 ) {
     LaunchedEffect(focus) { focus.requestFocus() }
     IntelliJTextField(
         value = query,
         onValueChange = onChange,
-        placeholder = "Filter expanded folders",
+        placeholder = placeholder,
         modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         inputModifier =
             Modifier

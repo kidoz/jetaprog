@@ -92,6 +92,16 @@ respects `global.json`. The usual defaults are C# 14 for `net10.0` and C# 15 for
 Evaluation and automatic refresh are allowed for the current session. Without sync the IDE
 uses project-file estimates. Explicit launches can run project code.
 
+Open **View → Solution Explorer** or click the layers icon in the activity bar. The tree
+follows the selected solution or project. Expand a target framework to inspect its sources,
+project references, NuGet packages, frameworks and assemblies. Select a package to compare
+its requested and last restored versions. Click a file or project reference to open it.
+Use the flag next to a runnable target to choose it for Run and Debug.
+
+Before sync, the tree shows an estimate from explicit project declarations. Use **Sync .NET**
+in the explorer to load imported settings and SDK-selected sources. Filter by name to find
+entries inside collapsed folders. Clearing the filter restores the previous tree.
+
 For a trusted workspace, run **Sync .NET**, then choose a project or a NuGet
 reference in **Solution Explorer** and click **Manage NuGet packages**. Search
 the configured feeds, optionally include prereleases, or use **Versions** to

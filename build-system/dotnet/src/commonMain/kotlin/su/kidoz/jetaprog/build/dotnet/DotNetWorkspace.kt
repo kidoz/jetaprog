@@ -16,6 +16,10 @@ public data class DotNetTarget(
     val packages: List<PackageReference> = emptyList(),
     val references: List<String> = emptyList(),
     val sdk: String = "",
+    val frameworkReferences: List<String> = emptyList(),
+    val assemblyReferences: List<String> = emptyList(),
+    /** Logical paths for linked Compile items, keyed by their physical path. */
+    val sourceLinks: Map<String, String> = emptyMap(),
     /** Version ownership and shared package pins from MSBuild. */
     val nuGet: NuGetPolicy = NuGetPolicy(),
 ) {
@@ -34,6 +38,8 @@ public data class DotNetWorkspace(
     val problem: String? = null,
     val evaluated: Boolean = false,
     val loading: Boolean = false,
+    /** Logical solution folders keyed by normalized project path, including unreadable members. */
+    val solutionFolders: Map<String, List<String>> = emptyMap(),
 ) {
     /** Select only an unambiguous runnable compilation. */
     public fun select(
@@ -109,18 +115,17 @@ public class DotNetDiscovery(
                         ?: return workspace.copy(problem = "Cannot read solution $entry")
                 val parent = files.parent(entry) ?: root
                 paths
-                    .map { files.resolve(parent, it.replace('\\', '/')) }
-                    .filter { it.substringAfterLast('.').lowercase() in PROJECT_EXTENSIONS }
-                    .distinct()
+                    .filterKeys { it.substringAfterLast('.').lowercase() in PROJECT_EXTENSIONS }
+                    .mapKeys { (path, _) -> files.resolve(parent, path.replace('\\', '/')) }
             } else {
-                listOf(entry)
+                mapOf(entry to emptyList())
             }
         val targets =
-            members.flatMap { path ->
+            members.keys.flatMap { path ->
                 val text = files.readText(path).getOrNull()
                 if (text == null) emptyList() else passiveTargets(path, text)
             }
-        return workspace.copy(targets = targets).select(null, null)
+        return workspace.copy(targets = targets, solutionFolders = members).select(null, null)
     }
 
     private suspend fun visit(
@@ -147,7 +152,7 @@ public class DotNetDiscovery(
 internal expect fun solutionMembers(
     path: String,
     text: String,
-): List<String>?
+): Map<String, List<String>>?
 
 internal expect fun passiveTargets(
     path: String,

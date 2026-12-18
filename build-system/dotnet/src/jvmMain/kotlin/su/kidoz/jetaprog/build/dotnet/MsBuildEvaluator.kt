@@ -39,8 +39,9 @@ public class MsBuildEvaluator(
                         }
                     }
                 }
+            val folders = projects.associate { it.path to workspace.solutionFolders[it.path].orEmpty() }
             workspace
-                .copy(targets = targets, evaluated = true, problem = null)
+                .copy(targets = targets, evaluated = true, problem = null, solutionFolders = folders)
                 .select(workspace.startup?.path, workspace.startup?.framework)
         }
 
@@ -73,7 +74,9 @@ public class MsBuildEvaluator(
                     add("-p:Configuration=$configuration")
                     framework?.let { add("-p:TargetFramework=$it") }
                     add("-getProperty:$PROPERTIES")
-                    add("-getItem:Compile,ProjectReference,PackageReference,PackageVersion")
+                    add(
+                        "-getItem:Compile,ProjectReference,PackageReference,PackageVersion,FrameworkReference,Reference",
+                    )
                     add("-getResultOutputFile:$result")
                 }
             execute(folder, args)
@@ -132,6 +135,13 @@ private class Evaluation(
         val sdk = if (properties.value("UsingMicrosoftNETSdkWeb").toBoolean()) "Microsoft.NET.Sdk.Web" else ""
         val policy = policy(project)
         val packages = packages(project, framework, policy)
+        val sources = items("Compile")
+        val links =
+            sources
+                .mapNotNull { item ->
+                    val path = item.value("FullPath") ?: return@mapNotNull null
+                    item.value("Link")?.let { path to it }
+                }.toMap()
         return DotNetTarget(
             path = project.path,
             framework = framework,
@@ -143,7 +153,10 @@ private class Evaluation(
             language = properties.value("LangVersion"),
             sdkVersion = properties.value("NETCoreSdkVersion"),
             output = properties.value("TargetPath"),
-            sources = items("Compile").mapNotNull { it.value("FullPath") }.toSet(),
+            sources = sources.mapNotNull { it.value("FullPath") }.toSet(),
+            sourceLinks = links,
+            frameworkReferences = items("FrameworkReference").mapNotNull { it.value("Identity") },
+            assemblyReferences = items("Reference").mapNotNull { it.value("Identity")?.substringBefore(',') },
             packages = packages,
             nuGet = policy,
             references = items("ProjectReference").mapNotNull { it.value("FullPath") },
