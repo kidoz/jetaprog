@@ -1,11 +1,14 @@
 package su.kidoz.jetaprog.app.build
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
@@ -16,8 +19,12 @@ import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.TestOutcome
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TestExplorerViewModelTest {
@@ -66,6 +73,90 @@ class TestExplorerViewModelTest {
                 block(session, vm)
             } finally {
                 vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun reopeningCancelsExpiryAndLaterRestoresOnlyMatchingSolutionState() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val session = Session(workspace)
+            val feature = testExplorerFeature(backgroundScope, session)
+            try {
+                val model = assertNotNull(feature.activate(showPanel = true))
+                val target = workspace.testTargets().first()
+                model.perform(TestExplorerIntent.Scope(target))
+                model.perform(TestExplorerIntent.Query("Suite"))
+                model.perform(TestExplorerIntent.ToggleFailed)
+                session.execute = { _, _ -> listOf(failing) }
+                model.perform(TestExplorerIntent.RunAll)
+                feature.hidePanel()
+                advanceTimeBy(119_999)
+                assertSame(model, feature.activate(showPanel = true))
+                advanceTimeBy(3.minutes)
+                assertSame(model, feature.current.value)
+                feature.hidePanel()
+                advanceTimeBy(2.minutes)
+                runCurrent()
+                assertNull(feature.current.value)
+                assertEquals(0, session.state.subscriptionCount.value)
+                val next = assertNotNull(feature.activate(showPanel = true))
+                assertNotSame(model, next)
+                assertEquals(model.state.value, next.state.value)
+                next.perform(TestExplorerIntent.RerunFailed)
+                assertEquals(DotNetTestRequest.Selected(listOf(failing)), session.calls.last().second)
+                feature.hidePanel()
+                advanceTimeBy(2.minutes)
+                runCurrent()
+                session.state.value = workspace.copy(entry = "/repo/Other.sln")
+                val changed = assertNotNull(feature.activate(showPanel = true))
+                assertEquals(TestExplorerState(entry = "/repo/Other.sln"), changed.state.value)
+            } finally {
+                feature.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun hiddenRunGetsAFullIdleIntervalAfterCompletionAndShutdownCancelsImmediately() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val session = Session(workspace)
+            val feature = testExplorerFeature(backgroundScope, session)
+            try {
+                val finish = CompletableDeferred<Unit>()
+                session.execute = { _, _ ->
+                    finish.await()
+                    listOf(passing)
+                }
+                val model = assertNotNull(feature.activate(showPanel = true))
+                model.perform(TestExplorerIntent.RunAll)
+                feature.hidePanel()
+                advanceTimeBy(3.minutes)
+                assertSame(model, feature.current.value)
+                assertEquals("Test Explorer (running)", feature.description("Test Explorer"))
+                finish.complete(Unit)
+                advanceTimeBy(119_999)
+                assertSame(model, feature.current.value)
+                advanceTimeBy(1)
+                runCurrent()
+                assertNull(feature.current.value)
+                var cancelled = false
+                session.execute = { _, _ ->
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+                assertNotNull(feature.activate(showPanel = true)).perform(TestExplorerIntent.Discover)
+                feature.dispose()
+                assertTrue(cancelled)
+                assertNull(feature.current.value)
+                assertNull(feature.activate(showPanel = true))
+            } finally {
+                feature.dispose()
                 Dispatchers.resetMain()
             }
         }

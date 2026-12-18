@@ -2,9 +2,11 @@ package su.kidoz.jetaprog.app.build
 
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.FeatureLifecycleManager
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.NuGetChange
 import su.kidoz.jetaprog.build.dotnet.NuGetHit
@@ -98,11 +100,37 @@ internal interface NuGetSession {
     )
 }
 
+/** Keep search inputs across dialog closes. Never restore a package change or its approval. */
+internal data class NuGetPreferences(
+    val entry: String?,
+    val project: String?,
+    val term: String,
+    val prerelease: Boolean,
+)
+
+internal fun nuGetFeature(
+    scope: CoroutineScope,
+    session: NuGetSession,
+    dirty: (String) -> Boolean,
+    reload: (List<String>) -> Unit,
+) = FeatureLifecycleManager(
+    scope = scope,
+    create = { saved: NuGetPreferences? -> NuGetViewModel(session, dirty, reload, saved) },
+    save = { it.preferences },
+    changes = { it.state },
+    busy = { it.state.value.writing || it.state.value.searching },
+    visible = { it.state.value.visible },
+)
+
 internal class NuGetViewModel(
     private val session: NuGetSession,
     private val dirty: (String) -> Boolean,
     private val reload: (List<String>) -> Unit,
+    saved: NuGetPreferences? = null,
 ) : MviViewModel<NuGetIntent, NuGetState, Effect>(NuGetState()) {
+    internal var preferences = saved
+        private set
+    private var openedEntry: String? = null
     private var search: Job? = null
     private val workspace get() = session.state.value
 
@@ -166,6 +194,10 @@ internal class NuGetViewModel(
 
             NuGetIntent.Close, NuGetIntent.Sync -> {
                 search?.cancel()
+                val closing = currentState
+                if (closing.visible) {
+                    preferences = NuGetPreferences(openedEntry, closing.project, closing.term, closing.prerelease)
+                }
                 updateState { NuGetState() }
                 if (intent == NuGetIntent.Sync) session.dispatch(DotNetIntent.Sync)
             }
@@ -174,11 +206,22 @@ internal class NuGetViewModel(
 
     private fun open(intent: NuGetIntent.Open) {
         search?.cancel()
-        val paths = workspace.packageProjects()
+        val current = workspace
+        openedEntry = current.entry
+        val paths = current.packageProjects()
+        val saved = preferences?.takeIf { it.entry == current.entry && it.project in paths }
         val project =
-            intent.project?.takeIf { it in paths } ?: workspace.startup?.path?.takeIf { it in paths }
+            intent.project?.takeIf { it in paths } ?: saved?.project ?: current.startup?.path?.takeIf { it in paths }
                 ?: paths.singleOrNull()
-        updateState { NuGetState(visible = true, project = project) }
+        val restore = saved?.takeIf { it.project == project && intent.id == null }
+        updateState {
+            NuGetState(
+                visible = true,
+                project = project,
+                term = restore?.term.orEmpty(),
+                prerelease = restore?.prerelease ?: false,
+            )
+        }
         if (intent.project == project && project != null) intent.id?.let { select(it, null) }
     }
 

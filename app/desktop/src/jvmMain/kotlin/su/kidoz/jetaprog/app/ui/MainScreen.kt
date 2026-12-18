@@ -671,17 +671,15 @@ private fun MainScreenContent(
     LaunchedEffect(terminalIds) {
         viewports.terminals.keys.retainAll(terminalIds.toSet())
     }
-    val buildModel by session.buildPanel.current.collectAsState()
-    val build = buildModel?.state ?: session.initialBuild
+    val build = session.gradle.state
     val gradleState by remember(build) {
         build.map { it.workspaceBuild() }.distinctUntilChanged()
     }.collectAsState(remember(build) { build.value.workspaceBuild() })
-    val sync by session.gradleSync.current.collectAsState()
-    val gradleSyncState = sync?.state?.collectAsState()?.value ?: GradleSyncState.Idle
+    val gradleSyncState by session.gradle.syncState.collectAsState()
     val configurationState by session.configurationViewModel.state.collectAsState()
     val gitState by session.gitViewModel.state.collectAsState()
     val debugger by session.debugger.current.collectAsState()
-    val debugState = debugger?.state?.collectAsState()?.value ?: session.idleDebugState
+    val debugState = debugger?.state?.collectAsState()?.value ?: session.currentDebug()
     val watchedExpressions = remember(debugState.watches) { debugState.watches.map { it.expr }.toSet() }
     val quickEvaluate: ((String) -> Unit)? =
         if (debugState.canEvaluate) {
@@ -727,11 +725,20 @@ private fun MainScreenContent(
         )
     }
     val panelOnly = shortWorkspace && selectedBottomTab != null
-    LaunchedEffect(session, selectedActivityItem, selectedBottomTab) {
-        if (selectedActivityItem == ActivityBarItem.DEBUG || selectedBottomTab == BottomTab.DEBUGGER) {
-            session.debugger.activate()
+    if (selectedActivityItem == ActivityBarItem.DEBUG || selectedBottomTab == BottomTab.DEBUGGER ||
+        showBreakpointsDialog
+    ) {
+        DisposableEffect(session.debugger) {
+            session.debugger.activate(showPanel = true)
+            onDispose { session.debugger.hidePanel() }
         }
-        if (selectedBottomTab == BottomTab.BUILD) session.requestGradle()
+    }
+    if (selectedBottomTab == BottomTab.BUILD && gradleState.project != null) {
+        DisposableEffect(session.gradle) {
+            session.gradle.showPanel()
+            session.requestGradle()
+            onDispose { session.gradle.hidePanel() }
+        }
     }
     LaunchedEffect(selectedBottomTab) {
         session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
@@ -745,9 +752,6 @@ private fun MainScreenContent(
     val closeBottomPanel: () -> Unit = {
         if (terminalState.isVisible) {
             session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
-        }
-        if (build.value.isVisible) {
-            session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
         }
         selectedBottomTab = null
     }
@@ -874,9 +878,6 @@ private fun MainScreenContent(
         selectedBottomTab = BottomTab.TERMINAL
     }
     val openBuildTab: () -> Unit = {
-        if (!build.value.isVisible) {
-            session.gradleViewModel.dispatch(su.kidoz.jetaprog.build.gradle.state.GradleIntent.ToggleVisibility)
-        }
         selectedBottomTab = BottomTab.BUILD
     }
     val openTestsTab: () -> Unit = {
@@ -1602,22 +1603,35 @@ private fun MainScreenContent(
                         ) { panelModifier ->
                             when (sidebarItem) {
                                 ActivityBarItem.TEST_EXPLORER -> {
-                                    val tests by session.testExplorer.state.collectAsState()
-                                    LaunchedEffect(tests.debugging, debugState.hasSession) {
-                                        if (tests.debugging && debugState.hasSession) openDebuggerTab()
+                                    DisposableEffect(session.tests) {
+                                        session.tests.activate(showPanel = true)
+                                        onDispose { session.tests.hidePanel() }
                                     }
-                                    TestExplorer(
-                                        root = currentProjectPath,
-                                        workspace = dotNetWorkspace,
-                                        state = tests,
-                                        dispatch = session.testExplorer::dispatch,
-                                        navigate = { path, line ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.NavigateTo(path = path, position = TextPosition(line, 0)),
-                                            )
-                                        },
-                                        modifier = panelModifier,
-                                    )
+                                    val explorer =
+                                        session.tests.current
+                                            .collectAsState()
+                                            .value
+                                    if (explorer != null) {
+                                        val tests by explorer.state.collectAsState()
+                                        LaunchedEffect(tests.debugging, debugState.hasSession) {
+                                            if (tests.debugging && debugState.hasSession) openDebuggerTab()
+                                        }
+                                        TestExplorer(
+                                            root = currentProjectPath,
+                                            workspace = dotNetWorkspace,
+                                            state = tests,
+                                            dispatch = explorer::dispatch,
+                                            navigate = { path, line ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.NavigateTo(
+                                                        path = path,
+                                                        position = TextPosition(line, 0),
+                                                    ),
+                                                )
+                                            },
+                                            modifier = panelModifier,
+                                        )
+                                    }
                                 }
 
                                 ActivityBarItem.SOLUTION -> {
@@ -1628,7 +1642,7 @@ private fun MainScreenContent(
                                         activePath = workspace.activeDocumentUri?.value?.filePath(),
                                         dispatch = session.dotNet::dispatch,
                                         managePackages = { project, id ->
-                                            session.nuGet.dispatch(NuGetIntent.Open(project, id))
+                                            session.packages.activate()?.dispatch(NuGetIntent.Open(project, id))
                                         },
                                         open = { path ->
                                             session.editorViewModel.dispatch(

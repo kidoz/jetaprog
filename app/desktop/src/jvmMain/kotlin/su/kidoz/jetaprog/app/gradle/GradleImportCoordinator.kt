@@ -44,13 +44,17 @@ public sealed interface GradleSyncState {
  * @param fileSystem used to read `.jetaprog/modules.json`.
  * @param executionService the project-scoped Gradle execution service.
  */
-public class GradleImportCoordinator(
+public class GradleImportCoordinator internal constructor(
     private val projectPath: String,
     private val fileSystem: FileSystem,
     private val executionService: GradleExecutionService,
+    private val mutableState: MutableStateFlow<GradleSyncState>,
 ) {
+    /** Creates an independent import coordinator. */
+    public constructor(projectPath: String, fileSystem: FileSystem, executionService: GradleExecutionService) :
+        this(projectPath, fileSystem, executionService, MutableStateFlow(GradleSyncState.Idle))
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val mutableState = MutableStateFlow<GradleSyncState>(GradleSyncState.Idle)
 
     /** Observable synchronization state for status and error reporting. */
     public val state: StateFlow<GradleSyncState> = mutableState.asStateFlow()

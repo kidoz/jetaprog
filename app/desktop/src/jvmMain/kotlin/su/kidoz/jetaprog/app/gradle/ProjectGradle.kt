@@ -1,0 +1,94 @@
+package su.kidoz.jetaprog.app.gradle
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
+import su.kidoz.jetaprog.app.FeatureLifecycleManager
+import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
+import su.kidoz.jetaprog.build.gradle.GradleProject
+import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
+import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.gradle.state.GradleState
+import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import kotlin.time.Duration.Companion.minutes
+
+/** Keep build history and the trust decision independent of the lifetime of the tooling backend. */
+internal class ProjectGradle(
+    scope: CoroutineScope,
+    projectPath: String,
+    fileSystem: FileSystem,
+    approve: suspend () -> Boolean,
+    create: () -> GradleExecutionService,
+) : GradleExecutionService {
+    val state = MutableStateFlow(GradleState())
+    val syncState = MutableStateFlow<GradleSyncState>(GradleSyncState.Idle)
+    private val trust by lazy { GradleTrust(projectPath, approve) }
+    val tools =
+        FeatureLifecycleManager(
+            scope = scope,
+            create = { _: Unit? ->
+                Tools(
+                    TrustedGradleExecutionService(create(), trust),
+                    GradleViewModel(this, state),
+                    GradleImportCoordinator(projectPath, fileSystem, this, syncState),
+                )
+            },
+            save = { Unit },
+            changes = { merge(state.map { it.isRunning }.distinctUntilChanged(), syncState) },
+            busy = { state.value.isRunning || syncState.value == GradleSyncState.Syncing },
+            idleDelay = 5.minutes,
+        )
+
+    fun showPanel() {
+        if (state.value.project == null || tools.activate(showPanel = true) == null) return
+        state.update { it.copy(isVisible = true) }
+    }
+
+    fun hidePanel() {
+        state.update { it.copy(isVisible = false) }
+        tools.hidePanel()
+    }
+
+    class Tools(
+        val backend: GradleExecutionService,
+        val panel: GradleViewModel,
+        val sync: GradleImportCoordinator,
+    ) : Disposable {
+        override fun dispose() {
+            panel.dispose()
+            backend.cancel()
+        }
+    }
+
+    override val isRunning: Boolean get() =
+        tools.current.value
+            ?.backend
+            ?.isRunning == true
+
+    override fun cancel() {
+        tools.current.value
+            ?.backend
+            ?.cancel()
+    }
+
+    override fun runTask(
+        project: GradleProject,
+        taskPath: String,
+        args: List<String>,
+        environment: Map<String, String>,
+    ): Flow<GradleExecutionEvent> =
+        flow {
+            tools.withFeature { emitAll(it.backend.runTask(project, taskPath, args, environment)) }
+        }
+
+    override suspend fun discoverTasks(project: GradleProject) = tools.withFeature { it.backend.discoverTasks(project) }
+
+    override suspend fun importModel(projectRoot: String) = tools.withFeature { it.backend.importModel(projectRoot) }
+}

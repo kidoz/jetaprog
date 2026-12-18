@@ -51,6 +51,7 @@ import su.kidoz.jetaprog.configuration.execution.ExecutionOutput
 import su.kidoz.jetaprog.configuration.execution.ExecutionResult
 import su.kidoz.jetaprog.configuration.execution.GoTestJsonAccumulator
 import su.kidoz.jetaprog.dap.service.DebugService
+import su.kidoz.jetaprog.dap.service.DebugSession
 import su.kidoz.jetaprog.dap.service.DebugState
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
@@ -63,10 +64,11 @@ import java.io.File
 public class ConfigurationViewModel internal constructor(
     private val configurationManager: ConfigurationManager,
     private val processExecutor: ProcessExecutor,
-    private val gradleExecutionService: Lazy<GradleExecutionService>,
+    private val gradleExecutionService: GradleExecutionService,
     private val configurationDiscovery: ConfigurationDiscovery,
     private val executionOrchestrator: ExecutionOrchestrator,
-    private val debugService: Lazy<DebugService>,
+    private val startDebug: suspend (RunConfiguration, String) -> Result<DebugSession>,
+    private val stopDebug: suspend (String) -> Unit,
     private val dotNet: () -> DotNetWorkspace,
     private val discoverPython: () -> Boolean,
     private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration,
@@ -85,10 +87,11 @@ public class ConfigurationViewModel internal constructor(
     ) : this(
         configurationManager,
         processExecutor,
-        lazyOf(gradleExecutionService),
+        gradleExecutionService,
         configurationDiscovery,
         executionOrchestrator,
-        lazyOf(debugService),
+        debugService::startDebugSession,
+        debugService::stopSession,
         dotNet,
         discoverPython,
         prepareTarget,
@@ -295,11 +298,8 @@ public class ConfigurationViewModel internal constructor(
 
         emitEffect(ConfigurationEffect.DebugConfigurationStarted(config))
 
-        debugService.value
-            .startDebugSession(
-                configuration = debugTarget,
-                workspacePath = projectPath,
-            ).onSuccess { session ->
+        startDebug(debugTarget, projectPath)
+            .onSuccess { session ->
                 debugSessionId = session.id
                 emitEffect(ConfigurationEffect.ShowSuccess("Debug session started: ${config.name}"))
                 viewModelScope.launch {
@@ -545,8 +545,7 @@ public class ConfigurationViewModel internal constructor(
         val project = GradleProject(rootPath = projectPath)
         return try {
             var exitCode = 0
-            val gradle = gradleExecutionService.value
-            gradle.runTask(project, settings.taskPath, args, settings.environment).collect { event ->
+            gradleExecutionService.runTask(project, settings.taskPath, args, settings.environment).collect { event ->
                 when (event) {
                     is GradleExecutionEvent.Output -> {
                         val output = event.value
@@ -730,7 +729,7 @@ public class ConfigurationViewModel internal constructor(
             }
         return try {
             var exitCode = 0
-            gradleExecutionService.value
+            gradleExecutionService
                 .runTask(GradleProject(rootPath = rootPath), settings.task, args, settings.environment)
                 .collect { event ->
                     when (event) {
@@ -1045,12 +1044,12 @@ public class ConfigurationViewModel internal constructor(
         }
 
     private suspend fun stopConfiguration() {
-        if (gradleExecutionService.isInitialized()) gradleExecutionService.value.cancel()
+        gradleExecutionService.cancel()
         executionSessionId?.let(executionOrchestrator::stop)
         executionSessionId = null
         executionJob?.cancel(CancellationException("Run configuration stopped"))
         debugSessionId?.let { sessionId ->
-            debugService.value.stopSession(sessionId)
+            stopDebug(sessionId)
             debugSessionId = null
         }
         updateState {

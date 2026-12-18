@@ -2,11 +2,13 @@ package su.kidoz.jetaprog.app.build
 
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.FeatureLifecycleManager
 import su.kidoz.jetaprog.build.dotnet.DotNetTest
 import su.kidoz.jetaprog.build.dotnet.DotNetTestRequest
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
@@ -87,9 +89,34 @@ internal sealed interface TestExplorerIntent : Intent {
     ) : TestExplorerIntent
 }
 
+internal fun testExplorerFeature(
+    scope: CoroutineScope,
+    session: TestExplorerSession,
+) = FeatureLifecycleManager(
+    scope = scope,
+    create = { saved: TestExplorerState? -> TestExplorerViewModel(session, saved) },
+    save = { it.state.value },
+    changes = { it.state },
+    busy = { it.state.value.active != null },
+)
+
+private fun DotNetWorkspace.restoreTests(saved: TestExplorerState?): TestExplorerState {
+    if (saved == null || saved.entry != entry) return TestExplorerState(entry = entry)
+    if (!evaluated || loading || problem != null) return saved
+    return saved.retainTargets(testTargets())
+}
+
+private fun TestExplorerState.retainTargets(targets: List<TestTarget>): TestExplorerState =
+    copy(
+        scope = scope?.takeIf { it in targets },
+        tests = tests.filterKeys { it in targets },
+        errors = errors.filterKeys { it in targets },
+    )
+
 internal class TestExplorerViewModel(
     private val session: TestExplorerSession,
-) : MviViewModel<TestExplorerIntent, TestExplorerState, Effect>(TestExplorerState(entry = session.state.value.entry)) {
+    saved: TestExplorerState? = null,
+) : MviViewModel<TestExplorerIntent, TestExplorerState, Effect>(session.state.value.restoreTests(saved)) {
     private var running: Job? = null
 
     init {
@@ -101,13 +128,7 @@ internal class TestExplorerViewModel(
                     updateState { TestExplorerState(entry = workspace.entry) }
                 } else if (workspace.evaluated && !workspace.loading && workspace.problem == null) {
                     if (currentState.active?.let { it !in targets } == true) stop()
-                    updateState {
-                        copy(
-                            scope = scope?.takeIf { it in targets },
-                            tests = tests.filterKeys { it in targets },
-                            errors = errors.filterKeys { it in targets },
-                        )
-                    }
+                    updateState { retainTargets(targets) }
                 }
             }
         }

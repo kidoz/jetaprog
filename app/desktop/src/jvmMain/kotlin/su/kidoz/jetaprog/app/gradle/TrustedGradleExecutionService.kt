@@ -12,29 +12,36 @@ import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import java.io.File
 
 /** Discovery, synchronization and explicit builds share one user decision per project session. */
-internal class TrustedGradleExecutionService(
-    private val delegate: GradleExecutionService,
+internal class GradleTrust(
     projectPath: String,
     private val approve: suspend () -> Boolean,
-) : GradleExecutionService by delegate {
+) {
     private val root = File(projectPath).canonicalFile
     private val mutex = Mutex()
     private var decision: Boolean? = null
 
-    private suspend fun allowed(path: String): Boolean =
+    suspend fun allowed(path: String): Boolean =
         File(path).canonicalFile == root &&
             mutex.withLock {
                 decision ?: approve().also { decision = it }
             }
+}
+
+internal class TrustedGradleExecutionService(
+    private val delegate: GradleExecutionService,
+    private val trust: GradleTrust,
+) : GradleExecutionService by delegate {
+    constructor(delegate: GradleExecutionService, projectPath: String, approve: suspend () -> Boolean) :
+        this(delegate, GradleTrust(projectPath, approve))
 
     private fun denied(): IllegalStateException =
         IllegalStateException("Gradle is disabled. Reopen this project to review build permissions.")
 
     override suspend fun discoverTasks(project: GradleProject): Result<GradleProject> =
-        if (allowed(project.rootPath)) delegate.discoverTasks(project) else Result.failure(denied())
+        if (trust.allowed(project.rootPath)) delegate.discoverTasks(project) else Result.failure(denied())
 
     override suspend fun importModel(projectRoot: String): Result<GradleImportModel> =
-        if (allowed(projectRoot)) delegate.importModel(projectRoot) else Result.failure(denied())
+        if (trust.allowed(projectRoot)) delegate.importModel(projectRoot) else Result.failure(denied())
 
     override fun runTask(
         project: GradleProject,
@@ -43,7 +50,7 @@ internal class TrustedGradleExecutionService(
         environment: Map<String, String>,
     ): Flow<GradleExecutionEvent> =
         flow {
-            if (!allowed(project.rootPath)) throw denied()
+            if (!trust.allowed(project.rootPath)) throw denied()
             emitAll(delegate.runTask(project, taskPath, args, environment))
         }
 }

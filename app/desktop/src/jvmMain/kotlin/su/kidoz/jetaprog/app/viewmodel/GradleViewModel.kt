@@ -28,11 +28,15 @@ import su.kidoz.jetaprog.common.Disposable
 /**
  * ViewModel for the Gradle build panel.
  */
-public class GradleViewModel(
+public class GradleViewModel internal constructor(
     private val executionService: GradleExecutionService,
-    initialProject: GradleProject? = null,
+    buildState: MutableStateFlow<GradleState>,
 ) : Disposable {
-    private val _state = MutableStateFlow(GradleState(project = initialProject))
+    /** Standalone panel with its own build history. */
+    public constructor(executionService: GradleExecutionService, initialProject: GradleProject? = null) :
+        this(executionService, MutableStateFlow(GradleState(project = initialProject)))
+
+    private val _state = buildState
     public val state: StateFlow<GradleState> = _state.asStateFlow()
 
     private val viewModelScope =

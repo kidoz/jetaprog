@@ -71,9 +71,9 @@ Build and debug status requests through MCP can read idle state.
 
 The first project search waits for the relevant scans. Concurrent searches
 share each scan, and canceling a query leaves the scan available to other
-callers. Subsequent file events maintain the populated indexes. The debugger,
-build tools and indexes are session-scoped once loaded. They are released at
-project close. The 30-second idle timer applies to plugins and Python tools.
+callers. Subsequent file events maintain the populated indexes while they
+are loaded. The 30-second idle timer applies to plugins and Python tools.
+
 ### Symbol indexes under memory pressure
 
 [The pressure monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
@@ -108,9 +108,46 @@ tables only. A real workspace also incurs file traversal and symbol extraction
 costs. The pressure thresholds are provisional. The regression tests below
 simulate the pressure signal and time without forcing garbage collection.
 
+### Gradle and the debugger
+
+Both tools unload after **five minutes** hidden and idle. Reopening cancels
+the countdown. Reading status in Settings or through MCP leaves the timer alone.
+
+- [ProjectGradle](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/gradle/ProjectGradle.kt)
+  keeps the tools loaded during approval, task discovery, sync, builds and
+  report collection, including work started by a run configuration. Expiry
+  releases the panel model, import coordinator and execution backend. The
+  project keeps its trust decision, imported model, task list, favorites,
+  output and test results. Reopening the panel does not repeat the import.
+- The debugger stays loaded during startup, attachment, preference changes,
+  and every running or paused session. The Debug sidebar, Debugger tab and
+  Breakpoints dialog also keep it open. Expiry disposes the debugger service
+  and its view model. The editor keeps the breakpoints, mute setting, watches,
+  exception filters and inline value preference. Reopening starts with those
+  settings and clears transient inspection data from the previous adapter.
+
+### NuGet and Test Explorer
+
+[FeatureLifecycleManager](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/FeatureLifecycleManager.kt)
+releases each view model and its subscriptions after **two minutes** hidden
+and idle. Closing the NuGet dialog cancels a search. Package changes must
+finish before the dialog can close. Switching away from Test Explorer leaves
+discovery, test runs and debugging active. Once work finishes, a hidden tool
+gets the full idle interval. Reopening cancels the timer and reuses the tool.
+**Settings → Plugins** shows each loaded tool as open, running or idle.
+Unloaded tools disappear from the list.
+
+Reopening after expiry creates a new view model. NuGet remembers the project,
+search term and prerelease filter for the same solution. Search results and
+pending approvals are discarded. Test Explorer retains its immutable results,
+filters and scope in project memory so failed tests can be rerun. It drops
+results for removed targets and resets on a different solution. Closing the
+project releases both tools and their saved state immediately.
 
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionFeaturesTest' --tests '*SessionIndexTest'
+./gradlew :app:desktop:jvmTest --tests '*NuGetViewModelTest' --tests '*TestExplorerViewModelTest'
+./gradlew :app:desktop:jvmTest --tests '*BuildDebugLifecycleTest'
 ```
 
 ## Reproduce the measurements

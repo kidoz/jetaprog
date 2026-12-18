@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.viewmodel
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -9,9 +10,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.FeatureLifecycleManager
 import su.kidoz.jetaprog.app.debug.DebugPrefs
 import su.kidoz.jetaprog.app.debug.DebugPrefsStore
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
@@ -33,6 +37,7 @@ import su.kidoz.jetaprog.dap.service.DebugState
 import su.kidoz.jetaprog.dap.service.DotNetBreakpoints
 import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Drives the debugger UI from the live [DebugService].
@@ -46,15 +51,22 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @param projectPath the workspace root.
  * @param fileSystem the file system used for preference persistence.
  */
-public class DebugViewModel(
-    private val debugService: DebugService,
+public class DebugViewModel internal constructor(
+    internal val debugService: DebugService,
     private val projectPath: String,
     fileSystem: FileSystem,
+    saved: DebugUiState?,
+    private val ownsService: Boolean,
 ) : Disposable {
+    /** Standalone debugger using a caller-owned service. */
+    public constructor(debugService: DebugService, projectPath: String, fileSystem: FileSystem) :
+        this(debugService, projectPath, fileSystem, null, false)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefsStore = DebugPrefsStore(fileSystem, projectPath)
 
-    private val _state = MutableStateFlow(DebugUiState())
+    private val _state = MutableStateFlow(saved ?: DebugUiState())
+    internal val pending = MutableStateFlow(1)
 
     /** The observable debugger state. */
     public val state: StateFlow<DebugUiState> = _state.asStateFlow()
@@ -71,16 +83,20 @@ public class DebugViewModel(
 
     private val restore =
         scope.launch {
-            val prefs = prefsStore.load()
-            _state.update {
-                it.copy(
-                    breakpoints = prefs.breakpoints,
-                    dotNetExceptions = prefs.dotNetExceptions,
-                    watches = prefs.watches.distinct().map { expr -> WatchView(expr, expr, "—", error = false) },
-                    showInlineValues = prefs.showInlineValues,
-                )
+            try {
+                if (saved != null) return@launch
+                val prefs = prefsStore.load()
+                _state.update {
+                    it.copy(
+                        breakpoints = prefs.breakpoints,
+                        dotNetExceptions = prefs.dotNetExceptions,
+                        watches = prefs.watches.distinct().map { expr -> WatchView(expr, expr, "—", error = false) },
+                        showInlineValues = prefs.showInlineValues,
+                    )
+                }
+            } finally {
+                pending.update { it - 1 }
             }
-            active?.let { refreshWatches(it) }
         }
 
     init {
@@ -134,7 +150,16 @@ public class DebugViewModel(
         }
 
     private suspend fun handle(intent: DebugIntent) {
-        restore.join()
+        pending.update { it + 1 }
+        try {
+            restore.join()
+            applyIntent(intent)
+        } finally {
+            pending.update { it - 1 }
+        }
+    }
+
+    private suspend fun applyIntent(intent: DebugIntent) {
         val session = active
         when (intent) {
             DebugIntent.Resume -> {
@@ -613,7 +638,43 @@ public class DebugViewModel(
         )
     }
 
+    internal fun idleState(): DebugUiState {
+        val current = state.value
+        return DebugUiState(
+            breakpoints = current.breakpoints.map { it.copy(verified = false, message = null) },
+            breakpointsMuted = current.breakpointsMuted,
+            dotNetExceptions = current.dotNetExceptions,
+            watches = current.resetWatches(paused = false),
+            showInlineValues = current.showInlineValues,
+        )
+    }
+
     override fun dispose() {
         scope.cancel()
+        if (ownsService) debugService.dispose()
     }
 }
+
+/** Observe every adapter, including background sessions and adapters that terminate naturally. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun debuggerFeature(
+    scope: CoroutineScope,
+    projectPath: String,
+    fileSystem: FileSystem,
+    service: () -> DebugService,
+) = FeatureLifecycleManager(
+    scope = scope,
+    create = { saved: DebugUiState? -> DebugViewModel(service(), projectPath, fileSystem, saved, true) },
+    save = { it.idleState() },
+    changes = { model ->
+        model.debugService.sessions.flatMapLatest { sessions ->
+            (listOf(model.pending) + sessions.values.map { it.state }).merge()
+        }
+    },
+    busy = { model ->
+        model.pending.value > 0 ||
+            model.debugService.sessions.value.values
+                .any { it.state.value != DebugState.STOPPED }
+    },
+    idleDelay = 5.minutes,
+)

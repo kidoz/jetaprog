@@ -34,15 +34,17 @@ class SessionFeaturesTest {
             )
             assertTrue(session.searchIndexedSymbols("", 10).isEmpty())
             assertNull(session.debugger.current.value)
-            assertNull(session.buildPanel.current.value)
-            assertNull(session.gradleSync.current.value)
+            assertNull(session.gradle.tools.current.value)
             assertNull(session.tests.current.value)
             assertNull(session.packages.current.value)
             assertFalse(session.workspaceIndex.started)
             assertFalse(session.kotlinIndex.started)
-            assertSame(session.testExplorer, session.tests.current.value)
+            assertSame(assertNotNull(session.tests.activate(showPanel = true)), session.tests.current.value)
+            assertEquals(listOf("Test Explorer (open)"), session.pluginReports.first().loadedFeatures)
+            session.tests.hidePanel()
+            assertEquals(listOf("Test Explorer (idle, unloads after 2 min)"), session.loadedFeatures())
             assertNull(session.packages.current.value)
-            assertSame(session.nuGet, session.packages.current.value)
+            assertSame(assertNotNull(session.packages.activate()), session.packages.current.value)
         }
 
     @Test
@@ -108,12 +110,15 @@ class SessionFeaturesTest {
             root
         }) { session, root ->
             assertEquals(root.path, session.currentBuild().project?.rootPath)
-            assertNull(session.buildPanel.current.value)
-            assertNull(session.gradleSync.current.value)
+            assertNull(session.gradle.tools.current.value)
             session.requestGradle()
-            withTimeout(5000) { session.gradleSync.current.first { it != null } }
-            assertSame(session.gradleViewModel, session.buildPanel.current.value)
-            assertSame(session.gradleImportCoordinator, session.gradleSync.current.value)
+            val tools =
+                withTimeout(5000) {
+                    session.gradle.tools.current
+                        .first { it != null }
+                }
+            assertSame(session.gradleViewModel, tools?.panel)
+            assertSame(session.gradleImportCoordinator, tools?.sync)
         }
 
     @Test

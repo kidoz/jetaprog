@@ -42,7 +42,15 @@ class PluginsPanelUiTest {
                     )
                 }
             val metadata = PluginStatus(METADATA_ID, "Python metadata", true, "Active · Open pyproject.toml")
-            val reports = MutableStateFlow(PluginReport(idle + metadata, emptyList(), 42, listOf("Debugger")))
+            val reports =
+                MutableStateFlow(
+                    PluginReport(
+                        idle + metadata,
+                        emptyList(),
+                        42,
+                        listOf("Test Explorer (running)", "NuGet (idle, unloads after 2 min)"),
+                    ),
+                )
             setContent {
                 JetaProgTheme(darkTheme = dark) {
                     PluginsPanel(
@@ -55,7 +63,10 @@ class PluginsPanelUiTest {
             }
             onNodeWithText("1 of ${idle.size + 1} plugins active · IDE heap 42 MiB").assertIsDisplayed()
             onNodeWithText("No external language servers running").assertIsDisplayed()
-            onNodeWithText("Loaded features · Debugger").assertIsDisplayed()
+            val loaded = "Loaded features · Test Explorer (running), NuGet (idle, unloads after 2 min)"
+            onNodeWithText(loaded).assertIsDisplayed()
+            val theme = if (dark) "dark" else "light"
+            onRoot().saveUiArtifacts("plugins-features-$theme")
             val active =
                 idle.single { it.id == PYTHON_ID }.copy(
                     active = true,
@@ -71,8 +82,7 @@ class PluginsPanelUiTest {
             }
             onNodeWithText("${active.name}, Python metadata").assertIsDisplayed()
             onNodeWithText("pyright · PID 123 · 80 ms CPU time").assertIsDisplayed()
-            onNodeWithText("Loaded features · Debugger").assertDoesNotExist()
-            val theme = if (dark) "dark" else "light"
+            onNodeWithText(loaded).assertDoesNotExist()
             onRoot().saveUiArtifacts("plugins-$theme")
             onNodeWithText("pyproject.toml · Active · Open pyproject.toml").performScrollTo().assertIsDisplayed()
             onNodeWithText(active.detail).assertIsDisplayed()

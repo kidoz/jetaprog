@@ -1,11 +1,14 @@
 package su.kidoz.jetaprog.app.build
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
@@ -16,8 +19,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 private class TestNuGetSession(
     workspace: DotNetWorkspace,
@@ -25,6 +31,7 @@ private class TestNuGetSession(
 ) : NuGetSession {
     override val state = MutableStateFlow(workspace)
     val writes = mutableListOf<NuGetChange>()
+    var writing: CompletableDeferred<Unit>? = null
 
     override fun dispatch(intent: DotNetIntent): Unit = error("Unexpected $intent")
 
@@ -39,6 +46,7 @@ private class TestNuGetSession(
         dirty: (String) -> Boolean,
     ) {
         writes.add(change)
+        writing?.await()
     }
 }
 
@@ -109,6 +117,80 @@ class NuGetViewModelTest {
                 assertEquals(listOf("/repo/Worker.csproj"), change.consumers)
             } finally {
                 model.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun hiddenDialogExpiresAndRestoresInputsWithoutRestoringApproval() =
+        runTest {
+            val session = TestNuGetSession(packageFixture()) { _, _, _ -> error("Unexpected search") }
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val packages = nuGetFeature(backgroundScope, session, { false }, {})
+            val project = "/repo/Web.csproj"
+            try {
+                assertNull(packages.current.value)
+                val model = assertNotNull(packages.activate())
+                model.perform(NuGetIntent.Open(project, "Serilog"))
+                model.perform(NuGetIntent.Query("log"))
+                model.perform(NuGetIntent.Prerelease(true))
+                model.perform(NuGetIntent.Version("4.2.0"))
+                assertNotNull(model.perform(NuGetIntent.Review(false)).review)
+                advanceTimeBy(3.minutes)
+                assertSame(model, packages.current.value)
+                model.perform(NuGetIntent.Close)
+                advanceTimeBy(119_999)
+                assertSame(model, packages.current.value)
+                advanceTimeBy(1)
+                runCurrent()
+                assertNull(packages.current.value)
+                assertNull(packages.description("NuGet"))
+                val next = assertNotNull(packages.activate())
+                assertNotSame(model, next)
+                val restored = next.perform(NuGetIntent.Open(null))
+                assertEquals(project, restored.project)
+                assertEquals("log", restored.term)
+                assertTrue(restored.prerelease)
+                assertNull(restored.review)
+                assertNull(restored.selected)
+                next.perform(NuGetIntent.Apply)
+                assertTrue(session.writes.isEmpty())
+                next.perform(NuGetIntent.Close)
+                session.state.value = packageFixture().copy(entry = "/repo/Other.slnx")
+                assertEquals("", next.perform(NuGetIntent.Open(project)).term)
+            } finally {
+                packages.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun packageWriteSurvivesDismissalAndIdleTimeout() =
+        runTest {
+            val session = TestNuGetSession(packageFixture()) { _, _, _ -> error("Unexpected search") }
+            val finish = CompletableDeferred<Unit>()
+            session.writing = finish
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val packages = nuGetFeature(backgroundScope, session, { false }, {})
+            try {
+                val model = assertNotNull(packages.activate())
+                model.perform(NuGetIntent.Open("/repo/Web.csproj", "Serilog"))
+                model.perform(NuGetIntent.Version("4.2.0"))
+                model.perform(NuGetIntent.Review(false))
+                model.perform(NuGetIntent.Apply)
+                model.perform(NuGetIntent.Close)
+                advanceTimeBy(3.minutes)
+                assertSame(model, packages.current.value)
+                assertEquals("NuGet (running)", packages.description("NuGet"))
+                finish.complete(Unit)
+                assertFalse(model.state.value.writing)
+                assertEquals(1, session.writes.size)
+                model.perform(NuGetIntent.Close)
+                advanceTimeBy(2.minutes)
+                runCurrent()
+                assertNull(packages.current.value)
+            } finally {
+                packages.dispose()
                 Dispatchers.resetMain()
             }
         }

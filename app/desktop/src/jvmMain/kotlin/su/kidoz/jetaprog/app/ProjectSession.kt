@@ -47,19 +47,19 @@ import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
-import su.kidoz.jetaprog.app.build.NuGetViewModel
-import su.kidoz.jetaprog.app.build.TestExplorerViewModel
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
 import su.kidoz.jetaprog.app.build.java.agentContext
 import su.kidoz.jetaprog.app.build.java.buildLevelFor
 import su.kidoz.jetaprog.app.build.java.isJavaBuildFile
+import su.kidoz.jetaprog.app.build.nuGetFeature
+import su.kidoz.jetaprog.app.build.testExplorerFeature
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
-import su.kidoz.jetaprog.app.gradle.TrustedGradleExecutionService
+import su.kidoz.jetaprog.app.gradle.ProjectGradle
 import su.kidoz.jetaprog.app.gradle.hasGradleBuild
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
@@ -119,6 +119,7 @@ import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.app.viewmodel.attentionSessions
+import su.kidoz.jetaprog.app.viewmodel.debuggerFeature
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
 import su.kidoz.jetaprog.app.viewmodel.repositoryRelativePath
 import su.kidoz.jetaprog.build.dotnet.DotNetTestDebugger
@@ -281,9 +282,9 @@ public class ProjectSession(
         return false
     }
 
-    private val gradleExecutionService =
-        lazy {
-            TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
+    internal val gradle =
+        ProjectGradle(sessionScope, projectPath, fileSystem, approveGradle) {
+            JvmGradleExecutionService(processExecutor)
         }
     private val dotNetLocator = DotNetTools()
     private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
@@ -748,10 +749,10 @@ public class ProjectSession(
 
     internal fun loadedFeatures(): List<String> =
         buildList {
-            if (debugger.current.value != null) add("Debugger")
-            if (gradleExecutionService.isInitialized()) add("Gradle")
-            if (tests.current.value != null) add("Test Explorer")
-            if (packages.current.value != null) add("NuGet")
+            debugger.description("Debugger")?.let(::add)
+            gradle.tools.description("Gradle")?.let(::add)
+            tests.description("Test Explorer")?.let(::add)
+            packages.description("NuGet")?.let(::add)
             if (workspaceIndex.started) add("Workspace index")
             if (kotlinIndex.started) add("Kotlin index")
             if (tools.value != null) add("Python tools")
@@ -808,27 +809,13 @@ public class ProjectSession(
     public val terminalViewModel: TerminalViewModel =
         TerminalViewModel(defaultWorkingDirectory = projectPath)
 
-    // Metadata keeps Build and Reload available before the user requests Gradle execution.
-    internal val initialBuild = MutableStateFlow(GradleState())
-    internal val buildPanel =
-        SessionFeature {
-            GradleViewModel(gradleExecutionService.value, initialBuild.value.project)
-        }
-    internal val gradleSync =
-        SessionFeature {
-            GradleImportCoordinator(projectPath, fileSystem, gradleExecutionService.value)
-        }
-
     /** The build panel, created on the first build action. */
-    public val gradleViewModel: GradleViewModel get() = buildPanel.value
+    public val gradleViewModel: GradleViewModel get() = checkNotNull(gradle.tools.activate()).panel
 
-    /** The project import coordinator, created only for a Gradle import. */
-    public val gradleImportCoordinator: GradleImportCoordinator get() = gradleSync.value
+    /** The import coordinator for the current Gradle tool lifetime. */
+    public val gradleImportCoordinator: GradleImportCoordinator get() = checkNotNull(gradle.tools.activate()).sync
 
-    internal fun currentBuild(): GradleState =
-        buildPanel.current.value
-            ?.state
-            ?.value ?: initialBuild.value
+    internal fun currentBuild(): GradleState = gradle.state.value
 
     private val gradleStartup =
         lazy {
@@ -839,7 +826,7 @@ public class ProjectSession(
         }
 
     internal fun requestGradle() {
-        if (initialBuild.value.project != null && !dotNet.explicitSelection) gradleStartup.value.start()
+        if (gradle.state.value.project != null && !dotNet.explicitSelection) gradleStartup.value.start()
     }
 
     /**
@@ -879,16 +866,17 @@ public class ProjectSession(
             sessionScope,
             approveDotNet,
             dotNetTools,
-            testDebugger = DotNetTestDebugger { pid, stop -> debugViewModel.attachTestHost(pid, stop) },
+            testDebugger =
+                DotNetTestDebugger { pid, stop ->
+                    debugger.withFeature { it.attachTestHost(pid, stop) }
+                },
         ) { workspace ->
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
             (pluginManager.getPlugin(DotNetPlugin.PLUGIN_ID) as? DotNetPlugin)?.synchronize(workspace)
             refreshPluginScope()
         }
-    internal val tests = SessionFeature { TestExplorerViewModel(dotNet) }
-    internal val testExplorer get() = tests.value
-    internal val packages = SessionFeature { NuGetViewModel(dotNet, ::editorHasUnsavedBuffer, ::reloadWorkspaceFiles) }
-    internal val nuGet get() = packages.value
+    internal val tests = testExplorerFeature(sessionScope, dotNet)
+    internal val packages = nuGetFeature(sessionScope, dotNet, ::editorHasUnsavedBuffer, ::reloadWorkspaceFiles)
 
     /** Shared Java compatibility context for ACP turns and MCP project queries. */
     internal fun javaAgentContext(files: List<String>): String? =
@@ -1047,8 +1035,8 @@ public class ProjectSession(
     private val configurationDiscovery: ConfigurationDiscovery =
         ConfigurationDiscovery(projectDetector)
 
-    private val debugService =
-        lazy {
+    internal val debugger =
+        debuggerFeature(sessionScope, projectPath, fileSystem) {
             DebugService(
                 dotNetTools = dotNetTools,
                 processExecutor = processExecutor,
@@ -1056,16 +1044,14 @@ public class ProjectSession(
                 dotNetBreakpoints = { debugViewModel.dotNetBreakpoints() },
             )
         }
-    internal val debugger = SessionFeature { DebugViewModel(debugService.value, projectPath, fileSystem) }
-    internal val idleDebugState = DebugUiState()
 
     internal fun currentDebug(): DebugUiState =
         debugger.current.value
             ?.state
-            ?.value ?: idleDebugState
+            ?.value ?: debugger.snapshot() ?: DebugUiState()
 
     /** The debugger is shared by the gutter, the debug panel and configuration launches. */
-    public val debugViewModel: DebugViewModel get() = debugger.value
+    public val debugViewModel: DebugViewModel get() = checkNotNull(debugger.activate())
 
     /**
      * The configuration view model.
@@ -1074,7 +1060,7 @@ public class ProjectSession(
         ConfigurationViewModel(
             configurationManager = configurationManager,
             processExecutor = processExecutor,
-            gradleExecutionService = gradleExecutionService,
+            gradleExecutionService = gradle,
             configurationDiscovery = configurationDiscovery,
             dotNet = { dotNet.state.value },
             discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
@@ -1093,7 +1079,12 @@ public class ProjectSession(
                 }
             },
             executionOrchestrator = executionOrchestrator,
-            debugService = lazy { debugService.value.also { debugger.activate() } },
+            startDebug = { config, path ->
+                debugger.withFeature { it.debugService.startDebugSession(config, path) }
+            },
+            stopDebug = { id ->
+                debugger.withFeature { it.debugService.stopSession(id) }
+            },
         )
 
     // ========================================================================
@@ -1151,7 +1142,7 @@ public class ProjectSession(
             .onSuccess { lintService.setConfiguration(it) }
 
         if (!dotNet.explicitSelection && hasGradleBuild(fileSystem, projectPath)) {
-            initialBuild.value = GradleState(project = GradleProject(rootPath = projectPath))
+            gradle.state.value = GradleState(project = GradleProject(rootPath = projectPath))
         }
         // Persisted breakpoints must appear in the gutter before a debug panel is opened.
         if (fileSystem.exists("$projectPath/.jetaprog/debug-prefs.json")) debugger.activate()
@@ -1209,7 +1200,7 @@ public class ProjectSession(
                 if (dotNet.state.value.entry != null) dotNet.dispatch(DotNetIntent.Refresh)
             }
         }
-        if (initialBuild.value.project != null) {
+        if (gradle.state.value.project != null) {
             sessionScope.launch {
                 languageRegistry.openDocuments.first { documents ->
                     documents.values.any { it == "java" || it == "kotlin" || it == "groovy" }
@@ -1604,7 +1595,7 @@ public class ProjectSession(
      * The previous successful model remains active if synchronization fails.
      */
     public fun syncGradleProject() {
-        if (!gradleStartup.isInitialized() && initialBuild.value.project != null) {
+        if (!gradleStartup.isInitialized() && gradle.state.value.project != null) {
             requestGradle()
         } else {
             sessionScope.launch { loadGradleModel() }
@@ -1712,14 +1703,14 @@ public class ProjectSession(
      * Shuts down all project-scoped services in order. Disable [saveWorkspace] for failed startup.
      */
     public suspend fun shutdown(saveWorkspace: Boolean = true) {
-        tests.current.value?.dispose()
-        packages.current.value?.dispose()
+        tests.dispose()
+        packages.dispose()
         agentAttention.close()
         if (libraryDelegate.isInitialized()) {
             library.dispose()
         }
         agentSessionHost.shutdown()
-        if (gradleExecutionService.isInitialized()) gradleExecutionService.value.cancel()
+        gradle.tools.dispose()
         executionOrchestrator.dispose()
         if (saveWorkspace) saveWorkspaceState()
         pluginRefreshJob?.cancelAndJoin()
@@ -1731,25 +1722,24 @@ public class ProjectSession(
         editorViewModel.dispose()
         commandPaletteViewModel.dispose()
         terminalViewModel.dispose()
-        buildPanel.current.value?.dispose()
         textSearchViewModel.dispose()
         gitViewModel.dispose()
         releaseTools?.cancel()
         tools.value?.dispose()
         configurationViewModel.dispose()
-        debugger.current.value?.dispose()
         databaseViewModel.dispose()
-        if (debugService.isInitialized()) debugService.value.dispose()
+        debugger.dispose()
         embeddedServerRegistry.dispose()
         sessionScope.cancel()
     }
 
     override fun dispose() {
-        tests.current.value?.dispose()
-        packages.current.value?.dispose()
+        tests.dispose()
+        packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
-        if (debugService.isInitialized()) debugService.value.dispose()
+        gradle.tools.dispose()
+        debugger.dispose()
         sessionScope.cancel()
     }
 
