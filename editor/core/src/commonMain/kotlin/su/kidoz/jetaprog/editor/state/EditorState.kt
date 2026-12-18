@@ -42,6 +42,15 @@ public data class EditorTab(
     /** Unconfirmed input stays in memory and never becomes document or workspace content. */
     @Transient
     val replacementPreview: ReplacementPreview? = null,
+    /** External revision retained for comparison while the editor holds local work. */
+    @Transient
+    val diskChange: DiskChange? = null,
+)
+
+/** In-memory snapshot. Identity distinguishes separate reviews even when a file is closed and reopened. */
+public class DiskChange(
+    /** Text read by the file watcher. */
+    public val content: String,
 )
 
 /** Directed source selection and proposed text for a single open tab. Offsets are absolute. */

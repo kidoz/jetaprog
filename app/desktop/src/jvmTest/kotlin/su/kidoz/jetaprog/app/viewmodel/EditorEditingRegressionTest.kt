@@ -266,7 +266,16 @@ class EditorEditingRegressionTest {
             vm.perform(EditorIntent.OpenFile("/b.kt"))
             disk["/a.kt"] = "x"
             vm.perform(EditorIntent.ReloadFile("/a.kt"))
-            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft))
+            val pending = vm.perform(EditorIntent.SwitchTab(0))
+            assertEquals("cat cat", pending.content)
+            assertEquals(draft, pending.activeTab?.replacementPreview)
+            val change = checkNotNull(pending.activeTab?.diskChange)
+            assertEquals("x", change.content)
+            assertFalse(Json.encodeToString(pending.tabs).contains("diskChange"))
+            vm.perform(EditorIntent.ReloadComparedFile(uri, pending.documentVersion, draft, change))
+            vm.perform(EditorIntent.SwitchTab(1))
+            // Use offsets valid even in the shorter file, so the version check must reject the late update.
+            vm.perform(EditorIntent.SetReplacementPreview(uri, 1, draft.copy(sourceAnchor = 1)))
             val restored = vm.perform(EditorIntent.SwitchTab(0))
             assertEquals("x", restored.content)
             assertEquals(null, restored.activeTab?.replacementPreview)

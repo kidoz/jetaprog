@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.editor.search.FindMatcher
 import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.CompletionState
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
+import su.kidoz.jetaprog.editor.state.DiskChange
 import su.kidoz.jetaprog.editor.state.EditorEffect
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
@@ -301,7 +302,9 @@ public class EditorViewModel(
             is EditorIntent.AutoSave -> {
                 if (_settings.value.editor.autoSave &&
                     documentSessions[intent.uri.value]?.version == intent.expectedVersion &&
-                    currentState.tabs.any { it.uri == intent.uri && it.isDirty && it.replacementPreview == null }
+                    currentState.tabs.any {
+                        it.uri == intent.uri && it.isDirty && it.replacementPreview == null && it.diskChange == null
+                    }
                 ) {
                     saveDocument(intent.uri, announce = false)
                 }
@@ -313,6 +316,10 @@ public class EditorViewModel(
 
             is EditorIntent.ReloadFile -> {
                 reloadFile(intent.path, intent.discardChanges)
+            }
+
+            is EditorIntent.ReloadComparedFile -> {
+                intent.uri.toPath()?.let { reloadFile(it, discardChanges = true, comparison = intent) }
             }
 
             is EditorIntent.SaveAs -> {
@@ -866,18 +873,25 @@ public class EditorViewModel(
     /**
      * Re-reads an open document from disk after an external change (Replace in
      * Files, external editor). Dirty buffers require explicit discard confirmation,
-     * and undo history is dropped for reloaded documents, since
+     * drafts require confirmation against a specific disk snapshot, and
+     * undo history is dropped for reloaded documents, since
      * undoing across an external rewrite would resurrect stale content.
      */
     private suspend fun reloadFile(
         path: String,
         discardChanges: Boolean,
+        comparison: EditorIntent.ReloadComparedFile? = null,
     ) {
         val uri = DocumentUri.file(path)
-        val index = currentState.tabs.indexOfFirst { it.uri == uri }
-        if (index < 0 || (currentState.tabs[index].isDirty && !discardChanges)) return
-
+        val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
         val previous = documentSessions[uri.value] ?: return
+        val needsReview = tab.replacementPreview != null || tab.diskChange != null
+        if (!needsReview && tab.isDirty && !discardChanges) return
+        if (comparison != null) {
+            if (currentState.activeDocumentUri != uri || comparison.expectedVersion != previous.version) return
+            if (comparison.preview != tab.replacementPreview || comparison.change !== tab.diskChange) return
+        }
+
         val (content, target) =
             try {
                 readDocument(path)
@@ -888,16 +902,38 @@ public class EditorViewModel(
                 return
             }
         val tabIndex = currentState.tabs.indexOfFirst { it.uri == uri }
-        if (tabIndex < 0 || (currentState.tabs[tabIndex].isDirty && !discardChanges) ||
-            documentSessions[uri.value] != previous
-        ) {
+        if (currentState.tabs.getOrNull(tabIndex) != tab || documentSessions[uri.value] != previous) return
+        // An ordinary save-conflict prompt can predate the draft. Only a fresh comparison
+        // authorizes discarding it, and the file may have changed again since that review.
+        if (needsReview && comparison?.change?.content != content) {
+            val changed = content != previous.diskContent || target != previous.linkTarget
+            val change = if (changed) tab.diskChange?.takeIf { it.content == content } ?: DiskChange(content) else null
+            updateState {
+                copy(tabs = tabs.map { if (it.uri == uri) it.copy(diskChange = change) else it })
+            }
+            if (discardChanges) {
+                emitEffect(
+                    EditorEffect.ShowNotification(
+                        "Kept the editor contents. Review the latest file.",
+                        NotificationType.WARNING,
+                    ),
+                )
+            }
+            if (!changed && tab.isDirty && tab.replacementPreview == null) scheduleAutoSave(uri)
             return
         }
         if (content == previous.content && !discardChanges) return
         autoSaveJobs.remove(uri)?.cancel()
         updateState {
             copy(
-                tabs = tabs.map { if (it.uri == uri) it.copy(isDirty = false, replacementPreview = null) else it },
+                tabs =
+                    tabs.map {
+                        if (it.uri == uri) {
+                            it.copy(isDirty = false, replacementPreview = null, diskChange = null)
+                        } else {
+                            it
+                        }
+                    },
                 error = null,
             )
         }
@@ -1201,6 +1237,15 @@ public class EditorViewModel(
         val path = uri.toPath() ?: return
         val session = documentSessions[uri.value] ?: return
         val languageId = session.languageId
+        if (tab.diskChange != null) {
+            emitEffect(
+                EditorEffect.ShowNotification(
+                    "Compare ${tab.name} with the file on disk or use Save As to keep a separate copy.",
+                    NotificationType.WARNING,
+                ),
+            )
+            return
+        }
         val diskContent = session.diskContent
         val contentToSave = prepareContentForSave(session.content)
         prepareDocumentForSave(uri, session, contentToSave)
@@ -1372,7 +1417,7 @@ public class EditorViewModel(
                 val updatedTabs =
                     tabs.map { tab ->
                         if (tab.uri == sourceUri) {
-                            tab.copy(uri = uri, name = fileName, isDirty = false)
+                            tab.copy(uri = uri, name = fileName, isDirty = false, diskChange = null)
                         } else {
                             tab
                         }

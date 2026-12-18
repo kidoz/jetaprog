@@ -107,6 +107,14 @@ public sealed interface EditorIntent : Intent {
         val discardChanges: Boolean = false,
     ) : EditorIntent
 
+    /** Discard only the exact editor state and disk revision reviewed in the comparison. */
+    public data class ReloadComparedFile(
+        val uri: DocumentUri,
+        val expectedVersion: Int,
+        val preview: ReplacementPreview?,
+        val change: DiskChange,
+    ) : EditorIntent
+
     /**
      * Save the active document to a new path.
      */

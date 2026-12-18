@@ -260,6 +260,8 @@ public fun CodeEditor(
     // Adopt external edits before computing the projection. A model echo of a local edit
     // must keep the field's selection and any in-progress input method composition.
     var preview by remember(field) { mutableStateOf(state.activeTab?.replacementPreview?.restore(state)) }
+    // A confirmed reload may have the same text as the source underneath a draft.
+    var comparedVersion by remember(field) { mutableStateOf<Int?>(null) }
     val pendingEdits = remember(field) { PendingEditorEdits() }
     val sendContent: (String, (String) -> Unit) -> Unit = { content, send ->
         pendingEdits.sent(content)
@@ -267,7 +269,10 @@ public fun CodeEditor(
     }
     var textFieldValue by remember(field, state.content, state.documentVersion) {
         val source = preview?.original ?: field.value
-        if (!pendingEdits.isIntermediate(state) && source.text != state.content) {
+        val reloaded =
+            comparedVersion != null && comparedVersion != state.documentVersion && state.activeTab?.diskChange == null
+        if (reloaded || (!pendingEdits.isIntermediate(state) && source.text != state.content)) {
+            comparedVersion = null
             preview = null
             field.value = TextFieldValue(state.content, selection = selectionOfCursor(state.content, state.cursor))
         }
@@ -905,6 +910,18 @@ public fun CodeEditor(
                 onIntent(EditorIntent.DismissNavigationHighlight)
                 focusRequester.requestFocus()
             }
+        }
+        state.activeTab?.takeIf { it.diskChange != null }?.let { tab ->
+            DiskChangeBar(
+                tab = tab,
+                version = state.documentVersion,
+                local = textFieldValue.text,
+                onIntent = {
+                    comparedVersion = state.documentVersion
+                    onIntent(it)
+                },
+                focusEditor = { focusRequester.requestFocus() },
+            )
         }
         preview?.let { draft ->
             FoldedReplacementBar(
