@@ -19,6 +19,8 @@ class EntityFrameworkPluginTest {
         val events = EntityFrameworkPlugin().manifest.activationEvents
         assertTrue("workspaceContains:*.csproj" in events)
         assertTrue("workspaceContains:*.sln" in events)
+        assertTrue("workspaceContains:*.slnx" in events)
+        assertTrue("workspaceContains:*.slnx" in DotNetPlugin().manifest.activationEvents)
     }
 
     @Test

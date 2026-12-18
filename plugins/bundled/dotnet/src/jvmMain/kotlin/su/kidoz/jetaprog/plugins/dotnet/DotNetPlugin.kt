@@ -1,10 +1,18 @@
 package su.kidoz.jetaprog.plugins.dotnet
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import su.kidoz.jetaprog.build.dotnet.DotNetConfiguration
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
@@ -12,6 +20,7 @@ import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 
@@ -25,8 +34,9 @@ private val logger = KotlinLogging.logger {}
  * - Roslyn language server startup when available
  * - .NET CLI build, run, test, restore, publish, and pack commands
  */
-public class DotNetPlugin :
-    BasePlugin(
+public class DotNetPlugin(
+    private val selection: (() -> DotNetWorkspace)? = null,
+) : BasePlugin(
         manifest =
             PluginManifest(
                 id = PLUGIN_ID,
@@ -37,6 +47,7 @@ public class DotNetPlugin :
                     listOf(
                         "onLanguage:csharp",
                         "workspaceContains:*.sln",
+                        "workspaceContains:*.slnx",
                         "workspaceContains:*.csproj",
                         "workspaceContains:*.dplproj",
                     ),
@@ -52,7 +63,15 @@ public class DotNetPlugin :
                                 LanguageContribution(
                                     id = "msbuild",
                                     extensions =
-                                        listOf(".csproj", ".fsproj", ".vbproj", ".dplproj", ".props", ".targets"),
+                                        listOf(
+                                            ".csproj",
+                                            ".fsproj",
+                                            ".vbproj",
+                                            ".dplproj",
+                                            ".props",
+                                            ".targets",
+                                            ".slnx",
+                                        ),
                                     aliases = listOf("MSBuild", ".NET Project"),
                                 ),
                             ),
@@ -71,18 +90,23 @@ public class DotNetPlugin :
     /**
      * The detected .NET project for this workspace, if available.
      */
-    public var dotNetProject: DotNetProject? = null
-        private set
+    public val dotNetProject: DotNetProject?
+        get() = if (selection == null) detected else selection.invoke().project(context.workspace.rootPath.orEmpty())
+
+    private var detected: DotNetProject? = null
+    private val serverLock = Mutex()
+    private var client: LanguageClient? = null
+    private var opened: String? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating .NET plugin" }
 
         val workspacePath = context.workspace.rootPath ?: return
         _dotNetRunner = JvmDotNetRunner(processExecutor)
-        dotNetProject = detectProject(workspacePath)
+        if (selection == null) detected = detectProject(workspacePath)
 
         registerLanguages()
-        startRoslynLanguageServer(workspacePath)
+        selection?.invoke()?.let { synchronize(it) }
         registerDotNetCommands()
 
         logger.info { ".NET plugin activated" }
@@ -90,6 +114,8 @@ public class DotNetPlugin :
 
     override suspend fun onDeactivate() {
         _dotNetRunner?.cancel()
+        _dotNetRunner = null
+        serverLock.withLock { stopRoslyn() }
         logger.info { "Deactivating .NET plugin" }
     }
 
@@ -126,32 +152,52 @@ public class DotNetPlugin :
             .registerLanguage(
                 LanguageConfiguration(
                     id = LanguageId.MSBUILD,
-                    extensions = listOf(".csproj", ".fsproj", ".vbproj", ".dplproj", ".props", ".targets"),
+                    extensions = listOf(".csproj", ".fsproj", ".vbproj", ".dplproj", ".props", ".targets", ".slnx"),
                     aliases = listOf("MSBuild", ".NET Project"),
                 ),
             ).also { context.subscriptions.add(it) }
     }
 
-    private suspend fun startRoslynLanguageServer(workspacePath: String) {
-        val selector = DocumentSelector(languages = listOf(LanguageId.CSHARP))
-
-        try {
-            val lspConfig =
-                LanguageServerConfig(
-                    name = "roslyn-language-server",
-                    command = listOf("roslyn-language-server"),
-                    args = listOf("--stdio", "--autoLoadProjects"),
-                    documentSelector = selector,
-                    workingDirectory = workspacePath,
-                )
-            context.languages.startLanguageServer(lspConfig)
-            logger.info { "Roslyn language server started" }
-        } catch (e: Exception) {
-            logger.warn { "Failed to start Roslyn language server: ${e.message}" }
-            logger.info {
-                "Install Roslyn LSP with: dotnet tool install --global roslyn-language-server --prerelease"
+    /** Load the trusted selection explicitly, keeping Roslyn out of unrelated projects. */
+    public suspend fun synchronize(workspace: DotNetWorkspace) {
+        serverLock.withLock {
+            if (_dotNetRunner == null) return
+            val file = workspace.entry
+            if (opened != null && opened != file) stopRoslyn()
+            if (file == null || !workspace.evaluated || file == opened) return
+            if (!file.endsWith(".csproj", true) && !file.endsWith(".sln", true) && !file.endsWith(".slnx", true)) return
+            try {
+                val config =
+                    LanguageServerConfig(
+                        name = "roslyn-language-server",
+                        command = listOf("roslyn-language-server"),
+                        args = listOf("--stdio"),
+                        pullDiagnostics = true,
+                        documentSelector = DocumentSelector(languages = listOf(LanguageId.CSHARP)),
+                        workingDirectory = workspace.project(file)?.rootPath,
+                    )
+                val server = context.languages.startLanguageServer(config)
+                client = server
+                val uri = JsonPrimitive(fileUri(file))
+                if (file.endsWith(".csproj", true)) {
+                    server.sendNotification("project/open", buildJsonObject { put("projects", JsonArray(listOf(uri))) })
+                } else {
+                    server.sendNotification("solution/open", buildJsonObject { put("solution", uri) })
+                }
+                opened = file
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logger.warn { "Roslyn unavailable. Check roslyn-language-server on PATH. ${error.message}" }
+                stopRoslyn()
             }
         }
+    }
+
+    private suspend fun stopRoslyn() {
+        client?.stop()
+        client = null
+        opened = null
     }
 
     private fun registerDotNetCommands() {
@@ -170,6 +216,9 @@ public class DotNetPlugin :
 
         context.commands
             .registerCommand("dotnet.run") { args ->
+                if (selection != null && selection.invoke().startup == null) {
+                    return@registerCommand "Select a .NET startup project and framework in Run Configurations"
+                }
                 val project = dotNetProject ?: return@registerCommand "No .NET project found"
                 val configuration = args.toConfiguration()
                 val runArgs = args.filterIsInstance<String>().filterNot { it.isConfigurationArgument() }

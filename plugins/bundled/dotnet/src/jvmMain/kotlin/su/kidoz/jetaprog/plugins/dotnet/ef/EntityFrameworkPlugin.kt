@@ -23,8 +23,9 @@ private val logger = KotlinLogging.logger {}
  * inspection) as IDE commands. The `dotnet-ef` global tool must be installed; when it is
  * missing the command output carries the CLI's install hint.
  */
-public class EntityFrameworkPlugin :
-    BasePlugin(
+public class EntityFrameworkPlugin(
+    private val selection: (() -> DotNetProject?)? = null,
+) : BasePlugin(
         manifest =
             PluginManifest(
                 id = PLUGIN_ID,
@@ -34,6 +35,7 @@ public class EntityFrameworkPlugin :
                 activationEvents =
                     listOf(
                         "workspaceContains:*.sln",
+                        "workspaceContains:*.slnx",
                         "workspaceContains:*.csproj",
                     ),
                 dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
@@ -52,7 +54,7 @@ public class EntityFrameworkPlugin :
         logger.info { "Entity Framework Core detected; registering dotnet-ef commands" }
 
         runner = JvmDotNetRunner(JvmProcessExecutor())
-        project = detectProject(workspacePath)
+        if (selection == null) project = detectProject(workspacePath)
         registerEfCommands()
     }
 
@@ -97,7 +99,9 @@ public class EntityFrameworkPlugin :
         context.commands
             .registerCommand(commandId) { args ->
                 val efRunner = runner ?: return@registerCommand "Entity Framework support is not active"
-                val efProject = project ?: return@registerCommand "No .NET project found"
+                val efProject =
+                    (if (selection == null) project else selection.invoke())
+                        ?: return@registerCommand "No .NET project found"
                 executeDotNetCommand { efRunner.ef(efProject, arguments(args)) }
             }.also { context.subscriptions.add(it) }
     }
