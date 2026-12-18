@@ -417,7 +417,7 @@ public class CSharpSymbolExtractor :
             SymbolPattern(
                 regex =
                     Regex(
-                        """^\s*(?:(?:public|private|protected|internal|file|abstract|sealed|static|partial|unsafe)\s+)*class\s+(\w+)""",
+                        """^\s*(?:(?:public|private|protected|internal|file|abstract|sealed|static|partial|unsafe|closed)\s+)*class\s+(\w+)""",
                     ),
                 kind = NavigationSymbolKind.CLASS,
                 opensScope = true,
@@ -449,7 +449,7 @@ public class CSharpSymbolExtractor :
             SymbolPattern(
                 regex =
                     Regex(
-                        """^\s*(?:(?:public|private|protected|internal|file|abstract|sealed|partial)\s+)*record(?:\s+(?:class|struct))?\s+(\w+)""",
+                        """^\s*(?:(?:public|private|protected|internal|file|abstract|sealed|partial)\s+)*(?:record(?:\s+(?:class|struct))?|union)\s+(\w+)""",
                     ),
                 kind = NavigationSymbolKind.CLASS,
                 opensScope = true,
@@ -457,7 +457,7 @@ public class CSharpSymbolExtractor :
             SymbolPattern(
                 regex =
                     Regex(
-                        """^\s*(?:(?:public|private|protected|internal|static|virtual|abstract|override|sealed|async|unsafe|extern|new|partial)\s+)*(?!(?:class|interface|enum|struct|record|delegate)\b)(?:[\w.<>?\[\],]+)\s+(\w+)\s*(?:<[^>]+>)?\s*\(""",
+                        """^\s*(?:(?:public|private|protected|internal|static|virtual|abstract|override|sealed|async|unsafe|extern|new|partial)\s+)*(?!(?:class|interface|enum|struct|record|union|delegate)\b)(?:[\w.<>?\[\],]+)\s+(\w+)\s*(?:<[^>]+>)?\s*\(""",
                     ),
                 kind = NavigationSymbolKind.METHOD,
             ),

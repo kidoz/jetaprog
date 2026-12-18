@@ -7,6 +7,14 @@ import kotlin.test.assertTrue
 
 class CSharpSymbolExtractorTest {
     @Test
+    fun `unions and closed classes are types`() {
+        val source = "public union Outcome(int, string);\npublic closed class Result {}"
+        val symbols = CSharpSymbolExtractor().extractSymbols(source, "Outcome.cs")
+        assertEquals(listOf("Outcome", "Result"), symbols.map { it.name })
+        assertTrue(symbols.all { it.kind == NavigationSymbolKind.CLASS })
+    }
+
+    @Test
     fun `extracts C sharp declarations for navigation fallback`() {
         val source =
             """

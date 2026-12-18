@@ -48,8 +48,13 @@ internal object BuiltinLanguageDefinitions {
                 lexerId = "csharp",
             ),
             LanguageDefinition(
+                id = LanguageId.PLAIN_TEXT,
+                extensions = listOf("sln"),
+                aliases = listOf("Visual Studio Solution"),
+            ),
+            LanguageDefinition(
                 id = LanguageId.MSBUILD,
-                extensions = listOf("csproj", "fsproj", "vbproj", "dplproj", "props", "targets", "sln", "slnx"),
+                extensions = listOf("csproj", "fsproj", "vbproj", "dplproj", "props", "targets", "slnx"),
                 aliases = listOf("MSBuild"),
                 lexerId = "xml",
             ),

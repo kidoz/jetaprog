@@ -56,6 +56,14 @@ class LanguageDefinitionRegistryTest {
     }
 
     @Test
+    fun distinguishesClassicSolutionTextFromXml() {
+        assertEquals(LanguageId.PLAIN_TEXT, LanguageDefinitionRegistry.detect("App.sln"))
+        for (path in listOf("App.slnx", "App.csproj", "Directory.Build.props", "Directory.Packages.props")) {
+            assertEquals(LanguageId.MSBUILD, LanguageDefinitionRegistry.detect(path))
+        }
+    }
+
+    @Test
     fun detectsDotPrologFiles() {
         assertEquals(LanguageId.DOTPROLOG, LanguageDefinitionRegistry.detect("pricing.pl"))
         assertEquals(LanguageId.DOTPROLOG, LanguageDefinitionRegistry.detect("pricing.dpli"))

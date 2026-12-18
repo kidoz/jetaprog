@@ -59,6 +59,17 @@ class CSharpLexerTest {
         assertEquals(TokenType.NUMBER, typeOf(source, "0b1010"))
     }
 
+    @Test
+    fun `contextual syntax in C sharp 14 and 15 leaves ordinary names available`() {
+        assertEquals(TokenType.KEYWORD, typeOf("extension(Counter c) {", "extension"))
+        assertEquals(TokenType.KEYWORD, typeOf("set => field = value;", "field"))
+        assertEquals(TokenType.KEYWORD, typeOf("public union Answer(int, string);", "union"))
+        assertEquals(TokenType.MODIFIER, typeOf("public closed class Result {}", "closed"))
+        for (name in listOf("union", "closed", "extension", "field")) {
+            assertEquals(TokenType.IDENTIFIER, typeOf("int $name = 1;", name))
+        }
+    }
+
     private fun typeOf(
         source: String,
         tokenText: String,

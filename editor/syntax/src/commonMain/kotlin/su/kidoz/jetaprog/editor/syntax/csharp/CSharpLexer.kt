@@ -349,6 +349,11 @@ public class CSharpLexer : Lexer {
         val word = text.substring(position, position + length).removePrefix("@")
         val type =
             when {
+                text[position] == '@' -> TokenType.IDENTIFIER
+                word == "closed" && CLOSED_CLASS.containsMatchIn(text.substring(position)) -> TokenType.MODIFIER
+                word == "union" && UNION_TYPE.containsMatchIn(text.substring(position)) -> TokenType.KEYWORD
+                word == "extension" && EXTENSION_BLOCK.containsMatchIn(text.substring(position)) -> TokenType.KEYWORD
+                word == "field" && ACCESSOR.containsMatchIn(text.take(position)) -> TokenType.KEYWORD
                 word in CONSTANTS -> TokenType.CONSTANT
                 word in TYPES -> TokenType.TYPE
                 word in MODIFIERS -> TokenType.MODIFIER
@@ -406,6 +411,10 @@ public class CSharpLexer : Lexer {
 
     private companion object {
         const val LANGUAGE_ID = "csharp"
+        val CLOSED_CLASS = Regex("""^closed\s+(?:(?:abstract|partial|internal|public)\s+)*class\b""")
+        val UNION_TYPE = Regex("""^union\s+\w+(?:\s*<[^>]+>)?\s*\(""")
+        val EXTENSION_BLOCK = Regex("""^extension\s*(?:<[^>]+>)?\s*\(\s*(?:this\s+)?[\w.<>,?\[\]]+\s+\w+""")
+        val ACCESSOR = Regex("""\b(?:get|set|init)\s*(?:=>|\{)[^}]*?(?<!\.)$""")
         const val VERBATIM_STRING_DELIMITER = "@\""
         const val MIN_RAW_STRING_QUOTES = 3
         val BRACKETS = setOf('(', ')', '[', ']', '{', '}')
