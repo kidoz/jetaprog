@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndex
 import su.kidoz.jetaprog.app.ui.editor.FoldProjection
@@ -216,6 +217,131 @@ class DebuggerPanelUiTest {
                 )
             assertEquals(expected, commands.single())
             assertEquals(1, dismissals)
+        }
+
+    @Test
+    fun keyboardMovesOnlyWatchRootsAndKeepsFocusWithTheExpression() =
+        runComposeUiTest {
+            val watches = mutableStateOf(paused.watches)
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DebugBottomContent(paused.copy(watches = watches.value), commands::add, {}, {})
+                }
+            }
+            val row = onNodeWithText("batch.size")
+            row.requestFocus().performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    pressKey(Key.DirectionUp)
+                    pressKey(Key.DirectionDown)
+                }
+            }
+            assertEquals(DebugIntent.MoveWatch("count", "next"), commands.single())
+            watches.value = paused.watches.reversed()
+            waitForIdle()
+            row.assertIsFocused().performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    pressKey(Key.DirectionDown)
+                    pressKey(Key.DirectionUp)
+                }
+            }
+            assertEquals(2, commands.size)
+            assertEquals(DebugIntent.MoveWatch("count", "next"), commands.last())
+            onNodeWithText("batch").requestFocus().performKeyInput {
+                withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) }
+            }
+            assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun draggingAcrossAnExpandedWatchMovesTheWholeGroupOnlyOnDrop() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(10, "data", "{Sample}", 0, true, true, VarKind.OBJECT)
+            val child = VarView(0, "Count", "2", 1, false, false, VarKind.NUMBER)
+            val watch = WatchView("data", "data", root.value, false, listOf(root, child))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("reorder"),
+                    ) {
+                        DebugBottomContent(paused.copy(watches = listOf(watch) + paused.watches), commands::add, {}, {})
+                    }
+                }
+            }
+            val start = onNodeWithContentDescription("Reorder watch queue.first()")
+            val source = start.fetchSemanticsNode().boundsInRoot.center
+            val target = onNodeWithText("Count").fetchSemanticsNode().boundsInRoot.center
+            start.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center + (target - source))
+            }
+            waitForIdle()
+            assertEquals(emptyList(), commands)
+            onNodeWithTag("reorder").saveUiArtifacts("watch-drag-dark")
+            start.performMouseInput { release() }
+            waitForIdle()
+            assertEquals(DebugIntent.MoveWatch("next", "data"), commands.single())
+            dark.value = false
+            onNodeWithTag("reorder").saveUiArtifacts("watch-order-light")
+            onNodeWithContentDescription("Reorder watch Count").assertDoesNotExist()
+            val data = onNodeWithContentDescription("Reorder watch data")
+            val onStartY =
+                data
+                    .fetchSemanticsNode()
+                    .boundsInRoot.center.y
+            data.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center.copy(y = source.y - onStartY + center.y))
+                release()
+            }
+            waitForIdle()
+            assertEquals(2, commands.size)
+            assertEquals(DebugIntent.MoveWatch("data", "next"), commands.last())
+        }
+
+    @Test
+    fun watchDragScrollsPastTheSourceAndCancelsOutsideTheList() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val watches = List(20) { WatchView("w$it", "w$it", "$it", false) }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    WatchList(
+                        watches,
+                        commands::add,
+                        Modifier.size(Dimensions.dialogMinWidth.dp, (Dimensions.treeNodeHeight * 4).dp).testTag("list"),
+                    )
+                }
+            }
+            val list = onNodeWithTag("list")
+            val grip = onNodeWithContentDescription("Reorder watch w0").fetchSemanticsNode().boundsInRoot.center
+            val start = grip - list.fetchSemanticsNode().boundsInRoot.topLeft
+            list.performMouseInput {
+                updatePointerTo(start)
+                press()
+                moveTo(center)
+                moveTo(center.copy(x = -center.x))
+                release()
+            }
+            waitForIdle()
+            assertEquals(emptyList(), commands)
+            list.performMouseInput {
+                updatePointerTo(start)
+                press()
+                moveTo(bottomCenter)
+            }
+            mainClock.advanceTimeBy(2_000)
+            onNodeWithText("w19").assertIsDisplayed()
+            list.performMouseInput { release() }
+            waitForIdle()
+            assertEquals(DebugIntent.MoveWatch("w0", "w19"), commands.single())
         }
 
     @Test

@@ -88,6 +88,29 @@ class DotNetBreakpointTest {
         }
 
     @Test
+    fun watchOrderIsRestoredWhenTheProjectReopens() =
+        runBlocking {
+            val root = Files.createTempDirectory("Watch order ").toRealPath().toFile()
+            val service = DebugService(processes, this)
+            val model = DebugViewModel(service, root.path, files)
+            try {
+                for (expr in listOf("data", "count", "index")) model.perform(DebugIntent.AddWatch(expr))
+                model.perform(DebugIntent.MoveWatch("index", "data"))
+                val reopened = DebugViewModel(service, root.path, files)
+                try {
+                    val state = withTimeout(5_000) { reopened.state.first { it.watches.isNotEmpty() } }
+                    assertEquals(listOf("index", "data", "count"), state.watches.map { it.expr })
+                } finally {
+                    reopened.dispose()
+                }
+            } finally {
+                model.dispose()
+                service.dispose()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "JETAPROG_NETCOREDBG", matches = ".+")
     fun conditionalStopsAndCaughtExceptionsOnBothSdks() =
         runBlocking {
@@ -207,6 +230,9 @@ class DotNetBreakpointTest {
                 assertEquals("43", edited.watches.last().value)
                 assertEquals(saved.watches.first(), edited.watches.first())
                 assertEquals(listOf("data", "i + 41"), DebugPrefsStore(files, root.path).load().watches)
+                val reordered = model.perform(DebugIntent.MoveWatch("i + 41", "data"))
+                assertEquals(edited.watches.reversed(), reordered.watches)
+                assertEquals(listOf("i + 41", "data"), DebugPrefsStore(files, root.path).load().watches)
                 val text = model.perform(DebugIntent.EvaluateExpression("greeting")).quickEvaluation
                 assertTrue(text?.result.orEmpty().contains("Привет"), text.toString())
                 inspectObject(model)
@@ -219,9 +245,14 @@ class DotNetBreakpointTest {
                 model.perform(DebugIntent.Resume)
                 val failure =
                     model.state.first {
-                        it.stoppedAt == line && it.variableValues["i"] == "3" && it.watches.last().value == "44"
+                        it.stoppedAt == line && it.variableValues["i"] == "3" &&
+                            it.watches
+                                .last()
+                                .variables
+                                .isNotEmpty()
                     }
-                val data = failure.watches.first()
+                assertEquals("44", failure.watches.first().value)
+                val data = failure.watches.last()
                 assertFalse(data.variables.single().expanded)
                 model.perform(DebugIntent.RemoveWatch("data"))
                 model.perform(DebugIntent.RemoveWatch("i + 41"))

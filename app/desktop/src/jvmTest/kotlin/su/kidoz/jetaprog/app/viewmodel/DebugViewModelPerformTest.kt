@@ -334,6 +334,47 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun movingWatchesKeepsPendingChildrenAndDoesNotReevaluateExpressions() =
+        runTest {
+            val model = pausedModel()
+            val delayed = CompletableDeferred<List<DapVariable>>()
+            val client = session.client
+            coEvery { session.evaluateWatch("data", 1) } returns
+                Result.success(EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7))
+            coEvery { session.evaluateWatch("missing", 1) } returns
+                Result.failure(IllegalStateException("Unknown name"))
+            coEvery { session.evaluateWatch("count", 1) } returns Result.success(EvaluateResponseBody("42"))
+            coEvery { client.variables(7) } coAnswers { Result.success(delayed.await()) }
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("data"))
+                model.perform(DebugIntent.AddWatch("missing"))
+                model.perform(DebugIntent.AddWatch("count"))
+                val pending = launch { model.perform(DebugIntent.ToggleWatchVariable("data", 7)) }
+                runCurrent()
+                val moved = model.perform(DebugIntent.MoveWatch("data", "count"))
+                assertEquals(listOf("missing", "count", "data"), moved.watches.map { it.id })
+                assertTrue(moved.watches.first().error)
+                delayed.complete(listOf(DapVariable("child", "12")))
+                pending.join()
+                val expanded =
+                    model.state.value.watches
+                        .last()
+                assertEquals(listOf("data", "child"), expanded.variables.map { it.name })
+                val restored = model.perform(DebugIntent.MoveWatch("data", "missing"))
+                assertEquals(expanded, restored.watches.first())
+                assertEquals(listOf("data", "missing", "count"), restored.watches.map { it.id })
+                for ((from, to) in listOf("count" to "count", "gone" to "count", "data" to "gone")) {
+                    assertEquals(restored, model.perform(DebugIntent.MoveWatch(from, to)))
+                }
+                coVerify(exactly = 3) { session.evaluateWatch(any(), 1) }
+                coVerify(exactly = 1) { client.variables(7) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun watchEditsReplaceOnlyTheTargetAndIgnoreBlankDuplicateOrStaleEdits() =
         runTest {
             val model = pausedModel()

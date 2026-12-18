@@ -199,6 +199,11 @@ to edit it. Press **Enter** to save or **Escape** to cancel. A saved edit
 keeps the watch in place and refreshes its value if execution is paused.
 Blank expressions and duplicates are rejected.
 
+Drag a watch by the handle on its left, or focus the row and press
+**Alt+Up** or **Alt+Down** to move it one position. Expanded children move
+with their watch. Reordering preserves the current values and saves the
+order for this project.
+
 #### .NET Test Explorer
 
 Open **View → Test Explorer** in a .NET workspace and use **Sync .NET** for a

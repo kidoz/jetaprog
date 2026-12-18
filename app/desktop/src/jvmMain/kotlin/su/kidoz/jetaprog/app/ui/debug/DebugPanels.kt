@@ -755,7 +755,7 @@ internal fun VariableList(
 }
 
 @Composable
-private fun VariableRow(
+internal fun VariableRow(
     v: VarView,
     onEdit: (() -> Unit)? = null,
     onToggle: (Int) -> Unit,
@@ -912,7 +912,6 @@ private fun WatchesPanel(
     compact: Boolean,
 ) {
     var input by remember { mutableStateOf("") }
-    var editingId by remember { mutableStateOf<String?>(null) }
     val submit = {
         val expression = input.trim()
         if (expression.isNotEmpty()) {
@@ -922,27 +921,7 @@ private fun WatchesPanel(
     }
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("WATCHES")
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            state.watches.forEach { watch ->
-                val editing = editingId == watch.id
-                item(key = watch.id) {
-                    if (editing) {
-                        WatchEditor(watch, state.watches, dispatch) {
-                            if (editingId == watch.id) editingId = null
-                        }
-                    } else {
-                        WatchRow(watch, dispatch) { editingId = watch.id }
-                    }
-                }
-                if (!editing && watch.variables.size > 1) {
-                    items(count = watch.variables.size - 1, key = { watch.id to it }) { index ->
-                        VariableRow(watch.variables[index + 1]) {
-                            dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))
-                        }
-                    }
-                }
-            }
-        }
+        WatchList(state.watches, dispatch, Modifier.weight(1f))
         Row(
             modifier =
                 Modifier
@@ -1009,7 +988,7 @@ private fun WatchesPanel(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WatchRow(
+internal fun WatchRow(
     w: WatchView,
     dispatch: (DebugIntent) -> Unit,
     onEdit: () -> Unit,

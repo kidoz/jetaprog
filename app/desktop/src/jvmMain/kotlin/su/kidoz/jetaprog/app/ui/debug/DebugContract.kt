@@ -269,6 +269,12 @@ public sealed interface DebugIntent {
         val reference: Int,
     ) : DebugIntent
 
+    /** Move a watch to the current position of another saved expression, including its whole subtree. */
+    public data class MoveWatch(
+        val id: String,
+        val targetId: String,
+    ) : DebugIntent
+
     /** Remove a watch expression. */
     public data class RemoveWatch(
         val id: String,

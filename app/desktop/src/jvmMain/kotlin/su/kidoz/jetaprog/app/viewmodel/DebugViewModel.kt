@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.FeatureLifecycleManager
 import su.kidoz.jetaprog.app.debug.DebugPrefs
@@ -64,6 +66,7 @@ public class DebugViewModel internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefsStore = DebugPrefsStore(fileSystem, projectPath)
+    private val prefsMutex = Mutex()
 
     private val _state = MutableStateFlow(saved ?: DebugUiState())
     internal val pending = MutableStateFlow(1)
@@ -240,6 +243,10 @@ public class DebugViewModel internal constructor(
                         copy(watches = watches.map { if (it.id == intent.id) it.copy(variables = rows) else it })
                     }
                 }
+            }
+
+            is DebugIntent.MoveWatch -> {
+                moveWatch(intent.id, intent.targetId)
             }
 
             is DebugIntent.RemoveWatch -> {
@@ -538,6 +545,21 @@ public class DebugViewModel internal constructor(
         if (value == null) active?.let { evaluateWatch(it, watch, inspectionId) }
     }
 
+    private suspend fun moveWatch(
+        id: String,
+        targetId: String,
+    ) {
+        val watches = state.value.watches
+        val from = watches.indexOfFirst { it.id == id }
+        val to = watches.indexOfFirst { it.id == targetId }
+        if (from < 0 || to < 0 || from == to) return
+
+        // Keep the original instances so pending evaluations and expanded children follow the watch.
+        val reordered = watches.toMutableList().apply { add(to, removeAt(from)) }
+        _state.update { it.copy(watches = reordered) }
+        persist()
+    }
+
     private suspend fun removeWatch(id: String) {
         watchTrees.remove(id)
         _state.update { it.copy(watches = it.watches.filterNot { w -> w.id == id }) }
@@ -650,12 +672,14 @@ public class DebugViewModel internal constructor(
         persist()
     }
 
-    private suspend fun persist() {
-        val st = _state.value
-        prefsStore.save(
-            DebugPrefs(st.breakpoints, st.watches.map { it.expr }, st.showInlineValues, st.dotNetExceptions),
-        )
-    }
+    // Rapid keyboard moves must never let an earlier write overwrite the most recent order.
+    private suspend fun persist() =
+        prefsMutex.withLock {
+            val st = _state.value
+            prefsStore.save(
+                DebugPrefs(st.breakpoints, st.watches.map { it.expr }, st.showInlineValues, st.dotNetExceptions),
+            )
+        }
 
     internal fun idleState(): DebugUiState {
         val current = state.value
