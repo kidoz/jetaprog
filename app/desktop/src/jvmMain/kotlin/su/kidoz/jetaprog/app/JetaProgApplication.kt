@@ -246,7 +246,7 @@ public class JetaProgApplication(
      * @param projectPath The root path of the project to open.
      */
     public suspend fun openProject(projectPath: String) {
-        transitions.run { projectTransitions.openProject(projectPath) }
+        transitions.run { if (_session.value?.saveLibrary() != false) projectTransitions.openProject(projectPath) }
     }
 
     private suspend fun replaceProject(projectPath: String) {
@@ -365,7 +365,7 @@ public class JetaProgApplication(
      * Prompts for unsaved changes, then closes the project and returns to the Welcome Hub.
      */
     public suspend fun closeProject() {
-        transitions.run { projectTransitions.closeProject() }
+        transitions.run { if (_session.value?.saveLibrary() != false) projectTransitions.closeProject() }
     }
 
     private suspend fun closeCurrentProject() {
@@ -378,7 +378,7 @@ public class JetaProgApplication(
     internal suspend fun editorForTransition(): EditorState? = _session.value?.editorViewModel?.stateForTransition()
 
     internal suspend fun requestExit(onExit: () -> Unit) {
-        transitions.run { projectTransitions.requestExit(onExit) }
+        transitions.run { if (_session.value?.saveLibrary() != false) projectTransitions.requestExit(onExit) }
     }
 
     internal suspend fun reviewPendingProjectTransition() {

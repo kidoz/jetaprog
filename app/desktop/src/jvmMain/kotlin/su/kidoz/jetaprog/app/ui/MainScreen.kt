@@ -85,6 +85,10 @@ import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.keymap.VcsActions
 import su.kidoz.jetaprog.app.launchProblem
+import su.kidoz.jetaprog.app.library.Capture
+import su.kidoz.jetaprog.app.library.LibraryIntent
+import su.kidoz.jetaprog.app.library.LibraryKind
+import su.kidoz.jetaprog.app.library.LibraryPanel
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
@@ -1922,6 +1926,36 @@ private fun MainScreenContent(
                                             path.endsWith(".md") || path.endsWith(".markdown")
                                         } ?: false
 
+                                    val saveSelection: (String, Int) -> Unit = { text, line ->
+                                        val source =
+                                            activeTab.uri.value
+                                                .takeIf { it.startsWith("file://") }
+                                                ?.filePath()
+                                                ?.let { File(it).toPath().normalize() }
+                                                ?.let { path ->
+                                                    val root = File(currentProjectPath).toPath().normalize()
+                                                    if (path.startsWith(
+                                                            root,
+                                                        )
+                                                    ) {
+                                                        root.relativize(path).toString()
+                                                    } else {
+                                                        null
+                                                    }
+                                                }
+                                        session.library.dispatch(
+                                            LibraryIntent.FromSelection(
+                                                Capture(text, editorState.languageId.value, source, line),
+                                            ),
+                                        )
+                                        selectedBottomTab = BottomTab.LIBRARY
+                                    }
+                                    val insertSnippet = {
+                                        session.library.dispatch(
+                                            LibraryIntent.Filter(LibraryKind.SNIPPET, editorState.languageId.value),
+                                        )
+                                        selectedBottomTab = BottomTab.LIBRARY
+                                    }
                                     val clipboardEdit: (String) -> Unit = { content ->
                                         session.editorViewModel.dispatch(
                                             EditorIntent.UpdateContent(content, coalesceUndo = false),
@@ -1939,6 +1973,8 @@ private fun MainScreenContent(
                                         MarkdownEditor(
                                             state = editorState,
                                             onClipboardChange = clipboardEdit,
+                                            onSaveSelection = saveSelection,
+                                            onInsertSnippet = insertSnippet,
                                             onContentChange = { content ->
                                                 session.editorViewModel.dispatch(
                                                     EditorIntent.UpdateContent(content),
@@ -1968,6 +2004,8 @@ private fun MainScreenContent(
                                         CodeEditor(
                                             state = editorState,
                                             onClipboardChange = clipboardEdit,
+                                            onSaveSelection = saveSelection,
+                                            onInsertSnippet = insertSnippet,
                                             onContentChange = { content ->
                                                 session.editorViewModel.dispatch(
                                                     EditorIntent.UpdateContent(content),
@@ -2164,6 +2202,7 @@ private fun MainScreenContent(
                                 BottomTab.TESTS -> openTestsTab()
                                 BottomTab.PROBLEMS -> selectedBottomTab = BottomTab.PROBLEMS
                                 BottomTab.DEBUGGER -> openDebuggerTab()
+                                BottomTab.LIBRARY -> selectedBottomTab = BottomTab.LIBRARY
                                 BottomTab.DATABASE -> openDatabaseTab()
                             }
                         },
@@ -2302,6 +2341,39 @@ private fun MainScreenContent(
                                         } else {
                                             null
                                         },
+                                )
+                            }
+
+                            BottomTab.LIBRARY -> {
+                                val library = session.library
+                                val libraryState by library.state.collectAsState()
+                                val target = editor.value.activeTab
+                                LibraryPanel(
+                                    libraryState,
+                                    library::dispatch,
+                                    insert =
+                                        if (target == null || target.replacementPreview != null ||
+                                            !showingEditor
+                                        ) {
+                                            null
+                                        } else {
+                                            { content ->
+                                                session.editorViewModel.dispatch(EditorIntent.InsertText(content))
+                                                if (panelOnly) closeBottomPanel()
+                                                editorFocusRequest++
+                                            }
+                                        },
+                                    openSource = { path, line ->
+                                        library.resolveSource(path)?.let { source ->
+                                            session.editorViewModel.dispatch(
+                                                EditorIntent.NavigateTo(
+                                                    path = source,
+                                                    position = TextPosition(line - 1, 0),
+                                                ),
+                                            )
+                                            if (panelOnly) closeBottomPanel()
+                                        }
+                                    },
                                 )
                             }
 
@@ -2933,7 +3005,12 @@ private fun IntelliJMenuBar(
                     MenuEntry("Tests", onClick = onOpenTestsTab),
                     MenuEntry("Debugger", onClick = onOpenDebuggerTab),
                     MenuEntry("Problems", null) { onSelectBottomTab(BottomTab.PROBLEMS) },
-                ),
+                    MenuEntry("Scratches & Notes") { onSelectBottomTab(BottomTab.LIBRARY) },
+                    MenuEntry("Quick Note") {
+                        session.library.dispatch(LibraryIntent.FromSelection(null))
+                        session.library.dispatch(LibraryIntent.Create(LibraryKind.NOTE))
+                        onSelectBottomTab(BottomTab.LIBRARY)
+                    },
         )
         MenuBarItem(
             text = "Navigate",

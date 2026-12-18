@@ -37,6 +37,7 @@ import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
+import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
@@ -229,6 +230,29 @@ public class ProjectSession(
     approveGradle: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val libraryDelegate =
+        lazy {
+            val userData = projectUserData(projectPath)
+            LibraryViewModel(
+                LibraryStore(
+                    File(projectPath),
+                    userData.resolve("library"),
+                    userData.parentFile.parentFile.resolve("library"),
+                ),
+            )
+        }
+    internal val library by libraryDelegate
+
+    internal suspend fun saveLibrary(): Boolean {
+        if (!libraryDelegate.isInitialized()) return true
+        if (!library.perform(LibraryIntent.Save).dirty) return true
+        notificationCenter.warning(
+            title = "Unsaved changes in Scratches & Notes",
+            message = "Return to Scratches & Notes to retry the save or copy the text.",
+        )
+        return false
+    }
+
     private val gradleExecutionService =
         TrustedGradleExecutionService(JvmGradleExecutionService(processExecutor), projectPath, approveGradle)
     private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope)
@@ -1476,6 +1500,9 @@ public class ProjectSession(
      */
     public suspend fun shutdown(saveWorkspace: Boolean = true) {
         agentAttention.close()
+        if (libraryDelegate.isInitialized()) {
+            library.dispose()
+        }
         agentSessionHost.shutdown()
         gradleExecutionService.cancel()
         executionOrchestrator.dispose()
@@ -1500,6 +1527,7 @@ public class ProjectSession(
     }
 
     override fun dispose() {
+        if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
         debugService.dispose()
         sessionScope.cancel()

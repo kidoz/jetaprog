@@ -31,6 +31,8 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Project-wide find in files, plus replace in files with a confirmation dialog
   (files open with unsaved changes are skipped and clean buffers reload automatically)
 - Undo/redo with edit coalescing
+- [Scratches, Markdown notes and reusable snippets](docs/how-to/scratches-notes-snippets.md)
+  scoped to one project or available across all projects on this machine
 - Smart typing: auto-indent, auto-closing brackets and quotes, comment toggling,
   indent/dedent, move-line, and bracket matching
 - Inline diagnostics with severity highlighting and hover messages

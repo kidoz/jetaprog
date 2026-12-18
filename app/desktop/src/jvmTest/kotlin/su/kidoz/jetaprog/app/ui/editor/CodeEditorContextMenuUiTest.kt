@@ -161,6 +161,34 @@ class CodeEditorContextMenuUiTest {
         }
 
     @Test
+    fun libraryActionsReceiveTheSelectionWithoutChangingSource() =
+        runComposeUiTest {
+            var captured: Pair<String, Int>? = null
+            var opened = false
+            val content = "first\nfun main() {}"
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(
+                        state = EditorState(content = content, languageId = LanguageId.KOTLIN),
+                        onContentChange = { error("Unexpected edit") },
+                        onSaveSelection = { text, line -> captured = text to line },
+                        onInsertSnippet = { opened = true },
+                    )
+                }
+            }
+            rightClick(x = 600f, line = 0)
+            onAllNodesWithText("Save Selection As…").assertCountEquals(0)
+            onNodeWithText("Insert Snippet…").performClick()
+            waitForIdle()
+            assertTrue(opened)
+            rightClick(x = 60f, line = 1)
+            onNodeWithText("Save Selection As…").performClick()
+            waitForIdle()
+            assertEquals("main" to 2, captured)
+            field().assertTextEquals(content)
+        }
+
+    @Test
     fun cutAndCopyAreDisabledWithoutASelection() =
         runComposeUiTest {
             setContent { Harness().editor() }

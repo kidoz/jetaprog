@@ -81,6 +81,8 @@ public fun MarkdownEditor(
     focusRequest: Int = 0,
     onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
+    onSaveSelection: ((String, Int) -> Unit)? = null,
+    onInsertSnippet: (() -> Unit)? = null,
 ) {
     val choices = remember { mutableStateMapOf<String, MarkdownViewMode>() }
     val document = state.activeDocumentUri?.value.orEmpty()
@@ -116,6 +118,8 @@ public fun MarkdownEditor(
                             state = state,
                             onContentChange = onContentChange,
                             onClipboardChange = onClipboardChange,
+                            onSaveSelection = onSaveSelection,
+                            onInsertSnippet = onInsertSnippet,
                             onCompletionRequest = { triggerKind, triggerCharacter, filterText ->
                                 onIntent(
                                     EditorIntent.RequestCompletion(

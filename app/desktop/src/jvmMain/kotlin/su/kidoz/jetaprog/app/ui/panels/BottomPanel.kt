@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
@@ -69,6 +70,7 @@ public enum class BottomTab {
     PROBLEMS,
     DEBUGGER,
     DATABASE,
+    LIBRARY,
 }
 
 private val editorMinimum = (Dimensions.tabHeight + Dimensions.lineHeightCode).dp
@@ -86,16 +88,15 @@ internal fun needsPanelWorkspace(height: Dp): Boolean {
     return height < chrome.dp + editorMinimum + inspectionMinimum
 }
 
-/** Share of the height available to the panel that Query Results takes over when selected. */
-private const val DATABASE_TAB_HEIGHT_FRACTION = 0.5f
+/** Share of the available height for tools with a text editor. */
+private const val EDITOR_TAB_HEIGHT_FRACTION = 0.5f
 
 /**
  * Unified bottom tool window with a shared **Terminal / Build / Problems** tab strip.
  *
  * Replaces the previously stacked panels with a single resizable container whose
  * tab strip switches the foreground tool. The Problems tab shows a live count badge.
- * Query Results is shown at half the available height, because that tab stacks a toolbar,
- * a SQL editor and a summary line above the grid; that lasts until the user drags the panel.
+ * Query Results and Scratches & Notes start at half the available height to fit their editors.
  *
  * @param selectedTab The currently foreground tab.
  * @param problemsCount Total workspace diagnostics for the Problems badge.
@@ -126,7 +127,7 @@ public fun BottomPanel(
         val available = (maxHeight - Dimensions.statusBarHeight.dp).coerceAtLeast(Spacing.none.dp)
         val preferredMinimum =
             when (selectedTab) {
-                BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
+                BottomTab.LIBRARY, BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
                 else -> Dimensions.bottomPanelMinHeight.dp
             }
         // Full-screen terminal applications adapt to the actual PTY rows. Allow a taller user resize.
@@ -134,8 +135,10 @@ public fun BottomPanel(
         val limit = if (selectedTab == BottomTab.TERMINAL) room else minOf(room, Dimensions.bottomPanelMaxHeight.dp)
         val minimum = minOf(preferredMinimum, limit)
         val automatic =
-            if (selectedTab == BottomTab.DATABASE && constraints.hasBoundedHeight) {
-                maxOf(Dimensions.bottomPanelInitialHeight.dp, maxHeight * DATABASE_TAB_HEIGHT_FRACTION)
+            if ((selectedTab == BottomTab.DATABASE || selectedTab == BottomTab.LIBRARY) &&
+                constraints.hasBoundedHeight
+            ) {
+                maxOf(Dimensions.bottomPanelInitialHeight.dp, maxHeight * EDITOR_TAB_HEIGHT_FRACTION)
             } else {
                 Dimensions.bottomPanelInitialHeight.dp
             }
@@ -237,6 +240,13 @@ public fun BottomPanel(
                         label = "Debugger",
                         selected = selectedTab == BottomTab.DEBUGGER,
                         onClick = { onSelectTab(BottomTab.DEBUGGER) },
+                    )
+                    BottomTabItem(
+                        scroll = tabScroll,
+                        icon = Icons.Filled.EditNote,
+                        label = "Scratches & Notes",
+                        selected = selectedTab == BottomTab.LIBRARY,
+                        onClick = { onSelectTab(BottomTab.LIBRARY) },
                     )
                     BottomTabItem(
                         scroll = tabScroll,

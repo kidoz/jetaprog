@@ -197,6 +197,8 @@ public fun CodeEditor(
     onRunAction: (() -> Unit)? = null,
     testTargets: Map<Int, String> = emptyMap(),
     onTest: (String, Boolean) -> Unit = { _, _ -> },
+    onSaveSelection: ((String, Int) -> Unit)? = null,
+    onInsertSnippet: (() -> Unit)? = null,
 ) {
     val palette = LocalIntelliJColors.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
@@ -1321,6 +1323,19 @@ public fun CodeEditor(
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
                             clipboardCommand = clipboardCommand,
+                            saveSelection =
+                                onSaveSelection?.let { save ->
+                                    {
+                                        val range = textFieldValue.selection
+                                        if (!range.collapsed) {
+                                            save(
+                                                textFieldValue.text.substring(range.min, range.max),
+                                                offsetToPosition(textFieldValue.text, range.min).line + 1,
+                                            )
+                                        }
+                                    }
+                                },
+                            insertSnippet = onInsertSnippet,
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
                             prepareSelection = { position, selectWord ->
                                 // A folded label represents one source range. Compose's word selection
@@ -2038,6 +2053,8 @@ private fun ProvideEditorTextField(
 @OptIn(ExperimentalFoundationApi::class)
 private class EditorMenuActions(
     private val clipboardCommand: (Key) -> Unit,
+    private val saveSelection: (() -> Unit)?,
+    private val insertSnippet: (() -> Unit)?,
     private val caretPosition: () -> TextPosition,
     val prepareSelection: (Offset, () -> Unit) -> Unit,
     private val goToDeclaration: ((TextPosition) -> Unit)?,
@@ -2056,6 +2073,10 @@ private class EditorMenuActions(
             textManager.copy?.let { textItem("Copy", Key.C, it) { clipboardCommand(Key.C) } },
             textManager.paste?.let { textItem("Paste", Key.V, it) { clipboardCommand(Key.V) } },
             textManager.selectAll?.let { action -> textItem("Select All", Key.A, action) },
+            saveSelection?.takeIf { textManager.copy?.enabled == true }?.let {
+                actionItem("Save Selection As…", null, it, startsGroup = true)
+            },
+            insertSnippet?.let { actionItem("Insert Snippet…", null, it) },
             goToDeclaration?.let { action ->
                 actionItem(
                     "Go to Declaration",

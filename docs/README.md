@@ -8,6 +8,7 @@ editing a small Kotlin file and checking the saved result.
 ## How-to guides
 
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
+- [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)
 - [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
@@ -28,5 +29,6 @@ editing a small Kotlin file and checking the saved result.
 ## For developers
 
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
+- **Research** · [Scratches, notes and snippets across projects](development/research/scratches-notes-snippets.md)
 - **Reference** · [Desktop font resources, code and licenses](development/reference/fonts.md)
 - **How-to** · [Verify a replacement editor font](development/how-to/verify-editor-fonts.md)

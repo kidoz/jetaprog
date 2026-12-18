@@ -34,7 +34,15 @@ internal class ProjectWindows {
         try {
             val snapshot = windows.toList()
             // Drain earlier editor commands in every window, then inspect all current states together.
-            for (window in snapshot) window.app.editorForTransition()
+            for (window in snapshot) {
+                window.app.editorForTransition()
+                if (window.app.session.value
+                        ?.saveLibrary() == false
+                ) {
+                    window.focus()
+                    return
+                }
+            }
             if (snapshot != windows) return
             val busy = windows.firstOrNull { it.choice != null || it.app.pendingProjectTransition.value != null }
             if (busy != null) {

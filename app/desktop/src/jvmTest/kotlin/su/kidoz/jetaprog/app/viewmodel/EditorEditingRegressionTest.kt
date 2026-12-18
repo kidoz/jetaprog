@@ -67,6 +67,16 @@ class EditorEditingRegressionTest {
         }
     }
 
+    @Test
+    fun savedSnippetReplacesSelectionLiterallyInOneUndoStep() =
+        testEditor { vm, _ ->
+            val snippet = "println(\"\$1\")\n\${1:name}"
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.Select(TextRange(TextPosition(0, 0), TextPosition(0, 3))))
+            assertEquals("$snippet cat", vm.perform(EditorIntent.InsertText(snippet)).content)
+            assertEquals("cat cat", vm.perform(EditorIntent.Undo).content)
+        }
+
     private val draft = ReplacementPreview(3, 0, "draft", 2, 2)
 
     private val rename =
