@@ -4,9 +4,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -35,6 +37,7 @@ import su.kidoz.jetaprog.lsp.protocol.CompletionItemCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CompletionItemResolveSupport
 import su.kidoz.jetaprog.lsp.protocol.CompletionParams
 import su.kidoz.jetaprog.lsp.protocol.DefinitionClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.DiagnosticClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.DidChangeTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DidCloseTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DidOpenTextDocumentParams
@@ -105,6 +108,8 @@ public data class LspClientConfig(
     val requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
     /** Workspace configuration exposed to this language server. */
     val settings: JsonObject? = null,
+    /** Request document diagnostics for servers that do not push them. */
+    val pullDiagnostics: Boolean = false,
 ) {
     public companion object {
         /** Default request timeout; generous enough for a cold index on a large workspace. */
@@ -145,6 +150,7 @@ public class LspClient(
 
     // Accessed by both the editor and the transport reader under mutex.
     private val openVersions = mutableMapOf<String, Int>()
+    private val pendingDiagnostics = mutableMapOf<String, Job>()
     private var requestId = 0
     private val pendingRequests = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
 
@@ -291,6 +297,7 @@ public class LspClient(
                                         ),
                                 ),
                         ),
+                    diagnostic = if (config.pullDiagnostics) DiagnosticClientCapabilities() else null,
                     formatting = DocumentFormattingClientCapabilities(),
                     publishDiagnostics =
                         PublishDiagnosticsClientCapabilities(
@@ -435,6 +442,16 @@ public class LspClient(
 
     private suspend fun handleNotification(notification: JsonRpcNotification) {
         when (notification.method) {
+            "workspace/projectInitializationComplete" -> {
+                if (config.pullDiagnostics) {
+                    mutex.withLock { openVersions.keys.toList() }.forEach {
+                        scheduleDiagnostics(
+                            it,
+                        )
+                    }
+                }
+            }
+
             LspMethod.PUBLISH_DIAGNOSTICS -> {
                 notification.params?.let { params ->
                     val diagnostics =
@@ -452,6 +469,42 @@ public class LspClient(
                     diagnosticsCallback?.invoke(diagnostics)
                 }
             }
+        }
+    }
+
+    private suspend fun scheduleDiagnostics(uri: String) {
+        if (!config.pullDiagnostics) return
+        mutex.withLock {
+            val version = openVersions[uri] ?: return
+            pendingDiagnostics.remove(uri)?.cancel()
+            pendingDiagnostics[uri] =
+                scope.launch {
+                    delay(DIAGNOSTIC_DELAY_MS)
+                    val document = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
+                    val params = JsonObject(mapOf("textDocument" to document))
+                    val report =
+                        try {
+                            sendRequest(
+                                "textDocument/diagnostic",
+                                params,
+                                JsonObject.serializer(),
+                                JsonObject.serializer(),
+                            )
+                        } catch (_: IllegalArgumentException) {
+                            null
+                        }
+                    val items = report?.get("items") as? JsonArray ?: return@launch
+                    val result = JsonObject(mapOf("uri" to JsonPrimitive(uri), "diagnostics" to items))
+                    val diagnostics =
+                        try {
+                            json.decodeFromJsonElement(PublishDiagnosticsParams.serializer(), result)
+                        } catch (_: IllegalArgumentException) {
+                            return@launch
+                        }
+                    if (mutex.withLock { openVersions[uri] == version }) {
+                        diagnosticsCallback?.invoke(diagnostics.copy(version = version))
+                    }
+                }
         }
     }
 
@@ -504,6 +557,15 @@ public class LspClient(
         }
     }
 
+    /** Send an initialized server an extension notification with a structured payload. */
+    public suspend fun notifyExtension(
+        method: String,
+        params: JsonObject,
+    ) {
+        check(isInitialized)
+        send(JsonRpcNotification(method, params))
+    }
+
     private suspend fun <P> sendNotification(
         method: String,
         params: P?,
@@ -535,6 +597,7 @@ public class LspClient(
     public suspend fun didOpen(params: DidOpenTextDocumentParams) {
         mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
         sendNotification(LspMethod.DID_OPEN, params, DidOpenTextDocumentParams.serializer())
+        scheduleDiagnostics(params.textDocument.uri)
     }
 
     /**
@@ -543,6 +606,7 @@ public class LspClient(
     public suspend fun didChange(params: DidChangeTextDocumentParams) {
         mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
         sendNotification(LspMethod.DID_CHANGE, params, DidChangeTextDocumentParams.serializer())
+        scheduleDiagnostics(params.textDocument.uri)
     }
 
     /**
@@ -550,13 +614,17 @@ public class LspClient(
      */
     public suspend fun didSave(params: DidSaveTextDocumentParams) {
         sendNotification(LspMethod.DID_SAVE, params, DidSaveTextDocumentParams.serializer())
+        scheduleDiagnostics(params.textDocument.uri)
     }
 
     /**
      * Notify the server that a document was closed.
      */
     public suspend fun didClose(params: DidCloseTextDocumentParams) {
-        mutex.withLock { openVersions.remove(params.textDocument.uri) }
+        mutex.withLock {
+            openVersions.remove(params.textDocument.uri)
+            pendingDiagnostics.remove(params.textDocument.uri)?.cancel()
+        }
         sendNotification(LspMethod.DID_CLOSE, params, DidCloseTextDocumentParams.serializer())
     }
 
@@ -803,3 +871,5 @@ internal fun configurationSections(
             result ?: JsonNull
         },
     )
+
+private const val DIAGNOSTIC_DELAY_MS = 350L

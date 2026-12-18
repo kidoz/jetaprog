@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.runtime.services
 
+import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.DisposableCollection
 import su.kidoz.jetaprog.common.fileUri
@@ -195,6 +196,7 @@ public class LanguageServiceImpl(
                 languageId = languageIds.first(),
                 command = config.command + config.args,
                 workingDirectory = config.workingDirectory,
+                pullDiagnostics = config.pullDiagnostics,
                 initializationOptions = config.initializationOptions,
                 languageIds = languageIds,
             )
@@ -202,9 +204,9 @@ public class LanguageServiceImpl(
         val rootUri = fileUri(workspacePath)
         val workspaceFolders = listOf(workspacePath)
 
-        languageRegistry.registerLspServer(lspConfig, rootUri, workspaceFolders)
+        val registration = languageRegistry.registerLspServer(lspConfig, rootUri, workspaceFolders)
 
-        return LanguageClientImpl(config.name, languageRegistry)
+        return LanguageClientImpl(config.name, languageRegistry, registration)
     }
 
     /**
@@ -225,6 +227,7 @@ public class LanguageServiceImpl(
 private class LanguageClientImpl(
     private val serverName: String,
     private val registry: LanguageRegistry,
+    private val registration: Disposable,
 ) : LanguageClient {
     private var running = true
 
@@ -244,11 +247,13 @@ private class LanguageClientImpl(
         method: String,
         params: Any?,
     ) {
-        // Direct LSP notifications are handled internally by the registry.
+        require(params is JsonObject) { "Expected a JSON notification object" }
+        registry.notifyExtension(serverName, method, params)
     }
 
     override suspend fun stop() {
         running = false
+        registration.dispose()
         registry.stopLspServer(serverName)
     }
 }

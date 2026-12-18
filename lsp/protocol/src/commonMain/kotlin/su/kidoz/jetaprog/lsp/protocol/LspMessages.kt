@@ -117,6 +117,15 @@ public data class TextDocumentClientCapabilities(
     val formatting: DocumentFormattingClientCapabilities? = null,
     val publishDiagnostics: PublishDiagnosticsClientCapabilities? = null,
     val semanticTokens: SemanticTokensClientCapabilities? = null,
+    /** Static document diagnostic support for servers that require pull requests. */
+    val diagnostic: DiagnosticClientCapabilities? = null,
+)
+
+/** The client can request diagnostic reports for individual open documents. */
+@Serializable
+public data class DiagnosticClientCapabilities(
+    val dynamicRegistration: Boolean = false,
+    val relatedDocumentSupport: Boolean = false,
 )
 
 @Serializable

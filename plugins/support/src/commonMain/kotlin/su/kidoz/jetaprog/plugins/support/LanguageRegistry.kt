@@ -214,6 +214,7 @@ public class LanguageRegistry(
         val clientConfig =
             LspClientConfig(
                 serverName = config.name,
+                pullDiagnostics = config.pullDiagnostics,
                 settings = serverSettings[config.name],
                 rootUri = rootUri,
                 workspaceFolders =
@@ -295,6 +296,15 @@ public class LanguageRegistry(
             lspServers.remove(config.name)
             // Note: Server lifecycle is managed separately
         }
+    }
+
+    /** Forward an extension notification only to the named server in this workspace. */
+    public suspend fun notifyExtension(
+        name: String,
+        method: String,
+        params: JsonObject,
+    ) {
+        checkNotNull(lspServers[name]).notifyExtension(method, params)
     }
 
     /**

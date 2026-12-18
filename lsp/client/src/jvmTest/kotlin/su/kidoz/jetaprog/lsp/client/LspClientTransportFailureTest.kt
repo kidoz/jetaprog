@@ -8,7 +8,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.CompletionParams
 import su.kidoz.jetaprog.lsp.protocol.DidChangeTextDocumentParams
@@ -40,6 +42,7 @@ class LspClientTransportFailureTest {
     private class DroppingTransport : LspTransport {
         val incomingChannel = Channel<JsonRpcMessage>(Channel.UNLIMITED)
         val sent = mutableListOf<JsonRpcMessage>()
+        val diagnosticRequests = Channel<JsonRpcRequest>(Channel.UNLIMITED)
         var closed = false
 
         override val isConnected: Boolean
@@ -52,6 +55,8 @@ class LspClientTransportFailureTest {
             if (message is JsonRpcRequest && message.method == LspMethod.INITIALIZE) {
                 val capabilities = JsonObject(mapOf("capabilities" to JsonObject(emptyMap())))
                 incomingChannel.send(JsonRpcResponse(message.id, capabilities, null))
+            } else if (message is JsonRpcRequest && message.method == "textDocument/diagnostic") {
+                diagnosticRequests.send(message)
             } else if (message is JsonRpcRequest && message.method == LspMethod.SHUTDOWN) {
                 incomingChannel.send(JsonRpcResponse(message.id, JsonObject(emptyMap()), null))
             }
@@ -63,6 +68,50 @@ class LspClientTransportFailureTest {
     }
 
     private val params = CompletionParams(TextDocumentIdentifier("file:///tmp/a.cpp"), LspPosition(0, 0))
+
+    @Test
+    fun sendsSolutionSelectionAsAnExtensionNotificationAfterInitialization() =
+        runBlocking {
+            val transport = DroppingTransport()
+            val client = LspClient(transport, LspClientConfig(serverName = "fake", rootUri = "file:///tmp"))
+            val selection = JsonObject(mapOf("solution" to JsonPrimitive("file:///tmp/Example%20App.slnx")))
+            client.start()
+            try {
+                client.notifyExtension("solution/open", selection)
+                val sent = transport.sent.last() as JsonRpcNotification
+                assertEquals("solution/open", sent.method)
+                assertEquals(selection, sent.params)
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun pullDiagnosticsAfterEditsUseLatestVersion() =
+        runBlocking {
+            val transport = DroppingTransport()
+            val config = LspClientConfig("roslyn", "file:///tmp", pullDiagnostics = true)
+            val client = LspClient(transport, config)
+            val received = Channel<PublishDiagnosticsParams>(Channel.UNLIMITED)
+            val uri = "file:///tmp/App.cs"
+            client.onDiagnostics { received.trySend(it) }
+            client.start()
+            try {
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "csharp", 1, "abc")))
+                client.didChange(
+                    DidChangeTextDocumentParams(
+                        VersionedTextDocumentIdentifier(uri, 2),
+                        listOf(TextDocumentContentChangeEvent(text = "class App {}")),
+                    ),
+                )
+                val request = withTimeout(5_000) { transport.diagnosticRequests.receive() }
+                val report = JsonObject(mapOf("items" to JsonArray(emptyList())))
+                transport.incomingChannel.send(JsonRpcResponse(request.id, report, null))
+                assertEquals(PublishDiagnosticsParams(uri, 2, emptyList()), withTimeout(5_000) { received.receive() })
+            } finally {
+                client.stop()
+            }
+        }
 
     @Test
     fun staleDiagnosticsCannotClearANewerVersionButUnversionedAndWorkspaceReportsArrive() =

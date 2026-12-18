@@ -60,6 +60,8 @@ public data class LspServerConfig(
     val workingDirectory: String? = null,
     val initializationOptions: Map<String, Any?>? = null,
     val languageIds: List<String> = listOf(languageId),
+    /** Request diagnostics after document changes. */
+    val pullDiagnostics: Boolean = false,
 )
 
 /**
@@ -77,6 +79,13 @@ public class LspLanguageServer(
     public val config: LspServerConfig,
     private val client: LspClient,
 ) : Disposable {
+    internal suspend fun notifyExtension(
+        method: String,
+        params: JsonObject,
+    ) {
+        client.notifyExtension(method, params)
+    }
+
     internal suspend fun updateSettings(settings: JsonObject) {
         client.updateSettings(settings)
     }

@@ -353,6 +353,8 @@ public data class LanguageServerConfig(
     val documentSelector: DocumentSelector,
     val initializationOptions: Map<String, Any?> = emptyMap(),
     val workingDirectory: String? = null,
+    /** Request diagnostics after document changes. */
+    val pullDiagnostics: Boolean = false,
 )
 
 /**
