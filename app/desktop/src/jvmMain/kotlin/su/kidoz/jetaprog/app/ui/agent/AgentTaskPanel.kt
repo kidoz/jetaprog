@@ -198,6 +198,14 @@ private fun TaskPanelChangesSection(
                     onClick = { dispatch(AgentIntent.ShowReview) },
                 )
             }
+            val pending = changes.count { it.state == FileChangeState.PENDING }
+            if (pending == 0) return@Column
+            Text(
+                text = if (pending == 1) "1 file needs review" else "$pending files need review",
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp),
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),

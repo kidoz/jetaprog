@@ -384,7 +384,15 @@ internal fun ProposedDiffCard(
                     Text("−${block.removed}", color = LocalIntelliJColors.current.diffRemovedText, fontSize = 11.sp)
                 }
             }
-            DecisionPill(block.decision)
+            if (block.decision != DiffDecision.PROPOSED) DecisionPill(block.decision)
+        }
+        if (block.decision == DiffDecision.PROPOSED) {
+            Text(
+                if (block.writeConfirmed) "Saved · needs review" else "Review required · check file on disk",
+                color = LocalIntelliJColors.current.agentPillText,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+            )
         }
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs.dp)) {
             if (!block.previewAvailable) {
@@ -528,7 +536,7 @@ private fun DiffLineRow(
 private fun DecisionPill(decision: DiffDecision) {
     val (label, color) =
         when (decision) {
-            DiffDecision.PROPOSED -> "Proposed" to LocalIntelliJColors.current.agentPillText
+            DiffDecision.PROPOSED -> "Review required" to LocalIntelliJColors.current.agentPillText
             DiffDecision.ACCEPTED -> "Kept" to LocalIntelliJColors.current.success
             DiffDecision.REJECTED -> "Reverted" to LocalIntelliJColors.current.textMuted
         }
@@ -589,9 +597,9 @@ internal fun ApprovalCard(
                 )
                 if (showStatus) {
                     Text(
-                        text = if (block.resolved) "resolved" else "requires approval",
+                        text = if (block.resolved) "Resolved" else "Awaiting approval",
                         color = colors.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                     )
                 }
             }
@@ -658,7 +666,12 @@ internal fun ApprovalCard(
                     }
 
                     recurring != null -> {
-                        " “${recurring.label}” also allows future requests of this kind."
+                        when (block.kind) {
+                            PermissionKind.EDIT -> " “${recurring.label}” also allows future edits of this kind."
+                            PermissionKind.READ -> " “${recurring.label}” also allows future reads of this kind."
+                            PermissionKind.RUN -> " “${recurring.label}” also allows future commands of this kind."
+                            null -> " “${recurring.label}” also allows future requests of this kind."
+                        }
                     }
 
                     else -> {
@@ -681,11 +694,11 @@ internal fun ApprovalCard(
                 val preview = block.javaFixPreview?.takeIf { block.canWriteJavaFix }
                 if (preview != null && preview.diffs.isNotEmpty()) {
                     val label = if (preview.fixCount == 1) "Write with fix" else "Write with ${preview.fixCount} fixes"
-                    GradientButton(label, Icons.Default.Check) {
+                    AgentPrimaryButton(label, Icons.Default.Check) {
                         dispatch(AgentIntent.WriteWithJavaFix(block.id, preview.id))
                     }
                 }
-                block.choices.forEach { choice ->
+                block.choices.sortedBy { it.role == ApprovalChoiceRole.ALLOW_ALWAYS }.forEach { choice ->
                     val select = { dispatch(AgentIntent.SelectApproval(block.id, choice.optionId)) }
                     if (preview != null && choice.role == ApprovalChoiceRole.ALLOW_ONCE) {
                         PillButton(
@@ -752,7 +765,7 @@ private fun ApprovalChoiceButton(
     val colors = LocalIntelliJColors.current
     when (choice.role) {
         ApprovalChoiceRole.ALLOW_ONCE -> {
-            GradientButton(choice.label, Icons.Default.PlayArrow, onClick)
+            AgentPrimaryButton(choice.label, Icons.Default.PlayArrow, onClick)
         }
 
         ApprovalChoiceRole.ALLOW_ALWAYS -> {
@@ -822,9 +835,9 @@ internal fun PillButton(
     }
 }
 
-/** A gradient-filled primary button used for the agent's headline actions. */
+/** Use the same tested foreground and fill pair for every approval. */
 @Composable
-internal fun GradientButton(
+internal fun AgentPrimaryButton(
     text: String,
     icon: ImageVector,
     onClick: () -> Unit,
@@ -836,14 +849,24 @@ internal fun GradientButton(
                 .heightIn(min = Dimensions.popupRowHeightCompact.dp)
                 .agentFocusRing(shape)
                 .clip(shape)
-                .background(agentGradient())
+                .background(LocalIntelliJColors.current.buttonPrimaryBackground)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = LocalIntelliJColors.current.buttonPrimaryForeground,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text,
+            color = LocalIntelliJColors.current.buttonPrimaryForeground,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -868,9 +891,7 @@ internal fun SendButton(
                     .clip(shape)
                     .then(
                         if (enabled) {
-                            Modifier.background(
-                                agentGradient(),
-                            )
+                            Modifier.background(colors.buttonPrimaryBackground)
                         } else {
                             Modifier.background(colors.buttonBackground)
                         },

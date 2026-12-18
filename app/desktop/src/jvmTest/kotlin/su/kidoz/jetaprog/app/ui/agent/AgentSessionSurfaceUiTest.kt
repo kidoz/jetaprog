@@ -159,13 +159,16 @@ class AgentSessionSurfaceUiTest {
                     JetaProgTheme(darkTheme = dark) {
                         Box(Modifier.size(480.dp, 640.dp)) {
                             AgentSurfaceContent(
-                                state = checkpointState(streaming = false),
+                                state = checkpointState(streaming = false, writeConfirmed = dark),
                                 dispatch = { intents += it },
                                 showRail = false,
                             )
                         }
                     }
                 }
+                onNodeWithText(
+                    if (dark) "Saved · needs review" else "Review required · check file on disk",
+                ).assertIsDisplayed()
                 onNodeWithText("Restore").assertIsDisplayed()
                 onNodeWithText("Open").assertIsDisplayed()
                 onNodeWithText("Restore").performScrollTo().performClick()
@@ -199,7 +202,7 @@ class AgentSessionSurfaceUiTest {
                     }
                 }
                 onNodeWithText("Review request").performClick()
-                onNodeWithText("requires approval").assertIsDisplayed()
+                onNodeWithText("Awaiting approval").assertIsDisplayed()
                 onNodeWithText("\$ gradle test").assertIsDisplayed()
                 onNodeWithText("Allow once").performScrollTo().assertIsDisplayed()
                 onNodeWithText("Allow always").performScrollTo().assertIsDisplayed()
@@ -537,7 +540,10 @@ class AgentSessionSurfaceUiTest {
         assertEquals(listOf("codex"), blocked.map { it.id })
     }
 
-    private fun checkpointState(streaming: Boolean): AgentUiState =
+    private fun checkpointState(
+        streaming: Boolean,
+        writeConfirmed: Boolean = false,
+    ): AgentUiState =
         AgentUiState(
             connection = AgentConnection.CONNECTED,
             isStreaming = streaming,
@@ -551,6 +557,7 @@ class AgentSessionSurfaceUiTest {
                             listOf(
                                 Block.Diff(
                                     id = "d1",
+                                    writeConfirmed = writeConfirmed,
                                     fileName = "Reader.kt",
                                     path = "src",
                                     added = 1,

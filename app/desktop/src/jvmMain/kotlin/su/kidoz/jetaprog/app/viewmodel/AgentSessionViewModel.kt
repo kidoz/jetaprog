@@ -2579,6 +2579,7 @@ public class AgentSessionViewModel(
                     decision = DiffDecision.PROPOSED,
                     absolutePath = path,
                     oldText = current,
+                    writeConfirmed = true,
                 )
             written += path
             index++
@@ -3768,7 +3769,7 @@ public class AgentSessionViewModel(
                     block.newText == proposed && block.decision == DiffDecision.PROPOSED
                 ) {
                     val (lines, added, removed) = computeDiff(block.oldText, saved)
-                    block.copy(lines = lines, added = added, removed = removed)
+                    block.copy(lines = lines, added = added, removed = removed, writeConfirmed = true)
                 } else {
                     block
                 }
@@ -3809,6 +3810,12 @@ public class AgentSessionViewModel(
                 absolutePath = path,
                 oldText = content.oldText,
                 newText = content.newText,
+                writeConfirmed =
+                    corrected != null ||
+                        (
+                            content.newText != null &&
+                                fileReview.matchesRecorded(path, FileSnapshot(true, content.newText))
+                        ),
             )
         return if (blockIndex >= 0) {
             blocks.toMutableList().also { it[blockIndex] = block }
@@ -4562,6 +4569,15 @@ public class AgentSessionViewModel(
                 recordCorrectedDraft(path, request.content, write.content)
             } else {
                 correctedDrafts.remove(path)
+                mutateAgentTurn { blocks ->
+                    blocks.map { block ->
+                        if (block is Block.Diff && block.absolutePath == path && block.newText == write.content) {
+                            block.copy(writeConfirmed = true)
+                        } else {
+                            block
+                        }
+                    }
+                }
             }
             publishReviewCounts()
             checkpoints.noteWrite(path, before, write.content)

@@ -523,6 +523,8 @@ public sealed interface Block {
         val newText: String? = null,
         /** False for restored review metadata with no saved diff contents. */
         val previewAvailable: Boolean = true,
+        /** This IDE recorded a successful write of this change. A provider diff alone is not proof. */
+        val writeConfirmed: Boolean = false,
     ) : Block
 
     /**
