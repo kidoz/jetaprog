@@ -259,7 +259,7 @@ class KeyboardAccessUiTest {
             search.assertIsFocused()
             onNode(isPopup()).saveUiArtifacts("keys-hint")
             search.performKeyInput { pressKey(Key.Tab) }
-            onNodeWithContentDescription("Build").assertIsFocused()
+            onNodeWithContentDescription("Debug tools").assertIsFocused()
         }
 
     @Test

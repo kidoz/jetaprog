@@ -83,6 +83,7 @@ import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.keymap.VcsActions
+import su.kidoz.jetaprog.app.launchProblem
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
@@ -119,8 +120,8 @@ import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
 import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
-import su.kidoz.jetaprog.app.ui.components.ResizableSidebar
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
+import su.kidoz.jetaprog.app.ui.components.WorkspaceSidebar
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
@@ -408,7 +409,7 @@ internal fun MainScreen(window: ProjectWindow) {
         val density = LocalDensity.current
         val codeWidth =
             remember(style, measure, density) {
-                val sample = "M".repeat(Dimensions.editorMinColumns + 3)
+                val sample = "M".repeat(Dimensions.editorMinColumns)
                 with(density) {
                     measure
                         .measure(sample, style)
@@ -427,9 +428,7 @@ internal fun MainScreen(window: ProjectWindow) {
         var compactItem by remember(currentSession, narrow) {
             val initial =
                 selectedActivityItem.takeIf {
-                    it == ActivityBarItem.VCS || it == ActivityBarItem.AGENT ||
-                        currentSession.editorViewModel.state.value.tabs
-                            .isEmpty()
+                    it == ActivityBarItem.VCS || it == ActivityBarItem.AGENT
                 }
             mutableStateOf(initial)
         }
@@ -699,8 +698,14 @@ private fun MainScreenContent(
         selectedBottomTab = null
     }
 
+    var compactDiff by remember(narrowWorkspace, selectedActivityItem) { mutableStateOf(false) }
+    val compactTool =
+        narrowWorkspace && selectedActivityItem in SIDEBAR_PANEL_ITEMS &&
+            !(selectedActivityItem == ActivityBarItem.VCS && compactDiff) &&
+            !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
     val showingEditor =
-        selectedActivityItem != ActivityBarItem.VCS &&
+        !compactTool &&
+            selectedActivityItem != ActivityBarItem.VCS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
 
     val lineCache = remember(showingEditor, workspace.activeDocumentUri) { EditorLineIndexCache() }
@@ -712,12 +717,13 @@ private fun MainScreenContent(
         }
     }
 
+    var beforeDebug by remember(session) { mutableStateOf<ActivityBarItem?>(null) }
     val onSelectedActivityItemChange: (ActivityBarItem?) -> Unit = { item ->
-        if (item == null && selectedActivityItem == ActivityBarItem.SEARCH && workspace.activeTabUri != null) {
-            editorFocusRequest++
-        }
+        if (item == ActivityBarItem.DEBUG && selectedActivityItem != item) beforeDebug = selectedActivityItem
+        val target = if (item == null && selectedActivityItem == ActivityBarItem.DEBUG) beforeDebug else item
+        if (target == null && workspace.activeTabUri != null) editorFocusRequest++
         if (panelOnly) closeBottomPanel()
-        changeActivity(item)
+        changeActivity(target)
     }
 
     // The attention link counts a session as seen once the Agent window shows it, asks for
@@ -1059,6 +1065,15 @@ private fun MainScreenContent(
     val openSettings: () -> Unit = { app.settingsViewModel.dispatch(SettingsIntent.Show) }
 
     // Run / Debug / Stop, shared by the Run menu, the toolbar and their shortcuts.
+    val setupRun: () -> Unit = {
+        val intent =
+            if (configurationState.configurations.isEmpty()) {
+                ConfigurationIntent.CreateRecommended
+            } else {
+                ConfigurationIntent.OpenDialog
+            }
+        session.configurationViewModel.dispatch(intent)
+    }
     val runActiveConfiguration: () -> Unit = {
         val gradleSettings = configurationState.activeConfiguration?.settings as? ConfigurationSettings.Gradle
         if (gradleSettings != null) {
@@ -1300,927 +1315,980 @@ private fun MainScreenContent(
             }
 
             // Main content area
-            Row(modifier = if (panelOnly) Modifier else Modifier.weight(1f)) {
-                if (panelOnly) return@Row
-                // Activity bar (far left)
-                val bindings by app.keymapManager.customShortcuts.collectAsState()
-                val stripeShortcuts =
-                    remember(app, bindings) {
-                        app.keymapManager
-                            .getAllShortcuts()
-                            .mapNotNull { (action, shortcut) ->
-                                val item =
-                                    if (action ==
-                                        FileActions.SETTINGS
+            WorkspaceBody(
+                panelOnly,
+                rail = {
+                    // Activity bar (far left)
+                    val bindings by app.keymapManager.customShortcuts.collectAsState()
+                    val stripeShortcuts =
+                        remember(app, bindings) {
+                            app.keymapManager
+                                .getAllShortcuts()
+                                .mapNotNull { (action, shortcut) ->
+                                    val item =
+                                        if (action ==
+                                            FileActions.SETTINGS
+                                        ) {
+                                            ActivityBarItem.SETTINGS
+                                        } else {
+                                            toolWindowItemFor(action)
+                                        }
+                                    item?.let { it to shortcut.toDisplayString(DefaultKeymap.isMac) }
+                                }.toMap()
+                        }
+                    ActivityBar(
+                        shortcuts = stripeShortcuts,
+                        selectedItem = selectedActivityItem,
+                        onItemClick = { item ->
+                            when (item) {
+                                ActivityBarItem.PROJECT,
+                                ActivityBarItem.SEARCH,
+                                ActivityBarItem.VCS,
+                                ActivityBarItem.DATABASE,
+                                -> {
+                                    onSelectedActivityItemChange(if (selectedActivityItem == item) null else item)
+                                }
+
+                                ActivityBarItem.AGENT -> {
+                                    // Opening the Agent window from its icon lands on the first session with news.
+                                    val selecting = selectedActivityItem != ActivityBarItem.AGENT
+                                    onSelectedActivityItemChange(if (selecting) ActivityBarItem.AGENT else null)
+                                    if (selecting) session.agentAttention.revealFirstUnseen()
+                                }
+
+                                ActivityBarItem.DEBUG -> {
+                                    val selecting = selectedActivityItem != ActivityBarItem.DEBUG
+                                    onSelectedActivityItemChange(if (selecting) ActivityBarItem.DEBUG else null)
+                                }
+
+                                ActivityBarItem.TERMINAL -> {
+                                    if (selectedBottomTab ==
+                                        BottomTab.TERMINAL
                                     ) {
-                                        ActivityBarItem.SETTINGS
+                                        dismissBottomPanel()
                                     } else {
-                                        toolWindowItemFor(action)
+                                        openTerminalTab()
                                     }
-                                item?.let { it to shortcut.toDisplayString(DefaultKeymap.isMac) }
-                            }.toMap()
-                    }
-                ActivityBar(
-                    shortcuts = stripeShortcuts,
-                    selectedItem = selectedActivityItem,
-                    onItemClick = { item ->
-                        when (item) {
-                            ActivityBarItem.PROJECT,
-                            ActivityBarItem.SEARCH,
-                            ActivityBarItem.VCS,
-                            ActivityBarItem.DATABASE,
-                            -> {
-                                onSelectedActivityItemChange(if (selectedActivityItem == item) null else item)
-                            }
+                                }
 
-                            ActivityBarItem.AGENT -> {
-                                // Opening the Agent window from its icon lands on the first session with news.
-                                val selecting = selectedActivityItem != ActivityBarItem.AGENT
-                                onSelectedActivityItemChange(if (selecting) ActivityBarItem.AGENT else null)
-                                if (selecting) session.agentAttention.revealFirstUnseen()
-                            }
+                                ActivityBarItem.BUILD -> {
+                                    if (selectedBottomTab == BottomTab.BUILD) dismissBottomPanel() else openBuildTab()
+                                }
 
-                            ActivityBarItem.DEBUG -> {
-                                val selecting = selectedActivityItem != ActivityBarItem.DEBUG
-                                onSelectedActivityItemChange(if (selecting) ActivityBarItem.DEBUG else null)
-                                if (selecting) openDebuggerTab()
-                            }
-
-                            ActivityBarItem.TERMINAL -> {
-                                if (selectedBottomTab == BottomTab.TERMINAL) dismissBottomPanel() else openTerminalTab()
-                            }
-
-                            ActivityBarItem.BUILD -> {
-                                if (selectedBottomTab == BottomTab.BUILD) dismissBottomPanel() else openBuildTab()
-                            }
-
-                            // Same dialog as File ▸ Settings…
-                            ActivityBarItem.SETTINGS -> {
-                                openSettings()
-                            }
-                        }
-                    },
-                    badges = agentBadge,
-                )
-
-                // Vertical divider between activity bar and project panel
-                VerticalSplitter(modifier = Modifier.fillMaxHeight())
-
-                // Left tool window (resizable) — content switches with the activity bar
-                val sidebarItem = selectedActivityItem
-                val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
-                val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
-                val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
-                val checkoutLabel =
-                    when {
-                        viewingWorktree -> "Main"
-                        worktreeEntries.isNotEmpty() -> "Worktree"
-                        else -> null
-                    }
-                val onSwitchCheckout = {
-                    if (viewingWorktree) {
-                        session.agentSessionHost.showMain()
-                    } else {
-                        session.agentSessionHost.showWorktree()
-                    }
-                }
-                val workspaceSwitcher =
-                    if (agentWindowShown) {
-                        val mainAgentState by mainAgent.collectAsState()
-                        val worktreeSummaries =
-                            worktreeEntries.map { entry ->
-                                val wtState by entry.session.state.collectAsState()
-                                checkoutSummary(
-                                    checkout = AgentCheckout.WORKTREE,
-                                    state = wtState,
-                                    active = agentViewModel === entry.session,
-                                    branch = entry.tree.branch,
-                                    unseen = wtState.workspacePath in agentUnseen.paths,
-                                )
-                            }
-                        AgentWorkspaceSwitcherState(
-                            main =
-                                checkoutSummary(
-                                    checkout = AgentCheckout.MAIN,
-                                    state = mainAgentState,
-                                    active = !viewingWorktree,
-                                    branch = gitState.branch,
-                                    unseen = mainAgentState.workspacePath in agentUnseen.paths,
-                                ),
-                            worktree = worktreeSummaries.firstOrNull(),
-                            worktrees = worktreeSummaries,
-                            isGitRepository = gitState.isRepository,
-                            kept = keptWorktrees,
-                        )
-                    } else {
-                        null
-                    }
-                val workspaceSwitcherActions =
-                    AgentWorkspaceSwitcherActions(
-                        onSelectCheckout = { target ->
-                            if (target == AgentCheckout.MAIN) {
-                                session.agentSessionHost.showMain()
-                            } else {
-                                session.agentSessionHost.showWorktree()
+                                // Same dialog as File ▸ Settings…
+                                ActivityBarItem.SETTINGS -> {
+                                    openSettings()
+                                }
                             }
                         },
-                        onSelectWorktree = { path ->
-                            session.agentSessionHost.showWorktree(path)
-                        },
-                        onCreateWorktree = {
-                            session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
-                        },
-                        onBringChanges = {
-                            session.agentSessionHost.worktree.value
-                                ?.dispatch(AgentIntent.BringWorktreeChanges)
-                        },
-                        onBringWorktreeChanges = { path ->
-                            session.agentSessionHost.worktrees.value
-                                .firstOrNull { it.tree.path == path }
-                                ?.session
-                                ?.dispatch(AgentIntent.BringWorktreeChanges)
-                        },
-                        onReviewCheckout = { target ->
-                            if (target == AgentCheckout.MAIN) {
-                                session.agentSessionHost.showMain()
-                                session.agentSessionHost.main.dispatch(AgentIntent.ShowReview)
-                            } else {
-                                session.agentSessionHost.showWorktree()
-                                session.agentSessionHost.worktree.value
-                                    ?.dispatch(AgentIntent.ShowReview)
-                            }
-                        },
-                        onReviewWorktree = { path ->
-                            session.agentSessionHost.showWorktree(path)
-                            session.agentSessionHost.worktrees.value
-                                .firstOrNull { it.tree.path == path }
-                                ?.session
-                                ?.dispatch(AgentIntent.ShowReview)
-                        },
-                        onCloseWorktree = { path ->
-                            coroutineScope.launch {
-                                reportWorktreeClose(path, session.agentSessionHost.requestClose(path))
-                            }
-                        },
-                        onReopenWorktree = { path ->
-                            coroutineScope.launch {
-                                // Listed again first, so that a folder deleted by hand is not opened.
-                                session.agentSessionHost.refreshKept()
-                                session.agentSessionHost.keptWorktrees.value
-                                    .firstOrNull { it.tree.path == path }
-                                    ?.let { session.agentSessionHost.attach(it.tree) }
-                            }
-                        },
-                        onCycleSession = cycleAgentSession,
-                        sessionShortcuts =
-                            AgentSessionShortcutHints(
-                                next = agentSessionShortcut(AgentActions.NEXT_SESSION),
-                                previous = agentSessionShortcut(AgentActions.PREVIOUS_SESSION),
-                            ),
+                        badges = agentBadge,
+                        activeOutput =
+                            when (selectedBottomTab) {
+                                BottomTab.BUILD -> ActivityBarItem.BUILD
+                                BottomTab.TERMINAL -> ActivityBarItem.TERMINAL
+                                else -> null
+                            },
                     )
-                val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainDocked
-                if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
-                    ResizableSidebar(session.panelLayout, narrowWorkspace, sidebarLimit) { panelModifier ->
-                        when (sidebarItem) {
-                            ActivityBarItem.SEARCH -> {
-                                FindInFilesPanel(
-                                    viewModel = session.textSearchViewModel,
-                                    onOpenMatch = { path, line, column ->
-                                        session.editorViewModel.dispatch(
-                                            EditorIntent.NavigateTo(path = path, position = TextPosition(line, column)),
-                                        )
-                                    },
-                                    dirtyOpenPaths =
-                                        editorTabs.value
-                                            .filter { it.isDirty }
-                                            .map { tab -> tab.uri.value.filePath() }
-                                            .toSet(),
-                                    onFilesReplaced = { paths ->
-                                        paths.forEach { path ->
-                                            session.editorViewModel.dispatch(EditorIntent.ReloadFile(path))
-                                        }
-                                    },
-                                    modifier = panelModifier,
-                                )
-                            }
 
-                            ActivityBarItem.VCS -> {
-                                GitPanel(
-                                    viewModel = session.gitViewModel,
-                                    modifier = panelModifier,
-                                    onSaveOpenDocuments = {
-                                        session.editorViewModel
-                                            .perform(EditorIntent.SaveAll)
-                                            .tabs
-                                            .none { it.isDirty }
-                                    },
-                                    onOpenFile = { relativePath ->
-                                        val fullPath = "$currentProjectPath/$relativePath"
-                                        session.editorViewModel.dispatch(
-                                            EditorIntent.OpenFile(fullPath, requestFocus = true),
-                                        )
-                                        revealEditor()
-                                    },
-                                    onGitignoreUpdated = { gitignoreVersion++ },
-                                )
-                            }
-
-                            ActivityBarItem.AGENT -> {
-                                if (restoringCheckouts) {
-                                    AgentCheckoutLoading(panelModifier)
-                                } else {
-                                    key(agentViewModel) {
-                                        AgentToolWindow(
-                                            viewModel = agentViewModel,
-                                            modifier = panelModifier,
-                                            checkoutLabel = checkoutLabel,
-                                            onSwitchCheckout = onSwitchCheckout,
-                                            layoutDocked = mainDocked,
-                                            mirrorLayout = mirrorLayout,
-                                            workspaceSwitcher = workspaceSwitcher,
-                                            workspaceSwitcherActions = workspaceSwitcherActions,
-                                        )
-                                    }
-                                }
-                            }
-
-                            ActivityBarItem.DEBUG -> {
-                                DebugSidePanel(
-                                    state = debugState,
-                                    onOpenLocation = openDebugLocation,
-                                    dispatch = { intent -> session.debugViewModel.dispatch(intent) },
-                                    onShowBreakpoints = { showBreakpointsDialog = true },
-                                    modifier = panelModifier,
-                                )
-                            }
-
-                            ActivityBarItem.DATABASE -> {
-                                DatabaseToolWindow(
-                                    state = databaseState,
-                                    dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
-                                    onClose = { onSelectedActivityItemChange(null) },
-                                    modifier = panelModifier,
-                                )
-                            }
-
-                            else -> {
-                                val expandedDirs =
-                                    remember(session) {
-                                        mutableStateMapOf<String, Boolean>().apply {
-                                            session.treeExpansion.value.forEach { path -> put(path, true) }
-                                        }
-                                    }
-                                LaunchedEffect(session) {
-                                    snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
-                                        .collect { expanded -> session.treeExpansion.value = expanded }
-                                }
-                                ProjectPanel(
-                                    projectPath = currentProjectPath,
-                                    activePath = workspace.activeDocumentUri?.value?.filePath(),
-                                    // Keep focus in the tree only when it stays on screen.
-                                    onFileOpen = { path ->
-                                        session.editorViewModel.dispatch(
-                                            EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
-                                        )
-                                    },
-                                    modifier = panelModifier,
-                                    fileSystem = app.fileSystem,
-                                    fileActions = session.projectFileActions,
-                                    onMessage = { message ->
-                                        notificationCenter.warning(title = "Project", message = message)
-                                    },
-                                    onPathRemoved = { path -> session.closeTabFor(path) },
-                                    expandedDirs = expandedDirs,
-                                    gitStatuses = gitStatuses,
-                                    gitignoreVersion = gitignoreVersion,
-                                    onAddToGit = { relativePath ->
-                                        session.gitViewModel.stagePaths(listOf(relativePath))
-                                    },
-                                    onAddToGitignore = { relativePath ->
-                                        session.gitViewModel.addToGitignore(listOf(relativePath)) {
-                                            gitignoreVersion++
-                                        }
-                                    },
-                                    onShowGitDiff = { relativePath ->
-                                        session.gitViewModel.openWorkingTreeDiff(relativePath)
-                                    },
-                                    onFileCreated = { absolutePath ->
-                                        if (gitState.isRepository) {
-                                            val normalizedRoot =
-                                                currentProjectPath
-                                                    .trimEnd(
-                                                        '/',
-                                                        '\\',
-                                                    ).replace('\\', '/')
-                                            val normalizedPath = absolutePath.replace('\\', '/')
-                                            val relativePath =
-                                                normalizedPath
-                                                    .takeIf { it.startsWith("$normalizedRoot/") }
-                                                    ?.removePrefix("$normalizedRoot/")
-                                            if (!relativePath.isNullOrEmpty()) {
-                                                notificationCenter.push(
-                                                    Notification(
-                                                        severity = NotificationSeverity.INFO,
-                                                        title = "Add file to Git?",
-                                                        message = relativePath,
-                                                        actions =
-                                                            listOf(
-                                                                NotificationAction("Add to Git") {
-                                                                    session.gitViewModel.stagePaths(
-                                                                        listOf(relativePath),
-                                                                    )
-                                                                },
-                                                                NotificationAction("Add to .gitignore") {
-                                                                    session.gitViewModel.addToGitignore(
-                                                                        listOf(relativePath),
-                                                                    ) {
-                                                                        gitignoreVersion++
-                                                                    }
-                                                                },
-                                                            ),
-                                                    ),
-                                                )
-                                            }
-                                        }
-                                    },
-                                )
-                            }
+                    // Vertical divider between activity bar and project panel
+                    VerticalSplitter(modifier = Modifier.fillMaxHeight())
+                },
+                main = main@{
+                    // Left tool window (resizable) — content switches with the activity bar
+                    val sidebarItem = selectedActivityItem
+                    val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
+                    val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
+                    val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
+                    val checkoutLabel =
+                        when {
+                            viewingWorktree -> "Main"
+                            worktreeEntries.isNotEmpty() -> "Worktree"
+                            else -> null
+                        }
+                    val onSwitchCheckout = {
+                        if (viewingWorktree) {
+                            session.agentSessionHost.showMain()
+                        } else {
+                            session.agentSessionHost.showWorktree()
                         }
                     }
-                }
-
-                // Editor area — replaced by a full perspective when VCS or the Agent is active
-                Column(modifier = Modifier.weight(1f)) {
-                    if (agentInPerspective) {
-                        if (restoringCheckouts) {
-                            AgentCheckoutLoading(Modifier.fillMaxSize())
-                        } else {
-                            key(agentViewModel) {
-                                AgentPerspective(
-                                    viewModel = agentViewModel,
-                                    modifier = Modifier.fillMaxSize(),
-                                    checkoutLabel = checkoutLabel,
-                                    onSwitchCheckout = onSwitchCheckout,
-                                    layoutDocked = mainDocked,
-                                    mirrorLayout = mirrorLayout,
-                                    workspaceSwitcher = workspaceSwitcher,
-                                    workspaceSwitcherActions = workspaceSwitcherActions,
-                                )
-                            }
-                        }
-                    } else if (selectedActivityItem == ActivityBarItem.VCS) {
-                        VcsMainArea(
-                            viewModel = session.gitViewModel,
-                            modifier = Modifier.fillMaxSize(),
-                            onReturnToEditor = revealEditor,
-                            onOpenProject = openProject,
-                            onOpenFile = { relativePath ->
-                                val fullPath = "$currentProjectPath/$relativePath"
-                                session.editorViewModel.dispatch(EditorIntent.OpenFile(fullPath, requestFocus = true))
-                                revealEditor()
-                            },
-                            onCopyHash = { hash ->
-                                copyToClipboard(hash)
-                                notificationCenter.info(title = "Git", message = "Copied commit hash")
-                            },
-                        )
-                    } else {
-                        WorkspaceEditorTabs(
-                            editorTabs,
-                            workspace.activeTabIndex,
-                            session,
-                            gitStatuses,
-                            currentProjectPath,
-                        )
-
-                        // Breadcrumbs navigation: file path plus the symbols containing the cursor
-                        var breadcrumbPopupDirectory by remember { mutableStateOf<String?>(null) }
-                        val activeUri = workspace.activeTabUri
-                        val isVirtualSqlConsole =
-                            activeUri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
-                        val isSqlTab =
-                            activeUri != null && isSqlDocument(activeUri, workspace.languageId)
-                        if (activeUri != null && !isVirtualSqlConsole) {
-                            val projectName = currentProjectPath.substringAfterLast('/')
-                            val filePath = activeUri.value.filePath()
-                            val pathBreadcrumbs =
-                                remember(filePath, currentProjectPath) {
-                                    createBreadcrumbsFromPath(currentProjectPath, projectName, filePath)
-                                }
-                            val cursorLine = workspace.cursorLine
-                            var symbolBreadcrumbs by remember(filePath) {
-                                mutableStateOf<List<BreadcrumbSegment>>(emptyList())
-                            }
-                            LaunchedEffect(filePath, cursorLine) {
-                                symbolBreadcrumbs =
-                                    session.navigationService
-                                        .getBreadcrumbs(filePath, TextPosition(cursorLine, 0))
-                                        .filter { it.kind != NavigationSymbolKind.FILE }
-                                        .map { crumb ->
-                                            BreadcrumbSegment(
-                                                name = crumb.name,
-                                                path = crumb.target.filePath,
-                                                type = BreadcrumbType.SYMBOL,
-                                                position = crumb.target.position,
-                                            )
-                                        }
-                            }
-                            // If the bottom panel leaves room for only a few lines, prioritize the source.
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                val reserve = Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight * 2
-                                if (maxHeight < reserve.dp) return@BoxWithConstraints
-                                Breadcrumbs(
-                                    segments = pathBreadcrumbs + symbolBreadcrumbs,
-                                    onSegmentClick = { segment ->
-                                        val position = segment.position
-                                        when {
-                                            segment.type == BreadcrumbType.SYMBOL && position != null -> {
-                                                session.editorViewModel.dispatch(
-                                                    EditorIntent.NavigateTo(path = segment.path, position = position),
-                                                )
-                                            }
-
-                                            segment.type == BreadcrumbType.FILE -> {
-                                                session.editorViewModel.dispatch(EditorIntent.OpenFile(segment.path))
-                                            }
-
-                                            segment.type == BreadcrumbType.DIRECTORY ||
-                                                segment.type == BreadcrumbType.PROJECT -> {
-                                                breadcrumbPopupDirectory = segment.path
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            breadcrumbPopupDirectory?.let { directory ->
-                                BreadcrumbDirectoryPopup(
-                                    directory = directory,
-                                    fileSystem = app.fileSystem,
-                                    onOpenFile = { path ->
-                                        breadcrumbPopupDirectory = null
-                                        session.editorViewModel.dispatch(EditorIntent.OpenFile(path))
-                                    },
-                                    onOpenDirectory = { breadcrumbPopupDirectory = it },
-                                    onDismiss = { breadcrumbPopupDirectory = null },
-                                )
-                            }
-                        }
-
-                        val attachedSqlProfile =
-                            activeUri?.let { tab -> databaseState.profileForDocument(tab.value) }
-                        val sqlDialect =
-                            attachedSqlProfile?.dialect
-                                ?: if (workspace.languageId == LanguageId.STARROCKS) {
-                                    DatabaseDialect.STARROCKS
-                                } else {
-                                    DatabaseDialect.POSTGRESQL
-                                }
-                        val runActiveSql: () -> Unit = {
-                            val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
-                            if (extracted != null) {
-                                session.databaseViewModel.dispatch(
-                                    DatabaseIntent.ExecuteSql(
-                                        sql = extracted.sql,
-                                        profileId = attachedSqlProfile?.id,
-                                    ),
-                                )
-                            } else {
-                                notificationCenter.info(
-                                    title = "Database",
-                                    message = "No SQL statement found at caret or selection.",
-                                )
-                            }
-                        }
-                        val explainActiveSql: () -> Unit = {
-                            val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
-                            if (extracted != null) {
-                                session.databaseViewModel.dispatch(
-                                    DatabaseIntent.ExplainSql(
-                                        sql = extracted.sql,
-                                        profileId = attachedSqlProfile?.id,
-                                    ),
-                                )
-                            }
-                        }
-
-                        if (activeUri != null && isSqlDocument(activeUri, workspace.languageId)) {
-                            DatabaseConsoleBar(
-                                databaseState = databaseState,
-                                attachedProfile = attachedSqlProfile,
-                                hasSelection = workspace.hasSelection,
-                                onSelectProfile = { profile ->
-                                    session.databaseViewModel.dispatch(
-                                        DatabaseIntent.BindDocumentProfile(activeUri.value, profile.id),
+                    val workspaceSwitcher =
+                        if (agentWindowShown) {
+                            val mainAgentState by mainAgent.collectAsState()
+                            val worktreeSummaries =
+                                worktreeEntries.map { entry ->
+                                    val wtState by entry.session.state.collectAsState()
+                                    checkoutSummary(
+                                        checkout = AgentCheckout.WORKTREE,
+                                        state = wtState,
+                                        active = agentViewModel === entry.session,
+                                        branch = entry.tree.branch,
+                                        unseen = wtState.workspacePath in agentUnseen.paths,
                                     )
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.SetActiveLanguage(languageIdForDialect(profile.dialect)),
-                                    )
-                                },
-                                onRowLimitChange = { limit ->
-                                    session.databaseViewModel.dispatch(DatabaseIntent.UpdateRowLimit(limit))
-                                },
-                                onRun = runActiveSql,
-                                onExplain = explainActiveSql,
-                                onStop = {
-                                    session.databaseViewModel.dispatch(DatabaseIntent.CancelOperation)
-                                },
-                                onOpenResults = openDatabaseTab,
-                                onOpenDatabasePanel = {
-                                    onSelectedActivityItemChange(ActivityBarItem.DATABASE)
-                                },
+                                }
+                            AgentWorkspaceSwitcherState(
+                                main =
+                                    checkoutSummary(
+                                        checkout = AgentCheckout.MAIN,
+                                        state = mainAgentState,
+                                        active = !viewingWorktree,
+                                        branch = gitState.branch,
+                                        unseen = mainAgentState.workspacePath in agentUnseen.paths,
+                                    ),
+                                worktree = worktreeSummaries.firstOrNull(),
+                                worktrees = worktreeSummaries,
+                                isGitRepository = gitState.isRepository,
+                                kept = keptWorktrees,
                             )
+                        } else {
+                            null
                         }
-
-                        EditorContentBox(session, lineCache, lineCommands, Modifier.weight(1f)) {
-                            val editorState = editor.value
-
-                            val activeTab = editorState.activeTab
-                            if (activeTab != null) {
-                                val isMarkdown =
-                                    editorState.activeDocumentUri?.value?.let { path ->
-                                        path.endsWith(".md") || path.endsWith(".markdown")
-                                    } ?: false
-
-                                val clipboardEdit: (String) -> Unit = { content ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.UpdateContent(content, coalesceUndo = false),
-                                    )
-                                }
-                                if (isMarkdown) {
-                                    BindEditorLineCommands(
-                                        delete = { session.editorViewModel.dispatch(EditorIntent.DeleteLine) },
-                                        duplicate = { session.editorViewModel.dispatch(EditorIntent.DuplicateLine) },
-                                    )
-                                    MarkdownEditor(
-                                        state = editorState,
-                                        onClipboardChange = clipboardEdit,
-                                        onContentChange = { content ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.UpdateContent(content),
-                                            )
-                                        },
-                                        onIntent = { session.editorViewModel.dispatch(it) },
-                                        onGoToDefinition = { position ->
-                                            goToDeclaration(activeTab.uri.value, position)
-                                        },
-                                        onFindUsages = { position ->
-                                            findUsages(activeTab.uri.value, position)
-                                        },
-                                        goToDeclarationShortcut = goToDeclarationShortcut,
-                                        findUsagesShortcut = findUsagesShortcut,
-                                        indentUnit =
-                                            if (editorSettings.editor.useTabs) {
-                                                "\t"
-                                            } else {
-                                                " ".repeat(editorSettings.editor.tabSize)
-                                            },
-                                        settings = editorSettings.editor,
-                                        modifier = menuFocus.editorModifier.fillMaxSize(),
-                                        focusRequest = editorFocusRequest,
-                                        onFocusRequestHandled = { editorFocusRequest = 0 },
-                                    )
+                    val workspaceSwitcherActions =
+                        AgentWorkspaceSwitcherActions(
+                            onSelectCheckout = { target ->
+                                if (target == AgentCheckout.MAIN) {
+                                    session.agentSessionHost.showMain()
                                 } else {
-                                    CodeEditor(
-                                        state = editorState,
-                                        onClipboardChange = clipboardEdit,
-                                        onContentChange = { content ->
+                                    session.agentSessionHost.showWorktree()
+                                }
+                            },
+                            onSelectWorktree = { path ->
+                                session.agentSessionHost.showWorktree(path)
+                            },
+                            onCreateWorktree = {
+                                session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
+                            },
+                            onBringChanges = {
+                                session.agentSessionHost.worktree.value
+                                    ?.dispatch(AgentIntent.BringWorktreeChanges)
+                            },
+                            onBringWorktreeChanges = { path ->
+                                session.agentSessionHost.worktrees.value
+                                    .firstOrNull { it.tree.path == path }
+                                    ?.session
+                                    ?.dispatch(AgentIntent.BringWorktreeChanges)
+                            },
+                            onReviewCheckout = { target ->
+                                if (target == AgentCheckout.MAIN) {
+                                    session.agentSessionHost.showMain()
+                                    session.agentSessionHost.main.dispatch(AgentIntent.ShowReview)
+                                } else {
+                                    session.agentSessionHost.showWorktree()
+                                    session.agentSessionHost.worktree.value
+                                        ?.dispatch(AgentIntent.ShowReview)
+                                }
+                            },
+                            onReviewWorktree = { path ->
+                                session.agentSessionHost.showWorktree(path)
+                                session.agentSessionHost.worktrees.value
+                                    .firstOrNull { it.tree.path == path }
+                                    ?.session
+                                    ?.dispatch(AgentIntent.ShowReview)
+                            },
+                            onCloseWorktree = { path ->
+                                coroutineScope.launch {
+                                    reportWorktreeClose(path, session.agentSessionHost.requestClose(path))
+                                }
+                            },
+                            onReopenWorktree = { path ->
+                                coroutineScope.launch {
+                                    // Listed again first, so that a folder deleted by hand is not opened.
+                                    session.agentSessionHost.refreshKept()
+                                    session.agentSessionHost.keptWorktrees.value
+                                        .firstOrNull { it.tree.path == path }
+                                        ?.let { session.agentSessionHost.attach(it.tree) }
+                                }
+                            },
+                            onCycleSession = cycleAgentSession,
+                            sessionShortcuts =
+                                AgentSessionShortcutHints(
+                                    next = agentSessionShortcut(AgentActions.NEXT_SESSION),
+                                    previous = agentSessionShortcut(AgentActions.PREVIOUS_SESSION),
+                                ),
+                        )
+                    val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainDocked
+                    if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective && !compactDiff) {
+                        WorkspaceSidebar(
+                            compact = compactTool,
+                            layout = session.panelLayout,
+                            limit = sidebarLimit,
+                            onReturn = {
+                                changeActivity(null)
+                                editorFocusRequest++
+                            },
+                        ) { panelModifier ->
+                            when (sidebarItem) {
+                                ActivityBarItem.SEARCH -> {
+                                    FindInFilesPanel(
+                                        viewModel = session.textSearchViewModel,
+                                        onOpenMatch = { path, line, column ->
                                             session.editorViewModel.dispatch(
-                                                EditorIntent.UpdateContent(content),
-                                            )
-                                        },
-                                        onCompletionRequest = { triggerKind, triggerChar, filterText ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.RequestCompletion(
-                                                    triggerKind = triggerKind,
-                                                    triggerCharacter = triggerChar,
-                                                    filterText = filterText,
+                                                EditorIntent.NavigateTo(
+                                                    path = path,
+                                                    position = TextPosition(line, column),
                                                 ),
                                             )
                                         },
-                                        onCompletionSelect = { item ->
+                                        dirtyOpenPaths =
+                                            editorTabs.value
+                                                .filter { it.isDirty }
+                                                .map { tab -> tab.uri.value.filePath() }
+                                                .toSet(),
+                                        onFilesReplaced = { paths ->
+                                            paths.forEach { path ->
+                                                session.editorViewModel.dispatch(EditorIntent.ReloadFile(path))
+                                            }
+                                        },
+                                        modifier = panelModifier,
+                                    )
+                                }
+
+                                ActivityBarItem.VCS -> {
+                                    GitPanel(
+                                        viewModel = session.gitViewModel,
+                                        modifier = panelModifier,
+                                        onSaveOpenDocuments = {
+                                            session.editorViewModel
+                                                .perform(EditorIntent.SaveAll)
+                                                .tabs
+                                                .none { it.isDirty }
+                                        },
+                                        onOpenFile = { relativePath ->
+                                            val fullPath = "$currentProjectPath/$relativePath"
                                             session.editorViewModel.dispatch(
-                                                EditorIntent.ApplyCompletion(item),
+                                                EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                            )
+                                            revealEditor()
+                                        },
+                                        onGitignoreUpdated = { gitignoreVersion++ },
+                                    )
+                                }
+
+                                ActivityBarItem.AGENT -> {
+                                    if (restoringCheckouts) {
+                                        AgentCheckoutLoading(panelModifier)
+                                    } else {
+                                        key(agentViewModel) {
+                                            AgentToolWindow(
+                                                viewModel = agentViewModel,
+                                                modifier = panelModifier,
+                                                checkoutLabel = checkoutLabel,
+                                                onSwitchCheckout = onSwitchCheckout,
+                                                layoutDocked = mainDocked,
+                                                mirrorLayout = mirrorLayout,
+                                                workspaceSwitcher = workspaceSwitcher,
+                                                workspaceSwitcherActions = workspaceSwitcherActions,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ActivityBarItem.DEBUG -> {
+                                    DebugSidePanel(
+                                        state = debugState,
+                                        onStart =
+                                            debugActiveConfiguration.takeIf {
+                                                configurationState.activeConfiguration?.let {
+                                                    it.launchProblem ==
+                                                        null
+                                                } ==
+                                                    true &&
+                                                    !configurationState.isRunning
+                                            },
+                                        onConfigure = setupRun,
+                                        onOpenLocation = openDebugLocation,
+                                        dispatch = { intent -> session.debugViewModel.dispatch(intent) },
+                                        onShowBreakpoints = { showBreakpointsDialog = true },
+                                        modifier = panelModifier,
+                                    )
+                                }
+
+                                ActivityBarItem.DATABASE -> {
+                                    DatabaseToolWindow(
+                                        state = databaseState,
+                                        dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+                                        onClose = { onSelectedActivityItemChange(null) },
+                                        modifier = panelModifier,
+                                    )
+                                }
+
+                                else -> {
+                                    val expandedDirs =
+                                        remember(session) {
+                                            mutableStateMapOf<String, Boolean>().apply {
+                                                session.treeExpansion.value.forEach { path -> put(path, true) }
+                                            }
+                                        }
+                                    LaunchedEffect(session) {
+                                        snapshotFlow { expandedDirs.filterValues { expanded -> expanded }.keys.toSet() }
+                                            .collect { expanded -> session.treeExpansion.value = expanded }
+                                    }
+                                    ProjectPanel(
+                                        projectPath = currentProjectPath,
+                                        activePath = workspace.activeDocumentUri?.value?.filePath(),
+                                        // Keep focus in the tree only when it stays on screen.
+                                        onFileOpen = { path ->
+                                            session.editorViewModel.dispatch(
+                                                EditorIntent.OpenFile(path, requestFocus = narrowWorkspace),
                                             )
                                         },
-                                        onCompletionMoveUp = {
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.CompletionMoveUp,
-                                            )
+                                        modifier = panelModifier,
+                                        fileSystem = app.fileSystem,
+                                        fileActions = session.projectFileActions,
+                                        onMessage = { message ->
+                                            notificationCenter.warning(title = "Project", message = message)
                                         },
-                                        onCompletionMoveDown = {
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.CompletionMoveDown,
-                                            )
+                                        onPathRemoved = { path -> session.closeTabFor(path) },
+                                        expandedDirs = expandedDirs,
+                                        gitStatuses = gitStatuses,
+                                        gitignoreVersion = gitignoreVersion,
+                                        onAddToGit = { relativePath ->
+                                            session.gitViewModel.stagePaths(listOf(relativePath))
                                         },
-                                        onCompletionDismiss = {
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.DismissCompletion,
-                                            )
+                                        onAddToGitignore = { relativePath ->
+                                            session.gitViewModel.addToGitignore(listOf(relativePath)) {
+                                                gitignoreVersion++
+                                            }
                                         },
-                                        onCompletionFilterChange = { filterText ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.UpdateCompletionFilter(filterText),
-                                            )
+                                        onShowGitDiff = { relativePath ->
+                                            session.gitViewModel.openWorkingTreeDiff(relativePath)
                                         },
-                                        onCursorMove = { position ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.MoveCursor(position),
-                                            )
-                                        },
-                                        onGoToDefinition = { position ->
-                                            goToDeclaration(activeTab.uri.value, position)
-                                        },
-                                        onFindUsages = { position ->
-                                            findUsages(activeTab.uri.value, position)
-                                        },
-                                        goToDeclarationShortcut = goToDeclarationShortcut,
-                                        findUsagesShortcut = findUsagesShortcut,
-                                        onHoverRequest = { position ->
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.RequestHover(position),
-                                            )
-                                        },
-                                        onHoverDismiss = {
-                                            session.editorViewModel.dispatch(EditorIntent.DismissHover)
-                                        },
-                                        onSignatureHelpNextSignature = {
-                                            session.editorViewModel.dispatch(EditorIntent.NextSignature)
-                                        },
-                                        onSignatureHelpPreviousSignature = {
-                                            session.editorViewModel.dispatch(EditorIntent.PreviousSignature)
-                                        },
-                                        onSignatureHelpDismiss = {
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.DismissSignatureHelp,
-                                            )
-                                        },
-                                        onFormatDocument = {
-                                            session.editorViewModel.dispatch(EditorIntent.FormatDocument)
-                                        },
-                                        onIntent = { intent ->
-                                            session.editorViewModel.dispatch(intent)
-                                        },
-                                        usageHighlights =
-                                            navigationState.toEditorUsageHighlights {
-                                                coroutineScope.launch {
-                                                    session.navigationViewModel.processIntent(
-                                                        NavigationIntent.ClearUsageHighlights,
+                                        onFileCreated = { absolutePath ->
+                                            if (gitState.isRepository) {
+                                                val normalizedRoot =
+                                                    currentProjectPath
+                                                        .trimEnd(
+                                                            '/',
+                                                            '\\',
+                                                        ).replace('\\', '/')
+                                                val normalizedPath = absolutePath.replace('\\', '/')
+                                                val relativePath =
+                                                    normalizedPath
+                                                        .takeIf { it.startsWith("$normalizedRoot/") }
+                                                        ?.removePrefix("$normalizedRoot/")
+                                                if (!relativePath.isNullOrEmpty()) {
+                                                    notificationCenter.push(
+                                                        Notification(
+                                                            severity = NotificationSeverity.INFO,
+                                                            title = "Add file to Git?",
+                                                            message = relativePath,
+                                                            actions =
+                                                                listOf(
+                                                                    NotificationAction("Add to Git") {
+                                                                        session.gitViewModel.stagePaths(
+                                                                            listOf(relativePath),
+                                                                        )
+                                                                    },
+                                                                    NotificationAction("Add to .gitignore") {
+                                                                        session.gitViewModel.addToGitignore(
+                                                                            listOf(relativePath),
+                                                                        ) {
+                                                                            gitignoreVersion++
+                                                                        }
+                                                                    },
+                                                                ),
+                                                        ),
                                                     )
                                                 }
-                                            },
-                                        indentUnit =
-                                            if (editorSettings.editor.useTabs) {
-                                                "\t"
-                                            } else {
-                                                " ".repeat(editorSettings.editor.tabSize)
-                                            },
-                                        settings = editorSettings.editor,
-                                        debug =
-                                            editorState.activeDocumentUri
-                                                ?.value
-                                                ?.filePath()
-                                                ?.let { path ->
-                                                    EditorDebugInfo(
-                                                        breakpointLines =
-                                                            debugState.breakpoints
-                                                                .filter { it.file == path && it.enabled }
-                                                                .map { it.line }
-                                                                .toSet(),
-                                                        executionLine =
-                                                            debugState.frames
-                                                                .firstOrNull { it.isCurrent }
-                                                                ?.source
-                                                                ?.takeIf { it.path == path }
-                                                                ?.line,
-                                                        variableValues = debugState.variableValues,
-                                                        showInlineValues = debugState.showInlineValues,
-                                                        onToggleBreakpoint = { line ->
-                                                            session.debugViewModel.dispatch(
-                                                                DebugIntent.ToggleBreakpoint(path, line),
-                                                            )
-                                                        },
-                                                    )
-                                                },
-                                        modifier = menuFocus.editorModifier.fillMaxSize(),
-                                        focusRequest = editorFocusRequest,
-                                        onFocusRequestHandled = { editorFocusRequest = 0 },
-                                        onRunAction = if (isSqlTab) runActiveSql else null,
-                                        testTargets =
-                                            remember(
-                                                pythonPath,
-                                                editorState.content,
-                                                activeTab.isDirty,
-                                                python.environment,
-                                            ) {
-                                                if (pythonPath != null && !activeTab.isDirty &&
-                                                    python.environment?.executable != null
-                                                ) {
-                                                    pytestTargets(pythonPath, editorState.content)
-                                                } else {
-                                                    emptyMap()
-                                                }
-                                            },
-                                        onTest = {
-                                            node,
-                                            debug,
-                                            ->
-                                            session.pythonTools.dispatch(PythonIntent.Launch(node, debug))
+                                            }
                                         },
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    if (compactTool) return@main
+                    // Editor area — replaced by a full perspective when VCS or the Agent is active
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (agentInPerspective) {
+                            if (restoringCheckouts) {
+                                AgentCheckoutLoading(Modifier.fillMaxSize())
                             } else {
-                                val overrides by app.keymapManager.customShortcuts.collectAsState()
-                                val shortcuts = remember(app, overrides) { app.keymapManager.getAllShortcuts() }
-                                EmptyEditorPlaceholder(shortcuts = shortcuts) { action ->
-                                    when (action) {
-                                        CommandActions.COMMAND_PALETTE -> {
-                                            session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show)
-                                        }
+                                key(agentViewModel) {
+                                    AgentPerspective(
+                                        viewModel = agentViewModel,
+                                        modifier = Modifier.fillMaxSize(),
+                                        checkoutLabel = checkoutLabel,
+                                        onSwitchCheckout = onSwitchCheckout,
+                                        layoutDocked = mainDocked,
+                                        mirrorLayout = mirrorLayout,
+                                        workspaceSwitcher = workspaceSwitcher,
+                                        workspaceSwitcherActions = workspaceSwitcherActions,
+                                    )
+                                }
+                            }
+                        } else if (selectedActivityItem == ActivityBarItem.VCS) {
+                            VcsMainArea(
+                                viewModel = session.gitViewModel,
+                                modifier = Modifier.fillMaxSize(),
+                                onReturnToEditor = revealEditor,
+                                onOpenProject = openProject,
+                                onOpenFile = { relativePath ->
+                                    val fullPath = "$currentProjectPath/$relativePath"
+                                    session.editorViewModel.dispatch(
+                                        EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                    )
+                                    revealEditor()
+                                },
+                                onCopyHash = { hash ->
+                                    copyToClipboard(hash)
+                                    notificationCenter.info(title = "Git", message = "Copied commit hash")
+                                },
+                            )
+                        } else {
+                            WorkspaceEditorTabs(
+                                editorTabs,
+                                workspace.activeTabIndex,
+                                session,
+                                gitStatuses,
+                                currentProjectPath,
+                            )
 
-                                        ToolWindowActions.FIND_IN_FILES -> {
-                                            onSelectedActivityItemChange(ActivityBarItem.SEARCH)
-                                        }
-
-                                        NavigationActions.GOTO_FILE, NavigationActions.RECENT_FILES -> {
-                                            val intent =
-                                                if (action == NavigationActions.RECENT_FILES) {
-                                                    NavigationIntent.ShowRecentFiles
-                                                } else {
-                                                    NavigationIntent.ShowSearchPopup(SearchMode.FILES)
+                            // Breadcrumbs navigation: file path plus the symbols containing the cursor
+                            var breadcrumbPopupDirectory by remember { mutableStateOf<String?>(null) }
+                            val activeUri = workspace.activeTabUri
+                            val isVirtualSqlConsole =
+                                activeUri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
+                            val isSqlTab =
+                                activeUri != null && isSqlDocument(activeUri, workspace.languageId)
+                            if (activeUri != null && !isVirtualSqlConsole) {
+                                val projectName = currentProjectPath.substringAfterLast('/')
+                                val filePath = activeUri.value.filePath()
+                                val pathBreadcrumbs =
+                                    remember(filePath, currentProjectPath) {
+                                        createBreadcrumbsFromPath(currentProjectPath, projectName, filePath)
+                                    }
+                                val cursorLine = workspace.cursorLine
+                                var symbolBreadcrumbs by remember(filePath) {
+                                    mutableStateOf<List<BreadcrumbSegment>>(emptyList())
+                                }
+                                LaunchedEffect(filePath, cursorLine) {
+                                    symbolBreadcrumbs =
+                                        session.navigationService
+                                            .getBreadcrumbs(filePath, TextPosition(cursorLine, 0))
+                                            .filter { it.kind != NavigationSymbolKind.FILE }
+                                            .map { crumb ->
+                                                BreadcrumbSegment(
+                                                    name = crumb.name,
+                                                    path = crumb.target.filePath,
+                                                    type = BreadcrumbType.SYMBOL,
+                                                    position = crumb.target.position,
+                                                )
+                                            }
+                                }
+                                // If the bottom panel leaves room for only a few lines, prioritize the source.
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val reserve = Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight * 2
+                                    if (maxHeight < reserve.dp) return@BoxWithConstraints
+                                    Breadcrumbs(
+                                        segments = pathBreadcrumbs + symbolBreadcrumbs,
+                                        onSegmentClick = { segment ->
+                                            val position = segment.position
+                                            when {
+                                                segment.type == BreadcrumbType.SYMBOL && position != null -> {
+                                                    session.editorViewModel.dispatch(
+                                                        EditorIntent.NavigateTo(
+                                                            path = segment.path,
+                                                            position = position,
+                                                        ),
+                                                    )
                                                 }
-                                            coroutineScope.launch { session.navigationViewModel.processIntent(intent) }
+
+                                                segment.type == BreadcrumbType.FILE -> {
+                                                    session.editorViewModel.dispatch(
+                                                        EditorIntent.OpenFile(segment.path),
+                                                    )
+                                                }
+
+                                                segment.type == BreadcrumbType.DIRECTORY ||
+                                                    segment.type == BreadcrumbType.PROJECT -> {
+                                                    breadcrumbPopupDirectory = segment.path
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                                breadcrumbPopupDirectory?.let { directory ->
+                                    BreadcrumbDirectoryPopup(
+                                        directory = directory,
+                                        fileSystem = app.fileSystem,
+                                        onOpenFile = { path ->
+                                            breadcrumbPopupDirectory = null
+                                            session.editorViewModel.dispatch(EditorIntent.OpenFile(path))
+                                        },
+                                        onOpenDirectory = { breadcrumbPopupDirectory = it },
+                                        onDismiss = { breadcrumbPopupDirectory = null },
+                                    )
+                                }
+                            }
+
+                            val attachedSqlProfile =
+                                activeUri?.let { tab -> databaseState.profileForDocument(tab.value) }
+                            val sqlDialect =
+                                attachedSqlProfile?.dialect
+                                    ?: if (workspace.languageId == LanguageId.STARROCKS) {
+                                        DatabaseDialect.STARROCKS
+                                    } else {
+                                        DatabaseDialect.POSTGRESQL
+                                    }
+                            val runActiveSql: () -> Unit = {
+                                val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
+                                if (extracted != null) {
+                                    session.databaseViewModel.dispatch(
+                                        DatabaseIntent.ExecuteSql(
+                                            sql = extracted.sql,
+                                            profileId = attachedSqlProfile?.id,
+                                        ),
+                                    )
+                                } else {
+                                    notificationCenter.info(
+                                        title = "Database",
+                                        message = "No SQL statement found at caret or selection.",
+                                    )
+                                }
+                            }
+                            val explainActiveSql: () -> Unit = {
+                                val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
+                                if (extracted != null) {
+                                    session.databaseViewModel.dispatch(
+                                        DatabaseIntent.ExplainSql(
+                                            sql = extracted.sql,
+                                            profileId = attachedSqlProfile?.id,
+                                        ),
+                                    )
+                                }
+                            }
+
+                            if (activeUri != null && isSqlDocument(activeUri, workspace.languageId)) {
+                                DatabaseConsoleBar(
+                                    databaseState = databaseState,
+                                    attachedProfile = attachedSqlProfile,
+                                    hasSelection = workspace.hasSelection,
+                                    onSelectProfile = { profile ->
+                                        session.databaseViewModel.dispatch(
+                                            DatabaseIntent.BindDocumentProfile(activeUri.value, profile.id),
+                                        )
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.SetActiveLanguage(languageIdForDialect(profile.dialect)),
+                                        )
+                                    },
+                                    onRowLimitChange = { limit ->
+                                        session.databaseViewModel.dispatch(DatabaseIntent.UpdateRowLimit(limit))
+                                    },
+                                    onRun = runActiveSql,
+                                    onExplain = explainActiveSql,
+                                    onStop = {
+                                        session.databaseViewModel.dispatch(DatabaseIntent.CancelOperation)
+                                    },
+                                    onOpenResults = openDatabaseTab,
+                                    onOpenDatabasePanel = {
+                                        onSelectedActivityItemChange(ActivityBarItem.DATABASE)
+                                    },
+                                )
+                            }
+
+                            EditorContentBox(session, lineCache, lineCommands, Modifier.weight(1f)) {
+                                val editorState = editor.value
+
+                                val activeTab = editorState.activeTab
+                                if (activeTab != null) {
+                                    val isMarkdown =
+                                        editorState.activeDocumentUri?.value?.let { path ->
+                                            path.endsWith(".md") || path.endsWith(".markdown")
+                                        } ?: false
+
+                                    val clipboardEdit: (String) -> Unit = { content ->
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.UpdateContent(content, coalesceUndo = false),
+                                        )
+                                    }
+                                    if (isMarkdown) {
+                                        BindEditorLineCommands(
+                                            delete = { session.editorViewModel.dispatch(EditorIntent.DeleteLine) },
+                                            duplicate = {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.DuplicateLine,
+                                                )
+                                            },
+                                        )
+                                        MarkdownEditor(
+                                            state = editorState,
+                                            onClipboardChange = clipboardEdit,
+                                            onContentChange = { content ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.UpdateContent(content),
+                                                )
+                                            },
+                                            onIntent = { session.editorViewModel.dispatch(it) },
+                                            onGoToDefinition = { position ->
+                                                goToDeclaration(activeTab.uri.value, position)
+                                            },
+                                            onFindUsages = { position ->
+                                                findUsages(activeTab.uri.value, position)
+                                            },
+                                            goToDeclarationShortcut = goToDeclarationShortcut,
+                                            findUsagesShortcut = findUsagesShortcut,
+                                            indentUnit =
+                                                if (editorSettings.editor.useTabs) {
+                                                    "\t"
+                                                } else {
+                                                    " ".repeat(editorSettings.editor.tabSize)
+                                                },
+                                            settings = editorSettings.editor,
+                                            modifier = menuFocus.editorModifier.fillMaxSize(),
+                                            focusRequest = editorFocusRequest,
+                                            onFocusRequestHandled = { editorFocusRequest = 0 },
+                                        )
+                                    } else {
+                                        CodeEditor(
+                                            state = editorState,
+                                            onClipboardChange = clipboardEdit,
+                                            onContentChange = { content ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.UpdateContent(content),
+                                                )
+                                            },
+                                            onCompletionRequest = { triggerKind, triggerChar, filterText ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.RequestCompletion(
+                                                        triggerKind = triggerKind,
+                                                        triggerCharacter = triggerChar,
+                                                        filterText = filterText,
+                                                    ),
+                                                )
+                                            },
+                                            onCompletionSelect = { item ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.ApplyCompletion(item),
+                                                )
+                                            },
+                                            onCompletionMoveUp = {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.CompletionMoveUp,
+                                                )
+                                            },
+                                            onCompletionMoveDown = {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.CompletionMoveDown,
+                                                )
+                                            },
+                                            onCompletionDismiss = {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.DismissCompletion,
+                                                )
+                                            },
+                                            onCompletionFilterChange = { filterText ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.UpdateCompletionFilter(filterText),
+                                                )
+                                            },
+                                            onCursorMove = { position ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.MoveCursor(position),
+                                                )
+                                            },
+                                            onGoToDefinition = { position ->
+                                                goToDeclaration(activeTab.uri.value, position)
+                                            },
+                                            onFindUsages = { position ->
+                                                findUsages(activeTab.uri.value, position)
+                                            },
+                                            goToDeclarationShortcut = goToDeclarationShortcut,
+                                            findUsagesShortcut = findUsagesShortcut,
+                                            onHoverRequest = { position ->
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.RequestHover(position),
+                                                )
+                                            },
+                                            onHoverDismiss = {
+                                                session.editorViewModel.dispatch(EditorIntent.DismissHover)
+                                            },
+                                            onSignatureHelpNextSignature = {
+                                                session.editorViewModel.dispatch(EditorIntent.NextSignature)
+                                            },
+                                            onSignatureHelpPreviousSignature = {
+                                                session.editorViewModel.dispatch(EditorIntent.PreviousSignature)
+                                            },
+                                            onSignatureHelpDismiss = {
+                                                session.editorViewModel.dispatch(
+                                                    EditorIntent.DismissSignatureHelp,
+                                                )
+                                            },
+                                            onFormatDocument = {
+                                                session.editorViewModel.dispatch(EditorIntent.FormatDocument)
+                                            },
+                                            onIntent = { intent ->
+                                                session.editorViewModel.dispatch(intent)
+                                            },
+                                            usageHighlights =
+                                                navigationState.toEditorUsageHighlights {
+                                                    coroutineScope.launch {
+                                                        session.navigationViewModel.processIntent(
+                                                            NavigationIntent.ClearUsageHighlights,
+                                                        )
+                                                    }
+                                                },
+                                            indentUnit =
+                                                if (editorSettings.editor.useTabs) {
+                                                    "\t"
+                                                } else {
+                                                    " ".repeat(editorSettings.editor.tabSize)
+                                                },
+                                            settings = editorSettings.editor,
+                                            debug =
+                                                editorState.activeDocumentUri
+                                                    ?.value
+                                                    ?.filePath()
+                                                    ?.let { path ->
+                                                        EditorDebugInfo(
+                                                            breakpointLines =
+                                                                debugState.breakpoints
+                                                                    .filter { it.file == path && it.enabled }
+                                                                    .map { it.line }
+                                                                    .toSet(),
+                                                            executionLine =
+                                                                debugState.frames
+                                                                    .firstOrNull { it.isCurrent }
+                                                                    ?.source
+                                                                    ?.takeIf { it.path == path }
+                                                                    ?.line,
+                                                            variableValues = debugState.variableValues,
+                                                            showInlineValues = debugState.showInlineValues,
+                                                            onToggleBreakpoint = { line ->
+                                                                session.debugViewModel.dispatch(
+                                                                    DebugIntent.ToggleBreakpoint(path, line),
+                                                                )
+                                                            },
+                                                        )
+                                                    },
+                                            modifier = menuFocus.editorModifier.fillMaxSize(),
+                                            focusRequest = editorFocusRequest,
+                                            onFocusRequestHandled = { editorFocusRequest = 0 },
+                                            onRunAction = if (isSqlTab) runActiveSql else null,
+                                            testTargets =
+                                                remember(
+                                                    pythonPath,
+                                                    editorState.content,
+                                                    activeTab.isDirty,
+                                                    python.environment,
+                                                ) {
+                                                    if (pythonPath != null && !activeTab.isDirty &&
+                                                        python.environment?.executable != null
+                                                    ) {
+                                                        pytestTargets(pythonPath, editorState.content)
+                                                    } else {
+                                                        emptyMap()
+                                                    }
+                                                },
+                                            onTest = {
+                                                node,
+                                                debug,
+                                                ->
+                                                session.pythonTools.dispatch(PythonIntent.Launch(node, debug))
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    val overrides by app.keymapManager.customShortcuts.collectAsState()
+                                    val shortcuts = remember(app, overrides) { app.keymapManager.getAllShortcuts() }
+                                    EmptyEditorPlaceholder(shortcuts = shortcuts) { action ->
+                                        when (action) {
+                                            CommandActions.COMMAND_PALETTE -> {
+                                                session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show)
+                                            }
+
+                                            ToolWindowActions.FIND_IN_FILES -> {
+                                                onSelectedActivityItemChange(ActivityBarItem.SEARCH)
+                                            }
+
+                                            NavigationActions.GOTO_FILE, NavigationActions.RECENT_FILES -> {
+                                                val intent =
+                                                    if (action == NavigationActions.RECENT_FILES) {
+                                                        NavigationIntent.ShowRecentFiles
+                                                    } else {
+                                                        NavigationIntent.ShowSearchPopup(SearchMode.FILES)
+                                                    }
+                                                coroutineScope.launch {
+                                                    session.navigationViewModel.processIntent(
+                                                        intent,
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
+                },
+            ) {
+                // Unified bottom tool window (Terminal / Build / Problems)
+                selectedBottomTab?.let { tab ->
+                    BottomPanel(
+                        modifier = if (panelOnly) Modifier.weight(1f) else Modifier,
+                        selectedTab = tab,
+                        initialHeight = session.panelLayout.value.bottomPanelHeight,
+                        onHeightChange = { height ->
+                            session.panelLayout.update { it.copy(bottomPanelHeight = height) }
+                        },
+                        problemsCount = workspace.workspaceDiagnostics.size,
+                        failedTestsCount = gradleState.testRun?.failedCount ?: 0,
+                        onSelectTab = { newTab ->
+                            when (newTab) {
+                                BottomTab.TERMINAL -> openTerminalTab()
+                                BottomTab.RUN -> selectedBottomTab = BottomTab.RUN
+                                BottomTab.BUILD -> openBuildTab()
+                                BottomTab.TESTS -> openTestsTab()
+                                BottomTab.PROBLEMS -> selectedBottomTab = BottomTab.PROBLEMS
+                                BottomTab.DEBUGGER -> openDebuggerTab()
+                                BottomTab.DATABASE -> openDatabaseTab()
+                            }
+                        },
+                        onClose = dismissBottomPanel,
+                    ) { currentTab ->
+                        when (currentTab) {
+                            BottomTab.TERMINAL -> {
+                                TerminalPanel(
+                                    state = terminalState,
+                                    focusRequest = terminalFocusRequest,
+                                    onIntent = { intent -> session.terminalViewModel.dispatch(intent) },
+                                    embedded = true,
+                                )
+                            }
 
-            // Unified bottom tool window (Terminal / Build / Problems)
-            selectedBottomTab?.let { tab ->
-                BottomPanel(
-                    modifier = if (panelOnly) Modifier.weight(1f) else Modifier,
-                    selectedTab = tab,
-                    initialHeight = session.panelLayout.value.bottomPanelHeight,
-                    onHeightChange = { height -> session.panelLayout.update { it.copy(bottomPanelHeight = height) } },
-                    problemsCount = workspace.workspaceDiagnostics.size,
-                    failedTestsCount = gradleState.testRun?.failedCount ?: 0,
-                    onSelectTab = { newTab ->
-                        when (newTab) {
-                            BottomTab.TERMINAL -> openTerminalTab()
-                            BottomTab.RUN -> selectedBottomTab = BottomTab.RUN
-                            BottomTab.BUILD -> openBuildTab()
-                            BottomTab.TESTS -> openTestsTab()
-                            BottomTab.PROBLEMS -> selectedBottomTab = BottomTab.PROBLEMS
-                            BottomTab.DEBUGGER -> openDebuggerTab()
-                            BottomTab.DATABASE -> openDatabaseTab()
-                        }
-                    },
-                    onClose = dismissBottomPanel,
-                ) { currentTab ->
-                    when (currentTab) {
-                        BottomTab.TERMINAL -> {
-                            TerminalPanel(
-                                state = terminalState,
-                                focusRequest = terminalFocusRequest,
-                                onIntent = { intent -> session.terminalViewModel.dispatch(intent) },
-                                embedded = true,
-                            )
-                        }
-
-                        BottomTab.RUN -> {
-                            val outputConfiguration =
-                                configurationState.outputConfigurationId?.let { id ->
-                                    configurationState.configurations.find { it.id == id }
-                                        ?: configurationState.editorTarget?.takeIf { it.id == id }
+                            BottomTab.RUN -> {
+                                val outputConfiguration =
+                                    configurationState.outputConfigurationId?.let { id ->
+                                        configurationState.configurations.find { it.id == id }
+                                            ?: configurationState.editorTarget?.takeIf { it.id == id }
+                                    }
+                                if (outputConfiguration != null) {
+                                    RunOutputPanel(
+                                        configurationName = outputConfiguration.name,
+                                        onRerun =
+                                            if (!configurationState.isRunning) {
+                                                {
+                                                    session.configurationViewModel.dispatch(
+                                                        ConfigurationIntent.Run(outputConfiguration.id),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        onEdit =
+                                            if (outputConfiguration.id == configurationState.editorTarget?.id) {
+                                                null
+                                            } else {
+                                                {
+                                                    session.configurationViewModel.dispatch(
+                                                        ConfigurationIntent.EditConfiguration(outputConfiguration.id),
+                                                    )
+                                                }
+                                            },
+                                        output = configurationState.executionOutput,
+                                        isRunning =
+                                            configurationState.isRunning &&
+                                                configurationState.runningConfigurationId == outputConfiguration.id,
+                                        exitCode = configurationState.lastExecutionExitCode,
+                                        onStop = { session.configurationViewModel.dispatch(ConfigurationIntent.Stop) },
+                                        onClear = {
+                                            session.configurationViewModel.dispatch(
+                                                ConfigurationIntent.ClearExecutionOutput,
+                                            )
+                                        },
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        IntelliJButton(
+                                            text = "Edit run configurations",
+                                            onClick = {
+                                                session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
+                                            },
+                                        )
+                                    }
                                 }
-                            if (outputConfiguration != null) {
-                                RunOutputPanel(
-                                    configurationName = outputConfiguration.name,
-                                    onRerun =
-                                        if (!configurationState.isRunning) {
-                                            {
-                                                session.configurationViewModel.dispatch(
-                                                    ConfigurationIntent.Run(outputConfiguration.id),
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                    onEdit =
-                                        if (outputConfiguration.id == configurationState.editorTarget?.id) {
-                                            null
-                                        } else {
-                                            {
-                                                session.configurationViewModel.dispatch(
-                                                    ConfigurationIntent.EditConfiguration(outputConfiguration.id),
-                                                )
-                                            }
-                                        },
-                                    output = configurationState.executionOutput,
-                                    isRunning =
-                                        configurationState.isRunning &&
-                                            configurationState.runningConfigurationId == outputConfiguration.id,
-                                    exitCode = configurationState.lastExecutionExitCode,
-                                    onStop = { session.configurationViewModel.dispatch(ConfigurationIntent.Stop) },
-                                    onClear = {
-                                        session.configurationViewModel.dispatch(
-                                            ConfigurationIntent.ClearExecutionOutput,
+                            }
+
+                            BottomTab.BUILD -> {
+                                val output by build.collectAsState()
+                                BuildOutputPanel(
+                                    state = output,
+                                    onIntent = { intent ->
+                                        if (intent is su.kidoz.jetaprog.build.gradle.state.GradleIntent.RefreshTasks) {
+                                            session.syncGradleProject()
+                                        }
+                                        session.gradleViewModel.dispatch(intent)
+                                    },
+                                    onOpenDiagnostic = { diagnostic ->
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.NavigateTo(
+                                                path = File(currentProjectPath).resolve(diagnostic.filePath).path,
+                                                position = diagnostic.position,
+                                            ),
+                                        )
+                                    },
+                                    onEditConfigurations = {
+                                        session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
+                                    },
+                                    embedded = true,
+                                )
+                            }
+
+                            BottomTab.TESTS -> {
+                                TestResultsPanel(
+                                    testRun = gradleState.testRun,
+                                    onRerunTest = { taskPath, pattern ->
+                                        session.gradleViewModel.dispatch(
+                                            su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
+                                                taskPath = taskPath,
+                                                args = listOf("--tests", pattern),
+                                            ),
                                         )
                                     },
                                 )
-                            } else {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    IntelliJButton(
-                                        text = "Edit run configurations",
-                                        onClick = {
-                                            session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
-                                        },
-                                    )
-                                }
                             }
-                        }
 
-                        BottomTab.BUILD -> {
-                            val output by build.collectAsState()
-                            BuildOutputPanel(
-                                state = output,
-                                onIntent = { intent ->
-                                    if (intent is su.kidoz.jetaprog.build.gradle.state.GradleIntent.RefreshTasks) {
-                                        session.syncGradleProject()
-                                    }
-                                    session.gradleViewModel.dispatch(intent)
-                                },
-                                onOpenDiagnostic = { diagnostic ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.NavigateTo(
-                                            path = File(currentProjectPath).resolve(diagnostic.filePath).path,
-                                            position = diagnostic.position,
-                                        ),
-                                    )
-                                },
-                                onEditConfigurations = {
-                                    session.configurationViewModel.dispatch(ConfigurationIntent.OpenDialog)
-                                },
-                                embedded = true,
-                            )
-                        }
-
-                        BottomTab.TESTS -> {
-                            TestResultsPanel(
-                                testRun = gradleState.testRun,
-                                onRerunTest = { taskPath, pattern ->
-                                    session.gradleViewModel.dispatch(
-                                        su.kidoz.jetaprog.build.gradle.state.GradleIntent.RunTask(
-                                            taskPath = taskPath,
-                                            args = listOf("--tests", pattern),
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-
-                        BottomTab.PROBLEMS -> {
-                            ProblemsContent(
-                                diagnostics = workspace.workspaceDiagnostics,
-                                onOpenDiagnostic = { workspaceDiagnostic ->
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.NavigateTo(
-                                            path = workspaceDiagnostic.uri.value.filePath(),
-                                            position = workspaceDiagnostic.diagnostic.range.start,
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-
-                        BottomTab.DEBUGGER -> {
-                            DebugBottomContent(
-                                state = debugState,
-                                dispatch = { intent -> session.debugViewModel.dispatch(intent) },
-                                onRestart = {
-                                    session.configurationViewModel.dispatch(ConfigurationIntent.Restart)
-                                },
-                                onShowBreakpoints = { showBreakpointsDialog = true },
-                                onOpenLocation = openDebugLocation,
-                                onStart =
-                                    if (!configurationState.isRunning &&
-                                        configurationState.activeConfiguration != null
-                                    ) {
-                                        debugActiveConfiguration
-                                    } else {
-                                        null
+                            BottomTab.PROBLEMS -> {
+                                ProblemsContent(
+                                    diagnostics = workspace.workspaceDiagnostics,
+                                    onOpenDiagnostic = { workspaceDiagnostic ->
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.NavigateTo(
+                                                path = workspaceDiagnostic.uri.value.filePath(),
+                                                position = workspaceDiagnostic.diagnostic.range.start,
+                                            ),
+                                        )
                                     },
-                            )
-                        }
+                                )
+                            }
 
-                        BottomTab.DATABASE -> {
-                            DatabaseQueryResultsPanel(
-                                state = databaseState,
-                                dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
-                            )
+                            BottomTab.DEBUGGER -> {
+                                DebugBottomContent(
+                                    state = debugState,
+                                    dispatch = { intent -> session.debugViewModel.dispatch(intent) },
+                                    onRestart = {
+                                        session.configurationViewModel.dispatch(ConfigurationIntent.Restart)
+                                    },
+                                    onShowBreakpoints = { showBreakpointsDialog = true },
+                                    onOpenLocation = openDebugLocation,
+                                    onStart =
+                                        if (!configurationState.isRunning &&
+                                            configurationState.activeConfiguration != null
+                                        ) {
+                                            debugActiveConfiguration
+                                        } else {
+                                            null
+                                        },
+                                )
+                            }
+
+                            BottomTab.DATABASE -> {
+                                DatabaseQueryResultsPanel(
+                                    state = databaseState,
+                                    dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+                                )
+                            }
                         }
                     }
                 }

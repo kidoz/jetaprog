@@ -1,5 +1,12 @@
 package su.kidoz.jetaprog.app.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
 import su.kidoz.jetaprog.project.state.PanelLayout
@@ -72,3 +79,20 @@ internal fun PanelLayout.restoredSidebar(): ActivityBarItem? {
 
 internal fun PanelLayout.withSidebar(item: ActivityBarItem?): PanelLayout =
     copy(sidebarItem = item?.name, projectPanelVisible = item == ActivityBarItem.PROJECT)
+
+/** The activity bar keeps the same height when an output tab opens or closes. */
+@Composable
+internal fun ColumnScope.WorkspaceBody(
+    panelOnly: Boolean,
+    rail: @Composable RowScope.() -> Unit,
+    main: @Composable RowScope.() -> Unit,
+    output: @Composable ColumnScope.() -> Unit,
+) {
+    Row(Modifier.weight(1f)) {
+        if (!panelOnly) rail()
+        Column(Modifier.weight(1f).fillMaxSize()) {
+            if (!panelOnly) Row(Modifier.weight(1f), content = main)
+            output()
+        }
+    }
+}

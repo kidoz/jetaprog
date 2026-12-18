@@ -72,7 +72,7 @@ public enum class ActivityBarItem(
     PROJECT(Icons.Default.Folder, "Project"),
     SEARCH(Icons.Default.Search, "Search"),
     BUILD(Icons.Default.Build, "Build"),
-    DEBUG(Icons.Default.BugReport, "Debug"),
+    DEBUG(Icons.Default.BugReport, "Debug tools"),
     TERMINAL(Icons.Default.Terminal, "Terminal"),
     VCS(Icons.Default.AccountTree, "Git"),
     DATABASE(Icons.Default.Storage, "Database"),
@@ -114,14 +114,19 @@ public fun ActivityBar(
     onItemClick: (ActivityBarItem) -> Unit,
     modifier: Modifier = Modifier,
     badges: Map<ActivityBarItem, ActivityBadge> = emptyMap(),
+    activeOutput: ActivityBarItem? = null,
     shortcuts: Map<ActivityBarItem, String> = emptyMap(),
 ) {
     BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
         val colors = LocalIntelliJColors.current
-        val items = ActivityBarItem.entries
+        val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL)
+        val items =
+            ActivityBarItem.entries.filterNot { it in outputs || it == ActivityBarItem.SETTINGS } +
+                outputs + ActivityBarItem.SETTINGS
         val slotHeight = Dimensions.activityBarWidth.dp
-        val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp) / slotHeight).toInt().coerceAtLeast(1)
-        val priority = listOfNotNull(selectedItem) + items.filter { (badges[it]?.count ?: 0) > 0 }
+        val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp - 1.dp) / slotHeight).toInt().coerceAtLeast(1)
+        val priority =
+            items.filter { (badges[it]?.count ?: 0) > 0 } + ActivityBarItem.SETTINGS + listOfNotNull(selectedItem)
         val visible =
             if (slots >= items.size) {
                 items
@@ -136,9 +141,17 @@ public fun ActivityBar(
             Spacer(Modifier.height(Spacing.sm.dp))
             visible.forEach { item ->
                 if (item == ActivityBarItem.SETTINGS) Spacer(Modifier.weight(1f))
+                if (item == visible.firstOrNull { it in outputs }) {
+                    Spacer(Modifier.width(24.dp).height(1.dp).background(colors.border))
+                }
                 val hint = shortcuts[item]?.let { "${item.label}  $it" } ?: item.label
                 ToolWindowTooltip(hint, beside = true) {
-                    ActivityBarButton(item, selectedItem == item, { onItemClick(item) }, badges[item])
+                    ActivityBarButton(
+                        item,
+                        selectedItem == item || activeOutput == item,
+                        { onItemClick(item) },
+                        badges[item],
+                    )
                 }
             }
             if (visible.size < items.size) {
@@ -162,7 +175,7 @@ public fun ActivityBar(
                     }
                     PopupChromeMenu(expanded, { expanded = false }) {
                         hidden.forEach { item ->
-                            PopupListRow(selected = item == selectedItem, onClick = {
+                            PopupListRow(selected = item == selectedItem || item == activeOutput, onClick = {
                                 expanded = false
                                 onItemClick(item)
                             }) {

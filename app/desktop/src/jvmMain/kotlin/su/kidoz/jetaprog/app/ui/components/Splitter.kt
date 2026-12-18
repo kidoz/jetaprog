@@ -11,7 +11,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -233,4 +235,23 @@ internal fun ResizableSidebar(
                 onReset = { setWidth(PanelLayout().projectPanelWidth.dp) },
             ),
     )
+}
+
+/** A narrow tool temporarily owns the content area. Never squeeze an editable document behind it. */
+@Composable
+internal fun WorkspaceSidebar(
+    compact: Boolean,
+    layout: MutableStateFlow<PanelLayout>,
+    limit: Dp,
+    onReturn: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
+) {
+    if (compact) {
+        Column(Modifier.fillMaxSize()) {
+            IntelliJButton("Back to editor", onClick = onReturn, modifier = Modifier.fillMaxWidth())
+            content(Modifier.weight(1f).fillMaxWidth())
+        }
+    } else {
+        ResizableSidebar(layout, false, limit, content)
+    }
 }

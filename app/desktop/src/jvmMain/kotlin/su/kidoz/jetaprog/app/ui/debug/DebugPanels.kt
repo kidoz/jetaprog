@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -106,6 +107,8 @@ public fun DebugSidePanel(
     modifier: Modifier = Modifier,
     onShowBreakpoints: (() -> Unit)? = null,
     onOpenLocation: ((SourceLocation) -> Unit)? = null,
+    onConfigure: (() -> Unit)? = null,
+    onStart: (() -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxHeight().background(LocalIntelliJColors.current.surface)) {
         Row(
@@ -125,7 +128,25 @@ public fun DebugSidePanel(
         BoxWithConstraints(Modifier.weight(1f)) {
             val cap = (maxHeight / 2).coerceAtMost(Dimensions.breakpointListMaxHeight.dp)
             Column {
-                Box(Modifier.weight(1f)) { CallStack(state, dispatch, onOpenLocation) }
+                Box(Modifier.weight(1f)) {
+                    if (!state.hasSession && onConfigure != null) {
+                        Column(Modifier.padding(Spacing.sm.dp)) {
+                            if (onStart == null) {
+                                Text(
+                                    "Choose a runnable target to debug.",
+                                    color = LocalIntelliJColors.current.textSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            IntelliJButton(
+                                if (onStart == null) "Set up Run…" else "Start debugging",
+                                onClick = onStart ?: onConfigure,
+                            )
+                        }
+                    } else {
+                        CallStack(state, dispatch, onOpenLocation)
+                    }
+                }
                 BreakpointsSection(state, dispatch, onShowBreakpoints, Modifier.heightIn(max = cap))
             }
         }
