@@ -21,6 +21,9 @@ private val GIT_ENVIRONMENT =
         "GCM_INTERACTIVE" to "never",
     )
 
+// Background status must not rewrite the index and trigger its own watcher.
+private val STATUS_ENVIRONMENT = GIT_ENVIRONMENT + ("GIT_OPTIONAL_LOCKS" to "0")
+
 /**
  * Read/write access to a Git working copy: status, diff, staging and commit.
  */
@@ -349,7 +352,7 @@ public class DefaultGitService(
                 ProcessConfig(
                     command = listOf("git") + args,
                     workingDirectory = repositoryPath,
-                    environment = GIT_ENVIRONMENT,
+                    environment = if (args.first() == "status") STATUS_ENVIRONMENT else GIT_ENVIRONMENT,
                     timeoutMillis = timeoutMillis,
                 ),
             ).withGitContext(args, timeoutMillis)

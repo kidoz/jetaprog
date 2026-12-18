@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -14,6 +15,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import su.kidoz.jetaprog.app.ui.panels.buildUnifiedDiffRows
 import su.kidoz.jetaprog.app.ui.panels.parseUnifiedDiff
@@ -68,6 +70,69 @@ class GitWorkflowRegressionTest {
     }
 
     private fun service(dir: java.io.File) = DefaultGitService(JvmProcessExecutor(), dir.path)
+
+    @Test
+    fun terminalCommitAndPushRefreshChangesCountsAndLogDecorations() =
+        runBlocking {
+            val dir = repo()
+            val remote = Files.createTempDirectory("jetaprog-git-remote-").toFile()
+            repositories += remote
+            git(remote, "init", "--bare", "-b", "main")
+            git(dir, "remote", "add", "origin", remote.path)
+            git(dir, "push", "-u", "origin", "main")
+            dir.resolve("tracked.txt").writeText("changed\n")
+            git(dir, "add", "tracked.txt")
+
+            val vm = GitViewModel(JvmProcessExecutor(), dir.path)
+            try {
+                withTimeout(10_000) {
+                    vm.state.first { it.staged.size == 1 && it.commitLog.size == 1 }
+                    git(dir, "commit", "-m", "Commit from terminal")
+                    val committed = vm.state.first { it.ahead == 1 && it.commitLog.size == 2 }
+                    assertTrue(committed.staged.isEmpty() && committed.unstaged.isEmpty())
+                    assertEquals("Commit from terminal", committed.commitLog.first().message)
+                    assertTrue("origin/main" in committed.commitLog.last().refs)
+
+                    git(dir, "push")
+                    val pushed = vm.state.first { it.ahead == 0 && "origin/main" in it.commitLog.first().refs }
+                    assertTrue("origin/main" !in pushed.commitLog.last().refs)
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun linkedWorktreeTracksSharedBranchesAndPrivateHeadAndIndex() =
+        runBlocking {
+            val main = repo()
+            val linked = Files.createTempDirectory("jetaprog-git-linked-").toFile()
+            repositories += linked
+            git(main, "worktree", "add", "-b", "linked", linked.path)
+            linked.resolve("tracked.txt").writeText("changed\n")
+
+            val vm = GitViewModel(JvmProcessExecutor(), linked.path)
+            try {
+                withTimeout(20_000) {
+                    vm.state.first { it.branch == "linked" && it.commitLog.isNotEmpty() }
+                    git(main, "branch", "feature/same-tip")
+                    vm.state.first { state -> state.branches.any { it.name == "feature/same-tip" } }
+
+                    git(linked, "checkout", "feature/same-tip")
+                    vm.state.first { state ->
+                        state.branch == "feature/same-tip" &&
+                            state.branches.singleOrNull { it.isCurrent }?.name == state.branch
+                    }
+
+                    git(linked, "add", "tracked.txt")
+                    val staged = vm.state.first { it.staged.isNotEmpty() }
+                    assertEquals("tracked.txt", staged.staged.single().path)
+                    assertTrue(staged.unstaged.isEmpty())
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
 
     @Test
     fun stagePlainFilenameRoundTrip() =

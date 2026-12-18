@@ -27,5 +27,6 @@ editing a small Kotlin file and checking the saved result.
 
 ## For developers
 
+- **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
 - **Reference** · [Desktop font resources, code and licenses](development/reference/fonts.md)
 - **How-to** · [Verify a replacement editor font](development/how-to/verify-editor-fonts.md)

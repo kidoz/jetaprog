@@ -29,6 +29,7 @@ class GitServiceConfigurationTest {
 
             val config = assertNotNull(executor.lastConfig)
             assertEquals(30_000L, config.timeoutMillis)
+            assertEquals("0", config.environment["GIT_OPTIONAL_LOCKS"])
             assertNonInteractiveGitConfiguration(config)
         }
 

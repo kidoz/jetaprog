@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -119,8 +120,7 @@ public class GitViewModel(
     private var commitDetailsJob: Job? = null
     private var commitDetailsRequest = 0L
 
-    private var lastHeadSha: String? = null
-    private var lastRefsKey: String = ""
+    private var lastLocalInfo: GitLocalInfo? = null
 
     /** The observable panel state. */
     public val state: StateFlow<GitState> = _state.asStateFlow()
@@ -133,7 +133,12 @@ public class GitViewModel(
     public val diffFocus: SharedFlow<String> = _diffFocus.asSharedFlow()
 
     init {
-        refresh()
+        scope.launch {
+            repoInfoReader.metadataChanges().collect {
+                state.first { !it.isBusy }
+                refreshStatus(metadataChanged = true)
+            }
+        }
     }
 
     /** Reloads repository status. */
@@ -141,7 +146,7 @@ public class GitViewModel(
         scope.launch { refreshStatus() }
     }
 
-    private suspend fun refreshStatus(keepBusy: Boolean = false) =
+    private suspend fun refreshStatus(metadataChanged: Boolean = false) =
         refreshMutex.withLock {
             // The `.git` reader doubles as the repository check: reading HEAD
             // is a couple of file reads, cheaper than `git rev-parse`.
@@ -151,14 +156,14 @@ public class GitViewModel(
                 clearSelection()
                 return@withLock
             }
-            _state.update { it.copy(error = null) }
+            // An event from our own commit can arrive after a failed push. Keep that error visible.
+            if (!metadataChanged) _state.update { it.copy(error = null) }
             service
                 .status()
                 .onSuccess { status ->
                     _state.update {
                         it.copy(
                             isRepository = true,
-                            isBusy = keepBusy,
                             branch = localInfo?.currentBranch ?: status.branch,
                             ahead = status.ahead,
                             behind = status.behind,
@@ -173,7 +178,7 @@ public class GitViewModel(
                                 ?: status.changes.firstOrNull { it.path == selected.path }
                         if (current == null) clearSelection() else select(current)
                     }
-                    refreshHistoryAndBranches(localInfo)
+                    refreshHistoryAndBranches(localInfo, metadataChanged)
                 }.onFailure { error -> fail(error) }
         }
 
@@ -188,23 +193,18 @@ public class GitViewModel(
         }
     }
 
-    private fun readLocalInfo(): GitLocalInfo? = runCatching { repoInfoReader.read() }.getOrNull()
+    private suspend fun readLocalInfo(): GitLocalInfo? {
+        if (!File(projectPath).isDirectory) return null
+        return withContext(Dispatchers.IO) { runCatching { repoInfoReader.read() }.getOrNull() }
+    }
 
-    /**
-     * Refreshes the commit log and branch list only when the underlying refs
-     * changed: both come from the `.git` reader (no subprocess), so an
-     * unchanged HEAD sha and an unchanged ref set skip the `git log` and
-     * `git branch` calls entirely.
-     */
-    private suspend fun refreshHistoryAndBranches(localInfo: GitLocalInfo?) {
-        val headSha = localInfo?.headSha
-        val refsKey =
-            localInfo?.branches?.joinToString(separator = ",") { "${it.name}:${it.sha}" }.orEmpty()
-        val firstLoad = _state.value.commitLog.isEmpty() && _state.value.branches.isEmpty()
-        val refsChanged = headSha != lastHeadSha || refsKey != lastRefsKey
-        if (!firstLoad && !refsChanged) return
-        if (headSha != null) lastHeadSha = headSha
-        if (refsKey.isNotEmpty()) lastRefsKey = refsKey
+    private suspend fun refreshHistoryAndBranches(
+        localInfo: GitLocalInfo?,
+        metadataChanged: Boolean,
+    ) {
+        // A push moves the log's remote decorations without changing HEAD or any local branch.
+        if (!metadataChanged && localInfo != null && localInfo == lastLocalInfo) return
+        lastLocalInfo = localInfo
 
         if (localInfo != null && localInfo.branches.isNotEmpty()) {
             _state.update { it.copy(branches = localInfo.branches) }
@@ -441,7 +441,7 @@ public class GitViewModel(
             result
                 .onSuccess {
                     onUpdated()
-                    refreshStatus(keepBusy = true)
+                    refreshStatus()
                 }.onFailure { error -> fail(error) }
         }
     }
@@ -541,11 +541,11 @@ public class GitViewModel(
                 .onSuccess {
                     clearSelection()
                     _state.update { it.copy(commitMessage = "", amendMode = false) }
-                    refreshStatus(keepBusy = true)
+                    refreshStatus()
                     if (pushAfterCommit) {
                         service
                             .push()
-                            .onSuccess { refreshStatus(keepBusy = true) }
+                            .onSuccess { refreshStatus() }
                             .onFailure { error ->
                                 fail(
                                     IllegalStateException(
@@ -564,7 +564,7 @@ public class GitViewModel(
         runOperation {
             service
                 .push()
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -574,7 +574,7 @@ public class GitViewModel(
         runOperation {
             service
                 .pull()
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -584,7 +584,7 @@ public class GitViewModel(
         runOperation {
             service
                 .checkout(name)
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -596,7 +596,7 @@ public class GitViewModel(
         runOperation {
             service
                 .createBranch(branchName)
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -606,7 +606,7 @@ public class GitViewModel(
         runOperation {
             service
                 .deleteBranch(name)
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -621,7 +621,7 @@ public class GitViewModel(
         runOperation {
             service
                 .renameBranch(oldName, branchName)
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -652,7 +652,7 @@ public class GitViewModel(
             val cliPaths = (trackedOrStaged.map { it.path } + fallbackUntracked).distinct()
             val result = if (cliPaths.isEmpty()) Result.success(Unit) else service.discard(cliPaths)
             result
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }
@@ -673,7 +673,7 @@ public class GitViewModel(
         runOperation(stagingMessage = "$verb $target…") {
             val result = if (staged) service.stage(paths) else service.unstage(paths)
             result
-                .onSuccess { refreshStatus(keepBusy = true) }
+                .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }
     }

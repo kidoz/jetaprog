@@ -1,6 +1,12 @@
 package su.kidoz.jetaprog.vcs
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import java.io.File
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 
 /**
  * The locally readable state of a Git repository, parsed straight from the
@@ -76,15 +82,40 @@ public class GitRepoInfoReader(
         )
     }
 
+    /**
+     * Emits once on startup, then whenever worktree metadata or shared refs change.
+     * Collecting owns the watch service. An unavailable watcher still allows the initial refresh.
+     */
+    public fun metadataChanges(): Flow<Unit> =
+        flow {
+            val gitDir = resolveGitDir()
+            if (gitDir == null) {
+                emit(Unit)
+            } else {
+                val commonDir = resolveCommonGitDir(gitDir)
+                emitAll(watchGitMetadata(gitDir.toPath().normalize(), commonDir.toPath().normalize()))
+            }
+        }.catch { error ->
+            if (error !is IOException && error !is DirectoryIteratorException &&
+                error !is UnsupportedOperationException
+            ) {
+                throw error
+            }
+            emit(Unit)
+        }
+
     /** Resolves the `.git` directory, following the `gitdir:` file form. */
     private fun resolveGitDir(): File? {
-        val dotGit = File(repositoryPath, ".git")
+        val dotGit =
+            generateSequence(File(repositoryPath).absoluteFile) { it.parentFile }
+                .map { it.resolve(".git") }
+                .firstOrNull { it.exists() } ?: return null
         if (dotGit.isDirectory) return dotGit
         if (!dotGit.isFile) return null
         val content = dotGit.readText().trim()
         if (!content.startsWith("gitdir:")) return null
         val configured = File(content.removePrefix("gitdir:").trim())
-        val gitDir = if (configured.isAbsolute) configured else File(repositoryPath, configured.path)
+        val gitDir = if (configured.isAbsolute) configured else File(dotGit.parentFile, configured.path)
         return gitDir.takeIf { it.isDirectory }
     }
 
@@ -114,7 +145,7 @@ public class GitRepoInfoReader(
         }
         val looseRefs = gitDir.resolve("refs/heads")
         if (looseRefs.isDirectory) {
-            looseRefs.walkTopDown().filter { it.isFile }.forEach { file ->
+            looseRefs.walkTopDown().filter { it.isFile && !it.name.endsWith(".lock") }.forEach { file ->
                 val name = file.relativeTo(looseRefs).invariantSeparatorsPath
                 val sha = file.readText().trim()
                 if (sha.isNotEmpty()) shas[name] = sha
