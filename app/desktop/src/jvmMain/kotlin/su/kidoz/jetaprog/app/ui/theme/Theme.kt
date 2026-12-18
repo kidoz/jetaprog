@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,36 +83,30 @@ private val LightColorScheme =
         onErrorContainer = IntelliJLightColors.error,
     )
 
-// JetBrains Mono is the contract face for the whole IDE, not only the editor.
-// Body/label roles carry the 10-13sp UI scale; mono needs no letter tracking.
+// Set the family on every Material role. Text without a style inherits bodyLarge.
 @Suppress("MagicNumber")
 private val JetaProgTypography: Typography by lazy {
-    val mono = JetaProgFonts.jetBrainsMono
+    val ui = JetaProgFonts.uiFont
     val base = Typography()
+    val body = base.bodyLarge.copy(fontFamily = ui, fontSize = 13.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
+    val secondary = body.copy(fontSize = 12.sp, lineHeight = 18.sp)
+    val label = body.copy(fontWeight = FontWeight.Medium, lineHeight = 18.sp)
     Typography(
-        displayLarge = base.displayLarge.copy(fontFamily = mono),
-        displayMedium = base.displayMedium.copy(fontFamily = mono),
-        displaySmall = base.displaySmall.copy(fontFamily = mono),
-        headlineLarge = base.headlineLarge.copy(fontFamily = mono),
-        headlineMedium = base.headlineMedium.copy(fontFamily = mono),
-        headlineSmall = base.headlineSmall.copy(fontFamily = mono),
-        titleLarge = base.titleLarge.copy(fontFamily = mono, fontSize = 16.sp, lineHeight = 24.sp),
-        titleMedium =
-            base.titleMedium.copy(fontFamily = mono, fontSize = 14.sp, lineHeight = 21.sp, letterSpacing = 0.sp),
-        titleSmall =
-            base.titleSmall.copy(fontFamily = mono, fontSize = 13.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-        bodyLarge =
-            base.bodyLarge.copy(fontFamily = mono, fontSize = 13.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-        bodyMedium =
-            base.bodyMedium.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
-        bodySmall =
-            base.bodySmall.copy(fontFamily = mono, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
-        labelLarge =
-            base.labelLarge.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
-        labelMedium =
-            base.labelMedium.copy(fontFamily = mono, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
-        labelSmall =
-            base.labelSmall.copy(fontFamily = mono, fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.sp),
+        displayLarge = base.displayLarge.copy(fontFamily = ui),
+        displayMedium = base.displayMedium.copy(fontFamily = ui),
+        displaySmall = base.displaySmall.copy(fontFamily = ui),
+        headlineLarge = base.headlineLarge.copy(fontFamily = ui),
+        headlineMedium = base.headlineMedium.copy(fontFamily = ui),
+        headlineSmall = base.headlineSmall.copy(fontFamily = ui),
+        titleLarge = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+        titleMedium = body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+        titleSmall = body.copy(fontWeight = FontWeight.SemiBold),
+        bodyLarge = body,
+        bodyMedium = secondary,
+        bodySmall = secondary.copy(lineHeight = 16.sp),
+        labelLarge = label,
+        labelMedium = label.copy(fontSize = 12.sp, lineHeight = 16.sp),
+        labelSmall = label.copy(fontSize = 11.sp, lineHeight = 14.sp),
     )
 }
 
@@ -133,8 +128,7 @@ private fun jetaProgScrollbarStyle(palette: IntelliJPalette): ScrollbarStyle =
  *
  * Supplies a Material color scheme derived from the design tokens, publishes
  * the active [IntelliJPalette] through [LocalIntelliJColors] so custom
- * composables render on-palette, sets JetBrains Mono as the default typeface
- * so `Text` calls without an explicit `fontFamily` still render on-contract,
+ * composables render on-palette, uses Inter for the interface,
  * styles desktop scrollbars from the scrollbar tokens, and draws every context
  * menu, the text fields' included, on the popup chrome.
  */

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.North
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.South
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -3343,7 +3344,7 @@ private fun ToolbarChip(
         Text(
             text = label,
             color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 12.sp,
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
@@ -3392,7 +3393,7 @@ private fun ToolbarAction(
                 modifier = Modifier.size(16.dp),
             )
             if (showLabel) {
-                Text(text = label, color = contentColor, fontSize = 12.sp)
+                Text(text = label, color = contentColor, style = MaterialTheme.typography.labelLarge)
             }
             if (badge > 0) {
                 Box(
@@ -3448,7 +3449,7 @@ private fun SearchEverywhereField(
             Text(
                 text = "Search Everywhere",
                 color = LocalIntelliJColors.current.textMuted,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelLarge,
             )
             Box(
                 modifier =

@@ -409,8 +409,8 @@ private fun IntelliJTab(
                 text = label,
                 modifier = Modifier.widthIn(max = labelLimit),
                 color = textColor,
-                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

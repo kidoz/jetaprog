@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -163,9 +162,7 @@ private fun ToolWindowHeaderContent(
         Text(
             text = title,
             color = colors.textPrimary,
-            fontFamily = JetaProgFonts.codeFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -325,7 +322,7 @@ internal fun ToolWindowPath(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalIntelliJColors.current
-    val style = TextStyle(fontFamily = JetaProgFonts.codeFont, fontSize = fontSize)
+    val style = TextStyle(fontFamily = JetaProgFonts.uiFont, fontSize = fontSize)
     val measurer = rememberTextMeasurer()
     val name = path.trimEnd('/').substringAfterLast('/')
     TooltipArea(

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -214,7 +215,7 @@ private fun ConfigurationDropdown(
                     } else {
                         LocalIntelliJColors.current.textLink
                     },
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -337,7 +338,7 @@ private fun ConfigurationMenuItem(
             Text(
                 text = configuration.displayName(),
                 color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontStyle = if (configuration.isTemporary) FontStyle.Italic else FontStyle.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -349,7 +350,7 @@ private fun ConfigurationMenuItem(
                 Text(
                     text = subtitle,
                     color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -401,7 +402,7 @@ private fun ActionMenuItem(
         Text(
             text = text,
             color = textColor,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
         )
     }
 }

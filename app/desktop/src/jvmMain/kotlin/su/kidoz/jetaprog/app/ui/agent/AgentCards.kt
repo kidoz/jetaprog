@@ -307,7 +307,7 @@ internal fun CodeBlock(
     Text(
         text = text,
         color = tint ?: LocalIntelliJColors.current.textSecondary,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         fontFamily = JetaProgFonts.codeFont,
         modifier =
             modifier
@@ -524,7 +524,7 @@ private fun DiffLineRow(
         Text(
             text = line.text,
             color = textColor,
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             fontFamily = JetaProgFonts.codeFont,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

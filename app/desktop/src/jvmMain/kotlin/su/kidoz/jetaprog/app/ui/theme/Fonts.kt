@@ -15,20 +15,19 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import java.awt.GraphicsEnvironment
 
-/**
- * JetBrains Mono font family for code editing.
- *
- * JetBrains Mono is a typeface designed specifically for developers.
- * Features:
- * - Increased height for better readability
- * - Clear distinction between similar characters (0/O, 1/l/I)
- * - Curated ligatures for code readability
- * - Optimized for reduced eye strain
- *
- * License: SIL Open Font License 1.1
- * Source: https://www.jetbrains.com/mono/
- */
+/** Bundled fonts keep the interface and code grids independent of the host font list. */
 public object JetaProgFonts {
+    public val uiFont: FontFamily by lazy {
+        FontFamily(
+            Font("fonts/Inter-Regular.ttf"),
+            Font("fonts/Inter-Medium.ttf", weight = FontWeight.Medium),
+            Font("fonts/Inter-SemiBold.ttf", weight = FontWeight.SemiBold),
+            Font("fonts/Inter-Bold.ttf", weight = FontWeight.Bold),
+            Font("fonts/Inter-Italic.ttf", style = FontStyle.Italic),
+            Font("fonts/Inter-BoldItalic.ttf", weight = FontWeight.Bold, style = FontStyle.Italic),
+        )
+    }
+
     /**
      * JetBrains Mono font family for code editing.
      */

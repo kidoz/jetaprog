@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
@@ -62,7 +61,6 @@ public fun SettingRow(
                     text = label,
                     color = LocalIntelliJColors.current.textPrimary,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
                 )
                 description?.let {
                     Text(
@@ -92,7 +90,7 @@ public fun SettingSection(
         Text(
             text = title,
             color = LocalIntelliJColors.current.textSecondary,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             modifier = Modifier.padding(bottom = Spacing.sm.dp),
         )
         content()
@@ -151,13 +149,13 @@ internal class SettingLayers(
                 Text(
                     "Overridden by ${override.key.displayName} · ${field.read(override.value)}",
                     color = colors.warning,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                 )
             } else if (!field.overrides(raw) && origin != null) {
                 Text(
                     "Using ${field.read(shown)} from ${origin.displayName}",
                     color = colors.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                 )
             }
         }

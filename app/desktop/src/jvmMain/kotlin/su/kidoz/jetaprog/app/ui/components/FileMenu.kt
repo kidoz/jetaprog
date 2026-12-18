@@ -123,7 +123,7 @@ internal fun MenuBarItem(
         Text(
             text = text,
             color = colors.textPrimary,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             modifier =
                 Modifier
                     .onSizeChanged { height = it.height }

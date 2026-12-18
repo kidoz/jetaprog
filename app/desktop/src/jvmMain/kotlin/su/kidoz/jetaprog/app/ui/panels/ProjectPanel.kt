@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,7 +78,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -895,7 +895,7 @@ private fun ProjectTreeNode(
                             else -> LocalIntelliJColors.current.treeForeground
                         },
                     fontSize = 13.sp,
-                    fontWeight = if (isRoot) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (isRoot) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -955,10 +955,7 @@ private fun InlineNameEditor(
         onValueChange = { name = it },
         singleLine = true,
         textStyle =
-            TextStyle(
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 13.sp,
-            ),
+            MaterialTheme.typography.bodyLarge.copy(color = LocalIntelliJColors.current.textPrimary),
         cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
         modifier =
             Modifier

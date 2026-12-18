@@ -650,7 +650,7 @@ private fun UnifiedDiffLineRow(
         Text(
             text = line.sign.toString().trim(),
             color = diffSignColor(line.kind, palette),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontFamily = JetaProgFonts.codeFont,
             modifier = Modifier.width(Dimensions.gitDiffSignWidth.dp),
             maxLines = 1,
@@ -658,7 +658,7 @@ private fun UnifiedDiffLineRow(
         Text(
             text = annotated.ifEmpty { AnnotatedString(" ") },
             color = diffTextColor(line.kind, palette),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontFamily = JetaProgFonts.codeFont,
             maxLines = 1,
             modifier = Modifier.weight(1f).horizontalScroll(horizontalScroll).padding(end = Spacing.sm.dp),
@@ -781,7 +781,7 @@ private fun DiffRow(
         Text(
             text = line.sign.toString().trim(),
             color = diffSignColor(line.kind, palette),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontFamily = JetaProgFonts.codeFont,
             modifier = Modifier.width(Dimensions.gitDiffSignWidth.dp),
             maxLines = 1,
@@ -789,7 +789,7 @@ private fun DiffRow(
         Text(
             text = styled.ifEmpty { AnnotatedString(" ") },
             color = diffTextColor(line.kind, palette),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontFamily = JetaProgFonts.codeFont,
             maxLines = 1,
             modifier = Modifier.weight(1f).horizontalScroll(horizontalScroll).padding(end = Spacing.sm.dp),

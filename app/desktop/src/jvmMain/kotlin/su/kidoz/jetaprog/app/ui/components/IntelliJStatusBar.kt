@@ -267,7 +267,7 @@ private fun MemoryChip() {
             tint = LocalIntelliJColors.current.textSecondary,
             modifier = Modifier.size(13.dp),
         )
-        Text(text = label, color = LocalIntelliJColors.current.statusBarForeground, fontSize = 11.sp)
+        Text(text = label, color = LocalIntelliJColors.current.statusBarForeground, fontSize = 12.sp)
     }
 }
 
@@ -310,7 +310,7 @@ private fun StatusBarItem(
         Text(
             text = text,
             color = LocalIntelliJColors.current.statusBarForeground,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -300,7 +300,6 @@ private fun BrandHeader() {
                 text = "2026.1 · Desktop",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 10.sp,
-                fontFamily = JetaProgFonts.jetBrainsMono,
             )
         }
     }
@@ -343,7 +342,6 @@ private fun RailItem(
             text = entry.label,
             color = contentColor,
             fontSize = if (muted) 12.sp else 13.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -625,7 +623,6 @@ private fun RecentRow(
                 color = LocalIntelliJColors.current.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                fontFamily = JetaProgFonts.jetBrainsMono,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -646,7 +643,6 @@ private fun RecentRow(
                 text = relativeTime(project.lastOpenedEpochMillis, nowEpochMillis),
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 12.sp,
-                fontFamily = JetaProgFonts.jetBrainsMono,
             )
         }
         var menuAnchorPx by remember { mutableStateOf(0) }
@@ -750,7 +746,6 @@ internal fun ProjectTile(
             color = Color.White,
             fontSize = if (compact) 12.sp else 15.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
     }
 }
@@ -804,14 +799,12 @@ private fun PluginsPane(
             color = LocalIntelliJColors.current.textPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.xs.dp))
         Text(
             text = "$enabledCount of ${BundledPluginCatalog.plugins.size} bundled plugins enabled",
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.lg.dp))
         LazyColumn(
@@ -839,13 +832,11 @@ private fun PluginsPane(
                                     LocalIntelliJColors.current.textDisabled
                                 },
                             fontSize = 13.sp,
-                            fontFamily = JetaProgFonts.jetBrainsMono,
                         )
                         Text(
                             text = plugin.description,
                             color = LocalIntelliJColors.current.textMuted,
                             fontSize = 11.sp,
-                            fontFamily = JetaProgFonts.jetBrainsMono,
                         )
                     }
                     Text(
@@ -893,14 +884,12 @@ private fun CustomizePane(
             color = LocalIntelliJColors.current.textPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.lg.dp))
         Text(
             text = "Color theme",
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 13.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.sm.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
@@ -969,7 +958,6 @@ private fun LearnPane(
             color = LocalIntelliJColors.current.textPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.lg.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
@@ -994,7 +982,6 @@ private fun LearnPane(
             text = "Essential shortcuts",
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 13.sp,
-            fontFamily = JetaProgFonts.jetBrainsMono,
         )
         Spacer(Modifier.height(Spacing.sm.dp))
         LazyColumn(
@@ -1015,7 +1002,6 @@ private fun LearnPane(
                         text = tip.action,
                         color = LocalIntelliJColors.current.textPrimary,
                         fontSize = 12.sp,
-                        fontFamily = JetaProgFonts.jetBrainsMono,
                         modifier = Modifier.weight(1f),
                     )
                     Text(

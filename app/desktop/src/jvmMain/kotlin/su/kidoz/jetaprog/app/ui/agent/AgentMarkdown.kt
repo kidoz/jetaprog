@@ -1,12 +1,12 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -34,8 +34,8 @@ internal fun AgentMarkdown(
         LocalRestoredMarkdown.current[markdown]
             ?: rememberMarkdownState(content = markdown, retainState = true).state.collectAsState().value
 
-    val body = TextStyle(color = colors.textPrimary, fontSize = 13.sp)
-    val code = TextStyle(color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
+    val body = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary, fontSize = 14.sp, lineHeight = 21.sp)
+    val code = body.copy(fontFamily = JetaProgFonts.codeFont, fontSize = 13.sp)
 
     SelectionContainer {
         Markdown(
@@ -51,8 +51,8 @@ internal fun AgentMarkdown(
                 ),
             typography =
                 markdownTypography(
-                    h1 = body.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-                    h2 = body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                    h1 = body.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+                    h2 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
                     h3 = body.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                     h4 = body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     h5 = body.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
@@ -64,7 +64,7 @@ internal fun AgentMarkdown(
                     list = body,
                     table = body,
                     code = code,
-                    inlineCode = code.copy(fontSize = 13.sp),
+                    inlineCode = code,
                     quote = body.copy(color = colors.textSecondary, fontStyle = FontStyle.Italic),
                     textLink =
                         TextLinkStyles(

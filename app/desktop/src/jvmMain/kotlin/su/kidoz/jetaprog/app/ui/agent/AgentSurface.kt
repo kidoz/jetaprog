@@ -102,7 +102,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1166,7 +1165,8 @@ private fun UserTurnView(
                 Text(
                     turn.text,
                     color = LocalIntelliJColors.current.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
                     softWrap = true,
                     modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                 )
@@ -1945,7 +1945,8 @@ private fun AgentComposer(
                                 else -> "Ask a follow-up, @ for files, / for commands"
                             },
                         color = colors.textMuted,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
                     )
                 }
                 BasicTextField(
@@ -1957,10 +1958,10 @@ private fun AgentComposer(
                         dispatch(AgentIntent.SetComposerInput(it.text, it.selection.start, it.selection.end, editId))
                     },
                     textStyle =
-                        TextStyle(
+                        MaterialTheme.typography.bodyLarge.copy(
                             color = colors.textPrimary,
-                            fontSize = 13.sp,
-                            fontFamily = JetaProgFonts.codeFont,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp,
                         ),
                     cursorBrush = SolidColor(colors.accent),
                     singleLine = false,

@@ -144,7 +144,7 @@ public fun BranchSelector(
             Text(
                 text = branchName,
                 color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 12.sp,
+                style = if (opensUp) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -344,7 +344,7 @@ private fun BranchSearchField(
                     TextStyle(
                         color = palette.textPrimary,
                         fontSize = 12.sp,
-                        fontFamily = JetaProgFonts.codeFont,
+                        fontFamily = JetaProgFonts.uiFont,
                     ),
                 cursorBrush = SolidColor(palette.accent),
                 modifier =

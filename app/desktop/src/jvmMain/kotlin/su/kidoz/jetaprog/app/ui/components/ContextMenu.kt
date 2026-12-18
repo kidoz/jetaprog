@@ -385,7 +385,7 @@ private fun ContextMenuRow(
                     ideEntry?.isDestructive == true -> palette.error
                     else -> palette.textPrimary
                 },
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -402,7 +402,7 @@ private fun ContextMenuRow(
             Text(
                 text = shortcut,
                 color = if (entry.enabled) palette.textMuted else palette.textDisabled,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
             )
         }
