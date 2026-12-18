@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ViewColumn
@@ -90,6 +91,7 @@ public fun VcsMainArea(
     onOpenFile: ((String) -> Unit)? = null,
     onCopyHash: ((String) -> Unit)? = null,
     onReturnToEditor: (() -> Unit)? = null,
+    onShowChanges: (() -> Unit)? = null,
     onOpenProject: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
@@ -153,7 +155,11 @@ public fun VcsMainArea(
     val extension = target?.path?.substringAfterLast('.', "") ?: ""
 
     Column(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+        if (onShowChanges != null) {
+            IntelliJButton("Back to changes", onClick = onShowChanges)
+        }
         DiffHeader(
+            onReturn = onReturnToEditor,
             target = target,
             additions = review.additions,
             deletions = review.deletions,
@@ -319,6 +325,7 @@ private fun NewFileDiffColumn(
 @Composable
 @Suppress("LongParameterList")
 private fun DiffHeader(
+    onReturn: (() -> Unit)?,
     target: DiffTarget?,
     additions: Int,
     deletions: Int,
@@ -342,6 +349,13 @@ private fun DiffHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
+        onReturn?.let {
+            su.kidoz.jetaprog.app.ui.components.ToolWindowButton(
+                androidx.compose.material.icons.Icons.Default.ChevronLeft,
+                it,
+                "Return to editor",
+            )
+        }
         if (target == null) {
             Text(text = "Version Control", color = palette.textSecondary, fontSize = 13.sp)
             return@Row

@@ -128,6 +128,7 @@ public fun GitPanel(
     onSaveOpenDocuments: suspend () -> Boolean = { true },
     onOpenFile: ((String) -> Unit)? = null,
     onGitignoreUpdated: (() -> Unit)? = null,
+    onPreview: () -> Unit = {},
 ) {
     val snapshot = viewModel.state.collectAsState()
     // Typing in the commit editor and loading patch text need no changes tree update.
@@ -176,6 +177,13 @@ public fun GitPanel(
         selectionAnchor = selectionAnchor?.let(::retained)
     }
 
+    LaunchedEffect(state.selected) {
+        val key = state.selected?.selectionKey()
+        if (key != null && selectionAnchor == null && selectedKeys.isEmpty()) {
+            selectionAnchor = key
+            selectedKeys = setOf(key)
+        }
+    }
     val grouped = state.changesViewMode == GitChangesViewMode.DIRECTORY_TREE
     val stagedTree = rememberChangeTree(state.staged, grouped, collapsedDirectories)
     val unstagedTree = rememberChangeTree(trackedUnstaged, grouped, collapsedDirectories)
@@ -236,6 +244,7 @@ public fun GitPanel(
             }
         if (!extend) selectionAnchor = key
         viewModel.select(change)
+        if (!toggle && !extend) onPreview()
     }
     val selection = remember(changes, selectedKeys) { GitChangeSelection(selectedKeys, changes) }
     val requestRollback: (List<GitChange>) -> Unit = { targets ->
@@ -915,7 +924,7 @@ private fun ChangeRow(
                                 }
                             }
                         }
-                    }.clickable {
+                    }.clickable(onClickLabel = "Preview changes to ${change.path}") {
                         val modifiers = clickModifiers
                         clickModifiers = PointerKeyboardModifiers()
                         onClick(modifiers.isCtrlPressed || modifiers.isMetaPressed, modifiers.isShiftPressed)

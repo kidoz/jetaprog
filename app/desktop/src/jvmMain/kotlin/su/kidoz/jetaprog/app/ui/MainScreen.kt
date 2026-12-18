@@ -714,6 +714,14 @@ private fun MainScreenContent(
         narrowWorkspace && selectedActivityItem in SIDEBAR_PANEL_ITEMS &&
             !(selectedActivityItem == ActivityBarItem.VCS && compactDiff) &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
+    if (selectedActivityItem == ActivityBarItem.VCS) {
+        LaunchedEffect(gitState.staged, gitState.unstaged) {
+            val state = session.gitViewModel.state.value
+            if (state.selected == null && state.selectedCommit == null) {
+                (state.staged + state.unstaged).singleOrNull()?.let(session.gitViewModel::select)
+            }
+        }
+    }
     val showingEditor =
         !compactTool &&
             selectedActivityItem != ActivityBarItem.VCS &&
@@ -1555,6 +1563,7 @@ private fun MainScreenContent(
                                 ActivityBarItem.VCS -> {
                                     GitPanel(
                                         viewModel = session.gitViewModel,
+                                        onPreview = { if (narrowWorkspace) compactDiff = true },
                                         modifier = panelModifier,
                                         onSaveOpenDocuments = {
                                             session.editorViewModel
@@ -1731,7 +1740,11 @@ private fun MainScreenContent(
                             VcsMainArea(
                                 viewModel = session.gitViewModel,
                                 modifier = Modifier.fillMaxSize(),
-                                onReturnToEditor = revealEditor,
+                                onReturnToEditor = {
+                                    revealEditor()
+                                    editorFocusRequest++
+                                },
+                                onShowChanges = if (compactDiff) ({ compactDiff = false }) else null,
                                 onOpenProject = openProject,
                                 onOpenFile = { relativePath ->
                                     val fullPath = "$currentProjectPath/$relativePath"
