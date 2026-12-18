@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -319,6 +320,7 @@ class DebuggerPanelUiTest {
                         watches,
                         commands::add,
                         Modifier.size(Dimensions.dialogMinWidth.dp, (Dimensions.treeNodeHeight * 4).dp).testTag("list"),
+                        canRefresh = false,
                     )
                 }
             }
@@ -423,6 +425,48 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun refreshIsAvailableForDisabledWatchesOnlyWhenReadyAndShowsTheOneTimeResult() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val disabled = WatchView("slow", "report.Total()", "—", false, enabled = false)
+            val state = mutableStateOf(paused.copy(watches = listOf(disabled) + paused.watches))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("refresh"),
+                    ) {
+                        DebugBottomContent(state.value, commands::add, {}, {})
+                    }
+                }
+            }
+            val button = onNodeWithContentDescription("Refresh watch report.Total()")
+            button.assertIsEnabled().performClick()
+            assertEquals(DebugIntent.RefreshWatch("slow"), commands.single())
+            val pending = disabled.copy(evaluation = WatchEvaluation.PENDING, value = "Evaluating…")
+            state.value = paused.copy(watches = listOf(pending) + paused.watches)
+            button.assertIsNotEnabled()
+            onNodeWithText("Evaluating…").assertIsDisplayed()
+            onNodeWithContentDescription("Refresh watch batch.size").assertIsEnabled()
+            val result = disabled.copy(evaluation = WatchEvaluation.COMPLETE, value = "42")
+            state.value = paused.copy(watches = listOf(result) + paused.watches)
+            onNodeWithContentDescription("Evaluate watch report.Total() automatically").assertIsOff()
+            onNodeWithText("42").assertIsDisplayed()
+            onNodeWithTag("refresh").saveUiArtifacts("refresh-watch-dark")
+            dark.value = false
+            onNodeWithTag("refresh").saveUiArtifacts("refresh-watch-light")
+            button.requestFocus().performKeyInput { pressKey(Key.Enter) }
+            assertEquals(List<DebugIntent>(2) { DebugIntent.RefreshWatch("slow") }, commands)
+            state.value = state.value.copy(pendingCommand = "Stepping…")
+            button.assertIsNotEnabled()
+            state.value = state.value.copy(pendingCommand = null, selectedFrameId = null)
+            button.assertIsNotEnabled()
+        }
+
+    @Test
     fun watchRowsExpandByMouseAndKeyboardAndKeepRemovalOnTheRoot() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -465,6 +509,7 @@ class DebuggerPanelUiTest {
             onNodeWithText("[1]").assertIsDisplayed()
             onNodeWithText("Queue is empty").assertIsDisplayed()
             onNodeWithContentDescription("Remove watch Values").assertDoesNotExist()
+            onNodeWithContentDescription("Refresh watch Values").assertDoesNotExist()
             onNodeWithTag("watches").saveUiArtifacts("watch-tree-dark")
             dark.value = false
             onNodeWithTag("watches").saveUiArtifacts("watch-tree-light")

@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugStatus
+import su.kidoz.jetaprog.app.ui.debug.WatchEvaluation
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
@@ -369,6 +370,89 @@ class DebugViewModelPerformTest {
                 }
                 coVerify(exactly = 3) { session.evaluateWatch(any(), 1) }
                 coVerify(exactly = 1) { client.variables(7) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun manualRefreshEvaluatesOnlyTheRequestedWatchAndReplacesOldChildren() =
+        runTest {
+            val model = pausedModel()
+            val client = session.client
+            val result = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            coEvery { session.evaluateWatch("data", 1) } returns Result.success(result)
+            coEvery { session.evaluateWatch("count", any()) } returns Result.success(EvaluateResponseBody("9"))
+            val delayed = CompletableDeferred<List<DapVariable>>()
+            coEvery { client.variables(7) } coAnswers { Result.success(delayed.await()) }
+            val refresh = DebugIntent.RefreshWatch("data")
+            val expand = DebugIntent.ToggleWatchVariable("data", 7)
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("count"))
+                model.perform(DebugIntent.AddWatch("data"))
+                val loading = launch { model.perform(expand) }
+                runCurrent()
+                val fresh = model.perform(refresh).watches
+                delayed.complete(listOf(DapVariable("old", "1")))
+                loading.join()
+                assertEquals(fresh, model.state.value.watches)
+                assertFalse(
+                    fresh
+                        .last()
+                        .variables
+                        .single()
+                        .expanded,
+                )
+                val disabled = model.perform(DebugIntent.SetWatchEnabled("data", false)).watches
+                val once = model.perform(refresh).watches
+                assertEquals(fresh.last().copy(enabled = false), once.last())
+                coEvery { client.variables(7) } returns Result.success(listOf(DapVariable("new", "2")))
+                val expanded = model.perform(expand).watches.last()
+                assertEquals(listOf("data", "new"), expanded.variables.map { it.name })
+                coVerify(exactly = 1) { session.evaluateWatch("count", 1) }
+                coVerify(exactly = 3) { session.evaluateWatch("data", 1) }
+                frame.value = caller
+                runCurrent()
+                assertEquals(disabled, model.state.value.watches)
+                coVerify(exactly = 0) { session.evaluateWatch("data", 2) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun manualRefreshRejectsDuplicateRequestsAndDropsRepliesAfterResuming() =
+        runTest {
+            val model = pausedModel()
+            val reply = CompletableDeferred<EvaluateResponseBody>()
+            coEvery { session.evaluateWatch("slow", 1) } returns Result.success(EvaluateResponseBody("1"))
+            val refresh = DebugIntent.RefreshWatch("slow")
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("slow"))
+                val idle = model.perform(DebugIntent.SetWatchEnabled("slow", false)).watches
+                coEvery { session.evaluateWatch("slow", 1) } returns Result.failure(IllegalStateException("Try again"))
+                val error = model.perform(refresh).watches.single()
+                assertTrue(error.error)
+                assertFalse(error.enabled)
+                assertEquals("Try again", error.value)
+                coEvery { session.evaluateWatch("slow", 1) } coAnswers { Result.success(reply.await()) }
+                val pending = launch { model.perform(refresh) }
+                runCurrent()
+                val loading =
+                    model.state.value.watches
+                        .single()
+                assertEquals(WatchEvaluation.PENDING, loading.evaluation)
+                assertFalse(loading.error)
+                assertEquals(loading, model.perform(refresh).watches.single())
+                status.value = DebugState.RUNNING
+                runCurrent()
+                reply.complete(EvaluateResponseBody("late"))
+                pending.join()
+                assertEquals(idle, model.state.value.watches)
+                assertEquals(idle, model.perform(refresh).watches)
+                coVerify(exactly = 3) { session.evaluateWatch("slow", 1) }
             } finally {
                 model.dispose()
             }

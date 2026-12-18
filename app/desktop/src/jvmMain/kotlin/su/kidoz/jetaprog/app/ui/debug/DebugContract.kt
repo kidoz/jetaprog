@@ -80,6 +80,18 @@ public data class VarView(
     val failure: String? = null,
 )
 
+/** Evaluation state of a saved expression in the current frame. */
+public enum class WatchEvaluation {
+    /** No evaluation requested in this frame. */
+    IDLE,
+
+    /** Queued or waiting for the debug adapter. */
+    PENDING,
+
+    /** A value or error is available. */
+    COMPLETE,
+}
+
 /** A watch expression and its evaluated value. */
 @Immutable
 public data class WatchView(
@@ -95,6 +107,8 @@ public data class WatchView(
     val variables: List<VarView> = emptyList(),
     /** Whether to evaluate this expression automatically in the selected frame. */
     val enabled: Boolean = true,
+    /** Transient evaluation state, independent of automatic evaluation. */
+    val evaluation: WatchEvaluation = WatchEvaluation.IDLE,
 )
 
 /** A user breakpoint shown in the Breakpoints panel and editor gutter. */
@@ -196,9 +210,13 @@ public data class DebugUiState(
     /** Open Quick Evaluate dialog, or null when closed. */
     val quickEvaluation: QuickEvaluation? = null,
 ) {
+    /** Whether the adapter has a paused frame for on-demand watch evaluation. */
+    public val canRefreshWatches: Boolean
+        get() = status == DebugStatus.PAUSED && selectedFrameId != null && pendingCommand == null
+
     /** True when a .NET frame is selected and ready for an explicit evaluation. */
     public val canEvaluate: Boolean
-        get() = dotNetSession && status == DebugStatus.PAUSED && selectedFrameId != null && pendingCommand == null
+        get() = dotNetSession && canRefreshWatches
 }
 
 /** User intents for the debugger. */
@@ -275,6 +293,11 @@ public sealed interface DebugIntent {
     public data class MoveWatch(
         val id: String,
         val targetId: String,
+    ) : DebugIntent
+
+    /** Evaluate one saved expression in the current frame without changing its preferences. */
+    public data class RefreshWatch(
+        val id: String,
     ) : DebugIntent
 
     /** Enable or disable automatic evaluation of one saved expression. */

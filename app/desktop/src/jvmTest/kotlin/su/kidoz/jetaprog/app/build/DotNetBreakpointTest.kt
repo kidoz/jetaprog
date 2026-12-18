@@ -245,6 +245,11 @@ class DotNetBreakpointTest {
                 assertEquals(listOf("i + 41", "data"), DebugPrefsStore(files, root.path).load().watches)
                 val disabled = model.perform(DebugIntent.SetWatchEnabled("i + 41", false))
                 assertEquals(reordered.watches.last(), disabled.watches.last())
+                val once = model.perform(DebugIntent.RefreshWatch("i + 41"))
+                assertEquals("43", once.watches.first().value)
+                assertFalse(once.watches.first().enabled)
+                assertEquals(disabled.watches.last(), once.watches.last())
+                assertEquals(setOf("i + 41"), DebugPrefsStore(files, root.path).load().disabledWatches)
                 val text = model.perform(DebugIntent.EvaluateExpression("greeting")).quickEvaluation
                 assertTrue(text?.result.orEmpty().contains("Привет"), text.toString())
                 inspectObject(model)

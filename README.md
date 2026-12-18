@@ -198,6 +198,11 @@ result is discarded. Check the box again to evaluate just that watch in the
 paused frame or at the next stop. The project saves each expression and its
 enabled state. Use the close button to remove a watch.
 
+While paused, click **Refresh** beside a watch to evaluate just that expression
+once. This also works when its checkbox is clear. You can inspect the result
+and expand its children until you resume or switch frames. Refresh leaves
+the checkbox unchanged and starts a fresh, collapsed tree.
+
 Double-click a watch, click its pencil icon or focus the row and press **F2**
 to edit it. Press **Enter** to save or **Escape** to cancel. A saved edit
 keeps the watch in place and refreshes its value if enabled and paused.

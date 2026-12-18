@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.app.ui.debug.QuickEvaluation
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.debug.ThreadView
 import su.kidoz.jetaprog.app.ui.debug.VarView
+import su.kidoz.jetaprog.app.ui.debug.WatchEvaluation
 import su.kidoz.jetaprog.app.ui.debug.WatchView
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
@@ -250,6 +251,10 @@ public class DebugViewModel internal constructor(
 
             is DebugIntent.MoveWatch -> {
                 moveWatch(intent.id, intent.targetId)
+            }
+
+            is DebugIntent.RefreshWatch -> {
+                if (session != null) refreshWatch(session, intent.id)
             }
 
             is DebugIntent.SetWatchEnabled -> {
@@ -531,14 +536,19 @@ public class DebugViewModel internal constructor(
         val variables = if (evaluation?.result != null) evaluationTree?.collapsedCopy() else null
         if (variables != null) watchTrees[trimmed] = variables
         val watch =
-            WatchView(
-                trimmed,
-                trimmed,
-                value ?: "—",
-                error = evaluation?.error != null,
-                enabled = enabled,
-                variables = variables?.rows().orEmpty(),
-            )
+            if (value == null) {
+                WatchView(trimmed, trimmed, "—", error = false, enabled = enabled)
+                    .reset(evaluate = enabled && snapshot.selectedFrameId != null)
+            } else {
+                WatchView(
+                    trimmed,
+                    trimmed,
+                    value,
+                    error = evaluation?.error != null,
+                    variables = variables?.rows().orEmpty(),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            }
         _state.update { current ->
             val watches =
                 if (replaceId == null) {
@@ -549,7 +559,7 @@ public class DebugViewModel internal constructor(
             current.copy(watches = watches)
         }
         persist()
-        if (value == null) active?.let { evaluateWatch(it, watch, inspectionId) }
+        if (watch.evaluation == WatchEvaluation.PENDING) active?.let { evaluateWatch(it, watch, inspectionId) }
     }
 
     private suspend fun moveWatch(
@@ -567,6 +577,20 @@ public class DebugViewModel internal constructor(
         persist()
     }
 
+    private suspend fun refreshWatch(
+        session: DebugSession,
+        id: String,
+    ) {
+        val snapshot = state.value
+        if (!snapshot.canRefreshWatches || session.inspectionId != inspectionId) return
+        val watch = snapshot.watches.firstOrNull { it.id == id } ?: return
+        if (watch.evaluation == WatchEvaluation.PENDING) return
+
+        val pending = watch.reset(evaluate = true)
+        replaceWatch(watch, pending)
+        evaluateWatch(session, pending, inspectionId)
+    }
+
     private suspend fun setWatchEnabled(
         id: String,
         enabled: Boolean,
@@ -575,14 +599,21 @@ public class DebugViewModel internal constructor(
         val watch = snapshot.watches.firstOrNull { it.id == id } ?: return
         if (watch.enabled == enabled) return
 
+        val updated = watch.copy(enabled = enabled).reset(evaluate = enabled && snapshot.selectedFrameId != null)
+        replaceWatch(watch, updated)
+        persist()
+        if (enabled) active?.let { evaluateWatch(it, updated, inspectionId) }
+    }
+
+    private fun replaceWatch(
+        watch: WatchView,
+        updated: WatchView,
+    ) {
         // Replacing both the watch and its tree invalidates outstanding evaluation and expansion replies.
-        watchTrees.remove(id)
-        val updated = watch.copy(enabled = enabled).resetForFrame(snapshot.selectedFrameId != null)
+        watchTrees.remove(watch.id)
         _state.update { current ->
             current.copy(watches = current.watches.map { if (it === watch) updated else it })
         }
-        persist()
-        if (enabled) active?.let { evaluateWatch(it, updated, inspectionId) }
     }
 
     private suspend fun removeWatch(id: String) {
@@ -591,10 +622,16 @@ public class DebugViewModel internal constructor(
         persist()
     }
 
-    private fun WatchView.resetForFrame(paused: Boolean): WatchView =
-        copy(value = if (enabled && paused) "Evaluating…" else "—", error = false, variables = emptyList())
+    private fun WatchView.reset(evaluate: Boolean): WatchView =
+        copy(
+            value = if (evaluate) "Evaluating…" else "—",
+            evaluation = if (evaluate) WatchEvaluation.PENDING else WatchEvaluation.IDLE,
+            error = false,
+            variables = emptyList(),
+        )
 
-    private fun DebugUiState.resetWatches(paused: Boolean): List<WatchView> = watches.map { it.resetForFrame(paused) }
+    private fun DebugUiState.resetWatches(paused: Boolean): List<WatchView> =
+        watches.map { it.reset(evaluate = it.enabled && paused) }
 
     private fun refreshWatches(session: DebugSession) {
         val watches = _state.value.watches.filter { it.enabled }
@@ -611,19 +648,20 @@ public class DebugViewModel internal constructor(
         watch: WatchView,
         request: Long,
     ) {
-        if (!watch.enabled) return
+        if (watch.evaluation != WatchEvaluation.PENDING) return
         val frame = state.value.selectedFrameId ?: return
         if (session !== active || request != session.inspectionId || state.value.watches.none { it === watch }) return
         val result = session.evaluateWatch(watch.expr, frame)
         if (session !== active || request != session.inspectionId || state.value.watches.none { it === watch }) return
+        val completed = watch.copy(evaluation = WatchEvaluation.COMPLETE)
         val evaluated =
             result.fold(
                 onSuccess = { body ->
                     val variables = body.variableTree(watch.expr)
                     if (variables != null) watchTrees[watch.id] = variables
-                    watch.copy(value = body.result, error = false, variables = variables?.rows().orEmpty())
+                    completed.copy(value = body.result, error = false, variables = variables?.rows().orEmpty())
                 },
-                onFailure = { watch.copy(value = it.message ?: "Evaluation failed", error = true) },
+                onFailure = { completed.copy(value = it.message ?: "Evaluation failed", error = true) },
             )
         _state.update { state ->
             state.copy(watches = state.watches.map { if (it === watch) evaluated else it })

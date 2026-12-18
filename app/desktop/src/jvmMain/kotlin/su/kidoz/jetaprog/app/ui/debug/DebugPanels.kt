@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
@@ -921,7 +922,7 @@ private fun WatchesPanel(
     }
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("WATCHES")
-        WatchList(state.watches, dispatch, Modifier.weight(1f))
+        WatchList(state.watches, dispatch, Modifier.weight(1f), canRefresh = state.canRefreshWatches)
         Row(
             modifier =
                 Modifier
@@ -986,11 +987,15 @@ private fun WatchesPanel(
     }
 }
 
+private val WatchView.showValue: Boolean
+    get() = enabled || evaluation != WatchEvaluation.IDLE
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WatchRow(
     w: WatchView,
     dispatch: (DebugIntent) -> Unit,
+    canRefresh: Boolean,
     onEdit: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -1003,7 +1008,7 @@ internal fun WatchRow(
             modifier = Modifier.weight(1f),
             tooltip = {
                 Text(
-                    if (w.enabled) "${w.expr} = ${w.value.debugPreview()}" else "${w.expr} (Disabled)",
+                    if (w.showValue) "${w.expr} = ${w.value.debugPreview()}" else "${w.expr} (Disabled)",
                     color = colors.textPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.popupChrome().padding(Spacing.sm.dp),
@@ -1016,7 +1021,13 @@ internal fun WatchRow(
                 WatchValue(w, onEdit)
             }
         }
-        if (w.enabled && root == null) InspectValue(w.expr, w.value)
+        if (w.showValue && root == null) InspectValue(w.expr, w.value)
+        ToolWindowButton(
+            Icons.Default.Refresh,
+            { dispatch(DebugIntent.RefreshWatch(w.id)) },
+            "Refresh watch ${w.expr}",
+            enabled = canRefresh && w.evaluation != WatchEvaluation.PENDING,
+        )
         ToolWindowButton(Icons.Default.Edit, onEdit, "Edit watch ${w.expr} (F2)")
         ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
     }
@@ -1050,12 +1061,12 @@ private fun WatchValue(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (w.enabled) Text(" = ", color = colors.textMuted, fontSize = 12.sp)
+                if (w.showValue) Text(" = ", color = colors.textMuted, fontSize = 12.sp)
                 Text(
-                    if (w.enabled) w.value.debugPreview() else " (Disabled)",
+                    if (w.showValue) w.value.debugPreview() else " (Disabled)",
                     color =
                         when {
-                            !w.enabled -> colors.textMuted
+                            !w.showValue -> colors.textMuted
                             w.error -> colors.error
                             else -> colors.debugVarNumber
                         },

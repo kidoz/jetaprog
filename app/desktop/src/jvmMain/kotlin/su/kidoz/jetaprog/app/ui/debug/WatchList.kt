@@ -76,6 +76,7 @@ internal fun WatchList(
     watches: List<WatchView>,
     dispatch: (DebugIntent) -> Unit,
     modifier: Modifier,
+    canRefresh: Boolean,
 ) {
     val list = rememberLazyListState()
     val ids = watches.map { it.id }
@@ -142,7 +143,7 @@ internal fun WatchList(
                                 modifier = if (ids.size > 1) Modifier else Modifier.padding(start = inset),
                             )
                         }
-                        WatchRow(watch, dispatch) { editingId = watch.id }
+                        WatchRow(watch, dispatch, canRefresh) { editingId = watch.id }
                     }
                 }
             }
