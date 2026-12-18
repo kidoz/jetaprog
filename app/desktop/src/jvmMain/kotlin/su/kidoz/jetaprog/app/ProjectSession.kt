@@ -78,6 +78,7 @@ import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
 import su.kidoz.jetaprog.app.navigation.SessionIndex
 import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
+import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.PYTHON_ID
@@ -340,6 +341,8 @@ public class ProjectSession(
         SessionIndex(
             sessionScope,
             scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
+            clearIfIdle = kotlinSymbolIndex::clearIfIdle,
+            hasExternalFiles = { kotlinSymbolIndex.hasIndexedFiles },
             update = { path ->
                 if (indexableFile(path)) kotlinSymbolIndex.indexFile(path) else kotlinSymbolIndex.removeFile(path)
             },
@@ -409,6 +412,7 @@ public class ProjectSession(
         SessionIndex(
             sessionScope,
             scan = { workspaceSymbolIndexService.indexWorkspace(projectPath) },
+            clearIfIdle = workspaceSymbolIndex::clearIfIdle,
             update = { path ->
                 if (indexableFile(
                         path,
@@ -1217,6 +1221,7 @@ public class ProjectSession(
         // Keep editor gutter VCS markers in sync with the active document and git state
         sessionScope.launch { observeGitLineMarkers() }
         sessionScope.launch { observeProjectFileEvents() }
+        sessionScope.launch { monitorIndexPressure(workspaceIndex, kotlinIndex) }
         sessionScope.launch { observeAgentCheckEdits() }
 
         // Keep the plugin editor surface aligned with tab switches initiated by the UI.

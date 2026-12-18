@@ -11,6 +11,7 @@ import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Index of Kotlin symbols for a project.
@@ -23,10 +24,26 @@ public class KotlinSymbolIndex(
     private val prepareRead: suspend (String?) -> Unit = {},
 ) {
     private val mutex = Mutex()
+    private val active = AtomicInteger()
+
+    private inline fun <T> accessing(block: () -> T): T {
+        active.incrementAndGet()
+        try {
+            return block()
+        } finally {
+            active.decrementAndGet()
+        }
+    }
+
+    /** Direct updates from the embedded server can populate a file before any project query. */
+    @Volatile
+    public var hasIndexedFiles: Boolean = false
+        private set
+
     private var indexedRoot: String? = null
-    private val symbolsByFile = mutableMapOf<String, List<KotlinSymbol>>()
-    private val symbolsByName = mutableMapOf<String, MutableList<KotlinSymbol>>()
-    private val symbolsByFqName = mutableMapOf<String, KotlinSymbol>()
+    private var symbolsByFile = mutableMapOf<String, List<KotlinSymbol>>()
+    private var symbolsByName = mutableMapOf<String, MutableList<KotlinSymbol>>()
+    private var symbolsByFqName = mutableMapOf<String, KotlinSymbol>()
 
     /**
      * Indexes all Kotlin files in a directory.
@@ -52,34 +69,52 @@ public class KotlinSymbolIndex(
      * Indexes a single Kotlin file.
      */
     public suspend fun indexFile(filePath: String): Unit =
-        withContext(Dispatchers.IO) {
-            if (fileSystem.extension(filePath) !in KOTLIN_EXTENSIONS) return@withContext
-            val canonical = fileSystem.canonicalize(filePath).getOrNull() ?: return@withContext
-            val root = indexedRoot
-            if (root != null && !isCanonicalPathInside(root, canonical)) {
-                removeFile(filePath)
-                return@withContext
-            }
-            if (!fileSystem.isFile(canonical)) return@withContext
-
-            val content = fileSystem.readText(canonical).getOrNull() ?: return@withContext
-            val symbols = parseSymbols(content, filePath)
-
-            mutex.withLock {
-                // Remove old symbols from this file
-                symbolsByFile[filePath]?.forEach { symbol ->
-                    symbolsByName[symbol.name]?.remove(symbol)
-                    if (symbolsByFqName[symbol.fqName] == symbol) symbolsByFqName.remove(symbol.fqName)
+        accessing {
+            withContext(Dispatchers.IO) {
+                if (fileSystem.extension(filePath) !in KOTLIN_EXTENSIONS) return@withContext
+                val canonical = fileSystem.canonicalize(filePath).getOrNull() ?: return@withContext
+                val root = indexedRoot
+                if (root != null && !isCanonicalPathInside(root, canonical)) {
+                    removeFile(filePath)
+                    return@withContext
                 }
+                if (!fileSystem.isFile(canonical)) return@withContext
 
-                // Add new symbols
-                symbolsByFile[filePath] = symbols
-                symbols.forEach { symbol ->
-                    symbolsByName.getOrPut(symbol.name) { mutableListOf() }.add(symbol)
-                    symbolsByFqName[symbol.fqName] = symbol
+                val content = fileSystem.readText(canonical).getOrNull() ?: return@withContext
+                val symbols = parseSymbols(content, filePath)
+
+                mutex.withLock {
+                    // Remove old symbols from this file
+                    symbolsByFile[filePath]?.forEach { symbol ->
+                        symbolsByName[symbol.name]?.remove(symbol)
+                        if (symbolsByFqName[symbol.fqName] == symbol) symbolsByFqName.remove(symbol.fqName)
+                    }
+
+                    // Add new symbols
+                    symbolsByFile[filePath] = symbols
+                    hasIndexedFiles = true
+                    symbols.forEach { symbol ->
+                        symbolsByName.getOrPut(symbol.name) { mutableListOf() }.add(symbol)
+                        symbolsByFqName[symbol.fqName] = symbol
+                    }
                 }
             }
         }
+
+    /** Drops all symbol tables without interrupting a lookup or a file refresh. Keeps the root boundary. */
+    public fun clearIfIdle(): Boolean {
+        if (!mutex.tryLock()) return false
+        try {
+            if (active.get() != 0) return false
+            symbolsByFile = mutableMapOf()
+            hasIndexedFiles = false
+            symbolsByName = mutableMapOf()
+            symbolsByFqName = mutableMapOf()
+            return true
+        } finally {
+            mutex.unlock()
+        }
+    }
 
     /**
      * Removes all symbols of [filePath] (when the file was deleted or moved).
@@ -87,6 +122,7 @@ public class KotlinSymbolIndex(
     public suspend fun removeFile(filePath: String): Unit =
         mutex.withLock {
             val removed = symbolsByFile.remove(filePath) ?: return@withLock
+            hasIndexedFiles = symbolsByFile.isNotEmpty()
             removed.forEach { symbol ->
                 symbolsByName[symbol.name]?.let { list ->
                     list.remove(symbol)
@@ -99,10 +135,11 @@ public class KotlinSymbolIndex(
     private suspend fun <T> read(
         path: String? = null,
         block: () -> T,
-    ): T {
-        prepareRead(path)
-        return mutex.withLock { block() }
-    }
+    ): T =
+        accessing {
+            prepareRead(path)
+            mutex.withLock { block() }
+        }
 
     /**
      * Finds symbols by name.

@@ -21,12 +21,23 @@ public class InMemorySymbolIndex(
     private val prepareRead: suspend (String?) -> Unit = {},
 ) : SymbolIndex {
     private val lock = Any()
+    private var readers = 0
+
+    // Preparation can suspend. Track the gap between populating a scope and copying out its results.
+    private inline fun <T> read(block: () -> T): T {
+        synchronized(lock) { readers++ }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) { readers-- }
+        }
+    }
 
     // Primary storage: file path -> list of symbols
-    private val fileToSymbols = mutableMapOf<String, MutableList<IndexedSymbol>>()
+    private var fileToSymbols = mutableMapOf<String, MutableList<IndexedSymbol>>()
 
     // Secondary index: lowercase name -> list of symbols (for fast name lookup)
-    private val nameIndex = mutableMapOf<String, MutableList<IndexedSymbol>>()
+    private var nameIndex = mutableMapOf<String, MutableList<IndexedSymbol>>()
 
     // Listeners for index changes
     private val listeners = mutableListOf<SymbolIndexListener>()
@@ -48,33 +59,102 @@ public class InMemorySymbolIndex(
     override suspend fun findByName(
         name: String,
         scope: SearchScope,
-    ): List<IndexedSymbol> {
-        prepare(scope)
-        val lowerName = name.lowercase()
-        return synchronized(lock) {
-            (nameIndex[lowerName]?.toList() ?: emptyList())
-                .filter { it.name.equals(name, ignoreCase = true) }
-                .filter { matchesScope(it, scope) }
+    ): List<IndexedSymbol> =
+        read {
+            prepare(scope)
+            val lowerName = name.lowercase()
+            synchronized(lock) {
+                (nameIndex[lowerName]?.toList() ?: emptyList())
+                    .filter { it.name.equals(name, ignoreCase = true) }
+                    .filter { matchesScope(it, scope) }
+            }
         }
-    }
 
     override suspend fun findByPrefix(
         prefix: String,
         scope: SearchScope,
         limit: Int,
-    ): List<IndexedSymbol> {
-        if (prefix.isEmpty()) return emptyList()
+    ): List<IndexedSymbol> =
+        read {
+            if (prefix.isEmpty()) return@read emptyList()
 
-        prepare(scope)
-        val lowerPrefix = prefix.lowercase()
-        val results = mutableListOf<IndexedSymbol>()
+            prepare(scope)
+            val lowerPrefix = prefix.lowercase()
+            val results = mutableListOf<IndexedSymbol>()
 
-        synchronized(lock) {
-            // Search through name index entries that start with the prefix
-            for ((key, symbols) in nameIndex) {
-                if (key.startsWith(lowerPrefix)) {
+            synchronized(lock) {
+                // Search through name index entries that start with the prefix
+                for ((key, symbols) in nameIndex) {
+                    if (key.startsWith(lowerPrefix)) {
+                        for (symbol in symbols.toList()) {
+                            if (matchesScope(symbol, scope)) {
+                                results.add(symbol)
+                                if (results.size >= limit) {
+                                    return results
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            results
+        }
+
+    override suspend fun findByPattern(
+        pattern: String,
+        scope: SearchScope,
+        limit: Int,
+        kinds: Set<NavigationSymbolKind>?,
+    ): List<IndexedSymbolMatch> =
+        read {
+            if (pattern.isEmpty() || limit <= 0) return@read emptyList()
+
+            prepare(scope)
+            val matcher = PatternMatcher(pattern)
+            val results = mutableListOf<IndexedSymbolMatch>()
+            val active = if (scope == SearchScope.FILE) activeFileProvider() else null
+            val open = if (scope == SearchScope.OPEN_FILES) openFilesProvider() else null
+            synchronized(lock) {
+                // Even the last declaration can outrank the current page.
+                for ((path, symbols) in fileToSymbols) {
+                    if (scope == SearchScope.FILE && path != active) continue
+                    if (open != null && path !in open) continue
+                    for (i in symbols.indices) {
+                        val symbol = symbols[i]
+                        if (kinds != null && symbol.kind !in kinds) continue
+                        if (results.size == limit && !matcher.canReach(symbol, results.last().score)) continue
+                        val score = matcher.score(symbol.name, symbol.lowerName)
+                        if (score < 0) continue
+                        if (results.size == limit) {
+                            val last = results.last()
+                            if (score < last.score || (score == last.score && symbol.name >= last.symbol.name)) continue
+                        }
+                        val match = IndexedSymbolMatch(symbol, score, emptyList())
+                        // Insert after equal names to keep declaration order stable.
+                        var index = results.size
+                        while (index > 0 && match < results[index - 1]) index--
+                        results.add(index, match)
+                        if (results.size > limit) results.removeAt(limit)
+                    }
+                }
+            }
+            results.map { it.copy(matchRanges = checkNotNull(matcher.match(it.symbol.name)).ranges) }
+        }
+
+    override suspend fun findByKind(
+        kind: NavigationSymbolKind,
+        scope: SearchScope,
+        limit: Int,
+    ): List<IndexedSymbol> =
+        read {
+            prepare(scope)
+            val results = mutableListOf<IndexedSymbol>()
+
+            synchronized(lock) {
+                for ((_, symbols) in fileToSymbols) {
                     for (symbol in symbols.toList()) {
-                        if (matchesScope(symbol, scope)) {
+                        if (symbol.kind == kind && matchesScope(symbol, scope)) {
                             results.add(symbol)
                             if (results.size >= limit) {
                                 return results
@@ -83,84 +163,21 @@ public class InMemorySymbolIndex(
                     }
                 }
             }
+
+            results
         }
 
-        return results
-    }
-
-    override suspend fun findByPattern(
-        pattern: String,
-        scope: SearchScope,
-        limit: Int,
-        kinds: Set<NavigationSymbolKind>?,
-    ): List<IndexedSymbolMatch> {
-        if (pattern.isEmpty() || limit <= 0) return emptyList()
-
-        prepare(scope)
-        val matcher = PatternMatcher(pattern)
-        val results = mutableListOf<IndexedSymbolMatch>()
-        val active = if (scope == SearchScope.FILE) activeFileProvider() else null
-        val open = if (scope == SearchScope.OPEN_FILES) openFilesProvider() else null
-        synchronized(lock) {
-            // Even the last declaration can outrank the current page.
-            for ((path, symbols) in fileToSymbols) {
-                if (scope == SearchScope.FILE && path != active) continue
-                if (open != null && path !in open) continue
-                for (i in symbols.indices) {
-                    val symbol = symbols[i]
-                    if (kinds != null && symbol.kind !in kinds) continue
-                    if (results.size == limit && !matcher.canReach(symbol, results.last().score)) continue
-                    val score = matcher.score(symbol.name, symbol.lowerName)
-                    if (score < 0) continue
-                    if (results.size == limit) {
-                        val last = results.last()
-                        if (score < last.score || (score == last.score && symbol.name >= last.symbol.name)) continue
-                    }
-                    val match = IndexedSymbolMatch(symbol, score, emptyList())
-                    // Insert after equal names to keep declaration order stable.
-                    var index = results.size
-                    while (index > 0 && match < results[index - 1]) index--
-                    results.add(index, match)
-                    if (results.size > limit) results.removeAt(limit)
-                }
-            }
-        }
-        return results.map { it.copy(matchRanges = checkNotNull(matcher.match(it.symbol.name)).ranges) }
-    }
-
-    override suspend fun findByKind(
-        kind: NavigationSymbolKind,
-        scope: SearchScope,
-        limit: Int,
-    ): List<IndexedSymbol> {
-        prepare(scope)
-        val results = mutableListOf<IndexedSymbol>()
-
-        synchronized(lock) {
-            for ((_, symbols) in fileToSymbols) {
-                for (symbol in symbols.toList()) {
-                    if (symbol.kind == kind && matchesScope(symbol, scope)) {
-                        results.add(symbol)
-                        if (results.size >= limit) {
-                            return results
-                        }
-                    }
-                }
-            }
+    override suspend fun getFileSymbols(filePath: String): List<IndexedSymbol> =
+        read {
+            prepareRead(filePath)
+            synchronized(lock) { fileToSymbols[filePath]?.sortedBy { it.offset }.orEmpty() }
         }
 
-        return results
-    }
-
-    override suspend fun getFileSymbols(filePath: String): List<IndexedSymbol> {
-        prepareRead(filePath)
-        return synchronized(lock) { fileToSymbols[filePath]?.sortedBy { it.offset }.orEmpty() }
-    }
-
-    override suspend fun getIndexedFiles(): List<String> {
-        prepareRead(null)
-        return synchronized(lock) { fileToSymbols.keys.toList() }
-    }
+    override suspend fun getIndexedFiles(): List<String> =
+        read {
+            prepareRead(null)
+            synchronized(lock) { fileToSymbols.keys.toList() }
+        }
 
     override fun indexFile(
         filePath: String,
@@ -213,10 +230,18 @@ public class InMemorySymbolIndex(
         }
     }
 
+    /** Releases the backing tables only when no lookup is preparing or reading results. */
+    public fun clearIfIdle(): Boolean =
+        synchronized(lock) {
+            if (readers != 0) return false
+            clear()
+            true
+        }
+
     override fun clear() {
         synchronized(lock) {
-            fileToSymbols.clear()
-            nameIndex.clear()
+            fileToSymbols = mutableMapOf()
+            nameIndex = mutableMapOf()
 
             // Notify listeners
             for (listener in listeners.toList()) {

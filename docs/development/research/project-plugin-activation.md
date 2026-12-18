@@ -74,6 +74,40 @@ share each scan, and canceling a query leaves the scan available to other
 callers. Subsequent file events maintain the populated indexes. The debugger,
 build tools and indexes are session-scoped once loaded. They are released at
 project close. The 30-second idle timer applies to plugins and Python tools.
+### Symbol indexes under memory pressure
+
+[The pressure monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
+checks JVM heap usage every ten seconds while the project has cached symbols.
+Two consecutive samples at or above 80% of the maximum heap trigger a check
+for idle indexes. These initial thresholds leave room for short allocation
+spikes. The monitor never requests garbage collection.
+
+The workspace and Kotlin indexes qualify independently after one minute
+without a lookup. Scans, active readers and file updates prevent eviction.
+The next high sample retries busy indexes. Each release drops symbol tables,
+file caches and the completed scan. Full indexes disappear from the loaded
+features list in **Settings → Plugins**. The editor keeps open documents and
+the Kotlin semantic analyzer separate from these tables.
+
+The first lookup after release may take longer. A file-scoped lookup reads
+only the requested file. Concurrent project queries share a new scan of the
+current files, including changes made while the index was unloaded.
+
+#### Local heap measurement
+
+A temporary JVM test on 18 December 2026 populated 50,000 workspace symbols
+directly in memory across 1,000 paths and parsed 10,000 Kotlin classes from
+100 local files. It requested garbage collection before both heap readings,
+waited 180 ms each time, and forced both eligible indexes to release their
+tables between readings. It checked the counts after every rebuild and
+verified that both indexes returned zero symbols after release.
+
+After one warmup, the three paired measurements showed about 21.8 MiB less
+used heap. Rebuilding took 61, 42 and 46 ms. This measures the synthetic
+tables only. A real workspace also incurs file traversal and symbol extraction
+costs. The pressure thresholds are provisional. The regression tests below
+simulate the pressure signal and time without forcing garbage collection.
+
 
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionFeaturesTest' --tests '*SessionIndexTest'

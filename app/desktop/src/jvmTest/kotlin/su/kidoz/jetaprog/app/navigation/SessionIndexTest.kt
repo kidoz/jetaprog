@@ -1,21 +1,149 @@
 package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
+import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
+import su.kidoz.jetaprog.editor.navigation.index.IndexedSymbol
+import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
+    @Test
+    fun onlySustainedPressureReleasesIdleIndexesAndRebuildsOnce() =
+        runTest {
+            var walks = 0
+            var releases = 0
+            var samples = 0
+            var pressure = false
+            val index =
+                SessionIndex(backgroundScope, { walks++ }, {}, {
+                    releases++
+                    true
+                }, testScheduler.timeSource)
+            backgroundScope.launch {
+                monitorIndexPressure(index) {
+                    samples++
+                    pressure
+                }
+            }
+            assertFalse(heapUnderPressure(799, 1000))
+            assertTrue(heapUnderPressure(800, 1000))
+            assertFalse(heapUnderPressure(0, -1))
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertEquals(0, samples)
+            index.prepare(null)
+            advanceTimeBy(2.minutes)
+            runCurrent()
+            assertTrue(index.started)
+            pressure = true
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            pressure = false
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            assertEquals(0, releases)
+            pressure = true
+            advanceTimeBy(20.seconds)
+            runCurrent()
+            assertEquals(1, releases)
+            assertFalse(index.resident)
+            assertFalse(index.started)
+            val one = async { index.prepare(null) }
+            val two = async { index.prepare(null) }
+            one.await()
+            two.await()
+            assertEquals(2, walks)
+            advanceTimeBy(50.seconds)
+            runCurrent()
+            assertEquals(1, releases)
+            index.prepare(null)
+            advanceTimeBy(50.seconds)
+            runCurrent()
+            assertTrue(index.started)
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            assertEquals(2, releases)
+        }
+
+    @Test
+    fun fileCacheCanBeReleasedWithoutStartingAWorkspaceWalk() =
+        runTest {
+            val updates = mutableListOf<String>()
+            val index = SessionIndex(backgroundScope, { error("Unexpected scan") }, { updates.add(it) }, { true })
+            index.prepare("Open.java")
+            assertFalse(index.started)
+            assertTrue(index.releaseIfIdle(Duration.ZERO))
+            assertFalse(index.releaseIfIdle(Duration.ZERO))
+            index.changed("Open.java")
+            assertEquals(1, updates.size)
+            index.prepare("Open.java")
+            assertEquals(2, updates.size)
+        }
+
+    @Test
+    fun readersHoldTheTablesUntilResultsHaveBeenCopied() =
+        runTest {
+            val resume = CompletableDeferred<Unit>()
+            val workspace = InMemorySymbolIndex(prepareRead = { resume.await() })
+            val kotlin = KotlinSymbolIndex(prepareRead = { resume.await() })
+            val symbol = IndexedSymbol("Demo", "Demo", NavigationSymbolKind.CLASS, "Demo.java", 0)
+            workspace.indexFile("Demo.java", listOf(symbol))
+            val symbols = async { workspace.findByName("Demo") }
+            val classes = async { kotlin.findByName("Demo") }
+            runCurrent()
+            assertFalse(workspace.clearIfIdle())
+            assertFalse(kotlin.clearIfIdle())
+            classes.cancelAndJoin()
+            assertTrue(kotlin.clearIfIdle())
+            resume.complete(Unit)
+            assertEquals(listOf(symbol), symbols.await())
+            assertTrue(workspace.clearIfIdle())
+            assertEquals(0, workspace.fileCount)
+            assertEquals(0, workspace.symbolCount)
+            assertTrue(workspace.findByName("Demo").isEmpty())
+        }
+
+    @Test
+    fun idleCheckSkipsFileUpdatesAndRetriesWhenTheBackingIndexIsBusy() =
+        runTest {
+            val updated = CompletableDeferred<Unit>()
+            var ready = false
+            val index = SessionIndex(backgroundScope, {}, { updated.await() }, { ready })
+            index.prepare(null)
+            val update = async { index.changed("New.kt") }
+            runCurrent()
+            ready = true
+            assertFalse(index.releaseIfIdle(Duration.ZERO))
+            updated.complete(Unit)
+            update.await()
+            ready = false
+            assertFalse(index.releaseIfIdle(Duration.ZERO))
+            assertTrue(index.started)
+            ready = true
+            assertTrue(index.releaseIfIdle(Duration.ZERO))
+        }
+
     @Test
     fun changesOnlyTouchRequestedFilesUntilTheFirstWorkspaceQuery() =
         runTest {
             var walks = 0
             val updates = mutableListOf<String>()
-            val index = SessionIndex(backgroundScope, { walks++ }, { updates.add(it) })
+            val index = SessionIndex(backgroundScope, { walks++ }, { updates.add(it) }, { true })
             index.changed("Unseen.java")
             index.prepare("Open.java")
             index.prepare("Open.java")
@@ -45,10 +173,12 @@ class SessionIndexTest {
                         finish.await()
                     },
                     update = { updates.add(it) },
+                    clearIfIdle = { true },
                 )
             val first = async { index.prepare(null) }
             scanning.await()
             first.cancelAndJoin()
+            assertFalse(index.releaseIfIdle(Duration.ZERO))
             val second = async { index.prepare(null) }
             val change = async { index.changed("Updated.kt") }
             assertTrue(updates.isEmpty())

@@ -17,6 +17,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 class SessionFeaturesTest {
     @Test
@@ -66,6 +67,38 @@ class SessionFeaturesTest {
             assertTrue(session.workspaceIndex.started)
             assertTrue(session.kotlinIndex.started)
             assertEquals(listOf("Workspace index", "Kotlin index"), session.loadedFeatures())
+        }
+
+    @Test
+    fun pressureEvictionDropsOldSymbolsAndRebuildsEachIndexIndependently() =
+        withProject({ root ->
+            root.resolve("Old.kt").writeText("class SampleOld")
+            root.resolve("Sample.java").writeText("class SampleBefore {}")
+            root
+        }) { session, root ->
+            assertEquals(2, session.searchIndexedSymbols("Sample", 20).size)
+            assertTrue(session.workspaceIndex.releaseIfIdle(Duration.ZERO))
+            assertTrue(session.kotlinIndex.started)
+            assertEquals(listOf("Kotlin index"), session.loadedFeatures())
+            assertTrue(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertTrue(
+                session.pluginReports
+                    .first()
+                    .loadedFeatures
+                    .isEmpty(),
+            )
+            assertTrue(root.resolve("Old.kt").delete())
+            root.resolve("New.kt").writeText("class SampleNew")
+            val java = root.resolve("Sample.java")
+            java.writeText("class SampleAfter {}")
+            val structure = session.navigationService.getFileStructure(java.path)
+            assertTrue(structure.any { it.target.name == "SampleAfter" })
+            assertFalse(session.workspaceIndex.started)
+            assertFalse(session.kotlinIndex.started)
+            val rebuilt = session.searchIndexedSymbols("Sample", 20)
+            assertEquals(setOf("SampleNew", "SampleAfter"), rebuilt.map { it.name }.toSet())
+            assertTrue(session.workspaceIndex.started)
+            assertTrue(session.kotlinIndex.started)
         }
 
     @Test
