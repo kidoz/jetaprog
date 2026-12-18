@@ -1,12 +1,14 @@
 package su.kidoz.jetaprog.settings.storage
 
 import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.settings.DefaultSettingsService
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 import su.kidoz.jetaprog.settings.model.Theme
 import java.io.File
@@ -44,6 +46,36 @@ class JvmSettingsStorageTest {
                 assertTrue(storage.save(SettingsScope.WORKSPACE, settings, project.absolutePath).isSuccess)
                 assertEquals(settings, storage.load(SettingsScope.WORKSPACE, project.absolutePath).getOrThrow())
                 assertTrue(File(project, ".jetaprog/settings.json").isFile)
+            }
+        }
+
+    @Test
+    fun ideUserAndExplicitWorkspaceSizeSurviveRestartAndInherit() =
+        runTest {
+            withIdeHome { home ->
+                val project = home.resolve("project").apply { mkdir() }
+                val previous = System.setProperty("user.home", home.path)
+                try {
+                    suspend fun restart() =
+                        DefaultSettingsService(JvmSettingsStorage()).also { it.initialize(project.path) }
+                    val service = restart()
+                    service.updateAppearance(SettingsScope.IDE) { copy(fontSize = 19) }.getOrThrow()
+                    assertEquals(19, restart().getCurrentSettings().appearance.fontSize)
+                    service.updateAppearance(SettingsScope.USER) { copy(fontSize = 18) }.getOrThrow()
+                    service.updateAppearance(SettingsScope.WORKSPACE) { copy(fontSize = 16) }.getOrThrow()
+                    service.updateAppearance(SettingsScope.WORKSPACE) { copy(fontSize = 14) }.getOrThrow()
+                    val reopened = restart()
+                    assertEquals(14, reopened.getCurrentSettings().appearance.fontSize)
+                    assertTrue(project.resolve(".jetaprog/settings.json").readText().contains("appearance.fontSize"))
+                    reopened
+                        .updateSettings(
+                            SettingsScope.WORKSPACE,
+                        ) { SettingField.FONT_SIZE.inherit(this) }
+                        .getOrThrow()
+                    assertEquals(18, restart().getCurrentSettings().appearance.fontSize)
+                } finally {
+                    System.setProperty("user.home", previous)
+                }
             }
         }
 

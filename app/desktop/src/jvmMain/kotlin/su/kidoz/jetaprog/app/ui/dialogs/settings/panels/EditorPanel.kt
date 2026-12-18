@@ -23,6 +23,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.model.EditorSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 
 /**
  * Panel for editor settings.
@@ -42,6 +43,7 @@ public fun EditorPanel(
         // Tabs & Indentation section
         SettingSection(title = "TABS & INDENTATION") {
             SettingRow(
+                field = SettingField.TAB_SIZE,
                 label = "Tab Size",
                 description = "Number of spaces per tab",
             ) {
@@ -57,6 +59,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.USE_TABS,
                 label = "Indentation Style",
                 description = "Use spaces or tabs for indentation",
             ) {
@@ -95,6 +98,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.MAX_LINE_LENGTH,
                 label = "Max Line Length",
                 description = "Show indicator at column (0 = disabled)",
             ) {
@@ -113,6 +117,7 @@ public fun EditorPanel(
         // Display section
         SettingSection(title = "DISPLAY") {
             SettingRow(
+                field = SettingField.SHOW_LINE_NUMBERS,
                 label = "Show Line Numbers",
                 description = "Display line numbers in the gutter",
             ) {
@@ -124,6 +129,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.WORD_WRAP,
                 label = "Word Wrap",
                 description = "Wrap long lines at the viewport edge",
             ) {
@@ -135,6 +141,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.SHOW_WHITESPACE,
                 label = "Show Whitespace",
                 description = "Display whitespace characters (spaces, tabs)",
             ) {
@@ -146,6 +153,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.HIGHLIGHT_CURRENT_LINE,
                 label = "Highlight Current Line",
                 description = "Highlight the line with the cursor",
             ) {
@@ -159,6 +167,7 @@ public fun EditorPanel(
 
         SettingSection(title = "CODE FOLDING") {
             SettingRow(
+                field = SettingField.COLLAPSE_IMPORTS_BY_DEFAULT,
                 label = "Collapse imports by default",
                 description = "Display import and include blocks on one line",
             ) {
@@ -173,6 +182,7 @@ public fun EditorPanel(
         // Editing section
         SettingSection(title = "EDITING") {
             SettingRow(
+                field = SettingField.BRACKET_MATCHING,
                 label = "Bracket Matching",
                 description = "Highlight matching brackets",
             ) {
@@ -184,6 +194,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.AUTO_CLOSE_BRACKETS,
                 label = "Auto-Close Brackets",
                 description = "Automatically close brackets and quotes",
             ) {
@@ -198,6 +209,7 @@ public fun EditorPanel(
         // Save Actions section
         SettingSection(title = "SAVE ACTIONS") {
             SettingRow(
+                field = SettingField.AUTO_SAVE,
                 label = "Auto-Save",
                 description = "Automatically save files after a delay",
             ) {
@@ -210,6 +222,7 @@ public fun EditorPanel(
 
             if (settings.autoSave) {
                 SettingRow(
+                    field = SettingField.AUTO_SAVE_DELAY_MS,
                     label = "Auto-Save Delay",
                     description = "Delay in milliseconds before saving",
                 ) {
@@ -226,6 +239,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.TRIM_TRAILING_WHITESPACE,
                 label = "Trim Trailing Whitespace",
                 description = "Remove trailing whitespace when saving",
             ) {
@@ -237,6 +251,7 @@ public fun EditorPanel(
             }
 
             SettingRow(
+                field = SettingField.INSERT_FINAL_NEWLINE,
                 label = "Insert Final Newline",
                 description = "Ensure files end with a newline",
             ) {

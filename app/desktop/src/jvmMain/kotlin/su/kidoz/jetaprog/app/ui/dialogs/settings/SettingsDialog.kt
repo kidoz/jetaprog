@@ -60,7 +60,9 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingLayers
 import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.LocalSettingTarget
+import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingLayers
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.AppearancePanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.EditorPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
@@ -186,8 +188,11 @@ public fun SettingsDialog(
 
                     // Right: Settings panel
                     if (!narrow || !showCategories) {
-                        CompositionLocalProvider(LocalSettingTarget provides state.selectedSubItem) {
-                            key(state.selectedCategory, state.selectedSubItem) {
+                        CompositionLocalProvider(
+                            LocalSettingTarget provides state.selectedSubItem,
+                            LocalSettingLayers provides SettingLayers(state, onIntent),
+                        ) {
+                            key(state.activeScope, state.selectedCategory, state.selectedSubItem) {
                                 SettingsPanel(
                                     state = state,
                                     onIntent = onIntent,
@@ -413,14 +418,14 @@ private fun SettingsPanel(
         when (state.selectedCategory) {
             SettingsCategory.APPEARANCE -> {
                 AppearancePanel(
-                    settings = state.effectiveSettings.appearance,
+                    settings = (LocalSettingLayers.current?.shown ?: state.effectiveSettings).appearance,
                     onIntent = onIntent,
                 )
             }
 
             SettingsCategory.EDITOR -> {
                 EditorPanel(
-                    settings = state.effectiveSettings.editor,
+                    settings = (LocalSettingLayers.current?.shown ?: state.effectiveSettings).editor,
                     onIntent = onIntent,
                 )
             }

@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
+import su.kidoz.jetaprog.settings.model.SettingField
 
 /**
  * ViewModel for the Settings dialog.
@@ -79,90 +80,98 @@ public class SettingsViewModel(
                 handleClearSearch()
             }
 
+            is SettingsIntent.Inherit -> {
+                updateState {
+                    copy(pendingChanges = intent.field.inherit(effectiveSettings), hasUnsavedChanges = true)
+                }
+            }
+
             // Appearance settings
             is SettingsIntent.SetTheme -> {
-                updateAppearance { copy(theme = intent.theme) }
+                updateAppearance(SettingField.THEME) { copy(theme = intent.theme) }
             }
 
             is SettingsIntent.SetFontFamily -> {
-                updateAppearance { copy(fontFamily = intent.fontFamily) }
+                updateAppearance(SettingField.FONT_FAMILY) { copy(fontFamily = intent.fontFamily) }
             }
 
             is SettingsIntent.SetFontSize -> {
-                updateAppearance { copy(fontSize = intent.size) }
+                updateAppearance(SettingField.FONT_SIZE) { copy(fontSize = intent.size) }
             }
 
             is SettingsIntent.SetLineHeight -> {
-                updateAppearance { copy(lineHeight = intent.height) }
+                updateAppearance(SettingField.LINE_HEIGHT) { copy(lineHeight = intent.height) }
             }
 
             is SettingsIntent.SetUiScale -> {
-                updateAppearance { copy(uiScale = intent.scale) }
+                updateAppearance(SettingField.UI_SCALE) { copy(uiScale = intent.scale) }
             }
 
             is SettingsIntent.SetShowToolbarLabels -> {
-                updateAppearance { copy(showToolbarLabels = intent.show) }
+                updateAppearance(SettingField.SHOW_TOOLBAR_LABELS) { copy(showToolbarLabels = intent.show) }
             }
 
             is SettingsIntent.SetCompactMode -> {
-                updateAppearance { copy(compactMode = intent.compact) }
+                updateAppearance(SettingField.COMPACT_MODE) { copy(compactMode = intent.compact) }
             }
 
             // Editor settings
             is SettingsIntent.SetTabSize -> {
-                updateEditor { copy(tabSize = intent.size) }
+                updateEditor(SettingField.TAB_SIZE) { copy(tabSize = intent.size) }
             }
 
             is SettingsIntent.SetUseTabs -> {
-                updateEditor { copy(useTabs = intent.useTabs) }
+                updateEditor(SettingField.USE_TABS) { copy(useTabs = intent.useTabs) }
             }
 
             is SettingsIntent.SetShowLineNumbers -> {
-                updateEditor { copy(showLineNumbers = intent.show) }
+                updateEditor(SettingField.SHOW_LINE_NUMBERS) { copy(showLineNumbers = intent.show) }
             }
 
             is SettingsIntent.SetWordWrap -> {
-                updateEditor { copy(wordWrap = intent.wrap) }
+                updateEditor(SettingField.WORD_WRAP) { copy(wordWrap = intent.wrap) }
             }
 
             is SettingsIntent.SetCollapseImportsByDefault -> {
-                updateEditor { copy(collapseImportsByDefault = intent.collapse) }
+                updateEditor(
+                    SettingField.COLLAPSE_IMPORTS_BY_DEFAULT,
+                ) { copy(collapseImportsByDefault = intent.collapse) }
             }
 
             is SettingsIntent.SetShowWhitespace -> {
-                updateEditor { copy(showWhitespace = intent.show) }
+                updateEditor(SettingField.SHOW_WHITESPACE) { copy(showWhitespace = intent.show) }
             }
 
             is SettingsIntent.SetHighlightCurrentLine -> {
-                updateEditor { copy(highlightCurrentLine = intent.highlight) }
+                updateEditor(SettingField.HIGHLIGHT_CURRENT_LINE) { copy(highlightCurrentLine = intent.highlight) }
             }
 
             is SettingsIntent.SetBracketMatching -> {
-                updateEditor { copy(bracketMatching = intent.match) }
+                updateEditor(SettingField.BRACKET_MATCHING) { copy(bracketMatching = intent.match) }
             }
 
             is SettingsIntent.SetAutoCloseBrackets -> {
-                updateEditor { copy(autoCloseBrackets = intent.close) }
+                updateEditor(SettingField.AUTO_CLOSE_BRACKETS) { copy(autoCloseBrackets = intent.close) }
             }
 
             is SettingsIntent.SetAutoSave -> {
-                updateEditor { copy(autoSave = intent.enabled) }
+                updateEditor(SettingField.AUTO_SAVE) { copy(autoSave = intent.enabled) }
             }
 
             is SettingsIntent.SetAutoSaveDelay -> {
-                updateEditor { copy(autoSaveDelayMs = intent.delayMs) }
+                updateEditor(SettingField.AUTO_SAVE_DELAY_MS) { copy(autoSaveDelayMs = intent.delayMs) }
             }
 
             is SettingsIntent.SetTrimTrailingWhitespace -> {
-                updateEditor { copy(trimTrailingWhitespace = intent.trim) }
+                updateEditor(SettingField.TRIM_TRAILING_WHITESPACE) { copy(trimTrailingWhitespace = intent.trim) }
             }
 
             is SettingsIntent.SetInsertFinalNewline -> {
-                updateEditor { copy(insertFinalNewline = intent.insert) }
+                updateEditor(SettingField.INSERT_FINAL_NEWLINE) { copy(insertFinalNewline = intent.insert) }
             }
 
             is SettingsIntent.SetMaxLineLength -> {
-                updateEditor { copy(maxLineLength = intent.length) }
+                updateEditor(SettingField.MAX_LINE_LENGTH) { copy(maxLineLength = intent.length) }
             }
 
             // Language settings
@@ -313,6 +322,7 @@ public class SettingsViewModel(
     }
 
     private inline fun updateAppearance(
+        field: SettingField,
         crossinline update: su.kidoz.jetaprog.settings.model.AppearanceSettings.() ->
         su.kidoz.jetaprog.settings.model.AppearanceSettings,
     ) {
@@ -320,13 +330,14 @@ public class SettingsViewModel(
             val currentSettings = pendingChanges ?: effectiveSettings
             val newAppearance = currentSettings.appearance.update()
             copy(
-                pendingChanges = currentSettings.copy(appearance = newAppearance),
+                pendingChanges = field.pin(currentSettings.copy(appearance = newAppearance)),
                 hasUnsavedChanges = true,
             )
         }
     }
 
     private inline fun updateEditor(
+        field: SettingField,
         crossinline update: su.kidoz.jetaprog.settings.model.EditorSettings.() ->
         su.kidoz.jetaprog.settings.model.EditorSettings,
     ) {
@@ -334,7 +345,7 @@ public class SettingsViewModel(
             val currentSettings = pendingChanges ?: effectiveSettings
             val newEditor = currentSettings.editor.update()
             copy(
-                pendingChanges = currentSettings.copy(editor = newEditor),
+                pendingChanges = field.pin(currentSettings.copy(editor = newEditor)),
                 hasUnsavedChanges = true,
             )
         }
@@ -495,6 +506,7 @@ public class SettingsViewModel(
                         tools = pending.tools,
                         plugins = pending.plugins,
                         keymap = pending.keymap,
+                        explicitDefaults = pending.explicitDefaults,
                         pendingChanges = null,
                         hasUnsavedChanges = false,
                         isLoading = false,
@@ -558,6 +570,7 @@ public class SettingsViewModel(
                 tools = settings.tools,
                 plugins = settings.plugins,
                 keymap = settings.keymap,
+                explicitDefaults = settings.explicitDefaults,
                 pendingChanges = null,
                 hasUnsavedChanges = false,
                 isLoading = false,
@@ -579,6 +592,11 @@ public class SettingsViewModel(
     private suspend fun loadScopeSettings(scope: su.kidoz.jetaprog.settings.SettingsScope) {
         val raw = settingsService.getRawSettings(scope) ?: AllSettings.DEFAULT
         // Finish the load before a subsequent intent can edit the newly selected scope.
+        val others =
+            SettingsScope.entries.filter { it != scope }.associateWith {
+                settingsService.getRawSettings(it) ?: AllSettings.DEFAULT
+            }
+        updateState { copy(otherLayers = others) }
         handleLoadSettings(raw)
     }
 

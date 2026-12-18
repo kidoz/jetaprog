@@ -81,6 +81,8 @@ public data class SettingsState(
      * Pending changes not yet saved.
      */
     val pendingChanges: AllSettings? = null,
+    val explicitDefaults: Set<String> = emptySet(),
+    val otherLayers: Map<SettingsScope, AllSettings> = emptyMap(),
     /**
      * Validation errors keyed by setting path.
      */
@@ -102,6 +104,7 @@ public data class SettingsState(
                 tools = tools,
                 plugins = plugins,
                 keymap = keymap,
+                explicitDefaults = explicitDefaults,
             )
 }
 
@@ -119,6 +122,10 @@ public data class EditingMcpServer(
  * MVI Intents for the Settings dialog.
  */
 public sealed interface SettingsIntent : Intent {
+    public data class Inherit(
+        val field: su.kidoz.jetaprog.settings.model.SettingField,
+    ) : SettingsIntent
+
     // Dialog visibility
     public data object Show : SettingsIntent
 

@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguageDefaults
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.PluginsSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
 
@@ -21,7 +22,7 @@ private val logger = KotlinLogging.logger {}
 /**
  * Default implementation of [SettingsService].
  *
- * Implements layered settings resolution: workspace -> user -> defaults.
+ * Implements layered settings resolution: workspace -> user -> IDE -> defaults.
  */
 public class DefaultSettingsService(
     private val storage: SettingsStorage,
@@ -30,6 +31,7 @@ public class DefaultSettingsService(
     override val projectPath: String?
         get() = _projectPath
 
+    private var ideSettings: AllSettings? = null
     private val userSettingsState = MutableStateFlow<AllSettings?>(null)
     private val workspaceSettingsState = MutableStateFlow<AllSettings?>(null)
     private val resolvedSettingsState = MutableStateFlow(AllSettings.DEFAULT)
@@ -62,7 +64,7 @@ public class DefaultSettingsService(
 
         return storage.save(scope, newSettings, _projectPath).onSuccess {
             when (scope) {
-                SettingsScope.IDE -> logger.debug { "Saved IDE-level settings" }
+                SettingsScope.IDE -> ideSettings = newSettings
                 SettingsScope.USER -> userSettingsState.value = newSettings
                 SettingsScope.WORKSPACE -> workspaceSettingsState.value = newSettings
             }
@@ -75,7 +77,7 @@ public class DefaultSettingsService(
         update: AppearanceSettings.() -> AppearanceSettings,
     ): Result<Unit> =
         updateSettings(scope) {
-            copy(appearance = appearance.update())
+            copy(appearance = appearance.update()).pinChanges(this)
         }
 
     override suspend fun updateEditor(
@@ -83,7 +85,7 @@ public class DefaultSettingsService(
         update: EditorSettings.() -> EditorSettings,
     ): Result<Unit> =
         updateSettings(scope) {
-            copy(editor = editor.update())
+            copy(editor = editor.update()).pinChanges(this)
         }
 
     override suspend fun updateLanguages(
@@ -118,7 +120,7 @@ public class DefaultSettingsService(
             // Reset all categories
             storage.delete(scope, _projectPath).onSuccess {
                 when (scope) {
-                    SettingsScope.IDE -> logger.debug { "Reset IDE-level settings" }
+                    SettingsScope.IDE -> ideSettings = null
                     SettingsScope.USER -> userSettingsState.value = null
                     SettingsScope.WORKSPACE -> workspaceSettingsState.value = null
                 }
@@ -128,18 +130,55 @@ public class DefaultSettingsService(
             // Reset specific category
             updateSettings(scope) {
                 when (category) {
-                    SettingsCategory.APPEARANCE -> copy(appearance = AppearanceSettings.DEFAULT)
-                    SettingsCategory.EDITOR -> copy(editor = EditorSettings.DEFAULT)
-                    SettingsCategory.LANGUAGES -> copy(languages = LanguagesSettings.DEFAULT)
-                    SettingsCategory.TOOLS -> copy(tools = ToolsSettings.DEFAULT)
-                    SettingsCategory.PLUGINS -> copy(plugins = PluginsSettings.DEFAULT)
-                    SettingsCategory.KEYMAP -> copy(keymap = KeymapSettings.DEFAULT)
+                    SettingsCategory.APPEARANCE -> {
+                        copy(
+                            appearance = AppearanceSettings.DEFAULT,
+                            explicitDefaults =
+                                explicitDefaults
+                                    .filterNot {
+                                        it.startsWith("appearance.")
+                                    }.toSet(),
+                        )
+                    }
+
+                    SettingsCategory.EDITOR -> {
+                        copy(
+                            editor = EditorSettings.DEFAULT,
+                            explicitDefaults =
+                                explicitDefaults
+                                    .filterNot {
+                                        it.startsWith("editor.")
+                                    }.toSet(),
+                        )
+                    }
+
+                    SettingsCategory.LANGUAGES -> {
+                        copy(languages = LanguagesSettings.DEFAULT)
+                    }
+
+                    SettingsCategory.TOOLS -> {
+                        copy(tools = ToolsSettings.DEFAULT)
+                    }
+
+                    SettingsCategory.PLUGINS -> {
+                        copy(plugins = PluginsSettings.DEFAULT)
+                    }
+
+                    SettingsCategory.KEYMAP -> {
+                        copy(keymap = KeymapSettings.DEFAULT)
+                    }
                 }
             }
         }
 
     override suspend fun reload(): Result<Unit> =
         runCatching {
+            ideSettings =
+                storage
+                    .load(SettingsScope.IDE, null)
+                    .onFailure {
+                        logger.warn(it) { "Failed to load IDE settings, using defaults" }
+                    }.getOrNull()
             // Load user settings
             storage
                 .load(SettingsScope.USER, null)
@@ -176,154 +215,34 @@ public class DefaultSettingsService(
 
     private fun getScopeSettings(scope: SettingsScope): AllSettings? =
         when (scope) {
-            SettingsScope.IDE -> null
-
-            // IDE-level settings loaded separately
+            SettingsScope.IDE -> ideSettings
             SettingsScope.USER -> userSettingsState.value
-
             SettingsScope.WORKSPACE -> workspaceSettingsState.value
         }
 
-    /**
-     * Resolve settings with layered precedence: workspace -> user -> defaults.
-     *
-     * Each field is resolved independently, allowing workspace settings to
-     * override specific user settings while keeping other user settings.
-     */
     private fun resolveSettings() {
-        val defaults = AllSettings.DEFAULT
-        val user = userSettingsState.value ?: defaults
-        val workspace = workspaceSettingsState.value
-
-        val resolved =
-            if (workspace != null) {
-                // Merge workspace over user over defaults
-                AllSettings(
-                    appearance = mergeAppearance(defaults.appearance, user.appearance, workspace.appearance),
-                    editor = mergeEditor(defaults.editor, user.editor, workspace.editor),
-                    languages = mergeLanguages(defaults.languages, user.languages, workspace.languages),
-                    tools = mergeTools(defaults.tools, user.tools, workspace.tools),
-                    plugins = mergePlugins(defaults.plugins, user.plugins, workspace.plugins),
-                    keymap = mergeKeymap(user.keymap, workspace.keymap),
-                )
-            } else {
-                user
-            }
-
-        resolvedSettingsState.value = resolved
+        val user = merge(ideSettings ?: AllSettings.DEFAULT, userSettingsState.value)
+        resolvedSettingsState.value = merge(user, workspaceSettingsState.value).copy(explicitDefaults = emptySet())
     }
 
-    /**
-     * Merge appearance settings with field-level precedence.
-     *
-     * For each field, use workspace value if it differs from default,
-     * otherwise use user value.
-     */
-    private fun mergeAppearance(
-        defaults: AppearanceSettings,
-        user: AppearanceSettings,
-        workspace: AppearanceSettings,
-    ): AppearanceSettings =
-        AppearanceSettings(
-            theme = if (workspace.theme != defaults.theme) workspace.theme else user.theme,
-            fontFamily = if (workspace.fontFamily != defaults.fontFamily) workspace.fontFamily else user.fontFamily,
-            fontSize = if (workspace.fontSize != defaults.fontSize) workspace.fontSize else user.fontSize,
-            lineHeight = if (workspace.lineHeight != defaults.lineHeight) workspace.lineHeight else user.lineHeight,
-            uiScale = if (workspace.uiScale != defaults.uiScale) workspace.uiScale else user.uiScale,
-            showToolbarLabels =
-                if (workspace.showToolbarLabels != defaults.showToolbarLabels) {
-                    workspace.showToolbarLabels
-                } else {
-                    user.showToolbarLabels
-                },
-            compactMode =
-                if (workspace.compactMode !=
-                    defaults.compactMode
-                ) {
-                    workspace.compactMode
-                } else {
-                    user.compactMode
-                },
+    private fun merge(
+        parent: AllSettings,
+        layer: AllSettings?,
+    ): AllSettings {
+        if (layer == null) return parent
+        val defaults = AllSettings.DEFAULT
+        return SettingField.resolve(layer, parent).copy(
+            languages = mergeLanguages(defaults.languages, parent.languages, layer.languages),
+            tools = mergeTools(defaults.tools, parent.tools, layer.tools),
+            plugins = mergePlugins(defaults.plugins, parent.plugins, layer.plugins),
+            keymap = mergeKeymap(parent.keymap, layer.keymap),
         )
+    }
 
-    /**
-     * Merge editor settings with field-level precedence.
-     */
-    private fun mergeEditor(
-        defaults: EditorSettings,
-        user: EditorSettings,
-        workspace: EditorSettings,
-    ): EditorSettings =
-        EditorSettings(
-            tabSize = if (workspace.tabSize != defaults.tabSize) workspace.tabSize else user.tabSize,
-            useTabs = if (workspace.useTabs != defaults.useTabs) workspace.useTabs else user.useTabs,
-            showLineNumbers =
-                if (workspace.showLineNumbers !=
-                    defaults.showLineNumbers
-                ) {
-                    workspace.showLineNumbers
-                } else {
-                    user.showLineNumbers
-                },
-            wordWrap = if (workspace.wordWrap != defaults.wordWrap) workspace.wordWrap else user.wordWrap,
-            collapseImportsByDefault =
-                if (workspace.collapseImportsByDefault != defaults.collapseImportsByDefault) {
-                    workspace.collapseImportsByDefault
-                } else {
-                    user.collapseImportsByDefault
-                },
-            showWhitespace =
-                if (workspace.showWhitespace !=
-                    defaults.showWhitespace
-                ) {
-                    workspace.showWhitespace
-                } else {
-                    user.showWhitespace
-                },
-            highlightCurrentLine =
-                if (workspace.highlightCurrentLine != defaults.highlightCurrentLine) {
-                    workspace.highlightCurrentLine
-                } else {
-                    user.highlightCurrentLine
-                },
-            bracketMatching =
-                if (workspace.bracketMatching !=
-                    defaults.bracketMatching
-                ) {
-                    workspace.bracketMatching
-                } else {
-                    user.bracketMatching
-                },
-            autoCloseBrackets =
-                if (workspace.autoCloseBrackets != defaults.autoCloseBrackets) {
-                    workspace.autoCloseBrackets
-                } else {
-                    user.autoCloseBrackets
-                },
-            autoSave = if (workspace.autoSave != defaults.autoSave) workspace.autoSave else user.autoSave,
-            autoSaveDelayMs =
-                if (workspace.autoSaveDelayMs !=
-                    defaults.autoSaveDelayMs
-                ) {
-                    workspace.autoSaveDelayMs
-                } else {
-                    user.autoSaveDelayMs
-                },
-            trimTrailingWhitespace =
-                if (workspace.trimTrailingWhitespace != defaults.trimTrailingWhitespace) {
-                    workspace.trimTrailingWhitespace
-                } else {
-                    user.trimTrailingWhitespace
-                },
-            insertFinalNewline =
-                if (workspace.insertFinalNewline != defaults.insertFinalNewline) {
-                    workspace.insertFinalNewline
-                } else {
-                    user.insertFinalNewline
-                },
-            maxLineLength =
-                if (workspace.maxLineLength != defaults.maxLineLength) workspace.maxLineLength else user.maxLineLength,
-        )
+    private fun AllSettings.pinChanges(previous: AllSettings): AllSettings =
+        SettingField.entries.fold(this) { result, field ->
+            if (field.read(previous) == field.read(result)) result else field.pin(result)
+        }
 
     /**
      * Merge languages settings.
@@ -392,9 +311,15 @@ public class DefaultSettingsService(
                         },
                     defaultBuildSystem =
                         workspace.buildSystems.defaultBuildSystem ?: user.buildSystems.defaultBuildSystem,
-                    gradle = workspace.buildSystems.gradle,
-                    meson = workspace.buildSystems.meson,
-                    cmake = workspace.buildSystems.cmake,
+                    gradle =
+                        workspace.buildSystems.gradle.takeUnless { it == defaults.buildSystems.gradle }
+                            ?: user.buildSystems.gradle,
+                    meson =
+                        workspace.buildSystems.meson.takeUnless { it == defaults.buildSystems.meson }
+                            ?: user.buildSystems.meson,
+                    cmake =
+                        workspace.buildSystems.cmake.takeUnless { it == defaults.buildSystems.cmake }
+                            ?: user.buildSystems.cmake,
                 ),
             // Merge maps: user as base, workspace overrides same keys
             mcpServers = user.mcpServers + workspace.mcpServers,

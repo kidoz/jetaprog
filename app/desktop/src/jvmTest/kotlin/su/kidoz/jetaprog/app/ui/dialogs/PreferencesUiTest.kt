@@ -35,6 +35,9 @@ import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -72,6 +75,40 @@ class PreferencesUiTest {
             runOnIdle { assertEquals(SettingsIntent.ClearSearch, actions.last()) }
             search.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
             runOnIdle { assertEquals(SettingsIntent.Cancel, actions.last()) }
+        }
+
+    @Test
+    fun workspaceShowsTheInheritedSizeAndClearsTheFocusedDraftWhenInheriting() =
+        runComposeUiTest {
+            val user = AllSettings.DEFAULT.copy(appearance = AppearanceSettings(fontSize = 18))
+            val state =
+                mutableStateOf(
+                    SettingsState(
+                        isVisible = true,
+                        activeScope = SettingsScope.WORKSPACE,
+                        otherLayers = mapOf(SettingsScope.USER to user),
+                    ),
+                )
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    SettingsDialog(state.value, { action ->
+                        val raw = state.value.effectiveSettings
+                        if (action is SettingsIntent.SetFontSize) {
+                            val updated = raw.copy(appearance = raw.appearance.copy(fontSize = action.size))
+                            state.value = state.value.copy(pendingChanges = SettingField.FONT_SIZE.pin(updated))
+                        } else if (action is SettingsIntent.Inherit) {
+                            state.value = state.value.copy(pendingChanges = action.field.inherit(raw))
+                        }
+                    })
+                }
+            }
+            val field = onNodeWithContentDescription("Font Size")
+            field.assertTextEquals("18").performTextReplacement("14")
+            field.assertTextEquals("14")
+            onNodeWithContentDescription("Inherit Font Size").performClick()
+            field.assertTextEquals("18")
+            onNodeWithText("Using 18 from User").assertIsDisplayed()
+            onNode(isRoot() and hasAnyDescendant(hasText("Using 18 from User"))).saveUiArtifacts("settings-inherited")
         }
 
     @Test

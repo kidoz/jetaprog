@@ -89,6 +89,25 @@ class DefaultSettingsServiceTest {
             assertEquals(Theme.LIGHT, service.getCurrentSettings().appearance.theme)
         }
 
+    @Test
+    fun ideDefaultsAndExplicitWorkspaceValuesSurviveReload() =
+        runTest {
+            val storage = InMemorySettingsStorage()
+            val service = DefaultSettingsService(storage)
+            service.initialize(PROJECT)
+            service.updateAppearance(SettingsScope.IDE) { copy(fontSize = 19) }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(19, service.getCurrentSettings().appearance.fontSize)
+            assertEquals(19, service.getRawSettings(SettingsScope.IDE)?.appearance?.fontSize)
+            service.updateAppearance(SettingsScope.USER) { copy(fontSize = 18) }.getOrThrow()
+            service.updateAppearance(SettingsScope.WORKSPACE) { copy(fontSize = 16) }.getOrThrow()
+            service.updateAppearance(SettingsScope.WORKSPACE) { copy(fontSize = 14) }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(14, service.getCurrentSettings().appearance.fontSize)
+            service.resetToDefaults(SettingsScope.WORKSPACE, SettingsCategory.APPEARANCE).getOrThrow()
+            assertEquals(18, service.getCurrentSettings().appearance.fontSize)
+        }
+
     private companion object {
         const val PROJECT = "/work/project"
         const val GOTO_DECLARATION = "navigation.gotoDeclaration"

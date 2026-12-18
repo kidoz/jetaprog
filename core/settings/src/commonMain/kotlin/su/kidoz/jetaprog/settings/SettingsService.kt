@@ -12,7 +12,7 @@ import su.kidoz.jetaprog.settings.model.ToolsSettings
  * Service for managing application settings.
  *
  * Provides read/write access to settings with automatic layered resolution:
- * workspace settings -> user settings -> defaults.
+ * workspace settings -> user settings -> IDE settings -> defaults.
  */
 public interface SettingsService {
     /**

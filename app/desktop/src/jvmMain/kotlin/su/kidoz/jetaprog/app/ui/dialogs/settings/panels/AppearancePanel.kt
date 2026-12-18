@@ -24,6 +24,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.editorFontNames
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.Theme
 
 /**
@@ -44,6 +45,7 @@ public fun AppearancePanel(
         // Theme section
         SettingSection(title = "THEME") {
             SettingRow(
+                field = SettingField.THEME,
                 label = "Color Theme",
             ) {
                 IntelliJDropdown(
@@ -60,6 +62,7 @@ public fun AppearancePanel(
         // Font section
         SettingSection(title = "FONT") {
             SettingRow(
+                field = SettingField.FONT_FAMILY,
                 label = "Font Family",
                 description = "Installed code font for the editor",
             ) {
@@ -75,6 +78,7 @@ public fun AppearancePanel(
             }
 
             SettingRow(
+                field = SettingField.FONT_SIZE,
                 label = "Font Size",
                 description = "Editor font size (8–72)",
             ) {
@@ -86,6 +90,7 @@ public fun AppearancePanel(
             }
 
             SettingRow(
+                field = SettingField.LINE_HEIGHT,
                 label = "Line Height",
                 description = "Line height multiplier (1–3)",
             ) {
@@ -100,6 +105,7 @@ public fun AppearancePanel(
         // UI Scale section
         SettingSection(title = "UI") {
             SettingRow(
+                field = SettingField.UI_SCALE,
                 label = "UI Scale",
                 description = "Scale factor for the user interface",
             ) {
@@ -114,6 +120,7 @@ public fun AppearancePanel(
             }
 
             SettingRow(
+                field = SettingField.SHOW_TOOLBAR_LABELS,
                 label = "Show Toolbar Labels",
                 description = "Display text labels on toolbar buttons",
             ) {
@@ -125,6 +132,7 @@ public fun AppearancePanel(
             }
 
             SettingRow(
+                field = SettingField.COMPACT_MODE,
                 label = "Compact Mode",
                 description = "Reduce padding for more compact UI",
             ) {

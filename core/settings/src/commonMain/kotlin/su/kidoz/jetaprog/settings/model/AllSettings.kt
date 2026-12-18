@@ -34,6 +34,8 @@ public data class AllSettings(
      * User-customized keyboard shortcuts.
      */
     val keymap: KeymapSettings = KeymapSettings.DEFAULT,
+    /** Explicit choices equal to a built-in default. Older documents inherit those values. */
+    val explicitDefaults: Set<String> = emptySet(),
 ) {
     public companion object {
         /**

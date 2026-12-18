@@ -10,11 +10,13 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingLayers
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
+import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.Theme
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -44,6 +46,7 @@ public class SettingsViewModelScopeTest {
     fun switchingScopeDropsPendingEditsAndLoadsRawScopeValues() =
         runTest {
             val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
             val workspaceRaw =
                 AllSettings.DEFAULT.copy(appearance = AppearanceSettings.DEFAULT.copy(theme = Theme.SYSTEM))
             coEvery { service.getRawSettings(SettingsScope.WORKSPACE) } returns workspaceRaw
@@ -62,9 +65,31 @@ public class SettingsViewModelScopeTest {
         }
 
     @Test
+    fun workspaceCanPinTheDefaultAndResumeInheritingUserFontSize() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
+            coEvery { service.getRawSettings(SettingsScope.USER) } returns
+                AllSettings.DEFAULT.copy(appearance = AppearanceSettings.DEFAULT.copy(fontSize = 19))
+            val viewModel = SettingsViewModel(service)
+
+            fun shownSize() = SettingLayers(viewModel.state.value) {}.shown.appearance.fontSize
+            viewModel.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            viewModel.state.first { !it.isLoading }
+            assertEquals(19, shownSize())
+            val defaultSize = AppearanceSettings.DEFAULT.fontSize
+            viewModel.perform(SettingsIntent.SetFontSize(defaultSize))
+            assertEquals(defaultSize, shownSize())
+            viewModel.perform(SettingsIntent.Inherit(SettingField.FONT_SIZE))
+            assertEquals(19, shownSize())
+            viewModel.dispose()
+        }
+
+    @Test
     fun javaLevelChangesRespectApplyAndCancel() =
         runTest {
             val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
             coEvery { service.getRawSettings(SettingsScope.WORKSPACE) } returns AllSettings.DEFAULT
             coEvery { service.updateSettings(SettingsScope.WORKSPACE, any()) } returns Result.success(Unit)
             val viewModel = SettingsViewModel(service)
@@ -86,6 +111,7 @@ public class SettingsViewModelScopeTest {
     fun openingTheDialogLoadsRawUserScopeValues() =
         runTest {
             val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
             val userRaw =
                 AllSettings.DEFAULT.copy(appearance = AppearanceSettings.DEFAULT.copy(fontSize = 15))
             coEvery { service.getRawSettings(SettingsScope.USER) } returns userRaw

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.controls
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,21 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.settings.SettingsScope
+import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.SettingField
 
 /**
  * A row for displaying a setting with label, description, and control.
@@ -30,6 +41,7 @@ public fun SettingRow(
     label: String,
     description: String? = null,
     modifier: Modifier = Modifier,
+    field: SettingField? = null,
     control: @Composable () -> Unit,
 ) {
     BoxWithConstraints(
@@ -50,15 +62,17 @@ public fun SettingRow(
                     text = label,
                     color = LocalIntelliJColors.current.textPrimary,
                     fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                 )
                 description?.let {
                     Text(
                         text = it,
-                        color = LocalIntelliJColors.current.textMuted,
-                        fontSize = 11.sp,
+                        color = LocalIntelliJColors.current.textSecondary,
+                        fontSize = 12.sp,
                         modifier = Modifier.padding(top = Spacing.xxs.dp),
                     )
                 }
+                if (field != null) LocalSettingLayers.current?.Source(field, label)
             }
             control()
         }
@@ -93,4 +107,62 @@ private fun Modifier.revealSetting(name: String): Modifier {
     val requester = remember { BringIntoViewRequester() }
     LaunchedEffect(name) { requester.bringIntoView() }
     return bringIntoViewRequester(requester).background(LocalIntelliJColors.current.treeSelectionInactive)
+}
+
+internal val LocalSettingLayers = compositionLocalOf<SettingLayers?> { null }
+
+internal class SettingLayers(
+    state: SettingsState,
+    private val onIntent: (SettingsIntent) -> Unit,
+) {
+    private val raw = state.effectiveSettings
+    private val lower = state.otherLayers.filterKeys { it < state.activeScope }.toSortedMap()
+    private val higher = state.otherLayers.filterKeys { it > state.activeScope }.toSortedMap()
+    private val parent = lower.values.fold(AllSettings.DEFAULT) { base, layer -> SettingField.resolve(layer, base) }
+    val shown = SettingField.resolve(raw, parent)
+
+    @Composable
+    fun Source(
+        field: SettingField,
+        label: String,
+    ) {
+        val override = higher.entries.lastOrNull { field.overrides(it.value) }
+        val origin = lower.entries.lastOrNull { field.overrides(it.value) }?.key
+        val colors = LocalIntelliJColors.current
+        if (!field.overrides(raw) && override == null && origin == null) return
+        val focus = LocalFocusManager.current
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+            if (field.overrides(raw)) {
+                Text(
+                    "Inherit",
+                    color = colors.textLink,
+                    fontSize = 12.sp,
+                    modifier =
+                        Modifier
+                            .focusOutline()
+                            .semantics { contentDescription = "Inherit $label" }
+                            .clickable {
+                                focus.clearFocus()
+                                onIntent(SettingsIntent.Inherit(field))
+                            }.padding(vertical = Spacing.xs.dp, horizontal = Spacing.xs.dp),
+                )
+            }
+            if (override != null) {
+                Text(
+                    "Overridden by ${override.key.displayName} · ${field.read(override.value)}",
+                    color = colors.warning,
+                    fontSize = 11.sp,
+                )
+            } else if (!field.overrides(raw) && origin != null) {
+                Text(
+                    "Using ${field.read(shown)} from ${origin.displayName}",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+    }
+
+    private val SettingsScope.displayName: String
+        get() = if (this == SettingsScope.IDE) "IDE" else name.lowercase().replaceFirstChar { it.uppercase() }
 }
