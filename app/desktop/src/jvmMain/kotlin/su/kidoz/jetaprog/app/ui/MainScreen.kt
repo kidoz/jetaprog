@@ -120,6 +120,7 @@ import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
 import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
 import su.kidoz.jetaprog.app.ui.components.WorkspaceSidebar
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
@@ -1279,6 +1280,7 @@ private fun MainScreenContent(
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
             if (!panelOnly) {
                 MainToolbar(
+                    shortcut = ::shortcutLabel,
                     projectName = currentProjectPath.substringAfterLast('/'),
                     canGoBack = navigationState.canGoBack,
                     canGoForward = navigationState.canGoForward,
@@ -3124,6 +3126,7 @@ internal fun MainToolbar(
     onStopConfiguration: () -> Unit,
     onEditConfigurations: () -> Unit,
     onCreateRecommended: () -> Unit,
+    shortcut: (String) -> String? = { null },
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compact = maxWidth < Dimensions.compactToolbarBreakpoint.dp
@@ -3209,6 +3212,8 @@ internal fun MainToolbar(
                                 ToolbarAction(
                                     icon = Icons.Filled.South,
                                     label = "Update",
+                                    shortcut = shortcut(VcsActions.UPDATE),
+                                    branch = branchName,
                                     badge = behind,
                                     onClick = onUpdate,
                                     showLabel = !compact && LocalAppearance.current.showToolbarLabels,
@@ -3217,6 +3222,8 @@ internal fun MainToolbar(
                                 ToolbarAction(
                                     icon = Icons.Filled.North,
                                     label = "Push",
+                                    shortcut = shortcut(VcsActions.PUSH),
+                                    branch = branchName,
                                     badge = ahead,
                                     onClick = onPush,
                                     showLabel = !compact && LocalAppearance.current.showToolbarLabels,
@@ -3229,6 +3236,7 @@ internal fun MainToolbar(
                 SearchEverywhereField(onClick = onSearchEverywhere, compact = compact)
                 ToolbarDivider()
                 RunConfigurationSelector(
+                    shortcut = shortcut,
                     state = configurationState,
                     compact = this@BoxWithConstraints.maxWidth < Dimensions.settingsTreeBreakpoint.dp,
                     onSelect = onSelectConfiguration,
@@ -3310,6 +3318,8 @@ private fun ToolbarChip(
 /** A toolbar text action (icon + label), optionally with a count badge. */
 @Composable
 private fun ToolbarAction(
+    branch: String,
+    shortcut: String?,
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -3319,41 +3329,43 @@ private fun ToolbarAction(
 ) {
     val contentColor =
         if (enabled) LocalIntelliJColors.current.textPrimary else LocalIntelliJColors.current.textDisabled
-    Row(
-        modifier =
-            Modifier
-                .height(Dimensions.chipHeight.dp)
-                .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                .focusOutline()
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = if (showLabel) null else label,
-            tint = if (enabled) LocalIntelliJColors.current.textSecondary else contentColor,
-            modifier = Modifier.size(16.dp),
-        )
-        if (showLabel) {
-            Text(text = label, color = contentColor, fontSize = 12.sp)
-        }
-        if (badge > 0) {
-            Box(
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(LocalIntelliJColors.current.accent)
-                        .padding(horizontal = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = badge.toString(),
-                    color = LocalIntelliJColors.current.background,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+    ToolWindowTooltip(listOfNotNull("$label · $branch", shortcut).joinToString("  ")) {
+        Row(
+            modifier =
+                Modifier
+                    .height(Dimensions.chipHeight.dp)
+                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                    .focusOutline()
+                    .clickable(enabled = enabled, onClick = onClick)
+                    .padding(horizontal = Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = if (showLabel) null else label,
+                tint = if (enabled) LocalIntelliJColors.current.textSecondary else contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+            if (showLabel) {
+                Text(text = label, color = contentColor, fontSize = 12.sp)
+            }
+            if (badge > 0) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(LocalIntelliJColors.current.accent)
+                            .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = badge.toString(),
+                        color = LocalIntelliJColors.current.background,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
