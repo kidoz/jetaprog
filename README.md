@@ -9,11 +9,14 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.20-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose Multiplatform](https://img.shields.io/badge/Compose-1.12.1-4285F4.svg?logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/compose-multiplatform/)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational.svg)](#installation)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational.svg)](#getting-started)
 
 > **Status:** under active development. The core editor, language services, build integration,
 > plugin system, debugging (DAP), and Git integration are working; the plugin marketplace
 > and third-party plugin installation are on the roadmap.
+
+[Documentation](docs/README.md) · [Make your first edit](docs/tutorials/first-edit.md) ·
+[Change the editor font](docs/how-to/change-editor-font.md) · [Font settings](docs/reference/editor-fonts.md)
 
 ---
 
@@ -264,6 +267,7 @@ mcp/           embedded MCP server (desktop tools are registered by app/desktop)
 plugins/       plugin API, runtime, support, and bundled language plugins
 build-system/  Gradle, CMake, Cargo, .NET, Meson, Python, and server runners
 app/desktop    Compose Desktop application (UI shell, editor, dialogs)
+docs/          public tutorials, how-to guides, reference and explanations
 ```
 
 ---

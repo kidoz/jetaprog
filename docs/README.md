@@ -1,0 +1,31 @@
+# JetaProg documentation
+
+## Tutorial
+
+[Make your first edit](tutorials/first-edit.md) walks you through opening a folder,
+editing a small Kotlin file and checking the saved result.
+
+## How-to guides
+
+- [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
+- [Choose a Python interpreter and run tests](../README.md#python-projects)
+- [Configure a .NET project for building and debugging](../README.md#net-and-c)
+- [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
+
+## Reference
+
+- [Editor font settings and defaults](reference/editor-fonts.md)
+- [Build and run commands](../README.md#build--run)
+- [Test and quality checks](../README.md#testing--quality-gates)
+- [Feature limits](../README.md#feature-limits)
+
+## Explanation
+
+- [Why changing fonts can move line breaks](explanation/editor-layout.md)
+- [How JetaProg handles project permissions and agent data](../README.md#project-permissions-and-agent-data)
+- [How the IDE is structured](../README.md#architecture)
+
+## For developers
+
+- **Reference** · [Desktop font resources, code and licenses](development/reference/fonts.md)
+- **How-to** · [Verify a replacement editor font](development/how-to/verify-editor-fonts.md)
