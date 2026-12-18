@@ -2315,7 +2315,22 @@ private fun MainScreenContent(
                 gradleSyncState = gradleSyncState,
                 onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
                 onBuildClick = openBuildTab,
-                onBranchClick = { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                onChangesClick = { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                branchSelector = {
+                    gitState.branch?.let { branch ->
+                        BranchSelector(
+                            branchName = branch,
+                            branches = gitState.branches,
+                            onCheckoutBranch = session.gitViewModel::checkoutBranch,
+                            onCreateBranch = session.gitViewModel::createBranch,
+                            onDeleteBranch = session.gitViewModel::deleteBranch,
+                            onRenameBranch = session.gitViewModel::renameBranch,
+                            modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+                            enabled = !gitState.isBusy,
+                            opensUp = true,
+                        )
+                    }
+                },
             )
         }
 
@@ -2545,7 +2560,8 @@ private fun WorkspaceStatusBar(
     gradleSyncState: GradleSyncState,
     onProblemsClick: () -> Unit,
     onBuildClick: () -> Unit,
-    onBranchClick: () -> Unit,
+    onChangesClick: () -> Unit,
+    branchSelector: @Composable () -> Unit,
 ) {
     val editorState = editor.value
     IntelliJStatusBar(
@@ -2620,7 +2636,12 @@ private fun WorkspaceStatusBar(
             },
         isGradleSyncing = gradleSyncState == GradleSyncState.Syncing,
         hasGradleSyncError = gradleSyncState is GradleSyncState.Failed,
-        onBranchClick = onBranchClick,
+        onBranchClick = onChangesClick,
+        branchSelector = branchSelector,
+        changeCount =
+            remember(gitState.staged, gitState.unstaged) {
+                (gitState.staged + gitState.unstaged).map { it.path }.distinct().size
+            },
     )
 }
 

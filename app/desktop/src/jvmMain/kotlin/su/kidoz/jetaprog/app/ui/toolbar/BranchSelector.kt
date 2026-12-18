@@ -98,6 +98,7 @@ public fun BranchSelector(
     onRenameBranch: (oldName: String, newName: String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    opensUp: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -158,8 +159,8 @@ public fun BranchSelector(
 
         if (expanded) {
             Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, anchorHeightPx),
+                alignment = if (opensUp) Alignment.BottomStart else Alignment.TopStart,
+                offset = IntOffset(0, if (opensUp) -anchorHeightPx else anchorHeightPx),
                 onDismissRequest = closeMenu,
                 properties = PopupProperties(focusable = true),
             ) {

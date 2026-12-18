@@ -60,6 +60,8 @@ public fun IntelliJStatusBar(
     modifier: Modifier = Modifier,
     gitBranch: String? = null,
     isDirty: Boolean = false,
+    changeCount: Int? = null,
+    branchSelector: (@Composable () -> Unit)? = null,
     errorCount: Int = 0,
     warningCount: Int = 0,
     lineInfo: String? = null,
@@ -89,7 +91,7 @@ public fun IntelliJStatusBar(
                     .background(LocalIntelliJColors.current.statusBarBackground),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // ---- Left group: build status · branch · dirty dot ----
+            // ---- Left group: build status · branch · change review ----
             Row(
                 modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -136,16 +138,28 @@ public fun IntelliJStatusBar(
                     )
                 }
 
-                gitBranch?.let { branch ->
-                    StatusBarItem(
-                        icon = Icons.Default.AccountTree,
-                        text = branch,
-                        iconColor = LocalIntelliJColors.current.success,
-                        onClick = onBranchClick,
-                    )
+                if (branchSelector != null && (medium || !isDirty)) {
+                    branchSelector()
+                } else if (branchSelector == null) {
+                    gitBranch?.let { branch ->
+                        StatusBarItem(
+                            icon = Icons.Default.AccountTree,
+                            text = branch,
+                            iconColor = LocalIntelliJColors.current.success,
+                            onClick = onBranchClick,
+                        )
+                    }
                 }
                 if (isDirty) {
-                    Dot(color = LocalIntelliJColors.current.warning)
+                    StatusBarItem(
+                        text =
+                            when (changeCount) {
+                                null -> "Changes"
+                                1 -> "1 change"
+                                else -> "$changeCount changes"
+                            },
+                        onClick = onBranchClick,
+                    )
                 }
             }
 
@@ -209,18 +223,6 @@ public fun IntelliJStatusBar(
             }
         }
     }
-}
-
-/** A small filled dot (e.g. the unsaved-changes indicator). */
-@Composable
-private fun Dot(color: Color) {
-    Box(
-        modifier =
-            Modifier
-                .size(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color),
-    )
 }
 
 /**
