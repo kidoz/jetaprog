@@ -224,7 +224,11 @@ public class DebugViewModel internal constructor(
             }
 
             is DebugIntent.AddWatch -> {
-                addWatch(intent.expr)
+                saveWatch(intent.expr)
+            }
+
+            is DebugIntent.EditWatch -> {
+                saveWatch(intent.expr, intent.id)
             }
 
             is DebugIntent.ToggleWatchVariable -> {
@@ -494,10 +498,17 @@ public class DebugViewModel internal constructor(
         )
     }
 
-    private suspend fun addWatch(expr: String) {
+    private suspend fun saveWatch(
+        expr: String,
+        replaceId: String? = null,
+    ) {
         val trimmed = expr.trim()
         val snapshot = state.value
         if (trimmed.isEmpty() || snapshot.watches.any { it.expr == trimmed }) return
+        if (replaceId != null) {
+            if (snapshot.watches.none { it.id == replaceId }) return
+            watchTrees.remove(replaceId)
+        }
         // Saving an evaluated expression must not run a method or getter a second time.
         val evaluation =
             snapshot.quickEvaluation?.takeIf {
@@ -514,7 +525,15 @@ public class DebugViewModel internal constructor(
                 error = evaluation?.error != null,
                 variables = variables?.rows().orEmpty(),
             )
-        _state.update { it.copy(watches = it.watches + watch) }
+        _state.update { current ->
+            val watches =
+                if (replaceId == null) {
+                    current.watches + watch
+                } else {
+                    current.watches.map { if (it.id == replaceId) watch else it }
+                }
+            current.copy(watches = watches)
+        }
         persist()
         if (value == null) active?.let { evaluateWatch(it, watch, inspectionId) }
     }

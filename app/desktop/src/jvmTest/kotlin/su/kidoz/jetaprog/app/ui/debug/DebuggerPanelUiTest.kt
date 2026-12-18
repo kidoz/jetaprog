@@ -10,13 +10,17 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -215,6 +219,82 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun watchEditingValidatesAndCommitsOnlyOnEnterOrSave() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("editing"),
+                    ) {
+                        DebugBottomContent(paused, commands::add, {}, {})
+                    }
+                }
+            }
+            onNodeWithText("batch.size").requestFocus().performKeyInput { pressKey(Key.F2) }
+            val field = onNodeWithContentDescription("Edit watch expression")
+            field.assertIsFocused().assertTextEquals("batch.size")
+            field.performTextReplacement("  ")
+            onNodeWithContentDescription("Save watch").assertIsNotEnabled()
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Enter a watch expression").assertIsDisplayed()
+            field.performTextReplacement(" queue.first() ")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Already in Watches").assertIsDisplayed()
+            onNodeWithTag("editing").saveUiArtifacts("edit-watch-dark")
+            dark.value = false
+            field.performTextReplacement("  batch.size + 1  ")
+            onNodeWithTag("editing").saveUiArtifacts("edit-watch-light")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.EditWatch("count", "batch.size + 1"), commands.single())
+            field.assertDoesNotExist()
+            onNodeWithContentDescription("Edit watch queue.first() (F2)").performClick()
+            field.performTextReplacement("queue.last()")
+            onNodeWithContentDescription("Save watch").performClick()
+            assertEquals(DebugIntent.EditWatch("next", "queue.last()"), commands.last())
+            assertEquals(2, commands.size)
+            field.assertDoesNotExist()
+            // Leave the previous button so its tooltip clears the row above.
+            onNodeWithTag("editing").performMouseInput { moveTo(center) }
+            waitForIdle()
+            onNodeWithContentDescription("Edit watch batch.size (F2)").performClick()
+            onNodeWithContentDescription("Edit watch expression").assertIsFocused().performTextReplacement("discarded")
+            onNodeWithContentDescription("Watch expression").requestFocus()
+            field.assertDoesNotExist()
+            assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun doubleClickEditsTheWatchWithoutExpandingAndEscapeRestoresItsTree() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(10, "data", "{Sample}", 0, true, true, VarKind.OBJECT)
+            val child = VarView(0, "Count", "2", 1, false, false, VarKind.NUMBER)
+            val watch = WatchView("data", "data", root.value, false, listOf(root, child))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DebugBottomContent(paused.copy(watches = listOf(watch)), commands::add, {}, {})
+                }
+            }
+            onNodeWithText("data").performMouseInput { doubleClick() }
+            val field = onNodeWithContentDescription("Edit watch expression")
+            field.assertIsFocused().assertTextEquals("data")
+            onNodeWithText("Count").assertDoesNotExist()
+            field.performTextReplacement("replacement")
+            field.performKeyInput { pressKey(Key.Escape) }
+            field.assertDoesNotExist()
+            onNodeWithText("Count").assertIsDisplayed()
+            onNodeWithText("data").requestFocus().performKeyInput { pressKey(Key.F2) }
+            onNodeWithContentDescription("Cancel watch edit").requestFocus().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Count").assertIsDisplayed()
+            assertEquals(emptyList(), commands)
+        }
+
+    @Test
     fun watchRowsExpandByMouseAndKeyboardAndKeepRemovalOnTheRoot() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -237,6 +317,8 @@ class DebuggerPanelUiTest {
                 }
             }
             onNodeWithText("data").performClick()
+            // The root waits for the double-click interval before expanding.
+            mainClock.advanceTimeUntil(1_000) { commands.isNotEmpty() }
             assertEquals(DebugIntent.ToggleWatchVariable("data", 10), commands.single())
             val opened = root.copy(expanded = true)
             current.value = watch.copy(variables = listOf(opened, array))

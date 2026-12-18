@@ -194,6 +194,11 @@ Expressions and property getters can run code. Each watch has its own tree,
 which starts collapsed in each new frame. Only the expression is saved with
 the project. Use the close button on the watch to remove it.
 
+Double-click a watch, click its pencil icon or focus the row and press **F2**
+to edit it. Press **Enter** to save or **Escape** to cancel. A saved edit
+keeps the watch in place and refreshes its value if execution is paused.
+Blank expressions and duplicates are rejected.
+
 #### .NET Test Explorer
 
 Open **View → Test Explorer** in a .NET workspace and use **Sync .NET** for a

@@ -257,6 +257,12 @@ public sealed interface DebugIntent {
         val expr: String,
     ) : DebugIntent
 
+    /** Replace a saved expression in place, keeping the order of the other watches. */
+    public data class EditWatch(
+        val id: String,
+        val expr: String,
+    ) : DebugIntent
+
     /** Expand or collapse one result within a saved watch. */
     public data class ToggleWatchVariable(
         val id: String,

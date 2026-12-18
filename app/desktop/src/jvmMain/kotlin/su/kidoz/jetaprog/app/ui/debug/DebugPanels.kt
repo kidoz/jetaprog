@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DataArray
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.HourglassEmpty
@@ -749,15 +750,24 @@ internal fun VariableList(
 ) {
     // Different expanded objects can have identically named primitive children.
     LazyColumn(modifier = modifier) {
-        items(rows) { v -> VariableRow(v, onToggle) }
+        items(rows) { v -> VariableRow(v, onToggle = onToggle) }
     }
 }
 
 @Composable
 private fun VariableRow(
     v: VarView,
+    onEdit: (() -> Unit)? = null,
     onToggle: (Int) -> Unit,
 ) {
+    val actions =
+        if (onEdit != null) {
+            Modifier.watchActions(onEdit) { onToggle(v.reference) }
+        } else {
+            Modifier.clickable(enabled = v.expandable, indication = null, interactionSource = null) {
+                onToggle(v.reference)
+            }
+        }
     Row(
         modifier =
             Modifier
@@ -788,9 +798,8 @@ private fun VariableRow(
                             false
                         }
                     }
-                }.clickable(enabled = v.expandable, indication = null, interactionSource = null) {
-                    onToggle(v.reference)
-                }.padding(start = (v.depth.coerceAtMost(MAX_INDENT) * Spacing.lg + Spacing.sm).dp, end = Spacing.md.dp),
+                }.then(actions)
+                .padding(start = (v.depth.coerceAtMost(MAX_INDENT) * Spacing.lg + Spacing.sm).dp, end = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(Dimensions.iconMd.dp), contentAlignment = Alignment.Center) {
@@ -903,6 +912,7 @@ private fun WatchesPanel(
     compact: Boolean,
 ) {
     var input by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
     val submit = {
         val expression = input.trim()
         if (expression.isNotEmpty()) {
@@ -914,8 +924,17 @@ private fun WatchesPanel(
         if (!compact) SectionLabel("WATCHES")
         LazyColumn(modifier = Modifier.weight(1f)) {
             state.watches.forEach { watch ->
-                item(key = watch.id) { WatchRow(watch, dispatch) }
-                if (watch.variables.size > 1) {
+                val editing = editingId == watch.id
+                item(key = watch.id) {
+                    if (editing) {
+                        WatchEditor(watch, state.watches, dispatch) {
+                            if (editingId == watch.id) editingId = null
+                        }
+                    } else {
+                        WatchRow(watch, dispatch) { editingId = watch.id }
+                    }
+                }
+                if (!editing && watch.variables.size > 1) {
                     items(count = watch.variables.size - 1, key = { watch.id to it }) { index ->
                         VariableRow(watch.variables[index + 1]) {
                             dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))
@@ -993,6 +1012,7 @@ private fun WatchesPanel(
 private fun WatchRow(
     w: WatchView,
     dispatch: (DebugIntent) -> Unit,
+    onEdit: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val root = w.variables.firstOrNull()
@@ -1012,21 +1032,31 @@ private fun WatchRow(
             },
         ) {
             if (root != null) {
-                VariableRow(root) { dispatch(DebugIntent.ToggleWatchVariable(w.id, it)) }
+                VariableRow(root, onEdit) { dispatch(DebugIntent.ToggleWatchVariable(w.id, it)) }
             } else {
-                WatchValue(w)
+                WatchValue(w, onEdit)
             }
         }
         if (root == null) InspectValue(w.expr, w.value)
+        ToolWindowButton(Icons.Default.Edit, onEdit, "Edit watch ${w.expr} (F2)")
         ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
     }
 }
 
 @Composable
-private fun WatchValue(w: WatchView) {
+private fun WatchValue(
+    w: WatchView,
+    onEdit: () -> Unit,
+) {
     val colors = LocalIntelliJColors.current
     Row(
-        modifier = Modifier.fillMaxWidth().height(Dimensions.treeNodeHeight.dp).padding(start = Spacing.sm.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(Dimensions.treeNodeHeight.dp)
+                .focusOutline()
+                .watchActions(onEdit)
+                .padding(start = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

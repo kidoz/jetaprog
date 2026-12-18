@@ -203,6 +203,10 @@ class DotNetBreakpointTest {
                 val saved = model.perform(DebugIntent.AddWatch("i + 40"))
                 assertEquals("42", saved.watches.last().value)
                 assertEquals(listOf("data", "i + 40"), DebugPrefsStore(files, root.path).load().watches)
+                val edited = model.perform(DebugIntent.EditWatch("i + 40", " i + 41 "))
+                assertEquals("43", edited.watches.last().value)
+                assertEquals(saved.watches.first(), edited.watches.first())
+                assertEquals(listOf("data", "i + 41"), DebugPrefsStore(files, root.path).load().watches)
                 val text = model.perform(DebugIntent.EvaluateExpression("greeting")).quickEvaluation
                 assertTrue(text?.result.orEmpty().contains("Привет"), text.toString())
                 inspectObject(model)
@@ -215,12 +219,12 @@ class DotNetBreakpointTest {
                 model.perform(DebugIntent.Resume)
                 val failure =
                     model.state.first {
-                        it.stoppedAt == line && it.variableValues["i"] == "3" && it.watches.last().value == "43"
+                        it.stoppedAt == line && it.variableValues["i"] == "3" && it.watches.last().value == "44"
                     }
                 val data = failure.watches.first()
                 assertFalse(data.variables.single().expanded)
                 model.perform(DebugIntent.RemoveWatch("data"))
-                model.perform(DebugIntent.RemoveWatch("i + 40"))
+                model.perform(DebugIntent.RemoveWatch("i + 41"))
                 assertNull(failure.quickEvaluation)
                 assertTrue(failure.conditionError.orEmpty().contains("missingName"))
                 model.perform(DebugIntent.ApplyBreakpoints(listOf(bp.copy(condition = "i == 4")), thrown))

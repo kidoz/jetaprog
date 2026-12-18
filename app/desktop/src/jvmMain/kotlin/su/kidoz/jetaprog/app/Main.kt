@@ -33,6 +33,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,6 +63,7 @@ import su.kidoz.jetaprog.app.ui.OpenProjectDialog
 import su.kidoz.jetaprog.app.ui.PendingProjectDialog
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
+import su.kidoz.jetaprog.app.ui.debug.editWatchShortcut
 import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
 import su.kidoz.jetaprog.app.ui.dialogs.ModalFocusStack
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -147,6 +149,7 @@ private fun IdeWindow(
         transitionScope.launch { app.requestExit(projectWindow::close) }
     }
 
+    val handleShortcut: (KeyEvent) -> Boolean = { app.session.value?.handleKeyEvent(it, modals.isOpen) ?: false }
     val customFrame = DefaultKeymap.isMac
     Window(
         onCloseRequest = requestExit,
@@ -154,9 +157,9 @@ private fun IdeWindow(
         state = windowState,
         icon = iconPainter,
         undecorated = customFrame,
-        // Global navigation shortcuts (Go to Class/File/Symbol, declaration,
-        // usages, back/forward, double-Shift) work regardless of focus.
-        onPreviewKeyEvent = { event -> app.session.value?.handleKeyEvent(event, modals.isOpen) ?: false },
+        // Let a focused watch consume F2 before falling back to the global next-diagnostic shortcut.
+        onPreviewKeyEvent = { !editWatchShortcut.matches(it) && handleShortcut(it) },
+        onKeyEvent = { editWatchShortcut.matches(it) && handleShortcut(it) },
     ) {
         val focused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(focused) {

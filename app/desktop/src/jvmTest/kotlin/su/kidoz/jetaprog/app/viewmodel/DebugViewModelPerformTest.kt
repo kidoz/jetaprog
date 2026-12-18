@@ -334,6 +334,66 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun watchEditsReplaceOnlyTheTargetAndIgnoreBlankDuplicateOrStaleEdits() =
+        runTest {
+            val model = pausedModel()
+            coEvery { session.evaluateWatch("data", 1) } returns
+                Result.success(EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7))
+            coEvery { session.evaluateWatch("missing", 1) } returns
+                Result.failure(IllegalStateException("Unknown name"))
+            coEvery { session.evaluateWatch("count", 1) } returns Result.success(EvaluateResponseBody("42"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("missing"))
+                val original = model.perform(DebugIntent.AddWatch("data")).watches
+                for (expr in listOf(" ", " data ", " missing ")) {
+                    assertEquals(original, model.perform(DebugIntent.EditWatch("missing", expr)).watches)
+                }
+                val edited = model.perform(DebugIntent.EditWatch("missing", "  count  ")).watches
+                assertEquals(listOf("count", "data"), edited.map { it.expr })
+                assertEquals("42", edited.first().value)
+                assertFalse(edited.first().error)
+                assertEquals(original.last(), edited.last())
+                assertEquals(edited, model.perform(DebugIntent.EditWatch("missing", "stale")).watches)
+                coVerify(exactly = 1) { session.evaluateWatch("count", 1) }
+                coVerify(exactly = 1) { session.evaluateWatch("missing", 1) }
+                coVerify(exactly = 1) { session.evaluateWatch("data", 1) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun editingAWatchDropsPendingChildrenEvenWhenTheNewExpressionReusesItsReference() =
+        runTest {
+            val model = pausedModel()
+            val delayed = CompletableDeferred<List<DapVariable>>()
+            val client = session.client
+            coEvery { session.evaluateWatch(any(), 1) } returns
+                Result.success(EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7))
+            coEvery { client.variables(7) } coAnswers { Result.success(delayed.await()) }
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("data"))
+                val pending = launch { model.perform(DebugIntent.ToggleWatchVariable("data", 7)) }
+                runCurrent()
+                val updated = model.perform(DebugIntent.EditWatch("data", "other"))
+                val row =
+                    updated.watches
+                        .single()
+                        .variables
+                        .single()
+                assertEquals("other", row.name)
+                assertFalse(row.expanded)
+                delayed.complete(listOf(DapVariable("old", "0")))
+                pending.join()
+                assertEquals(updated.watches, model.state.value.watches)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun watchesWithSharedReferencesHaveSeparateChildrenAndRefreshWithTheFrame() =
         runTest {
             val model = pausedModel()
