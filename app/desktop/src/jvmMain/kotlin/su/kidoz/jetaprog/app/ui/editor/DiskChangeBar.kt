@@ -4,12 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,20 +31,48 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
+import su.kidoz.jetaprog.app.ui.panels.DiffKind
+import su.kidoz.jetaprog.app.ui.panels.DiffLine
+import su.kidoz.jetaprog.app.ui.panels.DiffNavigation
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -115,22 +152,35 @@ internal fun DiskComparison(
     saveCopy: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
-    val editorLines = remember(local) { local.lines() }
-    val diskLines = remember(disk) { disk.lines() }
-    val count = maxOf(editorLines.size, diskLines.size)
-    val first =
-        remember(local, disk) {
-            (0 until count).firstOrNull { editorLines.getOrNull(it) != diskLines.getOrNull(it) }
+    var diff by remember(local, disk) {
+        mutableStateOf(
+            if (local.length.toLong() + disk.length <= SYNC_COMPARISON_LIMIT) compareDiskText(local, disk) else null,
+        )
+    }
+    LaunchedEffect(local, disk) {
+        if (diff == null) {
+            diff = withContext(Dispatchers.Default) { compareDiskText(local, disk) { ensureActive() } }
         }
-    val summary =
-        when {
-            first != null -> "First difference at line ${first + 1}"
-            local == disk -> "Both versions have the same text"
-            else -> "Only line endings differ"
-        }
-    val board = LocalClipboard.current
+    }
+    val result = diff
+    var showWhitespace by remember(name) { mutableStateOf(false) }
+    var wrap by remember(name) { mutableStateOf(true) }
+    val horizontal = remember(result, wrap, showWhitespace) { if (wrap) null else DiskComparisonScroll() }
+    val blocks = if (showWhitespace) result?.whitespaceBlocks.orEmpty() else result?.blocks.orEmpty()
+    val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = blocks.firstOrNull() ?: 0) }
+    LaunchedEffect(result, showWhitespace) {
+        if (showWhitespace && result?.lineEndingsOnly == true) list.scrollToItem(blocks.first())
+    }
+    val navigation = remember(list, blocks) { DiffNavigation(list, blocks) }
     val scope = rememberCoroutineScope()
-    var copyStatus by remember { mutableStateOf("Copy local text") }
+    val move: (Int) -> Unit = { step ->
+        scope.launch {
+            navigation.move(step)
+            blocks.getOrNull(navigation.current)?.let { horizontal?.reveal(it) }
+        }
+    }
+    val board = LocalClipboard.current
+    var copyStatus by remember(local, disk) { mutableStateOf("Copy local text") }
     IntelliJDialog(
         onDismissRequest = keep,
         minWidth = Dimensions.dialogMinWidth.dp,
@@ -139,26 +189,75 @@ internal fun DiskComparison(
         val safe = remember { FocusRequester() }
         LaunchedEffect(Unit) { safe.requestFocus() }
         Column(
-            Modifier.fillMaxWidth().padding(Spacing.lg.dp),
+            Modifier.fillMaxWidth().padding(Spacing.lg.dp).onPreviewKeyEvent { event ->
+                when {
+                    event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> {
+                        false
+                    }
+
+                    event.key == Key.F7 && blocks.size > 1 -> {
+                        if (event.type == KeyEventType.KeyDown) move(if (event.isShiftPressed) -1 else 1)
+                        true
+                    }
+
+                    else -> {
+                        horizontal?.handleKey(event) == true
+                    }
+                }
+            },
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
             Text("Compare · $name", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            Text(summary, color = colors.textSecondary)
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                ComparisonSummary(result, blocks, navigation.current, move)
+                if (!showWhitespace && result?.hasEndingChanges == true && !result.lineEndingsOnly) {
+                    Text("Line endings differ", color = colors.textSecondary)
+                } else if (horizontal != null && horizontal.limit > 0) {
+                    Text(
+                        "Shift+Left/Right to scroll · Home/End",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
+                    IntelliJCheckbox(wrap, { wrap = it }, label = "Wrap lines")
+                    IntelliJCheckbox(showWhitespace, { showWhitespace = it }, label = "Show whitespace")
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                 Text(if (draft) "Editor with draft" else "Editor", Modifier.weight(1f), color = colors.textPrimary)
                 Text("On disk", Modifier.weight(1f), color = colors.textPrimary)
             }
-            LazyColumn(
-                modifier = Modifier.weight(1f, fill = false).heightIn(max = Dimensions.dialogFilePickerListHeight.dp),
-                state = rememberLazyListState(initialFirstVisibleItemIndex = first ?: 0),
-            ) {
-                items(count) { index ->
-                    val left = editorLines.getOrNull(index)
-                    val right = diskLines.getOrNull(index)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                        ComparisonLine(index, left, left != right, Modifier.weight(1f))
-                        ComparisonLine(index, right, left != right, Modifier.weight(1f))
+            if (result != null) {
+                val gutter = comparisonGutterWidth(result.editor.size)
+                val current = navigation.current
+                val start = blocks.getOrNull(current) ?: -1
+                val end = blocks.getOrNull(current + 1) ?: result.editor.size
+                Column(Modifier.weight(1f, fill = false)) {
+                    LazyColumn(
+                        modifier =
+                            Modifier
+                                .weight(1f, fill = false)
+                                .heightIn(max = Dimensions.dialogFilePickerListHeight.dp)
+                                .then(horizontal?.input() ?: Modifier),
+                        state = list,
+                    ) {
+                        items(result.editor.size) { index ->
+                            ComparisonRow(
+                                result,
+                                index,
+                                start >= 0 && index in start until end,
+                                gutter,
+                                showWhitespace,
+                                horizontal,
+                            )
+                        }
                     }
+                    if (horizontal != null) ComparisonScrollBar(horizontal)
                 }
             }
             Text(
@@ -206,18 +305,189 @@ internal fun DiskComparison(
     }
 }
 
+private const val SYNC_COMPARISON_LIMIT = 16384
+private const val SPAN_ALPHA = 0.32f
+
 @Composable
-private fun ComparisonLine(
-    index: Int,
-    line: String?,
-    changed: Boolean,
-    modifier: Modifier,
+private fun ComparisonSummary(
+    diff: DiskDiff?,
+    blocks: List<Int>,
+    current: Int,
+    move: (Int) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    Row(modifier.background(if (changed) colors.warningMuted else colors.editorBackground).padding(Spacing.xs.dp)) {
-        if (line != null) {
-            Text("${index + 1}  ", fontFamily = JetaProgFonts.codeFont, color = colors.textSecondary)
-            Text(line, fontFamily = JetaProgFonts.codeFont, color = colors.textPrimary)
+    val summary =
+        when {
+            diff == null -> "Comparing…"
+            blocks.size > 1 && current >= 0 -> "Difference ${current + 1} of ${blocks.size}"
+            blocks.size > 1 -> "${blocks.size} differences"
+            blocks.isNotEmpty() -> "First difference at line ${blocks.first() + 1}"
+            diff.lineEndingsOnly -> "Only line endings differ"
+            else -> "Both versions have the same text"
+        }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        Text(summary, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.textSecondary)
+        if (blocks.size > 1) {
+            ToolWindowButton(Icons.Filled.KeyboardArrowUp, { move(-1) }, "Previous difference (Shift+F7)")
+            ToolWindowButton(Icons.Filled.KeyboardArrowDown, { move(1) }, "Next difference (F7)")
         }
     }
+}
+
+@Composable
+private fun comparisonGutterWidth(rows: Int): Dp {
+    val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont)
+    val width = rememberTextMeasurer().measure(rows.toString(), style).size.width
+    return with(LocalDensity.current) {
+        maxOf(Dimensions.gitDiffLineNumberWidth.dp, width.toDp() + Spacing.sm.dp)
+    }
+}
+
+@Composable
+private fun ComparisonRow(
+    diff: DiskDiff,
+    index: Int,
+    selected: Boolean,
+    gutter: Dp,
+    showWhitespace: Boolean,
+    horizontal: DiskComparisonScroll?,
+) {
+    val left = diff.editor[index]
+    val right = diff.disk[index]
+    val endingChanged = showWhitespace && diff.endingChanged(index)
+    val active = selected && (left.sign != ' ' || right.sign != ' ' || endingChanged)
+    val ranges =
+        remember(left, right) {
+            if (left.counterpart != null) diskChangeRanges(left.text, right.text) else null
+        }
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        ComparisonLine(
+            left,
+            index,
+            ranges?.baseRanges.orEmpty(),
+            active,
+            gutter,
+            Modifier.weight(1f),
+            if (showWhitespace) diff.editorEndings[index] else null,
+            if (endingChanged) '-' else null,
+            horizontal,
+        )
+        ComparisonLine(
+            right,
+            index,
+            ranges?.changedRanges.orEmpty(),
+            active,
+            gutter,
+            Modifier.weight(1f),
+            if (showWhitespace) diff.diskEndings[index] else null,
+            if (endingChanged) '+' else null,
+            horizontal,
+        )
+    }
+}
+
+@Composable
+private fun ComparisonLine(
+    line: DiffLine,
+    index: Int,
+    ranges: List<IntRange>,
+    active: Boolean,
+    gutter: Dp,
+    modifier: Modifier,
+    ending: String?,
+    endingSign: Char?,
+    horizontal: DiskComparisonScroll?,
+) {
+    val colors = LocalIntelliJColors.current
+    val background =
+        when {
+            line.number == null -> colors.editorGutter
+            line.kind == DiffKind.DELETE -> colors.diffRemovedBackground
+            line.kind == DiffKind.ADD -> colors.diffAddedBackground
+            else -> colors.editorBackground
+        }
+    val accent = colors.accent
+    Row(
+        modifier
+            .fillMaxHeight()
+            .background(background)
+            .drawBehind {
+                if (active) drawRect(accent, size = Size(Dimensions.selectionAccentWidth.dp.toPx(), size.height))
+            }.padding(vertical = Spacing.xxs.dp),
+    ) {
+        if (line.number == null) return@Row
+        val sign = endingSign ?: line.sign
+        val tint = if (sign == '-') colors.diffRemovedText else colors.diffAddedGutter
+        val code =
+            remember(line.text, ranges, tint, ending, colors.textSecondary) {
+                comparisonCode(line.text, ranges, tint, if (ending != null) colors.textSecondary else null)
+            }
+        Text(
+            line.number.toString(),
+            Modifier.width(gutter).padding(end = Spacing.xs.dp),
+            fontFamily = JetaProgFonts.codeFont,
+            color = colors.textSecondary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+        )
+        Text(
+            sign.toString(),
+            Modifier.width(Dimensions.gitDiffSignWidth.dp),
+            fontFamily = JetaProgFonts.codeFont,
+            color = colors.textPrimary,
+        )
+        ComparisonCode(
+            code,
+            horizontal,
+            index,
+            ranges.firstOrNull()?.first,
+            Modifier.weight(1f).padding(end = Spacing.xs.dp),
+        )
+        if (ending != null) {
+            val mark = if (endingSign != null) Modifier.background(tint.copy(alpha = SPAN_ALPHA)) else Modifier
+            Text(
+                ending,
+                mark.padding(horizontal = Spacing.xs.dp),
+                fontFamily = JetaProgFonts.codeFont,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (endingSign != null) colors.textPrimary else colors.textSecondary,
+            )
+        }
+    }
+}
+
+private const val MAX_MUTED_RUNS = 256
+private val whitespaceRuns = Regex("[ \t]+")
+
+private fun comparisonCode(
+    text: String,
+    ranges: List<IntRange>,
+    tint: Color,
+    marker: Color?,
+): AnnotatedString {
+    val annotated =
+        buildAnnotatedString {
+            append(text)
+            val change = SpanStyle(background = tint.copy(alpha = SPAN_ALPHA))
+            ranges.forEach { addStyle(change, it.first, it.last + 1) }
+            if (marker != null) {
+                val muted = SpanStyle(color = marker)
+                // Keep changed marks at full contrast and bound span count on generated lines.
+                for (run in whitespaceRuns.findAll(text).take(MAX_MUTED_RUNS)) {
+                    val start = run.range.first
+                    val end = run.range.last + 1
+                    if (end < text.length && ranges.none { it.first < end && it.last >= start }) {
+                        addStyle(muted, start, end)
+                    }
+                }
+                val trailing = text.indexOfLast { it != ' ' && it != '\t' } + 1
+                if (trailing < text.length) {
+                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), trailing, text.length)
+                }
+            }
+        }
+    return if (marker == null) annotated else annotated.withVisibleWhitespace()
 }

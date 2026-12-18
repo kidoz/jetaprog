@@ -175,4 +175,22 @@ class DiskChangeUiTest {
             onNodeWithText("Keep editing").assertIsFocused()
             assertEquals(emptyList(), requests)
         }
+
+    @Test
+    fun copyExcludesAllWhitespaceMarkers() =
+        runComposeUiTest {
+            val raw = "\tval item = 1  \r\n\rnext()\n"
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        DiskComparison("Retry.kt", raw, "next()", true, {}, {})
+                    }
+                }
+            }
+            onNodeWithText("Show whitespace").performClick()
+            onNodeWithText("→val·item·=·1··").assertIsDisplayed()
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(raw), copied)
+        }
 }
