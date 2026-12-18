@@ -33,6 +33,15 @@ public data class FileReplaceResult(
     val error: String? = null,
 )
 
+/** One match in traversal order. The index is valid only for the fingerprinted preview. */
+public data class ReplacementMatch(
+    val index: Int,
+    val line: Int,
+    val column: Int,
+    val before: String,
+    val after: String,
+)
+
 /** First change and exact count for a file in a replacement preview. */
 public data class FileReplacementPreview(
     /** Workspace file path. */
@@ -136,11 +145,52 @@ public class ProjectTextReplacer(
         return ProjectReplacementPreview(files, truncated, rootPath, query, replacement, digests, fingerprint)
     }
 
+    /** Re-read a bounded page on demand. A stale or inaccessible file cannot supply examples. */
+    public suspend fun matches(
+        preview: ProjectReplacementPreview,
+        path: String,
+        first: Int,
+        limit: Int,
+    ): List<ReplacementMatch> {
+        require(first >= 0 && limit in 1..100)
+        val digest = preview.fingerprints[path] ?: return emptyList()
+        val regex = TextSearchMatcher.compile(preview.query) ?: return emptyList()
+        val examples = mutableListOf<ReplacementMatch>()
+        val context = currentCoroutineContext()
+        walk(preview.root) { candidate ->
+            if (candidate != path) return@walk true
+            val text = fileSystem.readText(path).getOrNull() ?: return@walk false
+            if (preview.fingerprint(text) != digest) return@walk false
+            var index = 0
+            TextSearchMatcher.forEachMatch(text, regex, preview.query, context) { line, _, column, _, hit ->
+                if (index >= first) {
+                    val after = TextSearchMatcher.expandReplacement(hit, preview.replacement, preview.query.regex)
+                    examples += ReplacementMatch(index, line + 1, column + 1, hit.value.sample(), after.sample())
+                    if (examples.size == limit) return@walk false
+                }
+                index++
+            }
+            false
+        }
+        return examples
+    }
+
     /** Recheck containment and file contents before applying only the reviewed changes. */
     public suspend fun applyPreview(
         preview: ProjectReplacementPreview,
         skipPaths: Set<String> = emptySet(),
-    ): List<FileReplaceResult> = replaceFiles(preview.root, preview.query, preview.replacement, skipPaths, preview)
+        excludedFiles: Set<String> = emptySet(),
+        excludedMatches: Map<String, Set<Int>> = emptyMap(),
+    ): List<FileReplaceResult> =
+        replaceFiles(
+            preview.root,
+            preview.query,
+            preview.replacement,
+            skipPaths,
+            preview,
+            excludedFiles,
+            excludedMatches,
+        )
 
     private suspend fun walk(
         root: String,
@@ -161,10 +211,17 @@ public class ProjectTextReplacer(
         replacement: String,
         skipPaths: Set<String>,
         preview: ProjectReplacementPreview?,
+        excludedFiles: Set<String> = emptySet(),
+        excludedMatches: Map<String, Set<Int>> = emptyMap(),
     ): List<FileReplaceResult> {
         val regex = TextSearchMatcher.compile(query) ?: return emptyList()
         val results = mutableListOf<FileReplaceResult>()
-        val remaining = preview?.fingerprints?.keys?.toMutableSet()
+        val remaining =
+            preview
+                ?.fingerprints
+                ?.keys
+                ?.minus(excludedFiles)
+                ?.toMutableSet()
         val context = currentCoroutineContext()
         walk(root) { path ->
             if (results.size >= maxFiles) return@walk false
@@ -180,7 +237,15 @@ public class ProjectTextReplacer(
                 }
 
                 text != null -> {
-                    val result = TextSearchMatcher.replaceInText(text, query, replacement, regex, context)
+                    val result =
+                        TextSearchMatcher.replaceInText(
+                            text,
+                            query,
+                            replacement,
+                            regex,
+                            context,
+                            excludedMatches[path].orEmpty(),
+                        )
                     if (result.occurrences > 0) {
                         context.ensureActive()
                         results +=

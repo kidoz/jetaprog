@@ -20,6 +20,7 @@ import su.kidoz.jetaprog.editor.search.FileTextMatches
 import su.kidoz.jetaprog.editor.search.ProjectReplacementPreview
 import su.kidoz.jetaprog.editor.search.ProjectTextReplacer
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
+import su.kidoz.jetaprog.editor.search.ReplacementMatch
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.project.state.WorkspaceState
@@ -182,15 +183,21 @@ public class TextSearchViewModel(
             scope.launch {
                 val preview =
                     withContext(ioDispatcher) {
-                        val digest = MessageDigest.getInstance("SHA-256")
                         replacer.preview(projectPath, current.searchQuery(), current.replacement) {
-                            digest.digest(it.encodeToByteArray()).toHexString()
+                            MessageDigest.getInstance("SHA-256").digest(it.encodeToByteArray()).toHexString()
                         }
                     }
                 ensureActive()
                 _state.update { it.copy(preview = preview) }
             }
     }
+
+    public suspend fun matchPage(
+        preview: ProjectReplacementPreview,
+        path: String,
+        first: Int,
+        limit: Int,
+    ): List<ReplacementMatch> = withContext(ioDispatcher) { replacer.matches(preview, path, first, limit) }
 
     /** Closes the replace-all confirmation without replacing anything. */
     public fun cancelReplaceAll() {
@@ -202,9 +209,15 @@ public class TextSearchViewModel(
      * Applies the completed preview, skipping changed files and [skipPaths] with unsaved edits.
      * A stale confirmation or a request made before preview completion cannot initiate writes.
      */
-    public fun confirmReplaceAll(skipPaths: Set<String> = emptySet()) {
+    public fun confirmReplaceAll(
+        skipPaths: Set<String> = emptySet(),
+        excludedFiles: Set<String> = emptySet(),
+        excludedMatches: Map<String, Set<Int>> = emptyMap(),
+        reviewed: ProjectReplacementPreview? = null,
+    ) {
         val current = _state.value
         val preview = current.preview ?: return
+        if (reviewed != null && reviewed !== preview) return
         if (!current.awaitingReplaceConfirmation || current.isReplacing || preview.files.isEmpty()) return
         val replacement = current.replacement
         _state.update {
@@ -220,7 +233,7 @@ public class TextSearchViewModel(
         scope.launch {
             val results =
                 withContext(ioDispatcher) {
-                    replacer.applyPreview(preview, skipPaths)
+                    replacer.applyPreview(preview, skipPaths, excludedFiles, excludedMatches)
                 }
             val summary =
                 ReplaceInFilesSummary(

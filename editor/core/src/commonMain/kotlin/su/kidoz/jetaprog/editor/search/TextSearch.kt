@@ -168,11 +168,14 @@ public object TextSearchMatcher {
         replacement: String,
         regex: Regex,
         context: CoroutineContext?,
+        excluded: Set<Int> = emptySet(),
     ): TextReplaceResult {
         val builder = StringBuilder()
         var copiedUpTo = 0
         var occurrences = 0
+        var index = 0
         forEachMatch(text, regex, query, context) { _, _, _, start, match ->
+            if (index++ in excluded) return@forEachMatch
             builder.append(text, copiedUpTo, start)
             builder.append(expandReplacement(match, replacement, query.regex))
             copiedUpTo = start + (match.range.last - match.range.first + 1)

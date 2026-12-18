@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
@@ -82,6 +84,7 @@ import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.editor.search.FileReplacementPreview
 import su.kidoz.jetaprog.editor.search.FileTextMatches
 import su.kidoz.jetaprog.editor.search.ProjectReplacementPreview
+import su.kidoz.jetaprog.editor.search.ReplacementMatch
 import su.kidoz.jetaprog.editor.search.TextSearchMatch
 import su.kidoz.jetaprog.editor.search.TextSearchMatcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
@@ -270,7 +273,7 @@ public fun FindInFilesPanel(
         ReplaceConfirmationDialog(
             preview = state.preview,
             dirtyPaths = dirtyOpenPaths,
-            onConfirm = { viewModel.confirmReplaceAll(dirtyOpenPaths) },
+            viewModel = viewModel,
             onDismiss = viewModel::cancelReplaceAll,
         )
     }
@@ -332,7 +335,7 @@ private fun replaceSummaryText(summary: ReplaceInFilesSummary): String =
 private fun ReplaceConfirmationDialog(
     preview: ProjectReplacementPreview?,
     dirtyPaths: Set<String>,
-    onConfirm: () -> Unit,
+    viewModel: TextSearchViewModel,
     onDismiss: () -> Unit,
 ) {
     IntelliJDialog(
@@ -344,8 +347,15 @@ private fun ReplaceConfirmationDialog(
         LaunchedEffect(Unit) { cancel.requestFocus() }
         val colors = LocalIntelliJColors.current
         val files = preview?.files.orEmpty()
-        val eligible = files.filterNot { it.path in dirtyPaths }
-        val count = eligible.sumOf { it.occurrences.toLong() }
+        var excluded by remember(preview) { mutableStateOf(emptySet<String>()) }
+        var omitted by remember(preview) { mutableStateOf(emptyMap<String, Set<Int>>()) }
+        var expanded by remember(preview) { mutableStateOf<String?>(null) }
+        val eligible =
+            files.filterNot {
+                it.path in dirtyPaths || it.path in excluded ||
+                    omitted[it.path]?.size == it.occurrences
+            }
+        val count = eligible.sumOf { it.occurrences.toLong() - omitted[it.path].orEmpty().size }
         val status =
             when {
                 preview == null -> {
@@ -356,7 +366,7 @@ private fun ReplaceConfirmationDialog(
                     "No matches remain on disk."
                 }
 
-                eligible.isEmpty() -> {
+                files.all { it.path in dirtyPaths } -> {
                     "All matching files have unsaved changes."
                 }
 
@@ -377,7 +387,7 @@ private fun ReplaceConfirmationDialog(
             }
             if (files.isNotEmpty()) {
                 Text(
-                    "First change per file. Unsaved files are skipped.",
+                    "Expand a file to choose matches. Unsaved files are skipped.",
                     color = colors.textSecondary,
                     fontSize = 12.sp,
                 )
@@ -386,18 +396,66 @@ private fun ReplaceConfirmationDialog(
                     verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 ) {
                     items(files, key = { it.path }) { file ->
-                        ReplacementExample(file, preview?.root.orEmpty(), file.path in dirtyPaths)
+                        val path = file.path
+                        val skipped = path in dirtyPaths
+                        val open = expanded == path
+                        val included = path !in excluded
+                        val ignored = omitted[path].orEmpty()
+                        val relative = path.removePrefix(preview?.root.orEmpty()).trimStart('/', '\\')
+                        Column(Modifier.fillMaxWidth().background(colors.toolWindowHeader).padding(Spacing.sm.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                            ) {
+                                if (!skipped) {
+                                    IntelliJCheckbox(
+                                        accessibleLabel = "Include $relative",
+                                        checked = included && ignored.size < file.occurrences,
+                                        onCheckedChange = { checked ->
+                                            excluded = if (checked) excluded - path else excluded + path
+                                            if (checked) omitted = omitted - path
+                                        },
+                                    )
+                                }
+                                Text(
+                                    if (skipped) relative else (if (open) "▾ " else "▸ ") + relative,
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .focusOutline()
+                                            .clickable(enabled = !skipped) {
+                                                expanded = if (open) null else path
+                                            }.padding(vertical = Spacing.xs.dp),
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                )
+                                val selected = if (included) file.occurrences - ignored.size else 0
+                                Text(
+                                    if (skipped) "Skipped · unsaved" else "$selected of ${file.occurrences}",
+                                    color = if (skipped) colors.warning else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (!skipped && included && open && preview != null) {
+                                ReplacementPage(viewModel, preview, file, ignored) { index ->
+                                    omitted =
+                                        omitted + (path to if (index in ignored) ignored - index else ignored + index)
+                                }
+                            } else if (!skipped && included && ignored.isEmpty()) {
+                                ReplacementExample(file.before, file.after, "Line ${file.line}")
+                            }
+                        }
                     }
                 }
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
             ) {
                 IntelliJButton(text = "Cancel", onClick = onDismiss, modifier = Modifier.focusRequester(cancel))
                 IntelliJButton(
-                    text = "Replace All",
-                    onClick = onConfirm,
+                    text = if (count == 1L) "Replace 1 match" else "Replace $count matches",
+                    onClick = { viewModel.confirmReplaceAll(dirtyPaths, excluded, omitted, preview) },
                     style = ButtonStyle.DANGER,
                     enabled = count > 0,
                 )
@@ -406,45 +464,65 @@ private fun ReplaceConfirmationDialog(
     }
 }
 
+private const val MATCH_PAGE_SIZE = 8
+
 @Composable
-private fun ReplacementExample(
+private fun ReplacementPage(
+    viewModel: TextSearchViewModel,
+    preview: ProjectReplacementPreview,
     file: FileReplacementPreview,
-    root: String,
-    skipped: Boolean,
+    ignored: Set<Int>,
+    toggle: (Int) -> Unit,
 ) {
+    var first by remember(preview, file) { mutableStateOf(0) }
+    var page by remember(preview, file, first) { mutableStateOf<List<ReplacementMatch>?>(null) }
+    LaunchedEffect(preview, file, first) {
+        page = viewModel.matchPage(preview, file.path, first, MATCH_PAGE_SIZE)
+    }
     val colors = LocalIntelliJColors.current
-    val details =
-        if (skipped) {
-            "Skipped · unsaved"
-        } else if (file.occurrences == 1) {
-            "1 change"
-        } else {
-            "${file.occurrences} changes"
-        }
-    Column(Modifier.fillMaxWidth().background(colors.toolWindowHeader).padding(Spacing.sm.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            Text(
-                "${file.path.removePrefix(root).trimStart('/', '\\')} · line ${file.line}",
-                modifier = Modifier.weight(1f),
-                color = colors.textPrimary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    if (file.occurrences > MATCH_PAGE_SIZE) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+            IntelliJButton("Previous", enabled = first > 0, onClick = { first -= MATCH_PAGE_SIZE })
+            Text("${first + 1}–${minOf(first + MATCH_PAGE_SIZE, file.occurrences)}", color = colors.textSecondary)
+            IntelliJButton(
+                "Next",
+                enabled = first + MATCH_PAGE_SIZE < file.occurrences,
+                onClick = { first += MATCH_PAGE_SIZE },
             )
-            Text(details, color = if (skipped) colors.warning else colors.textSecondary, fontSize = 12.sp)
-        }
-        if (!skipped) {
-            val example =
-                buildAnnotatedString {
-                    withStyle(SpanStyle(background = colors.errorMuted)) { append(file.before) }
-                    append(" → ")
-                    withStyle(
-                        SpanStyle(background = colors.successMuted),
-                    ) { append(file.after.ifEmpty { "Delete match" }) }
-                }
-            Text(example, color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
         }
     }
+    if (page == null) Text("Loading matches…", color = colors.textMuted)
+    if (page?.isEmpty() == true) Text("File changed or unavailable. Refresh the preview.", color = colors.warning)
+    page.orEmpty().forEach { match ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            IntelliJCheckbox(
+                accessibleLabel = "Include match ${match.index + 1} in ${file.path}",
+                checked = match.index !in ignored,
+                onCheckedChange = { toggle(match.index) },
+            )
+            ReplacementExample(match.before, match.after, "${match.line}:${match.column}")
+        }
+    }
+}
+
+@Composable
+private fun ReplacementExample(
+    before: String,
+    after: String,
+    location: String,
+) {
+    val colors = LocalIntelliJColors.current
+    val example =
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.textSecondary)) { append("$location  ") }
+            withStyle(SpanStyle(background = colors.errorMuted)) { append(before) }
+            append(" → ")
+            withStyle(SpanStyle(background = colors.successMuted)) { append(after.ifEmpty { "Delete match" }) }
+        }
+    Text(example, color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
 }
 
 @Composable

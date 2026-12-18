@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
@@ -364,13 +365,21 @@ class FindInFilesPanelUiTest {
                 onNodeWithText("Skipped · unsaved").assertIsDisplayed()
                 onNodeWithText("Cancel").assertIsFocused()
                 onNodeWithText("4 changes in 2 files").onParent().saveUiArtifacts("search-preview")
+                onNodeWithText("▸ src/Account.kt").performClick()
+                waitUntil("second substitution") {
+                    onAllNodesWithText("accountName", substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithContentDescription("Include match 2 in /proj/src/Account.kt").performClick()
+                onNodeWithText("Replace 3 matches").assertIsDisplayed()
+                onNodeWithContentDescription("Include src/Profile.kt").performClick()
+                onNodeWithText("Replace 1 match").assertIsDisplayed()
                 runOnIdle {
                     dirty.value =
                         vm.state.value.results
                             .map { it.filePath }
                             .toSet()
                 }
-                onNodeWithText("Replace All").assertIsNotEnabled()
+                onNodeWithText("Replace 0 matches").assertIsNotEnabled()
                 onNodeWithText("Cancel").performClick()
                 assertNull(vm.state.value.preview)
             } finally {

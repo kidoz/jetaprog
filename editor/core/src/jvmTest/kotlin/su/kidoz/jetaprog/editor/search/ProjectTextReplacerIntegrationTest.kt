@@ -17,6 +17,32 @@ class ProjectTextReplacerIntegrationTest {
     private val root: File = Files.createTempDirectory("jetaprog-replace-it").toFile()
     private val replacer = ProjectTextReplacer(JvmFileSystem())
 
+    @Test
+    fun reviewAndExcludeIndividualRegexMatchesWithoutChangingOtherFiles() =
+        runTest {
+            val a = write("src/a.kt", "userId userName\r\nuserAge")
+            val b = write("test/a.kt", "userId")
+            val plan = replacer.preview(root.path, TextSearchQuery("user(\\w+)", regex = true), "account$1") { it }
+            val page = replacer.matches(plan, a.path, 1, 2)
+            assertEquals(listOf("accountName", "accountAge"), page.map { it.after })
+            assertEquals(listOf(1, 2), page.map { it.line })
+            val result =
+                replacer.applyPreview(
+                    plan,
+                    excludedFiles = setOf(b.path),
+                    excludedMatches =
+                        mapOf(a.path to setOf(1)),
+                )
+            assertEquals(2, result.single().replaced)
+            assertEquals("accountId userName\r\naccountAge", a.readText())
+            assertEquals("userId", b.readText())
+            assertTrue(replacer.matches(plan, a.path, 0, 2).isEmpty())
+            assertEquals(
+                FileReplaceStatus.FAILED,
+                replacer.applyPreview(plan, excludedFiles = setOf(b.path)).single().status,
+            )
+        }
+
     @AfterTest
     fun tearDown() {
         root.deleteRecursively()
