@@ -34,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -222,6 +223,7 @@ public fun CodeEditor(
     // is when that stale request is processed; typing afterwards reveals the caret as usual.
     val bringIntoViewSpec = rememberEditorBringIntoViewSpec()
     var textFieldFocused by remember { mutableStateOf(false) }
+    var focusGeneration by remember { mutableIntStateOf(0) }
     LaunchedEffect(textFieldFocused, uri) {
         bringIntoViewSpec.suppressed = true
         if (!textFieldFocused) {
@@ -1490,8 +1492,16 @@ public fun CodeEditor(
                                     value.selection == TextRange(range.max) && value.text == previous.text &&
                                     !value.isCompositionChangeFrom(previous)
                                 ) {
+                                    val generation = focusGeneration
                                     keys.enqueue {
-                                        if (textFieldFocused && previous === textFieldValue) changeValue(value)
+                                        // The queue can run before Compose finishes dispatching focus loss.
+                                        // Even if a menu returns focus in the same frame, its collapse is stale.
+                                        withFrameNanos {}
+                                        if (generation == focusGeneration && textFieldFocused &&
+                                            previous === textFieldValue
+                                        ) {
+                                            changeValue(value)
+                                        }
                                     }
                                     return@change
                                 }
@@ -1546,7 +1556,10 @@ public fun CodeEditor(
                                     // hasFocus, not isFocused: the scroll modifiers below carry a
                                     // focus target of their own, so the field is a descendant here.
                                     .onFocusChanged {
-                                        if (textFieldFocused && !it.hasFocus) keys.focusLost()
+                                        if (textFieldFocused && !it.hasFocus) {
+                                            focusGeneration++
+                                            keys.focusLost()
+                                        }
                                         textFieldFocused = it.hasFocus
                                     }.then(resizeModifier)
                                     .verticalScroll(verticalScrollState)
