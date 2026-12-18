@@ -566,7 +566,7 @@ internal class ProjectTransitionGuard(
     }
 
     suspend fun reviewPending() {
-        if (takePending() != null) reviewPreview()
+        if (takePending() != null) reviewPreview().let { /* Result only reports whether a review was shown. */ }
     }
 
     public suspend fun discardPending(): PendingProjectTransition? = resolvePending(save = false)

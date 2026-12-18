@@ -277,10 +277,10 @@ private class ManagedTerminal(
         wasKilled = true
         runCatching {
             process.toHandle().descendants().forEach { child ->
-                runCatching { child.destroyForcibly() }
+                runCatching { child.destroyForcibly() }.onFailure { /* Best effort termination. */ }
             }
-        }
-        runCatching { process.destroyForcibly() }
+        }.onFailure { /* Best effort termination. */ }
+        runCatching { process.destroyForcibly() }.onFailure { /* Best effort termination. */ }
     }
 
     fun markExited(status: TerminalExitStatus) {

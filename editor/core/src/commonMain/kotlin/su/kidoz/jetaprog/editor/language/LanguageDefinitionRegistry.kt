@@ -103,10 +103,10 @@ public object LanguageDefinitionRegistry {
         val extensions = mutableMapOf<String, LanguageId>()
         for (definition in definitions.values) {
             for (filename in definition.filenames) {
-                filenames.getOrPut(filename) { definition.id }
+                if (filename !in filenames) filenames[filename] = definition.id
             }
             for (extension in definition.extensions) {
-                extensions.getOrPut(extension) { definition.id }
+                if (extension !in extensions) extensions[extension] = definition.id
             }
         }
         filenameIndex = filenames

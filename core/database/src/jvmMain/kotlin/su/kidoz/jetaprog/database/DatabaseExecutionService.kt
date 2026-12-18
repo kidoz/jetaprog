@@ -154,7 +154,7 @@ public class JvmDatabaseExecutionService internal constructor(
                 activeConnection.set(connection)
                 try {
                     if (profile.readOnly) {
-                        runCatching { connection.isReadOnly = true }
+                        runCatching { connection.isReadOnly = true }.onFailure { /* Ignore read-only hint failures. */ }
                     }
                     block(connection)
                 } catch (error: SQLException) {
@@ -478,12 +478,12 @@ public class JvmDatabaseExecutionService internal constructor(
             }
 
         fun Statement.closeAfterCancel() {
-            runCatching { cancel() }
-            runCatching { close() }
+            runCatching { cancel() }.onFailure { /* Best effort cancellation. */ }
+            runCatching { close() }.onFailure { /* Best effort cleanup. */ }
         }
 
         fun Connection.closeQuietly() {
-            runCatching { close() }
+            runCatching { close() }.onFailure { /* Best effort cleanup. */ }
         }
     }
 }

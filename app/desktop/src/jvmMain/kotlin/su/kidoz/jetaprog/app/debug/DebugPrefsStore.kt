@@ -81,6 +81,6 @@ public class DebugPrefsStore(
                     showInlineValues = prefs.showInlineValues,
                 )
             fileSystem.writeText(file, json.encodeToString(DebugPrefsDto.serializer(), dto))
-        }
+        }.onFailure { /* Persistence is best effort. */ }
     }
 }

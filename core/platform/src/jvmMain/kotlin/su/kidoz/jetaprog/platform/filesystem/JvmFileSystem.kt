@@ -258,6 +258,8 @@ public class JvmFileSystem(
                         StandardWatchEventKinds.ENTRY_MODIFY,
                         StandardWatchEventKinds.ENTRY_DELETE,
                     )
+                }.onFailure {
+                    // Best effort: watch the paths this platform allows.
                 }
             }
 
@@ -283,6 +285,8 @@ public class JvmFileSystem(
                                 }
                             },
                         )
+                    }.onFailure {
+                        // Best effort: stop descending when the tree cannot be read.
                     }
                 }
             }

@@ -113,7 +113,9 @@ public class ClangFormatFormatter(
             // reading, so writing and reading on one thread deadlocks on large files.
             val writer =
                 Thread {
-                    runCatching { process.outputStream.use { it.write(content.toByteArray()) } }
+                    runCatching { process.outputStream.use { it.write(content.toByteArray()) } }.onFailure {
+                        // Best effort: the formatter result is validated from its output and exit code.
+                    }
                 }
             writer.isDaemon = true
             writer.start()

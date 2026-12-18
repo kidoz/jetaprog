@@ -131,7 +131,7 @@ internal class ProjectTree(
                                     reload(path)
                                     invalidate()
                                 }
-                        }
+                        }.onFailure { /* Watch failures leave the tree unrefreshed. */ }
                     }
                 }
             }

@@ -1020,7 +1020,9 @@ private fun KeyEvent.isTerminalPasteShortcut(): Boolean =
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun Clipboard.copyText(text: String) {
-    runCatching { awtClipboard?.setContents(StringSelection(text), null) }
+    runCatching { awtClipboard?.setContents(StringSelection(text), null) }.onFailure {
+        // Clipboard may be unavailable.
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

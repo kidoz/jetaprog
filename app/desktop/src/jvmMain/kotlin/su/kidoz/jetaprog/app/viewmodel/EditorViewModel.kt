@@ -1722,6 +1722,9 @@ public class EditorViewModel(
             viewModelScope.launch {
                 delay(EDIT_LOCATION_DEBOUNCE_MS)
                 runCatching { service.recordEdit(uri.value, position) }
+                    .onFailure {
+                        // Navigation history is best effort.
+                    }
             }
     }
 

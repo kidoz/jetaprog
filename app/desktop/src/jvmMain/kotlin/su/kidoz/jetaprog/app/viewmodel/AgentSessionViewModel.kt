@@ -1441,7 +1441,7 @@ public class AgentSessionViewModel(
         sessionId = null
         releaseTerminals()
         clearSessionSurface()
-        if (openClient != null) runCatching { openClient.close() }
+        if (openClient != null) runCatching { openClient.close() }.onFailure { /* Best effort cleanup. */ }
     }
 
     private suspend fun openConnection() {
@@ -5016,7 +5016,7 @@ public class AgentSessionViewModel(
                 if (record != null) historyMutex.withLock { historyStore.save(record) }
                 navigationMutex.withLock { navigationStore.save(navigation) }
             } finally {
-                runCatching { openClient?.close() }
+                runCatching { openClient?.close() }.onFailure { /* Best effort cleanup. */ }
             }
         }
     }
@@ -5030,7 +5030,7 @@ public class AgentSessionViewModel(
         invalidateTurn()
         clearFileMemory()
         if (openClient != null) {
-            shutdownScope.launch { runCatching { openClient.close() } }
+            shutdownScope.launch { runCatching { openClient.close() }.onFailure { /* Best effort cleanup. */ } }
         }
         scope.cancel()
     }

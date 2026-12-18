@@ -365,13 +365,13 @@ public class JdiDebugTarget(
         shuttingDown = true
         val machine = vm
         if (terminateDebuggee) {
-            runCatching { machine?.exit(0) }
+            runCatching { machine?.exit(0) }.onFailure { /* Best effort exit. */ }
             process?.let { debuggee ->
                 debuggee.descendants().forEach(ProcessHandle::destroy)
                 debuggee.destroy()
             }
         } else {
-            runCatching { machine?.dispose() }
+            runCatching { machine?.dispose() }.onFailure { /* Best effort dispose. */ }
         }
     }
 
@@ -552,7 +552,7 @@ public class JdiDebugTarget(
     ) {
         val requestManager = machine.eventRequestManager()
         fileBreakpoints.requests.forEach { request ->
-            runCatching { requestManager.deleteEventRequest(request) }
+            runCatching { requestManager.deleteEventRequest(request) }.onFailure { /* Best effort cleanup. */ }
         }
         fileBreakpoints.requests.clear()
         fileBreakpoints.verifiedLines.clear()

@@ -66,18 +66,24 @@ public class ExternalStdioFormatter(
                 Thread {
                     runCatching {
                         process.outputStream.bufferedWriter().use { stream -> stream.write(content) }
+                    }.onFailure {
+                        // Best effort: the process exit status reports formatter failure.
                     }
                 }
             val reader =
                 Thread {
                     runCatching {
                         process.inputStream.bufferedReader().use { stream -> output.append(stream.readText()) }
+                    }.onFailure {
+                        // Best effort: the process exit status reports formatter failure.
                     }
                 }
             val errorReader =
                 Thread {
                     runCatching {
                         process.errorStream.bufferedReader().use { stream -> errorOutput.append(stream.readText()) }
+                    }.onFailure {
+                        // Best effort: the process exit status reports formatter failure.
                     }
                 }
             writer.isDaemon = true

@@ -176,8 +176,8 @@ public class DapTransport(
         }
         _responses.close()
 
-        runCatching { inputStream.close() }
-        runCatching { outputStream.close() }
+        runCatching { inputStream.close() }.onFailure { /* Best effort close. */ }
+        runCatching { outputStream.close() }.onFailure { /* Best effort close. */ }
     }
 }
 

@@ -646,7 +646,7 @@ public fun CodeEditor(
         textFieldValue = textFieldValue.copy(selection = TextRange(match.start, match.end))
 
         // Whether the match shows can only be told once the document has a viewport.
-        awaitViewport()
+        awaitViewport().let { /* Wait for the viewport before measuring the match position. */ }
         val position = documentLines.position(match.start)
         if (!positionOnScreen(position)) scrollToPosition(position, CaretScroll.Center)
     }

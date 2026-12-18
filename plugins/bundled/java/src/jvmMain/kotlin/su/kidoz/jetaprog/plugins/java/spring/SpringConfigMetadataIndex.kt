@@ -99,13 +99,14 @@ public class SpringConfigMetadataIndex {
         for (element in declared) {
             val property = element as? JsonObject ?: continue
             val name = property.string("name") ?: continue
-            into.getOrPut(name) {
-                SpringConfigProperty(
-                    name = name,
-                    type = property.string("type"),
-                    description = property.string("description"),
-                    defaultValue = (property["defaultValue"] as? JsonPrimitive)?.content,
-                )
+            if (name !in into) {
+                into[name] =
+                    SpringConfigProperty(
+                        name = name,
+                        type = property.string("type"),
+                        description = property.string("description"),
+                        defaultValue = (property["defaultValue"] as? JsonPrimitive)?.content,
+                    )
             }
         }
     }

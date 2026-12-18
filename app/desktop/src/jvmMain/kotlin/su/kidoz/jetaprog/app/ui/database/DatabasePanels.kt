@@ -1238,7 +1238,7 @@ private fun StringBuilder.appendCsvField(value: String) {
 internal fun copyToClipboard(text: String) {
     runCatching {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-    }
+    }.onFailure { /* Clipboard may be unavailable. */ }
 }
 
 private const val HISTORY_PREVIEW_CHARS = 48

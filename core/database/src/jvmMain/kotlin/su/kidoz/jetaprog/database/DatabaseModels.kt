@@ -105,11 +105,9 @@ public enum class DatabaseDialect(
                 }
             }
         }
-
-    private companion object {
-        const val DEFAULT_PREVIEW_LIMIT = 100
-    }
 }
+
+private const val DEFAULT_PREVIEW_LIMIT = 100
 
 /** TLS policy for a database connection. */
 @Serializable

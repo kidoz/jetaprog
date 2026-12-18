@@ -104,7 +104,7 @@ public class DebugService(
                     supportsProgressReporting = true,
                 )
 
-            client.initialize(initParams).getOrThrow()
+            client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
 
             // netcoredbg can emit initialized during initialize. Consume replayed events only
             // once launch is on the wire, since other adapters await configurationDone to reply.

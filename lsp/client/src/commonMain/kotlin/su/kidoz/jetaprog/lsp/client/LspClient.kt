@@ -554,6 +554,8 @@ public class LspClient(
         mutex.withLock { pendingRequests.remove(id) }
         runCatching {
             sendNotification(LspMethod.CANCEL_REQUEST, CancelParams(id), CancelParams.serializer())
+        }.onFailure {
+            // Cancellation is best effort once the request is abandoned.
         }
     }
 
