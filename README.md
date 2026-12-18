@@ -127,6 +127,22 @@ you need, then check again. A custom debug adapter in a run configuration takes 
 Offline syntax highlighting, symbol navigation and MSBuild XML completions remain available
 without Roslyn.
 
+For C# editing, point the Roslyn setting to the `roslyn-language-server` executable
+and run **Sync .NET** on a trusted project or solution. This enables semantic
+completion, hover information, diagnostics, Go to Definition and Find References.
+Use **Alt+Enter** on a caret or selection for quick fixes and refactorings that
+return text edits. Actions requiring server commands or file operations are
+unsupported.
+
+Use **Shift+F6** to preview a C# symbol rename. Save other affected tabs first.
+JetaProg checks the files against the preview before applying Roslyn’s edits.
+Open files change in their editor buffers and closed files are written to disk.
+Rename stops if Roslyn requests additional files or targets outside the workspace.
+
+To run the live integration tests with both SDKs installed, set
+`JETAPROG_ROSLYN` to the server executable path and run
+`./gradlew :app:desktop:jvmTest --tests '*RoslynLiveTest'`.
+
 #### C# breakpoints
 
 Click the gutter next to a C# statement, then open **View breakpoints** in

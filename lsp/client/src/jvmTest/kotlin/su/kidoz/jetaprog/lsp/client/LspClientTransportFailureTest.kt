@@ -108,6 +108,17 @@ class LspClientTransportFailureTest {
                 val report = JsonObject(mapOf("items" to JsonArray(emptyList())))
                 transport.incomingChannel.send(JsonRpcResponse(request.id, report, null))
                 assertEquals(PublishDiagnosticsParams(uri, 2, emptyList()), withTimeout(5_000) { received.receive() })
+                transport.incomingChannel.send(JsonRpcRequest(123, "workspace/diagnostic/refresh"))
+                val refresh = withTimeout(5_000) { transport.diagnosticRequests.receive() }
+                val diagnostics =
+                    Json.parseToJsonElement(
+                        """{"items":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                        "severity":1,"code":"CS0029","message":"Bad type"}]}""",
+                    )
+                transport.incomingChannel.send(JsonRpcResponse(refresh.id, diagnostics))
+                val error = withTimeout(5_000) { received.receive() }.diagnostics.single()
+                assertEquals("CS0029", error.code)
+                assertEquals("Error", error.severity?.name)
             } finally {
                 client.stop()
             }

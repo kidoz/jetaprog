@@ -298,6 +298,39 @@ class EditorViewModelQuickFixTest {
         }
 
     @Test
+    fun deferredActionResolvesOnlyOnSelectionAndRespectsDocumentVersions() =
+        runTest {
+            val vm = openEditor()
+            try {
+                val uri = requireNotNull(vm.state.value.activeDocumentUri).value
+                val change = TextEdit(TextRange(TextPosition.Zero, TextPosition(0, 3)), "val")
+                var calls = 0
+                var requiredVersion = 2
+                val action =
+                    CodeAction(
+                        title = "Change declaration",
+                        resolveEdit = {
+                            calls++
+                            WorkspaceEdit(mapOf(uri to listOf(change)), mapOf(uri to requiredVersion))
+                        },
+                    )
+                coEvery { languageRegistry.provideCodeActions(any(), any(), any()) } returns listOf(action)
+                vm.perform(EditorIntent.RequestQuickFixes)
+                assertEquals(0, calls)
+                vm.perform(EditorIntent.ApplyQuickFix(0))
+                assertEquals(1, calls)
+                assertEquals("fun main() {}\n", vm.state.value.content)
+                requiredVersion = 1
+                vm.perform(EditorIntent.RequestQuickFixes)
+                vm.perform(EditorIntent.ApplyQuickFix(0))
+                assertEquals(2, calls)
+                assertEquals("val main() {}\n", vm.state.value.content)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
     fun multiFileCodeActionsAreApplied() =
         runTest {
             val viewModel = openEditor()

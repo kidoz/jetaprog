@@ -89,7 +89,7 @@ public data class MarkupContent(
 /**
  * LSP Diagnostic Severity.
  */
-@Serializable
+@Serializable(with = DiagnosticSeveritySerializer::class)
 public enum class LspDiagnosticSeverity {
     @SerialName("1")
     Error,
@@ -469,6 +469,7 @@ public data class LspCodeAction(
     val edit: LspWorkspaceEdit? = null,
     val command: LspCommand? = null,
     val data: JsonElement? = null,
+    val disabled: JsonElement? = null,
 )
 
 /**
@@ -485,8 +486,27 @@ public data class LspWorkspaceEdit(
  */
 @Serializable
 public data class TextDocumentEdit(
-    val textDocument: VersionedTextDocumentIdentifier,
+    val textDocument: OptionalVersionedTextDocumentIdentifier,
     val edits: List<LspTextEdit>,
+) {
+    /** Use a known version when producing a versioned edit. */
+    public constructor(document: VersionedTextDocumentIdentifier, edits: List<LspTextEdit>) :
+        this(OptionalVersionedTextDocumentIdentifier(document.uri, document.version), edits)
+}
+
+/** Workspace edits may omit the version. Changes sent to the server still require one. */
+@Serializable
+public data class OptionalVersionedTextDocumentIdentifier(
+    val uri: String,
+    val version: Int? = null,
+)
+
+/** A request to compute edits for a symbol using its new name. */
+@Serializable
+public data class RenameParams(
+    val textDocument: TextDocumentIdentifier,
+    val position: LspPosition,
+    val newName: String,
 )
 
 // ============================================================================

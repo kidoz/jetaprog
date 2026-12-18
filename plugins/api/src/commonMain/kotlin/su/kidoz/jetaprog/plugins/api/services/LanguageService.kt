@@ -267,6 +267,8 @@ public data class CodeAction(
     val edit: WorkspaceEdit? = null,
     val command: Command? = null,
     val isPreferred: Boolean = false,
+    /** Supplies a deferred edit only after the user picks this action. */
+    val resolveEdit: (suspend () -> WorkspaceEdit?)? = null,
 )
 
 /**
@@ -288,6 +290,8 @@ public enum class CodeActionKind {
  */
 public data class WorkspaceEdit(
     val changes: Map<String, List<TextEdit>> = emptyMap(),
+    /** Required document versions for changes that carry a precondition. */
+    val versions: Map<String, Int> = emptyMap(),
 )
 
 /**

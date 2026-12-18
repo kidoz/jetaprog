@@ -22,9 +22,12 @@ import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspFormattingOptions
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
+import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
+import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
 import su.kidoz.jetaprog.lsp.protocol.ReferenceContext
 import su.kidoz.jetaprog.lsp.protocol.ReferenceParams
+import su.kidoz.jetaprog.lsp.protocol.RenameParams
 import su.kidoz.jetaprog.lsp.protocol.SignatureHelpParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentChangeEvent
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentIdentifier
@@ -353,6 +356,29 @@ public class LspLanguageServer(
     // Trigger characters are specified as strings; only single characters can be typed.
     private fun List<String>?.toCharacterSet(): Set<Char> = orEmpty().mapNotNullTo(mutableSetOf()) { it.singleOrNull() }
 
+    /** Check whether the caret is on a symbol the running server can rename. */
+    public suspend fun prepareRename(
+        uri: String,
+        position: TextPosition,
+    ): LspRange? = client.prepareRename(positionParams(uri, position))
+
+    /** Gather declarations and references for a rename preview. */
+    public suspend fun renameLocations(
+        uri: String,
+        position: TextPosition,
+    ): List<LspLocation> =
+        client
+            .references(
+                ReferenceParams(TextDocumentIdentifier(uri), position.toLspPosition(), ReferenceContext(true)),
+            ).orEmpty()
+
+    /** Ask the server for edits using the final name, including any binding corrections. */
+    public suspend fun rename(
+        uri: String,
+        position: TextPosition,
+        newName: String,
+    ): LspWorkspaceEdit? = client.rename(RenameParams(TextDocumentIdentifier(uri), position.toLspPosition(), newName))
+
     /** Where the type of the symbol at [position] is declared, per the server; empty when unknown. */
     public suspend fun typeDefinitionLocations(
         uri: String,
@@ -451,7 +477,16 @@ public class LspLanguageServer(
                         ),
                 )
 
-            client.codeActions(params)?.map { it.toCodeAction() } ?: emptyList()
+            client.codeActions(params).orEmpty().filter { it.disabled == null }.map { action ->
+                val converted = action.toCodeAction()
+                if (action.edit == null && action.data != null && action.command == null) {
+                    converted.copy(resolveEdit = {
+                        client.resolveCodeAction(action)?.edit?.toWorkspaceEdit()
+                    })
+                } else {
+                    converted
+                }
+            }
         }
 
     override fun dispose() {

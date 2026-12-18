@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.lsp.protocol.CodeActionClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CodeActionKindSupport
 import su.kidoz.jetaprog.lsp.protocol.CodeActionLiteralSupport
 import su.kidoz.jetaprog.lsp.protocol.CodeActionParams
+import su.kidoz.jetaprog.lsp.protocol.CodeActionResolveSupport
 import su.kidoz.jetaprog.lsp.protocol.CompletionClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CompletionItemCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CompletionItemResolveSupport
@@ -65,6 +66,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspHover
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspLocationsResultSerializer
 import su.kidoz.jetaprog.lsp.protocol.LspMethod
+import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSignatureHelp
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
@@ -74,6 +76,8 @@ import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
 import su.kidoz.jetaprog.lsp.protocol.ReferenceClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.ReferenceParams
+import su.kidoz.jetaprog.lsp.protocol.RenameClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.RenameParams
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokenModifiers
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokenTypes
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokens
@@ -88,6 +92,7 @@ import su.kidoz.jetaprog.lsp.protocol.TextDocumentClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentPositionParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentSyncClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.WorkspaceDiagnosticsCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceEditClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceFolder
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
@@ -278,12 +283,15 @@ public class LspClient(
                             linkSupport = true,
                         ),
                     references = ReferenceClientCapabilities(),
+                    rename = RenameClientCapabilities(prepareSupport = true),
                     documentSymbol =
                         DocumentSymbolClientCapabilities(
                             hierarchicalDocumentSymbolSupport = true,
                         ),
                     codeAction =
                         CodeActionClientCapabilities(
+                            dataSupport = true,
+                            resolveSupport = CodeActionResolveSupport(listOf("edit")),
                             codeActionLiteralSupport =
                                 CodeActionLiteralSupport(
                                     codeActionKind =
@@ -327,6 +335,7 @@ public class LspClient(
                             documentChanges = true,
                         ),
                     workspaceFolders = true,
+                    diagnostics = if (config.pullDiagnostics) WorkspaceDiagnosticsCapabilities(true) else null,
                 ),
         )
 
@@ -338,8 +347,8 @@ public class LspClient(
         }
     }
 
-    private fun handleResponse(response: JsonRpcResponse) {
-        val deferred = pendingRequests.remove(response.id)
+    private suspend fun handleResponse(response: JsonRpcResponse) {
+        val deferred = mutex.withLock { pendingRequests.remove(response.id) }
         if (deferred != null) {
             val error = response.error
             if (error != null) {
@@ -347,7 +356,7 @@ public class LspClient(
                     LspException(error.code, error.message),
                 )
             } else {
-                deferred.complete(response.result)
+                deferred.complete(response.result?.takeUnless { it is JsonNull })
             }
         }
     }
@@ -368,6 +377,11 @@ public class LspClient(
                 "workspace/configuration" -> {
                     val items = (request.params as? JsonObject)?.get("items") as? JsonArray
                     send(JsonRpcResponse(request.id, configurationSections(workspaceSettings, items.orEmpty())))
+                }
+
+                "workspace/diagnostic/refresh" -> {
+                    send(JsonRpcResponse(request.id, JsonNull))
+                    refreshDiagnostics()
                 }
 
                 "workspace/applyEdit" -> {
@@ -443,13 +457,7 @@ public class LspClient(
     private suspend fun handleNotification(notification: JsonRpcNotification) {
         when (notification.method) {
             "workspace/projectInitializationComplete" -> {
-                if (config.pullDiagnostics) {
-                    mutex.withLock { openVersions.keys.toList() }.forEach {
-                        scheduleDiagnostics(
-                            it,
-                        )
-                    }
-                }
+                refreshDiagnostics()
             }
 
             LspMethod.PUBLISH_DIAGNOSTICS -> {
@@ -472,6 +480,12 @@ public class LspClient(
         }
     }
 
+    private suspend fun refreshDiagnostics() {
+        if (config.pullDiagnostics) {
+            mutex.withLock { openVersions.keys.toList() }.forEach { scheduleDiagnostics(it) }
+        }
+    }
+
     private suspend fun scheduleDiagnostics(uri: String) {
         if (!config.pullDiagnostics) return
         mutex.withLock {
@@ -490,6 +504,9 @@ public class LspClient(
                                 JsonObject.serializer(),
                                 JsonObject.serializer(),
                             )
+                        } catch (_: LspException) {
+                            // Servers can reject a pull while a project is still loading.
+                            null
                         } catch (_: IllegalArgumentException) {
                             null
                         }
@@ -755,6 +772,28 @@ public class LspClient(
             TextDocumentPositionParams.serializer(),
             kotlinx.serialization.builtins.ListSerializer(LspDocumentHighlight.serializer()),
         )
+
+    /** Resolve the selected action without asking the server to execute commands. */
+    public suspend fun resolveCodeAction(action: LspCodeAction): LspCodeAction? =
+        sendRequest("codeAction/resolve", action, LspCodeAction.serializer(), LspCodeAction.serializer())
+
+    /** Read a rename range, including the range-with-placeholder form. */
+    public suspend fun prepareRename(params: TextDocumentPositionParams): LspRange? {
+        val result =
+            sendRequest(
+                "textDocument/prepareRename",
+                params,
+                TextDocumentPositionParams.serializer(),
+                JsonObject.serializer(),
+            ) ?: return null
+        val range = result["range"] as? JsonObject ?: result
+        if ("start" !in range || "end" !in range) return null
+        return json.decodeFromJsonElement(LspRange.serializer(), range)
+    }
+
+    /** Request the complete set of edits for a symbol rename. */
+    public suspend fun rename(params: RenameParams): LspWorkspaceEdit? =
+        sendRequest("textDocument/rename", params, RenameParams.serializer(), LspWorkspaceEdit.serializer())
 
     /**
      * Request code actions.

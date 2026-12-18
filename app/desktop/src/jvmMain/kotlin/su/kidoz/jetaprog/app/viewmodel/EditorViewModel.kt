@@ -78,10 +78,10 @@ import su.kidoz.jetaprog.editor.syntax.highlighting.LayeredHighlighter
 import su.kidoz.jetaprog.editor.undo.EditSnapshot
 import su.kidoz.jetaprog.editor.undo.UndoManager
 import su.kidoz.jetaprog.lint.integration.DiagnosticConverter
-import su.kidoz.jetaprog.lsp.protocol.LspPosition
-import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
+import su.kidoz.jetaprog.lsp.protocol.OptionalVersionedTextDocumentIdentifier
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentEdit
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
@@ -106,6 +106,7 @@ import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
 import su.kidoz.jetaprog.plugins.support.formatters.JsonFormatter
 import su.kidoz.jetaprog.plugins.support.formatters.XmlFormatter
 import su.kidoz.jetaprog.plugins.support.formatters.YamlFormatter
+import su.kidoz.jetaprog.plugins.support.toLspTextEdit
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import java.io.File
@@ -209,7 +210,15 @@ public class EditorViewModel(
 
     private var pendingJavaActions = emptyList<JavaAction>()
     private var pendingJavaLevel: LanguageLevel? = null
-    private var pendingWorkspaceQuickFixes = emptyList<Pair<QuickFix, LanguageWorkspaceEdit>>()
+
+    private data class WorkspaceFix(
+        val fix: QuickFix,
+        val action: CodeAction,
+        val source: DocumentUri,
+        val content: String,
+    )
+
+    private var pendingWorkspaceQuickFixes = emptyList<WorkspaceFix>()
 
     /**
      * Layered highlighter that combines multiple token sources.
@@ -420,6 +429,7 @@ public class EditorViewModel(
             }
 
             is EditorIntent.DismissQuickFixes -> {
+                pendingWorkspaceQuickFixes = emptyList()
                 updateState { copy(quickFixState = QuickFixState()) }
             }
 
@@ -1208,6 +1218,25 @@ public class EditorViewModel(
             return false
         }
         return true
+    }
+
+    /** Apply only server edits for the files and contents reviewed in the dialog. */
+    internal suspend fun applyServerRename(
+        plan: RenamePlan,
+        newName: String,
+    ) {
+        val rename = requireNotNull(plan.serverRename)
+        withIntentLock {
+            if (!checkRenameTargets(plan)) return@withIntentLock
+            try {
+                val edits = rename.request(newName)
+                applyWorkspaceEdit("Renamed ${plan.symbolName} to $newName", edits, rename.sources)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                emitEffect(EditorEffect.ShowError("Could not rename symbol: ${failure.message}"))
+            }
+        }
     }
 
     /** Recheck the plan under the same lock as editor changes and publish the result to its own tabs. */
@@ -2291,7 +2320,7 @@ public class EditorViewModel(
         val fixes =
             actions.map { it.fix } +
                 quickFixProvider?.quickFixes(path, currentState.content, position).orEmpty() +
-                languageCodeActions(position)
+                languageCodeActions()
         if (level != null) {
             if (level != currentJavaLevel() || currentState.activeTab?.uri?.toPath() != path) return
             if (currentState.content != source || currentState.cursor.position != position) return
@@ -2362,11 +2391,11 @@ public class EditorViewModel(
      * Multi-file actions are retained as workspace edits and applied atomically
      * when the user selects the corresponding quick fix.
      */
-    private suspend fun languageCodeActions(position: TextPosition): List<QuickFix> {
+    private suspend fun languageCodeActions(): List<QuickFix> {
         val registry = languageRegistry ?: return emptyList()
         val document = TextDocumentAdapter(currentState)
         if (currentState.activeDocumentUri == null) return emptyList()
-        val caretRange = TextRange(position, position)
+        val caretRange = TextRange(currentState.cursor.selectionStart, currentState.cursor.selectionEnd)
 
         val actions =
             runCatching {
@@ -2375,15 +2404,36 @@ public class EditorViewModel(
                     range = caretRange,
                     context = CodeActionContext(diagnostics = emptyList()),
                 )
-            }.getOrNull() ?: return emptyList()
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                logger.warn(error) { "Could not request code actions" }
+                return emptyList()
+            }
 
-        pendingWorkspaceQuickFixes = emptyList()
-        return actions.mapNotNull { action ->
-            val workspaceEdit = action.edit ?: return@mapNotNull null
-            if (workspaceEdit.changes.values.all { edits -> edits.isEmpty() }) return@mapNotNull null
-            val fix = QuickFix(title = action.title, edits = emptyList())
-            pendingWorkspaceQuickFixes = pendingWorkspaceQuickFixes + (fix to workspaceEdit)
-            fix
+        pendingWorkspaceQuickFixes =
+            actions.mapNotNull { action ->
+                val changes = action.edit?.changes.orEmpty()
+                if (action.resolveEdit == null && changes.values.all { it.isEmpty() }) return@mapNotNull null
+                WorkspaceFix(QuickFix(action.title, emptyList()), action, document.uri, document.getText())
+            }
+        return pendingWorkspaceQuickFixes.map { it.fix }
+    }
+
+    private suspend fun applyWorkspaceFix(pending: WorkspaceFix) {
+        try {
+            check(currentState.activeDocumentUri == pending.source && currentState.content == pending.content) {
+                "The source changed. Request quick fixes again."
+            }
+            val action = pending.action
+            val edit = action.edit ?: action.resolveEdit?.invoke()
+            check(edit != null && edit.changes.values.any { it.isNotEmpty() }) {
+                "The server did not return a supported text edit."
+            }
+            applyWorkspaceEdit(action.title, edit.toLspWorkspaceEdit())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            emitEffect(EditorEffect.ShowError("Could not apply quick fix: ${failure.message}"))
         }
     }
 
@@ -2391,6 +2441,7 @@ public class EditorViewModel(
     private suspend fun applyWorkspaceEdit(
         label: String?,
         edit: LspWorkspaceEdit,
+        expected: Map<String, String>? = null,
     ): Boolean =
         runCatching {
             val editsByUri = mutableMapOf<String, MutableList<LspTextEdit>>()
@@ -2400,12 +2451,17 @@ public class EditorViewModel(
             edit.documentChanges.orEmpty().forEach { documentEdit ->
                 val document = documentEdit.textDocument
                 val uri = workspaceEditUri(document.uri)
-                require(documentSessions[uri]?.version == document.version) {
+                require(document.version == null || documentSessions[uri]?.version == document.version) {
                     "Stale workspace edit for $uri"
                 }
                 editsByUri.getOrPut(uri, ::mutableListOf).addAll(documentEdit.edits)
             }
             editsByUri.entries.removeIf { it.value.isEmpty() }
+            if (expected != null) {
+                require(editsByUri.isNotEmpty() && editsByUri.keys.map(::workspaceEditPath).toSet() == expected.keys) {
+                    "Rename targets changed. Start Rename again."
+                }
+            }
             if (editsByUri.isEmpty()) return@runCatching true
             // Check every target before the first write, including a preview in a background tab.
             val pending =
@@ -2417,6 +2473,9 @@ public class EditorViewModel(
                     val path = workspaceEditPath(uri)
                     val session = documentSessions[uri]
                     val content = session?.content ?: fileSystem.readText(path).getOrThrow()
+                    require(expected == null || expected[path] == content) {
+                        "The contents of $path changed. Start Rename again."
+                    }
                     PreparedWorkspaceEdit(
                         uri = DocumentUri(uri),
                         path = path,
@@ -2596,10 +2655,11 @@ public class EditorViewModel(
             }
             return
         }
-        val workspaceEdit = pendingWorkspaceQuickFixes.firstOrNull { (candidate) -> candidate === fix }?.second
-        if (workspaceEdit != null) {
-            applyWorkspaceEdit(fix.title, workspaceEdit.toLspWorkspaceEdit())
+        val pending = pendingWorkspaceQuickFixes.firstOrNull { it.fix === fix }
+        if (pending != null) {
+            pendingWorkspaceQuickFixes = emptyList()
             updateState { copy(quickFixState = QuickFixState()) }
+            applyWorkspaceFix(pending)
             return
         }
         val updated = applyReplacements(currentState.content, fix.edits)
@@ -2609,18 +2669,12 @@ public class EditorViewModel(
 
     private fun LanguageWorkspaceEdit.toLspWorkspaceEdit(): LspWorkspaceEdit =
         LspWorkspaceEdit(
-            changes =
-                changes.mapValues { (_, edits) ->
-                    edits.map { edit ->
-                        LspTextEdit(
-                            range =
-                                LspRange(
-                                    start = LspPosition(edit.range.start.line, edit.range.start.column),
-                                    end = LspPosition(edit.range.end.line, edit.range.end.column),
-                                ),
-                            newText = edit.newText,
-                        )
-                    }
+            documentChanges =
+                changes.map { (uri, edits) ->
+                    TextDocumentEdit(
+                        OptionalVersionedTextDocumentIdentifier(uri, versions[uri]),
+                        edits.map { it.toLspTextEdit() },
+                    )
                 },
         )
 

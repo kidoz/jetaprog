@@ -32,6 +32,8 @@ public data class RenamePlan(
     val originContent: String,
     /** Occurrences per file, each sorted by offset. */
     val occurrences: Map<String, List<RenameOccurrence>>,
+    /** Present when the language server computes the final edits after preview. */
+    val serverRename: ServerRename? = null,
 ) {
     /** Total number of occurrences that will be replaced. */
     public val occurrenceCount: Int get() = occurrences.values.sumOf { it.size }
@@ -104,7 +106,7 @@ public class KotlinRenameService(
         content: String,
     ): RenamePreparation {
         if (!isKotlinFile(filePath)) {
-            return RenamePreparation.Unavailable("Rename is available for Kotlin files only.")
+            return RenamePreparation.Unavailable("Rename is available for Kotlin and C# files.")
         }
         if (!semanticAnalyzer.isReady(filePath)) {
             return RenamePreparation.Unavailable(

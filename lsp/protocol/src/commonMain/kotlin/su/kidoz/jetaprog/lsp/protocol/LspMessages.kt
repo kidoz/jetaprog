@@ -119,6 +119,13 @@ public data class TextDocumentClientCapabilities(
     val semanticTokens: SemanticTokensClientCapabilities? = null,
     /** Static document diagnostic support for servers that require pull requests. */
     val diagnostic: DiagnosticClientCapabilities? = null,
+    val rename: RenameClientCapabilities? = null,
+)
+
+/** Request the symbol range before showing a rename dialog. */
+@Serializable
+public data class RenameClientCapabilities(
+    val prepareSupport: Boolean,
 )
 
 /** The client can request diagnostic reports for individual open documents. */
@@ -190,6 +197,14 @@ public data class DocumentSymbolClientCapabilities(
 public data class CodeActionClientCapabilities(
     val dynamicRegistration: Boolean? = null,
     val codeActionLiteralSupport: CodeActionLiteralSupport? = null,
+    val dataSupport: Boolean? = null,
+    val resolveSupport: CodeActionResolveSupport? = null,
+)
+
+/** Properties the server can supply on demand for the selected action. */
+@Serializable
+public data class CodeActionResolveSupport(
+    val properties: List<String>,
 )
 
 @Serializable
@@ -251,6 +266,13 @@ public data class WorkspaceClientCapabilities(
     val applyEdit: Boolean? = null,
     val workspaceEdit: WorkspaceEditClientCapabilities? = null,
     val workspaceFolders: Boolean? = null,
+    val diagnostics: WorkspaceDiagnosticsCapabilities? = null,
+)
+
+/** Allow the server to invalidate reports after project or dependency changes. */
+@Serializable
+public data class WorkspaceDiagnosticsCapabilities(
+    val refreshSupport: Boolean,
 )
 
 @Serializable

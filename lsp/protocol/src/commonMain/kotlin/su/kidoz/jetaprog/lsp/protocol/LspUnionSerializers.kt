@@ -3,6 +3,8 @@ package su.kidoz.jetaprog.lsp.protocol
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -280,5 +282,22 @@ internal object CompletionItemKindSerializer : KSerializer<LspCompletionItemKind
         val output = encoder as? JsonEncoder ?: return generated.serialize(encoder, value)
         val number = generated.descriptor.getElementName(value.ordinal).toIntOrNull()
         output.encodeJsonElement(if (number != null) JsonPrimitive(number) else JsonPrimitive(value.name))
+    }
+}
+
+/** Diagnostics use numeric wire values. Accept quoted numbers from older servers too. */
+public object DiagnosticSeveritySerializer : KSerializer<LspDiagnosticSeverity> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("DiagnosticSeverity", PrimitiveKind.INT)
+
+    override fun deserialize(decoder: Decoder): LspDiagnosticSeverity {
+        val number = (decoder as JsonDecoder).decodeJsonElement().jsonPrimitive.intOrNull
+        return LspDiagnosticSeverity.entries.getOrNull((number ?: 0) - 1) ?: LspDiagnosticSeverity.Information
+    }
+
+    override fun serialize(
+        encoder: Encoder,
+        value: LspDiagnosticSeverity,
+    ) {
+        encoder.encodeInt(value.ordinal + 1)
     }
 }

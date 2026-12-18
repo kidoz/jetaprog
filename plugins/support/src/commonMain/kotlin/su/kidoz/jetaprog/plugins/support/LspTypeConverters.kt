@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspSignatureHelp
 import su.kidoz.jetaprog.lsp.protocol.LspSignatureInformation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolKind
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
+import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionItemKind
 import su.kidoz.jetaprog.plugins.api.language.CompletionList
@@ -304,6 +305,22 @@ public fun LspDiagnostic.toLanguageDiagnostic(): LanguageDiagnostic =
         source = source,
     )
 
+/** Keep all text edits and their preconditions when converting a server action. */
+internal fun LspWorkspaceEdit.toWorkspaceEdit(): WorkspaceEdit {
+    val result = mutableMapOf<String, List<TextEdit>>()
+    val versions = mutableMapOf<String, Int>()
+    for ((uri, edits) in changes.orEmpty()) {
+        result[uri] = edits.map { it.toTextEdit() }
+    }
+    for (change in documentChanges.orEmpty()) {
+        val document = change.textDocument
+        require(document.uri !in result) { "Ambiguous edits for ${document.uri}" }
+        result[document.uri] = change.edits.map { it.toTextEdit() }
+        document.version?.let { versions[document.uri] = it }
+    }
+    return WorkspaceEdit(result, versions)
+}
+
 /**
  * Convert LSP Code Action to JetaProg CodeAction.
  */
@@ -322,15 +339,7 @@ public fun LspCodeAction.toCodeAction(): CodeAction =
                 else -> CodeActionKind.QuickFix
             },
         diagnostics = diagnostics?.map { it.toLanguageDiagnostic() } ?: emptyList(),
-        edit =
-            edit?.let { lspEdit ->
-                WorkspaceEdit(
-                    changes =
-                        lspEdit.changes?.mapValues { (_, edits) ->
-                            edits.map { it.toTextEdit() }
-                        } ?: emptyMap(),
-                )
-            },
+        edit = edit?.toWorkspaceEdit(),
         isPreferred = isPreferred ?: false,
     )
 

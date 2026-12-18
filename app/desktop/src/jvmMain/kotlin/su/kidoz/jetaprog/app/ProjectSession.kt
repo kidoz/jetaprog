@@ -97,6 +97,7 @@ import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
 import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
+import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
@@ -556,7 +557,18 @@ public class ProjectSession(
                 }
                 val preparation =
                     withContext(Dispatchers.Default) {
-                        renameService.prepare(path, state.cursor.position, state.content)
+                        if (path.endsWith(".cs", ignoreCase = true)) {
+                            prepareCSharpRename(
+                                languageRegistry,
+                                fileSystem,
+                                projectPath,
+                                path,
+                                state.cursor.position,
+                                state.content,
+                            )
+                        } else {
+                            renameService.prepare(path, state.cursor.position, state.content)
+                        }
                     }
                 when (preparation) {
                     is RenamePreparation.Ready -> {
@@ -579,7 +591,12 @@ public class ProjectSession(
             sessionScope.launch(Dispatchers.Main) {
                 val outcome =
                     try {
-                        editorViewModel.applyRename(plan) { renameService.apply(plan, newName) }
+                        if (plan.serverRename != null) {
+                            editorViewModel.applyServerRename(plan, newName)
+                            null
+                        } else {
+                            editorViewModel.applyRename(plan) { renameService.apply(plan, newName) }
+                        }
                     } finally {
                         _renamePlan.value = null
                     } ?: return@launch
