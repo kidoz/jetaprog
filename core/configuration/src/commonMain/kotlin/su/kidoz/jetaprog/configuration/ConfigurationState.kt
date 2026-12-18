@@ -85,6 +85,9 @@ public sealed interface ConfigurationIntent : Intent {
     /** Re-read project targets after changing the manifest, environment or lock. */
     public data object RefreshPython : ConfigurationIntent
 
+    /** Rebuild actions after a solution, startup target or MSBuild input changes. */
+    public data object RefreshDotNet : ConfigurationIntent
+
     /** Run or debug an editor target without saving a run configuration. */
     public data class PythonTarget(
         val target: RunConfiguration,

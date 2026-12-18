@@ -115,6 +115,7 @@ public fun RunConfigurationDialog(
     onSelect: (ConfigurationId) -> Unit,
     onCreateNew: (ConfigurationType) -> Unit,
     onCreateRecommended: () -> Unit,
+    workspaceSelector: @Composable () -> Unit = {},
     onClose: () -> Unit,
 ) {
     if (!state.isDialogOpen) return
@@ -177,6 +178,8 @@ public fun RunConfigurationDialog(
                 )
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
+
+                workspaceSelector()
 
                 // Main content
                 Row(modifier = Modifier.weight(1f)) {
@@ -1552,6 +1555,14 @@ private fun DotNetBuildSettingsEditor(
     )
 
     IntelliJTextField(
+        value = settings.targetFramework.orEmpty(),
+        onValueChange = { onSettingsChange(settings.copy(targetFramework = it.trim().ifBlank { null })) },
+        label = "Target framework",
+        placeholder = "net10.0 or net11.0",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    IntelliJTextField(
         value = settings.arguments.joinToString(" "),
         onValueChange = { onSettingsChange(settings.copy(arguments = parseArguments(it))) },
         label = "Arguments:",
@@ -1586,6 +1597,14 @@ private fun DotNetRunSettingsEditor(
     )
 
     IntelliJTextField(
+        value = settings.targetFramework.orEmpty(),
+        onValueChange = { onSettingsChange(settings.copy(targetFramework = it.trim().ifBlank { null })) },
+        label = "Target framework",
+        placeholder = "net10.0 or net11.0",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    IntelliJTextField(
         value = settings.programArguments.joinToString(" "),
         onValueChange = { onSettingsChange(settings.copy(programArguments = parseArguments(it))) },
         label = "Program arguments:",
@@ -1615,6 +1634,14 @@ private fun DotNetTestSettingsEditor(
         onValueChange = { onSettingsChange(settings.copy(targetPath = it.ifBlank { null })) },
         label = "Solution or project:",
         placeholder = "Workspace root if empty",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    IntelliJTextField(
+        value = settings.targetFramework.orEmpty(),
+        onValueChange = { onSettingsChange(settings.copy(targetFramework = it.trim().ifBlank { null })) },
+        label = "Target framework",
+        placeholder = "net10.0 or net11.0",
         modifier = Modifier.fillMaxWidth(),
     )
 

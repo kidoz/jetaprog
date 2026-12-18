@@ -552,6 +552,8 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Optional framework for a single-target invocation. */
+        val targetFramework: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -574,6 +576,8 @@ public sealed interface ConfigurationSettings {
         val workingDirectory: String? = null,
         /** Launch profile from `Properties/launchSettings.json` (ASP.NET Core). */
         val launchProfile: String? = null,
+        /** Optional framework for a single-target invocation. */
+        val targetFramework: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -596,6 +600,8 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Optional framework for a single-target invocation. */
+        val targetFramework: String? = null,
     ) : ConfigurationSettings
 
     /**

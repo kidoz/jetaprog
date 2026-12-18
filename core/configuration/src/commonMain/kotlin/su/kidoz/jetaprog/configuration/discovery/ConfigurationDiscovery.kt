@@ -546,6 +546,10 @@ public class ConfigurationDiscovery(
         return configs
     }
 
+    /** Recompute the transient actions for the current .NET selection. */
+    public suspend fun dotNetConfigurations(root: String): List<RunConfiguration> =
+        projectDetector.detectDotNet(root)?.let { createDotNetConfigurations(it, emptySet()) }.orEmpty()
+
     private fun createDotNetConfigurations(
         project: DetectedProject,
         existingNames: Set<String>,
@@ -587,6 +591,7 @@ public class ConfigurationDiscovery(
                         isTemporary = false,
                         settings =
                             ConfigurationSettings.DotNetRun(
+                                targetFramework = targetFramework,
                                 projectPath = projectPath,
                                 workingDirectory = project.rootPath,
                             ),
@@ -611,6 +616,7 @@ public class ConfigurationDiscovery(
                         isTemporary = false,
                         settings =
                             ConfigurationSettings.DotNetRun(
+                                targetFramework = targetFramework,
                                 projectPath = projectPath,
                                 workingDirectory = project.rootPath,
                                 launchProfile = profile,
@@ -656,7 +662,17 @@ public class ConfigurationDiscovery(
             )
         }
 
-        return configs
+        return configs.map { config ->
+            val owner =
+                if (config.settings is ConfigurationSettings.DotNetRun ||
+                    config.settings is ConfigurationSettings.DotNetDebug
+                ) {
+                    "$projectPath:$targetFramework"
+                } else {
+                    ""
+                }
+            config.copy(id = ConfigurationId("dotnet:$targetPath:$owner:${config.name}"))
+        }
     }
 
     /** Refreshes only Python targets, leaving other project types unchanged. */

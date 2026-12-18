@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import su.kidoz.jetaprog.build.dotnet.DotNetDiscovery
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.python.PythonBuildTool
 import su.kidoz.jetaprog.build.python.PythonProjects
 import su.kidoz.jetaprog.configuration.NodePackageManager
@@ -16,6 +18,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 public class ProjectDetector(
     private val fileSystem: FileSystem,
     private val pythonProjects: PythonProjects = PythonProjects(fileSystem),
+    private val dotNetWorkspace: (() -> DotNetWorkspace)? = null,
 ) {
     /**
      * Detect all project types in the given directory.
@@ -239,89 +242,31 @@ public class ProjectDetector(
             )
         }
 
-    private suspend fun detectDotNet(projectPath: String): DetectedProject? {
-        val solutionFiles = findDescendantFiles(projectPath, DOTNET_SCAN_DEPTH, ".sln", ".slnx")
-        val projectFiles =
-            findDescendantFiles(projectPath, DOTNET_SCAN_DEPTH, ".csproj", ".fsproj", ".vbproj", ".dplproj")
-        val detectionFile = solutionFiles.firstOrNull() ?: projectFiles.firstOrNull() ?: return null
-        val projectInfos = projectFiles.map { readDotNetProjectInfo(it) }
-        val mainProject =
-            projectInfos.firstOrNull { it.isMainCandidate && it.isRunnable && !it.isTestProject }
-                ?: projectInfos.firstOrNull { it.isMainCandidate && !it.isTestProject }
-        val testProject = projectInfos.firstOrNull { it.isTestProject }
-        val targetPath = solutionFiles.firstOrNull() ?: mainProject?.path ?: projectFiles.firstOrNull()
-        val testTargetPath = solutionFiles.firstOrNull() ?: testProject?.path ?: targetPath
-        val projectName =
-            solutionFiles.firstOrNull()?.let(fileSystem::fileName)?.substringBeforeLast('.')
-                ?: mainProject?.assemblyName
-                ?: fileSystem.fileName(detectionFile).substringBeforeLast('.')
-
+    /** Return only the selected .NET entry and its eligible startup project. */
+    public suspend fun detectDotNet(projectPath: String): DetectedProject? {
+        val workspace = dotNetWorkspace?.invoke() ?: DotNetDiscovery(fileSystem).scan(projectPath)
+        val entry = workspace.entry ?: return null
+        val main = workspace.startup
+        val profiles = main?.let { readDotNetLaunchProfiles(it.path) }.orEmpty()
         return DetectedProject(
             type = ProjectType.DOTNET,
-            rootPath = projectPath,
-            detectionFile = detectionFile,
-            projectName = projectName,
-            mainEntry = mainProject?.path,
+            rootPath = fileSystem.parent(entry) ?: projectPath,
+            detectionFile = entry,
+            projectName = fileSystem.fileName(entry).substringBeforeLast('.'),
+            mainEntry = main?.path,
             metadata =
                 buildMap {
-                    targetPath?.let { put(DOTNET_TARGET_PATH_METADATA_KEY, it) }
-                    testTargetPath?.let { put(DOTNET_TEST_TARGET_PATH_METADATA_KEY, it) }
-                    mainProject?.let { project ->
-                        put(DOTNET_PROJECT_PATH_METADATA_KEY, project.path)
-                        put(DOTNET_RUNNABLE_METADATA_KEY, project.isRunnable.toString())
-                        project.targetFramework?.let { put(DOTNET_TARGET_FRAMEWORK_METADATA_KEY, it) }
-                        put(DOTNET_ASSEMBLY_NAME_METADATA_KEY, project.assemblyName)
-                        project.sdk.takeIf { it.isNotEmpty() }?.let { put(DOTNET_SDK_METADATA_KEY, it) }
-                        project.launchProfiles
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { put(DOTNET_LAUNCH_PROFILES_METADATA_KEY, it.joinToString("\n")) }
+                    put(DOTNET_TARGET_PATH_METADATA_KEY, entry)
+                    put(DOTNET_TEST_TARGET_PATH_METADATA_KEY, entry)
+                    if (main != null) {
+                        put(DOTNET_PROJECT_PATH_METADATA_KEY, main.path)
+                        put(DOTNET_RUNNABLE_METADATA_KEY, "true")
+                        main.framework?.let { put(DOTNET_TARGET_FRAMEWORK_METADATA_KEY, it) }
+                        put(DOTNET_ASSEMBLY_NAME_METADATA_KEY, main.assembly)
+                        put(DOTNET_SDK_METADATA_KEY, main.sdk)
+                        if (profiles.isNotEmpty()) put(DOTNET_LAUNCH_PROFILES_METADATA_KEY, profiles.joinToString("\n"))
                     }
                 },
-        )
-    }
-
-    private suspend fun readDotNetProjectInfo(path: String): DotNetProjectInfo {
-        val content = fileSystem.readText(path).getOrNull().orEmpty()
-        val sdk =
-            DOTNET_SDK_PATTERN
-                .find(content)
-                ?.groupValues
-                ?.get(1)
-                .orEmpty()
-        val outputType =
-            DOTNET_OUTPUT_TYPE_PATTERN
-                .find(content)
-                ?.groupValues
-                ?.get(1)
-                .orEmpty()
-        val isTestProject =
-            DOTNET_TEST_PROJECT_PATTERN.containsMatchIn(content) ||
-                content.contains("Microsoft.NET.Test.Sdk", ignoreCase = true)
-        val isRunnable =
-            outputType.equals("Exe", ignoreCase = true) ||
-                outputType.equals("WinExe", ignoreCase = true) ||
-                sdk.contains("Microsoft.NET.Sdk.Web", ignoreCase = true)
-        val targetFramework =
-            DOTNET_TARGET_FRAMEWORK_PATTERN.find(content)?.groupValues?.get(1)
-                ?: DOTNET_TARGET_FRAMEWORKS_PATTERN
-                    .find(content)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.substringBefore(';')
-        val assemblyName =
-            DOTNET_ASSEMBLY_NAME_PATTERN.find(content)?.groupValues?.get(1)
-                ?: fileSystem.fileName(path).substringBeforeLast('.')
-        return DotNetProjectInfo(
-            path = path,
-            isMainCandidate =
-                path.endsWith(".csproj", ignoreCase = true) ||
-                    path.endsWith(".dplproj", ignoreCase = true),
-            isRunnable = isRunnable,
-            isTestProject = isTestProject,
-            targetFramework = targetFramework,
-            assemblyName = assemblyName,
-            sdk = sdk,
-            launchProfiles = readDotNetLaunchProfiles(path),
         )
     }
 
@@ -330,7 +275,7 @@ public class ProjectDetector(
      * the project file. Only `"commandName": "Project"` profiles run via `dotnet run`.
      */
     private suspend fun readDotNetLaunchProfiles(projectFilePath: String): List<String> {
-        val projectDir = projectFilePath.substringBeforeLast('/')
+        val projectDir = fileSystem.parent(projectFilePath) ?: return emptyList()
         val launchSettingsPath = "$projectDir/Properties/launchSettings.json"
         val content = fileSystem.readText(launchSettingsPath).getOrNull() ?: return emptyList()
         val root = runCatching { Json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return emptyList()
@@ -527,55 +472,6 @@ public class ProjectDetector(
         return candidates.firstOrNull { fileSystem.exists(it) }
     }
 
-    private suspend fun findDescendantFiles(
-        projectPath: String,
-        maxDepth: Int,
-        vararg extensions: String,
-    ): List<String> {
-        val matches = mutableListOf<String>()
-
-        suspend fun visit(
-            path: String,
-            depth: Int,
-        ) {
-            val entries =
-                fileSystem
-                    .listDirectory(path)
-                    .getOrNull()
-                    .orEmpty()
-                    .sortedBy { it.path }
-            entries.forEach { entry ->
-                when {
-                    entry.isFile && extensions.any { entry.path.endsWith(it, ignoreCase = true) } -> {
-                        matches += entry.path
-                    }
-
-                    entry.isDirectory &&
-                        !entry.isSymbolicLink &&
-                        depth < maxDepth &&
-                        entry.name.lowercase() !in DOTNET_EXCLUDED_DIRECTORIES -> {
-                        visit(entry.path, depth + 1)
-                    }
-                }
-            }
-        }
-
-        visit(projectPath, 0)
-        return matches
-    }
-
-    private data class DotNetProjectInfo(
-        val path: String,
-        /** Whether this project can be the workspace's main project (.csproj or .dplproj). */
-        val isMainCandidate: Boolean,
-        val isRunnable: Boolean,
-        val isTestProject: Boolean,
-        val targetFramework: String?,
-        val assemblyName: String,
-        val sdk: String = "",
-        val launchProfiles: List<String> = emptyList(),
-    )
-
     private companion object {
         val GO_MODULE_PATTERN: Regex = """(?m)^\s*module\s+(\S+)""".toRegex()
         val GO_MAIN_PACKAGE_PATTERN: Regex = """(?m)^\s*package\s+main\b""".toRegex()
@@ -588,19 +484,6 @@ public class ProjectDetector(
         val MAVEN_PARENT_BLOCK_PATTERN: Regex = """(?s)<parent\b[^>]*>.*?</parent>""".toRegex()
         val MAVEN_ARTIFACT_PATTERN: Regex = """<artifactId>\s*([^<]+)\s*</artifactId>""".toRegex()
         val MAVEN_MAIN_CLASS_PATTERN: Regex = """<mainClass>\s*([^<]+)\s*</mainClass>""".toRegex()
-        val DOTNET_SDK_PATTERN: Regex = """<Project\b[^>]*\bSdk\s*=\s*["']([^"']+)["']""".toRegex()
-        val DOTNET_OUTPUT_TYPE_PATTERN: Regex = """<OutputType>\s*([^<]+)\s*</OutputType>""".toRegex()
-        val DOTNET_TEST_PROJECT_PATTERN: Regex =
-            """<IsTestProject>\s*true\s*</IsTestProject>""".toRegex(
-                RegexOption.IGNORE_CASE,
-            )
-        val DOTNET_TARGET_FRAMEWORK_PATTERN: Regex = """<TargetFramework>\s*([^<\s]+)\s*</TargetFramework>""".toRegex()
-        val DOTNET_TARGET_FRAMEWORKS_PATTERN: Regex =
-            """<TargetFrameworks>\s*([^<\s]+)\s*</TargetFrameworks>"""
-                .toRegex()
-        val DOTNET_ASSEMBLY_NAME_PATTERN: Regex = """<AssemblyName>\s*([^<]+)\s*</AssemblyName>""".toRegex()
-        const val DOTNET_SCAN_DEPTH = 5
-        val DOTNET_EXCLUDED_DIRECTORIES = setOf(".git", ".idea", ".gradle", "bin", "obj", "build", "node_modules")
     }
 }
 

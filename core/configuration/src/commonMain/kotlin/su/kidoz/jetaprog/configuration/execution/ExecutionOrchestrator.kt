@@ -691,6 +691,10 @@ public class ExecutionOrchestrator(
                 settings.targetPath?.let { add(it) }
                 add("--configuration")
                 add(settings.configuration.value)
+                settings.targetFramework?.takeIf { it.isNotBlank() }?.let {
+                    add("--framework")
+                    add(it)
+                }
                 if (settings.noRestore) add("--no-restore")
                 addAll(settings.arguments)
             }
@@ -716,6 +720,10 @@ public class ExecutionOrchestrator(
                 }
                 add("--configuration")
                 add(settings.configuration.value)
+                settings.targetFramework?.takeIf { it.isNotBlank() }?.let {
+                    add("--framework")
+                    add(it)
+                }
                 settings.launchProfile?.let {
                     add("--launch-profile")
                     add(it)
@@ -745,6 +753,10 @@ public class ExecutionOrchestrator(
                 settings.targetPath?.let { add(it) }
                 add("--configuration")
                 add(settings.configuration.value)
+                settings.targetFramework?.takeIf { it.isNotBlank() }?.let {
+                    add("--framework")
+                    add(it)
+                }
                 settings.filter?.takeIf { it.isNotBlank() }?.let {
                     add("--filter")
                     add(it)

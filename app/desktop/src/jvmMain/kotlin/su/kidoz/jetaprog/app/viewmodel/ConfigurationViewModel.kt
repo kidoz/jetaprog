@@ -16,6 +16,7 @@ import su.kidoz.jetaprog.app.launchProblem
 import su.kidoz.jetaprog.app.nameProblem
 import su.kidoz.jetaprog.app.python.poetryPlugins
 import su.kidoz.jetaprog.app.validationProblem
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
@@ -66,6 +67,7 @@ public class ConfigurationViewModel(
     private val configurationDiscovery: ConfigurationDiscovery,
     private val executionOrchestrator: ExecutionOrchestrator,
     private val debugService: DebugService,
+    private val dotNet: () -> DotNetWorkspace = { DotNetWorkspace() },
     private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration = { config, _ -> config },
 ) : MviViewModel<ConfigurationIntent, ConfigurationState, ConfigurationEffect>(ConfigurationState()) {
     private var projectPath: String = ""
@@ -75,6 +77,10 @@ public class ConfigurationViewModel(
 
     override suspend fun handleIntent(intent: ConfigurationIntent) {
         when (intent) {
+            ConfigurationIntent.RefreshDotNet -> {
+                refreshDotNet()
+            }
+
             ConfigurationIntent.RefreshPython -> {
                 refreshPython()
             }
@@ -205,6 +211,7 @@ public class ConfigurationViewModel(
                     discoverConfigurations(projectPath)
                 } else {
                     refreshPython()
+                    if (dotNet().entries.isNotEmpty()) refreshDotNet()
                 }
 
                 emitEffect(ConfigurationEffect.ConfigurationsLoaded(state.configurations.size))
@@ -1195,26 +1202,12 @@ public class ConfigurationViewModel(
         if (exists("Cargo.toml")) return ConfigurationType.CARGO_RUN
         if (exists("go.mod")) return ConfigurationType.GO_RUN
         if (exists("package.json")) return ConfigurationType.NODE_RUN
-        if (hasDotNetProject(root)) return ConfigurationType.DOTNET_RUN
+        if (dotNet().startup != null) return ConfigurationType.DOTNET_RUN
+        if (dotNet().entry != null) return ConfigurationType.DOTNET_BUILD
         if (exists("meson.build")) return ConfigurationType.MESON_BUILD
         if (exists("CMakeLists.txt")) return ConfigurationType.CMAKE_BUILD
         return null
     }
-
-    private fun hasDotNetProject(root: File): Boolean =
-        root
-            .listFiles()
-            ?.any { file ->
-                file.isFile &&
-                    (
-                        file.name.endsWith(".sln") ||
-                            file.name.endsWith(".slnx") ||
-                            file.name.endsWith(".csproj") ||
-                            file.name.endsWith(".fsproj") ||
-                            file.name.endsWith(".vbproj") ||
-                            file.name.endsWith(".dplproj")
-                    )
-            } ?: false
 
     private fun createConfigurationForType(
         type: ConfigurationType,
@@ -1440,7 +1433,7 @@ public class ConfigurationViewModel(
                     type = ConfigurationType.DOTNET_BUILD,
                     settings =
                         ConfigurationSettings.DotNetBuild(
-                            targetPath = findDotNetTargetPath(),
+                            targetPath = dotNet().entry,
                             workingDirectory = projectPath.ifBlank { null },
                         ),
                 )
@@ -1453,7 +1446,8 @@ public class ConfigurationViewModel(
                     type = ConfigurationType.DOTNET_RUN,
                     settings =
                         ConfigurationSettings.DotNetRun(
-                            projectPath = findDotNetProjectPath(),
+                            projectPath = dotNet().startup?.path,
+                            targetFramework = dotNet().startup?.framework,
                             workingDirectory = projectPath.ifBlank { null },
                         ),
                 )
@@ -1466,23 +1460,23 @@ public class ConfigurationViewModel(
                     type = ConfigurationType.DOTNET_TEST,
                     settings =
                         ConfigurationSettings.DotNetTest(
-                            targetPath = findDotNetTargetPath(),
+                            targetPath = dotNet().entry,
                             workingDirectory = projectPath.ifBlank { null },
                         ),
                 )
             }
 
             ConfigurationType.DOTNET_DEBUG -> {
-                val projectFile = findDotNetProjectPath()
+                val startup = dotNet().startup
                 RunConfiguration(
                     id = ConfigurationId.generate(),
                     name = name,
                     type = ConfigurationType.DOTNET_DEBUG,
                     settings =
                         ConfigurationSettings.DotNetDebug(
-                            projectPath = projectFile,
-                            targetFramework = projectFile?.let { readDotNetTargetFramework(File(it)) },
-                            assemblyName = projectFile?.let { readDotNetAssemblyName(File(it)) },
+                            projectPath = startup?.path,
+                            targetFramework = startup?.framework,
+                            assemblyName = startup?.assembly,
                             workingDirectory = projectPath.ifBlank { null },
                         ),
                 )
@@ -1697,66 +1691,6 @@ public class ConfigurationViewModel(
         }.getOrNull()
     }
 
-    private fun findDotNetTargetPath(): String? {
-        if (projectPath.isBlank()) return null
-        val root = File(projectPath)
-        return root.findChildPath(".sln", ".slnx")
-            ?: root.findDescendantPath(".csproj", ".fsproj", ".vbproj", ".dplproj")
-    }
-
-    private fun findDotNetProjectPath(): String? {
-        if (projectPath.isBlank()) return null
-        val projectFiles = File(projectPath).findDescendantFiles(".csproj", ".dplproj")
-        return projectFiles.firstOrNull(::isRunnableDotNetProject)?.path ?: projectFiles.firstOrNull()?.path
-    }
-
-    private fun File.findChildPath(vararg extensions: String): String? =
-        listFiles()
-            ?.firstOrNull { file ->
-                file.isFile && extensions.any { file.name.endsWith(it) }
-            }?.path
-
-    private fun File.findDescendantPath(vararg extensions: String): String? =
-        findDescendantFiles(*extensions).firstOrNull()?.path
-
-    private fun File.findDescendantFiles(vararg extensions: String): List<File> =
-        walkTopDown()
-            .onEnter { directory ->
-                directory == this ||
-                    (directory.name !in DOTNET_EXCLUDED_DIRECTORIES && !directory.name.startsWith('.'))
-            }.maxDepth(DOTNET_PROJECT_SCAN_DEPTH)
-            .filter { file -> file.isFile && extensions.any { file.name.endsWith(it, ignoreCase = true) } }
-            .sortedBy(File::getPath)
-            .toList()
-
-    private fun isRunnableDotNetProject(projectFile: File): Boolean =
-        runCatching {
-            val content = projectFile.readText()
-            dotNetOutputTypeRegex
-                .find(content)
-                ?.groupValues
-                ?.get(1)
-                ?.let { it.equals("Exe", true) || it.equals("WinExe", true) } == true ||
-                content.contains("Microsoft.NET.Sdk.Web", ignoreCase = true)
-        }.getOrDefault(false)
-
-    private fun readDotNetTargetFramework(projectFile: File): String? =
-        runCatching {
-            val content = projectFile.readText()
-            targetFrameworkRegex.find(content)?.groupValues?.get(1)
-                ?: targetFrameworksRegex
-                    .find(content)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.substringBefore(";")
-        }.getOrNull()
-
-    private fun readDotNetAssemblyName(projectFile: File): String? =
-        runCatching {
-            dotNetAssemblyNameRegex.find(projectFile.readText())?.groupValues?.get(1)
-                ?: projectFile.nameWithoutExtension
-        }.getOrNull()
-
     private fun closeDialog() {
         updateState { copy(isDialogOpen = false, dialogError = null, editingConfiguration = null) }
     }
@@ -1893,6 +1827,24 @@ public class ConfigurationViewModel(
         }
     }
 
+    private suspend fun refreshDotNet() {
+        val next = configurationManager.refreshDotNet(configurationDiscovery.dotNetConfigurations(projectPath))
+        updateState {
+            val current = editingConfiguration
+            val editing =
+                if (current?.id?.value?.startsWith("dotnet:") == true) {
+                    next.configurations.find { it.id == current.id } ?: next.activeConfiguration
+                } else {
+                    current
+                }
+            copy(
+                configurations = next.configurations,
+                activeConfigurationId = next.activeConfigurationId,
+                editingConfiguration = editing,
+            )
+        }
+    }
+
     private suspend fun discoverConfigurations(projectPath: String) {
         val existingNames = currentState.configurations.map { it.name }.toSet()
 
@@ -1905,9 +1857,12 @@ public class ConfigurationViewModel(
 
         // Add all discovered configurations
         for (config in discoveredConfigs) {
-            if (!config.id.value.startsWith("python:")) configurationManager.addConfiguration(config)
+            if (!config.id.value.startsWith("python:") && !config.id.value.startsWith("dotnet:")) {
+                configurationManager.addConfiguration(config)
+            }
         }
         refreshPython()
+        refreshDotNet()
 
         // Update state with new configurations
         val newState = configurationManager.getState()
@@ -1928,12 +1883,6 @@ public class ConfigurationViewModel(
     }
 }
 
-private val targetFrameworkRegex = Regex("<TargetFramework>\\s*([^<\\s]+)\\s*</TargetFramework>")
-private val targetFrameworksRegex = Regex("<TargetFrameworks>\\s*([^<\\s]+)\\s*</TargetFrameworks>")
-private val dotNetAssemblyNameRegex = Regex("<AssemblyName>\\s*([^<]+)\\s*</AssemblyName>")
-private val dotNetOutputTypeRegex = Regex("<OutputType>\\s*([^<]+)\\s*</OutputType>")
-private const val DOTNET_PROJECT_SCAN_DEPTH = 5
-private val DOTNET_EXCLUDED_DIRECTORIES = setOf(".git", ".idea", ".gradle", "bin", "obj", "build", "node_modules")
 private val JAVA_BUILD_PLUGIN_PATTERN =
     Regex("""(?m)(\bjava\b|id\s*\(\s*["']java(?:-library)?["']\s*\)|id\s+["']java(?:-library)?["'])""")
 private val JAVA_GRADLE_MAIN_PATTERN = Regex("""mainClass(?:\.set\s*\(|\s*=\s*)["']([^"']+)["']""")

@@ -13,15 +13,32 @@ public class ConfigurationManager(
     private var projectPath: String = ""
 
     /** Rebuilds the transient Python entries while preserving saved and user-edited targets. */
-    public fun refreshPython(targets: List<RunConfiguration>): ConfigurationState {
-        val saved = state.configurations.filterNot { it.id in generated }
+    public fun refreshPython(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, false)
+
+    /** Replace generated .NET entries without changing edited configurations or other languages. */
+    public fun refreshDotNet(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, true)
+
+    private fun refreshTargets(
+        targets: List<RunConfiguration>,
+        dotNet: Boolean,
+    ): ConfigurationState {
+        val replacing = generated.filter { it.value.startsWith("dotnet:") == dotNet }.toSet()
+        val saved = state.configurations.filterNot { it.id in replacing }
         val fresh = targets.filter { target -> saved.none { it.id == target.id || it.name == target.name } }
-        generated = fresh.mapTo(mutableSetOf()) { it.id }
+        generated = (generated - replacing) + fresh.map { it.id }
         val all = saved + fresh
+        val previous = state.activeConfigurationId
+        val active = previous?.takeIf { id -> all.any { it.id == id } }
+        val fallback =
+            if (dotNet && (previous in replacing || (previous == null && saved.isEmpty()))) {
+                fresh.firstOrNull { it.type == ConfigurationType.DOTNET_RUN } ?: fresh.firstOrNull()
+            } else {
+                null
+            }
         state =
             state.copy(
                 configurations = all,
-                activeConfigurationId = state.activeConfigurationId?.takeIf { id -> all.any { it.id == id } },
+                activeConfigurationId = active ?: fallback?.id,
             )
         return state
     }

@@ -20,7 +20,13 @@ class DotNetConfigurationDiscoveryTest {
                 MapFileSystem(
                     files =
                         mapOf(
-                            "/workspace/Demo.sln" to "",
+                            "/workspace/Demo.sln" to
+                                """
+                                Project("{A}") = "App", "src/Demo.App/Demo.App.csproj", "{B}"
+                                EndProject
+                                Project("{A}") = "Tests", "tests/Demo.Tests/Demo.Tests.csproj", "{C}"
+                                EndProject
+                                """.trimIndent(),
                             "/workspace/src/Demo.App/Demo.App.csproj" to
                                 """
                                 <Project Sdk="Microsoft.NET.Sdk">
