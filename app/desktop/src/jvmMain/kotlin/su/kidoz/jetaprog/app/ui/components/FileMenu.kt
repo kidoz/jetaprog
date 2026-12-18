@@ -103,6 +103,7 @@ internal data class MenuEntry(
     val shortcut: String? = null,
     val enabled: Boolean = true,
     val submenu: MenuContent? = null,
+    val checked: Boolean = false,
     val onClick: () -> Unit = {},
 )
 
@@ -173,6 +174,7 @@ internal fun MenuBarItem(
             CommandPopup(
                 offset = IntOffset(0, height),
                 entries = commands,
+                checkedIndex = entries.filterNotNull().indexOfFirst { it.checked }.takeIf { it >= 0 },
                 submenus =
                     entries
                         .filterNotNull()

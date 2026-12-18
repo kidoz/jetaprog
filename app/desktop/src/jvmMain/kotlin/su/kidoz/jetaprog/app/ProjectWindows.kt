@@ -19,6 +19,8 @@ internal class ProjectWindows {
     private val bounds = WindowStateStore()
     private val windows = mutableStateListOf<ProjectWindow>()
     private var checkingQuit = false
+    var lastFocused by mutableStateOf<ProjectWindow?>(null)
+        private set
     val open: List<ProjectWindow> get() = windows
 
     init {
@@ -53,7 +55,7 @@ internal class ProjectWindows {
         }
     }
 
-    private fun newWindow(path: String? = null) {
+    fun newWindow(path: String? = null) {
         if (path != null && focusExisting(path)) return
         val app =
             JetaProgApplication(
@@ -201,7 +203,12 @@ internal class ProjectWindows {
             }
         }
 
+        fun markFocused() {
+            if (this in windows) lastFocused = this
+        }
+
         fun close() {
+            if (lastFocused === this) lastFocused = null
             windows.remove(this)
         }
     }

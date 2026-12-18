@@ -123,6 +123,7 @@ import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
 import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
+import su.kidoz.jetaprog.app.ui.components.WindowMenu
 import su.kidoz.jetaprog.app.ui.components.WorkspaceSidebar
 import su.kidoz.jetaprog.app.ui.components.createBreadcrumbsFromPath
 import su.kidoz.jetaprog.app.ui.components.focusOutline
@@ -3058,19 +3059,11 @@ private fun IntelliJMenuBar(
                     MenuEntry("Refresh", enabled = !gitState.isBusy) { session.gitViewModel.refresh() },
                 ),
         )
-        MenuBarItem(
-            text = "Window",
-            entries =
-                listOf(
-                    MenuEntry(
-                        "Close Editor Tab",
-                        enabled = activeEditorIndex != null,
-                    ) {
-                        activeEditorIndex?.let { session.editorViewModel.dispatch(EditorIntent.CloseTab(it)) }
-                    },
-                    null,
-                    MenuEntry("Close Project") { onCloseProject() },
-                ),
+        WindowMenu(
+            window = window,
+            canCloseTab = activeEditorIndex != null,
+            onCloseTab = { activeEditorIndex?.let { session.editorViewModel.dispatch(EditorIntent.CloseTab(it)) } },
+            onCloseProject = onCloseProject,
         )
         MenuBarItem(
             text = "Help",

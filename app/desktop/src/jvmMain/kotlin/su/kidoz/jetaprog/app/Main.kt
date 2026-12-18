@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,10 +109,12 @@ internal fun DesktopWindows(
         onDispose { desktop?.setQuitHandler(null) }
     }
     if (windows.open.isEmpty()) LaunchedEffect(Unit) { onLastClose() }
+    val entries = windowEntries(windows.open)
+    if (DefaultKeymap.isMac && entries.isNotEmpty()) DockMenu(windows, entries)
     windows.open.forEach { projectWindow ->
         key(projectWindow) {
             // Quit can continue in another window after this one leaves the composition.
-            IdeWindow(projectWindow, desktopScope, lastWindow = windows.open.size == 1)
+            IdeWindow(projectWindow, desktopScope, entries)
         }
     }
 }
@@ -120,8 +123,9 @@ internal fun DesktopWindows(
 private fun IdeWindow(
     projectWindow: ProjectWindows.ProjectWindow,
     transitionScope: CoroutineScope,
-    lastWindow: Boolean,
+    entries: List<WindowEntry>,
 ) {
+    val lastWindow = entries.size == 1
     val app = projectWindow.app
     val modals = remember { ModalFocusStack() }
     // Read before the first frame: the window is sized before it is shown, so restoring
@@ -154,6 +158,11 @@ private fun IdeWindow(
         // usages, back/forward, double-Shift) work regardless of focus.
         onPreviewKeyEvent = { event -> app.session.value?.handleKeyEvent(event, modals.isOpen) ?: false },
     ) {
+        val focused = LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(focused) {
+            if (focused) projectWindow.markFocused()
+        }
+
         // Initialize the application (registers language providers, etc.)
         LaunchedEffect(Unit) {
             window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
@@ -168,6 +177,7 @@ private fun IdeWindow(
         // Clean shutdown on window close
         DisposableEffect(Unit) {
             onDispose {
+                projectWindow.focus = {}
                 runBlocking { app.shutdown() }
             }
         }
@@ -194,7 +204,10 @@ private fun IdeWindow(
                                         onClose = requestExit,
                                     )
                                 }
-                                CompositionLocalProvider(LocalSystemAttention provides systemAttention) {
+                                CompositionLocalProvider(
+                                    LocalSystemAttention provides systemAttention,
+                                    LocalWindowEntries provides entries,
+                                ) {
                                     MainScreen(projectWindow)
                                 }
                             }
