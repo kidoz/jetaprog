@@ -3,13 +3,15 @@ package su.kidoz.jetaprog.mcp.server.protocol
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import su.kidoz.jetaprog.mcp.server.CapabilitiesConfig
 import su.kidoz.jetaprog.mcp.server.prompts.PromptsRegistry
 import su.kidoz.jetaprog.mcp.server.resources.ResourceContent
 import su.kidoz.jetaprog.mcp.server.resources.ResourcesManager
@@ -32,49 +34,125 @@ public class McpDispatcher(
     private val tools: ToolsRegistry,
     private val resources: ResourcesManager = ResourcesManager(),
     private val prompts: PromptsRegistry = PromptsRegistry(),
+    private val capabilities: CapabilitiesConfig = CapabilitiesConfig(),
 ) {
     /**
      * Handles one JSON-RPC [request], returning the response object, or `null` when
      * the message is a notification (no `id`) that needs no reply.
      */
     public suspend fun handle(request: JsonObject): JsonObject? {
-        val method = (request["method"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val method = request.stringValue("method")
         val id = request["id"]
-        if (method == null) {
-            return id?.let { errorResponse(it, McpErrorCodes.INVALID_REQUEST, "Missing method") }
+        if (request.stringValue("jsonrpc") != "2.0" || method == null ||
+            (id != null && (id !is JsonPrimitive || (!id.isString && id.longOrNull == null)))
+        ) {
+            return errorResponse(JsonNull, McpErrorCodes.INVALID_REQUEST, "Invalid JSON-RPC envelope")
         }
-        // Notifications (no id) are acknowledged without a response body.
-        if (id == null || id is JsonNull) {
-            return null
+        if (id == null) return null
+        if ("params" in request && request["params"] !is JsonObject) {
+            return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Expected object parameters")
         }
-        return when (method) {
-            "initialize" -> success(id, initializeResult())
-            "ping" -> success(id, buildJsonObject {})
-            "tools/list" -> success(id, toolsListResult())
-            "tools/call" -> toolsCall(id, request["params"] as? JsonObject)
-            "resources/list" -> success(id, resourcesListResult())
-            "resources/read" -> resourcesRead(id, request["params"] as? JsonObject)
-            "prompts/list" -> success(id, promptsListResult())
-            "prompts/get" -> promptsGet(id, request["params"] as? JsonObject)
-            else -> errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Unknown method: $method")
-        }
+        val enabled =
+            when (method.substringBefore('/')) {
+                "tools" -> capabilities.tools
+                "resources" -> capabilities.resources
+                "prompts" -> capabilities.prompts
+                else -> true
+            }
+        if (!enabled) return errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Method unavailable")
+        val params = request["params"] as? JsonObject
+        val meta = params?.get("_meta") as? JsonObject
+        val modern = meta?.stringValue("io.modelcontextprotocol/protocolVersion") == MCP_REQUEST_VERSION
+        val response =
+            when (method) {
+                "server/discover" -> {
+                    success(id, discoverResult())
+                }
+
+                "initialize" -> {
+                    if (modern) {
+                        errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Use server/discover")
+                    } else {
+                        success(id, initializeResult())
+                    }
+                }
+
+                "ping" -> {
+                    success(id, buildJsonObject {})
+                }
+
+                "tools/list" -> {
+                    success(id, toolsListResult())
+                }
+
+                "tools/call" -> {
+                    toolsCall(id, params, modern)
+                }
+
+                "resources/list" -> {
+                    success(id, resourcesListResult())
+                }
+
+                "resources/read" -> {
+                    resourcesRead(id, params)
+                }
+
+                "prompts/list" -> {
+                    success(id, promptsListResult())
+                }
+
+                "prompts/get" -> {
+                    promptsGet(id, params)
+                }
+
+                else -> {
+                    errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Unknown method: $method")
+                }
+            }
+        val result = response["result"] as? JsonObject ?: return response
+        if (!modern) return response
+        val completed =
+            buildJsonObject {
+                result.forEach { (key, value) -> put(key, value) }
+                put("resultType", "complete")
+                putJsonObject("_meta") { put("io.modelcontextprotocol/serverInfo", identity()) }
+            }
+        return success(id, completed)
     }
+
+    private fun identity(): JsonObject =
+        buildJsonObject {
+            put("name", serverInfo.name)
+            put("version", serverInfo.version)
+            serverInfo.title?.let { put("title", it) }
+        }
 
     private fun initializeResult(): JsonObject =
         buildJsonObject {
             put("protocolVersion", MCP_PROTOCOL_VERSION)
             putJsonObject("capabilities") {
-                putJsonObject("tools") { put("listChanged", false) }
-                putJsonObject("resources") {
-                    put("subscribe", false)
-                    put("listChanged", false)
+                if (capabilities.tools) putJsonObject("tools") { put("listChanged", false) }
+                if (capabilities.resources) {
+                    putJsonObject("resources") {
+                        put("subscribe", false)
+                        put("listChanged", false)
+                    }
                 }
-                putJsonObject("prompts") { put("listChanged", false) }
+                if (capabilities.prompts) putJsonObject("prompts") { put("listChanged", false) }
             }
-            putJsonObject("serverInfo") {
-                put("name", serverInfo.name)
-                put("version", serverInfo.version)
-                serverInfo.title?.let { put("title", it) }
+            put("serverInfo", identity())
+        }
+
+    private fun discoverResult(): JsonObject =
+        buildJsonObject {
+            val info = initializeResult()
+            putJsonArray("supportedVersions") {
+                add(MCP_REQUEST_VERSION)
+                add(MCP_PROTOCOL_VERSION)
+            }
+            put("capabilities", info.getValue("capabilities"))
+            putJsonObject("_meta") {
+                put("io.modelcontextprotocol/serverInfo", info.getValue("serverInfo"))
             }
         }
 
@@ -87,6 +165,15 @@ public class McpDispatcher(
                             put("name", tool.name)
                             put("description", tool.description)
                             put("inputSchema", tool.inputSchema)
+                            tool.outputSchema?.let { put("outputSchema", it) }
+                            tool.annotations?.let { hints ->
+                                putJsonObject("annotations") {
+                                    hints.readOnlyHint?.let { put("readOnlyHint", it) }
+                                    hints.destructiveHint?.let { put("destructiveHint", it) }
+                                    hints.openWorldHint?.let { put("openWorldHint", it) }
+                                    hints.idempotentHint?.let { put("idempotentHint", it) }
+                                }
+                            }
                         },
                     )
                 }
@@ -96,12 +183,36 @@ public class McpDispatcher(
     private suspend fun toolsCall(
         id: JsonElement,
         params: JsonObject?,
+        modern: Boolean,
     ): JsonObject {
         val name =
-            (params?.get("name") as? kotlinx.serialization.json.JsonPrimitive)?.content
+            params?.stringValue("name")
                 ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Missing tool name")
-        val arguments = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+        val tool =
+            tools.get(name)
+                ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Unknown tool: $name")
+        val arguments = params["arguments"] ?: JsonObject(emptyMap())
+        if (arguments !is JsonObject) {
+            return errorResponse(
+                id,
+                McpErrorCodes.INVALID_PARAMS,
+                "Expected arguments object",
+            )
+        }
+        if (!tool.inputSchema.accepts(arguments)) {
+            val message = "Arguments do not match the input schema for $name"
+            return if (modern) {
+                success(id, ToolResult.Error(message).toToolCallResult())
+            } else {
+                errorResponse(id, McpErrorCodes.INVALID_PARAMS, message)
+            }
+        }
         val result = tools.execute(name, arguments)
+        if (result is ToolResult.Success && tool.outputSchema != null &&
+            !tool.outputSchema.accepts(result.structuredContent)
+        ) {
+            return errorResponse(id, McpErrorCodes.INTERNAL_ERROR, "Invalid tool output")
+        }
         return success(id, result.toToolCallResult())
     }
 
@@ -126,7 +237,7 @@ public class McpDispatcher(
         params: JsonObject?,
     ): JsonObject {
         val uri =
-            params?.get("uri")?.jsonPrimitive?.content
+            params?.stringValue("uri")
                 ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Missing resource URI")
         val resource =
             resources.get(uri)
@@ -199,7 +310,7 @@ public class McpDispatcher(
         params: JsonObject?,
     ): JsonObject {
         val name =
-            params?.get("name")?.jsonPrimitive?.content
+            params?.stringValue("name")
                 ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Missing prompt name")
         val prompt =
             prompts.get(name)
@@ -236,6 +347,7 @@ public class McpDispatcher(
             is ToolResult.Success -> {
                 buildJsonObject {
                     put("content", content.toContentArray())
+                    structuredContent?.let { put("structuredContent", it) }
                     put("isError", false)
                 }
             }
@@ -273,6 +385,7 @@ public class McpDispatcher(
                             buildJsonObject {
                                 put("type", "image")
                                 put("mimeType", item.mimeType)
+                                put("data", Base64.Default.encode(item.data))
                             },
                         )
                     }

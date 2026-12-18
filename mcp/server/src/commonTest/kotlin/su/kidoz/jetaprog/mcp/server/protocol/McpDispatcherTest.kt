@@ -163,6 +163,44 @@ class McpDispatcherTest {
         }
 
     @Test
+    fun unknownToolAndWrongInputTypeFailBeforeDispatch() =
+        runTest {
+            val registry = ToolsRegistry()
+            var called = false
+            val contract =
+                buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("message") { put("type", "string") }
+                    }
+                }
+            registry.register(
+                Tool("echo", "Echo", contract) {
+                    called = true
+                    ToolResult.Error("unexpected")
+                },
+            )
+            val dispatcher = McpDispatcher(ServerInfo("test", "1"), registry)
+            for (name in listOf("missing", "echo")) {
+                val params =
+                    buildJsonObject {
+                        put("name", name)
+                        putJsonObject("arguments") { put("message", 1) }
+                    }
+                val response = requireNotNull(dispatcher.handle(request(4, "tools/call", params)))
+                val code =
+                    response
+                        .getValue("error")
+                        .jsonObject
+                        .getValue("code")
+                        .jsonPrimitive.content
+                        .toInt()
+                assertEquals(McpErrorCodes.INVALID_PARAMS, code)
+            }
+            assertEquals(false, called)
+        }
+
+    @Test
     fun unknownMethodReturnsMethodNotFound() =
         runTest {
             val response = dispatcher().handle(request(4, "does/notExist"))!!

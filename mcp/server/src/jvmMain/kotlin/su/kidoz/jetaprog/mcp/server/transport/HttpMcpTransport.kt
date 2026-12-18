@@ -15,13 +15,17 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
+import su.kidoz.jetaprog.mcp.server.protocol.MCP_REQUEST_VERSION
+import su.kidoz.jetaprog.mcp.server.protocol.McpErrorCodes
 import java.net.BindException
 import java.util.ArrayDeque
-import java.util.UUID
 
 private const val STOP_GRACE_MILLIS = 500L
 private const val STOP_TIMEOUT_MILLIS = 1500L
@@ -41,7 +45,14 @@ public actual fun createMcpTransport(config: McpServerConfig): McpTransport? {
     return HttpMcpTransport(
         host = LOOPBACK_HOST,
         port = config.transports.sse.port,
-        authToken = config.security.authToken.takeIf { config.security.authenticationEnabled },
+        authToken =
+            if (config.security.authenticationEnabled) {
+                requireNotNull(
+                    config.security.authToken?.takeIf { it.isNotBlank() },
+                ) { "Missing MCP authentication token" }
+            } else {
+                null
+            },
         maxRequestsPerMinute = rateLimit,
     )
 }
@@ -67,7 +78,6 @@ public class HttpMcpTransport(
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
-    private val sessionId = UUID.randomUUID().toString()
     private var server: EmbeddedServer<*, *>? = null
     private val requestTimes = ArrayDeque<Long>()
     private val rateLock = Any()
@@ -96,23 +106,7 @@ public class HttpMcpTransport(
                             call.respond(HttpStatusCode.Unauthorized)
                             return@post
                         }
-                        val request =
-                            runCatching { json.parseToJsonElement(call.receiveText()) as? JsonObject }
-                                .getOrNull()
-                        if (request == null) {
-                            call.respond(HttpStatusCode.BadRequest)
-                            return@post
-                        }
-                        call.response.headers.append("Mcp-Session-Id", sessionId)
-                        val response = handler(request)
-                        if (response == null) {
-                            call.respond(HttpStatusCode.Accepted)
-                        } else {
-                            call.respondText(
-                                text = json.encodeToString(JsonObject.serializer(), response),
-                                contentType = ContentType.Application.Json,
-                            )
-                        }
+                        call.serve(handler)
                     }
                 }
             }
@@ -130,6 +124,37 @@ public class HttpMcpTransport(
             candidate.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
             throw failure
         }
+    }
+
+    private suspend fun ApplicationCall.serve(handler: suspend (JsonObject) -> JsonObject?) {
+        val request =
+            try {
+                json.parseToJsonElement(receiveText()) as? JsonObject
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        if (request == null) {
+            respond(HttpStatusCode.BadRequest)
+            return
+        }
+        val headers = this.request.headers
+        val error = request.metadataError(headers)
+        val modern = headers[VERSION_HEADER] == MCP_REQUEST_VERSION
+        val response = error ?: handler(request)
+        if (response == null) {
+            respond(HttpStatusCode.Accepted)
+            return
+        }
+        val code = ((response["error"] as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull
+        val status =
+            when {
+                error != null -> HttpStatusCode.BadRequest
+                modern && code == McpErrorCodes.METHOD_NOT_FOUND -> HttpStatusCode.NotFound
+                else -> HttpStatusCode.OK
+            }
+        respondText(response.toString(), ContentType.Application.Json, status)
     }
 
     private fun createServer(routes: suspend Application.() -> Unit): EmbeddedServer<*, *> {
@@ -158,7 +183,14 @@ public class HttpMcpTransport(
 
     private fun ApplicationCall.isAuthorized(): Boolean {
         val expected = authToken ?: return true
-        val presented = request.headers["Authorization"]?.removePrefix("Bearer ")?.trim()
+        val presented =
+            request.headers["Authorization"]
+                ?.takeIf {
+                    it.startsWith(
+                        "Bearer ",
+                    )
+                }?.removePrefix("Bearer ")
+                ?.trim()
         return presented == expected
     }
 

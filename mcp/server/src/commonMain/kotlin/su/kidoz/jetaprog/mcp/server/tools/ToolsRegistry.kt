@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.mcp.server.tools
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 
 /**
  * A tool that can be invoked by AI agents.
@@ -18,6 +20,10 @@ public data class Tool(
      * JSON Schema for the tool's input parameters.
      */
     val inputSchema: JsonObject,
+    /** Optional result contract for structured clients. */
+    val outputSchema: JsonObject? = null,
+    /** Advisory behavior hints. Policy is checked independently. */
+    val annotations: ToolAnnotations? = null,
     /**
      * The handler that executes the tool.
      */
@@ -33,6 +39,8 @@ public sealed interface ToolResult {
      */
     public data class Success(
         val content: List<ToolContent>,
+        /** Machine-readable result alongside legacy content. */
+        val structuredContent: JsonObject? = null,
     ) : ToolResult
 
     /**
@@ -78,7 +86,9 @@ public sealed interface ToolContent {
 /**
  * Registry for MCP tools.
  */
-public class ToolsRegistry {
+public class ToolsRegistry(
+    private val allowed: (String) -> Boolean = { true },
+) {
     private val tools = mutableMapOf<String, Tool>()
 
     /**
@@ -95,15 +105,20 @@ public class ToolsRegistry {
         tools.remove(name)
     }
 
+    /** Release all registered callbacks, including entries currently hidden by policy. */
+    public fun clear() {
+        tools.clear()
+    }
+
     /**
      * Gets a tool by name.
      */
-    public fun get(name: String): Tool? = tools[name]
+    public fun get(name: String): Tool? = tools[name]?.takeIf { allowed(name) }
 
     /**
      * Lists all registered tools.
      */
-    public fun list(): List<Tool> = tools.values.toList()
+    public fun list(): List<Tool> = tools.values.filter { allowed(it.name) }
 
     /**
      * Executes a tool.
@@ -112,9 +127,11 @@ public class ToolsRegistry {
         name: String,
         args: JsonObject,
     ): ToolResult {
-        val tool = tools[name] ?: return ToolResult.Error("Tool not found: $name")
+        val tool = get(name) ?: return ToolResult.Error("Tool not found: $name")
         return try {
             tool.handler(args)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult.Error(e.message ?: "Tool execution failed")
         }

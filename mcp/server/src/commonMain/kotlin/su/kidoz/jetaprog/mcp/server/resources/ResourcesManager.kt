@@ -61,7 +61,9 @@ public sealed interface ResourceContent {
 /**
  * Manages MCP resources.
  */
-public class ResourcesManager {
+public class ResourcesManager(
+    private val allowed: (String) -> Boolean = { true },
+) {
     private val resources = mutableMapOf<String, Resource>()
 
     /**
@@ -78,22 +80,27 @@ public class ResourcesManager {
         resources.remove(uri)
     }
 
+    /** Release all registered callbacks, including entries currently hidden by policy. */
+    public fun clear() {
+        resources.clear()
+    }
+
     /**
      * Gets a resource by URI.
      */
-    public fun get(uri: String): Resource? = resources[uri]
+    public fun get(uri: String): Resource? = resources[uri]?.takeIf { allowed(uri) }
 
     /**
      * Lists all registered resources.
      */
-    public fun list(): List<Resource> = resources.values.toList()
+    public fun list(): List<Resource> = resources.values.filter { allowed(it.uri) }
 
     /**
      * Reads a resource's content.
      */
     public suspend fun read(uri: String): Result<ResourceContent> {
         val resource =
-            resources[uri] ?: return Result.failure(
+            get(uri) ?: return Result.failure(
                 IllegalArgumentException("Resource not found: $uri"),
             )
         return try {

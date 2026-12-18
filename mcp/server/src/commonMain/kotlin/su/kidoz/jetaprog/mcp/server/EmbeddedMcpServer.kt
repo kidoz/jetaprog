@@ -17,9 +17,11 @@ import su.kidoz.jetaprog.mcp.server.transport.createMcpTransport
 public class EmbeddedMcpServer(
     private val config: McpServerConfig,
     private val serverVersion: String = "1.0.0",
+    allowTool: (String) -> Boolean = { true },
+    allowResource: (String) -> Boolean = { true },
 ) {
-    private val toolsRegistry = ToolsRegistry()
-    private val resourcesManager = ResourcesManager()
+    private val toolsRegistry = ToolsRegistry { config.capabilities.tools && allowTool(it) }
+    private val resourcesManager = ResourcesManager { config.capabilities.resources && allowResource(it) }
     private val promptsRegistry = PromptsRegistry()
 
     private var transport: McpTransport? = null
@@ -58,7 +60,7 @@ public class EmbeddedMcpServer(
     /**
      * Starts the MCP server.
      */
-    public suspend fun start() {
+    public suspend fun start(useAvailablePort: Boolean = false) {
         if (isRunning) return
         if (!config.enabled) return
 
@@ -68,10 +70,17 @@ public class EmbeddedMcpServer(
                 tools = toolsRegistry,
                 resources = resourcesManager,
                 prompts = promptsRegistry,
+                capabilities = config.capabilities,
             )
         // Publish the endpoint only after this instance owns the listening socket.
-        val candidate = createMcpTransport(config)
-        candidate?.start { request -> dispatcher.handle(request) }
+        val binding =
+            if (useAvailablePort) {
+                config.copy(transports = config.transports.copy(sse = config.transports.sse.copy(port = 0)))
+            } else {
+                config
+            }
+        val candidate = createMcpTransport(binding) ?: return
+        candidate.start { request -> dispatcher.handle(request) }
         transport = candidate
 
         isRunning = true

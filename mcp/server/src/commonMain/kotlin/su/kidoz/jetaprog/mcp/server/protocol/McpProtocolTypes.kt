@@ -8,6 +8,9 @@ import kotlinx.serialization.json.JsonObject
  */
 public const val MCP_PROTOCOL_VERSION: String = "2025-06-18"
 
+/** Supported revision with per-request metadata. */
+public const val MCP_REQUEST_VERSION: String = "2026-07-28"
+
 /**
  * Annotations for tool behavior hints.
  * These provide clients with hints about tool behavior to improve UX.

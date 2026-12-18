@@ -35,7 +35,7 @@ public data class TransportsConfig(
      */
     val stdio: StdioConfig = StdioConfig(),
     /**
-     * SSE transport configuration.
+     * Streamable HTTP binding, using the legacy SSE settings key.
      */
     val sse: SseConfig = SseConfig(),
     /**
@@ -49,11 +49,11 @@ public data class TransportsConfig(
  */
 @Serializable
 public data class StdioConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
 )
 
 /**
- * SSE transport configuration.
+ * Streamable HTTP binding, using the legacy SSE settings key.
  */
 @Serializable
 public data class SseConfig(
@@ -66,7 +66,7 @@ public data class SseConfig(
  */
 @Serializable
 public data class WebSocketConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val port: Int = 3001,
 )
 
