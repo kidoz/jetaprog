@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.dialogs.filepicker
 
 import androidx.compose.runtime.Immutable
+import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.State
@@ -153,7 +154,10 @@ public data class FilePickerState(
         get() =
             allEntries.filter { entry ->
                 (showHidden || !entry.isHidden) &&
-                    (mode != FilePickerMode.OPEN_DIRECTORY || entry.isDirectory)
+                    (
+                        mode != FilePickerMode.OPEN_DIRECTORY || entry.isDirectory ||
+                            (request?.purpose == FilePickerPurpose.OPEN_PROJECT && entry.name.isDotNetEntry())
+                    )
             }
 
     /** The highlighted entry, when it is currently listed. */

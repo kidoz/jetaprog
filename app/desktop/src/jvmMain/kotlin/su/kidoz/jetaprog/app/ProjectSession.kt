@@ -37,6 +37,8 @@ import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
+import su.kidoz.jetaprog.app.build.DotNetSession
+import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
 import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
 import su.kidoz.jetaprog.app.build.java.agentContext
@@ -223,6 +225,7 @@ public class ProjectSession(
     /** Application-wide keymap honoring user shortcut overrides. */
     private val keymapManager: KeymapManager,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
+    approveDotNet: suspend () -> Boolean = { false },
     approveGradle: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -659,6 +662,30 @@ public class ProjectSession(
     internal val javaLevels = javaLevelIndex.levels
     private var javaRefresh: Job? = null
 
+    internal val dotNet: DotNetSession =
+        DotNetSession(projectPath, fileSystem, processExecutor, sessionScope, approveDotNet) { workspace ->
+            configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
+            val previous = languageServerManager.getServer("roslyn-language-server")
+            dotNetPlugin.synchronize(workspace)
+            val server = languageServerManager.getServer("roslyn-language-server")
+            if (server != null && server !== previous) {
+                // Sync can be requested after opening and editing a C# buffer.
+                withContext(Dispatchers.Main) {
+                    for (tab in editorViewModel.state.value.tabs) {
+                        val uri = tab.uri.value
+                        if (!uri.startsWith("file:") ||
+                            !(uri.endsWith(".cs", true) || uri.endsWith(".csx", true))
+                        ) {
+                            continue
+                        }
+                        val content = editorViewModel.openDocumentContent(uri.filePath()) ?: continue
+                        server.openDocument(uri, "csharp", content)
+                    }
+                }
+            }
+        }
+    private val dotNetPlugin: DotNetPlugin by lazy { DotNetPlugin { dotNet.state.value } }
+
     /** Shared Java compatibility context for ACP turns and MCP project queries. */
     internal fun javaAgentContext(files: List<String>): String? =
         javaLevels.value.agentContext(files, settingsService.getCurrentSettings().languages.javaLevels)
@@ -671,6 +698,7 @@ public class ProjectSession(
         WorkspaceBuildModelService(
             workspacePath = projectPath,
             gradleModelProvider = { gradleImportModel },
+            dotNet = { dotNet.state.value },
             javaLevelProvider = { file ->
                 javaLevels.value.forFile(file)?.effective(settingsService.getCurrentSettings().languages.javaLevels)
             },
@@ -783,7 +811,8 @@ public class ProjectSession(
     }
 
     private var pythonRefresh: Job? = null
-    private val projectDetector: ProjectDetector = ProjectDetector(fileSystem, pythonEnvironments.projects)
+    private val projectDetector: ProjectDetector =
+        ProjectDetector(fileSystem, pythonEnvironments.projects) { dotNet.state.value }
 
     private val configurationDiscovery: ConfigurationDiscovery =
         ConfigurationDiscovery(projectDetector)
@@ -813,7 +842,8 @@ public class ProjectSession(
             processExecutor = processExecutor,
             gradleExecutionService = gradleExecutionService,
             configurationDiscovery = configurationDiscovery,
-            prepareTarget = pythonEnvironments::prepare,
+            dotNet = { dotNet.state.value },
+            prepareTarget = { config, debug -> dotNet.prepare(pythonEnvironments.prepare(config, debug)) },
             executionOrchestrator = executionOrchestrator,
             debugService = debugService,
         )
@@ -826,9 +856,13 @@ public class ProjectSession(
      * Initializes all project-scoped services.
      * Registers bundled plugins, activates eager ones, and starts listening for activation triggers.
      */
-    public suspend fun initialize(): Unit = initialize {}
+    public suspend fun initialize(): Unit = initialize({})
 
-    internal suspend fun initialize(report: suspend (ProjectOpeningStage) -> Unit) {
+    internal suspend fun initialize(
+        report: suspend (ProjectOpeningStage) -> Unit,
+        entry: String? = null,
+    ) {
+        dotNet.initialize(entry)
         report(ProjectOpeningStage.RESTORING_SESSIONS)
         agentSessionHost.restore()
         report(ProjectOpeningStage.LOADING_PLUGINS)
@@ -847,6 +881,11 @@ public class ProjectSession(
         // Keep embedded servers in step with the editor, as the external ones already are.
         languageRegistry.addDocumentSyncListener(EmbeddedServerDocumentSync(embeddedServerRegistry))
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
+        languageRegistry.registerCompletionProvider(
+            languageId = "msbuild",
+            provider = MsBuildCompletion { dotNet.state.value },
+            triggerCharacters = setOf('<', '>', '(', '"', ';'),
+        )
 
         // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
         val sqlCompletionProvider = SqlDatabaseCompletionProvider { databaseViewModel.state.value }
@@ -889,8 +928,8 @@ public class ProjectSession(
                 KotlinMultiplatformPlugin(),
                 CPlugin(),
                 CppPlugin(),
-                DotNetPlugin(),
-                EntityFrameworkPlugin(),
+                dotNetPlugin,
+                EntityFrameworkPlugin { dotNet.state.value.project(projectPath) },
                 DotPrologPlugin(),
                 GoPlugin(),
                 JavaPlugin(),
@@ -1117,6 +1156,7 @@ public class ProjectSession(
             refreshGit = gitViewModel::refreshIfIdle,
             debounceMillis = PROJECT_WATCH_REFRESH_DEBOUNCE_MS,
         ) { event ->
+            if (!event.isDirectory) dotNet.fileChanged(event.path, event.type == FileSystemEventType.MODIFIED)
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
                 agentSessionViewModel.invalidateCheckEvidence()
             }

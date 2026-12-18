@@ -1,0 +1,93 @@
+package su.kidoz.jetaprog.app.build
+
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.common.completion.CompletionContext
+import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionItemKind
+import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.plugins.api.services.CompletionProvider
+import su.kidoz.jetaprog.plugins.api.services.TextDocument
+
+/** Complete the current XML name, property value or package ID without rewriting surrounding XML. */
+internal class MsBuildCompletion(
+    private val model: () -> DotNetWorkspace,
+) : CompletionProvider {
+    override suspend fun provideCompletionItems(
+        document: TextDocument,
+        position: TextPosition,
+        context: CompletionContext,
+    ): CompletionList? {
+        if (document.uri.value.endsWith(".slnx", true)) return null
+        val offset = document.offsetAt(position)
+        val before = document.getText().take(offset)
+        val prefix = before.takeLastWhile { it.isLetterOrDigit() || it in "_.-" }
+        val candidates = candidates(before.dropLast(prefix.length))
+        val range = TextRange(document.positionAt(offset - prefix.length), position)
+        val items = candidates.filter { it.label.startsWith(prefix, true) }.map { it.copy(range = range) }
+        return if (items.isEmpty()) null else CompletionList(items)
+    }
+
+    internal fun candidates(before: String): List<CompletionItem> =
+        when {
+            before.endsWith("<") -> {
+                TAGS.map { CompletionItem(it, CompletionItemKind.Property) }
+            }
+
+            before.endsWith("$(") -> {
+                PROPERTIES.map { CompletionItem(it, CompletionItemKind.Property) }
+            }
+
+            before.endsWith("<LangVersion>") -> {
+                values("14.0", "15.0", "preview", "default")
+            }
+
+            FRAMEWORK.containsMatchIn(before) -> {
+                values("net10.0", "net11.0")
+            }
+
+            PACKAGE.containsMatchIn(before) -> {
+                model().targets.flatMap { it.packages }.distinctBy { it.id }.map {
+                    CompletionItem(it.id, CompletionItemKind.Module, detail = it.version ?: it.restoredVersion)
+                }
+            }
+
+            else -> {
+                emptyList()
+            }
+        }
+
+    private fun values(vararg entries: String) = entries.map { CompletionItem(it, CompletionItemKind.Value) }
+
+    private companion object {
+        val FRAMEWORK = Regex("""<TargetFrameworks?>(?:[^<]*;)?$""")
+        val PACKAGE = Regex("""<Package(?:Reference|Version)\s+[^>]*\b(?:Include|Update)\s*=\s*["']$""")
+        val PROPERTIES =
+            listOf(
+                "TargetFramework",
+                "TargetFrameworks",
+                "LangVersion",
+                "OutputType",
+                "AssemblyName",
+                "Nullable",
+                "ImplicitUsings",
+                "Configuration",
+                "ManagePackageVersionsCentrally",
+                "CentralPackageTransitivePinningEnabled",
+                "IsTestProject",
+                "RootNamespace",
+            )
+        val TAGS =
+            PROPERTIES +
+                listOf(
+                    "Project",
+                    "Import",
+                    "PropertyGroup",
+                    "ItemGroup",
+                    "PackageReference",
+                    "PackageVersion",
+                    "ProjectReference",
+                )
+    }
+}

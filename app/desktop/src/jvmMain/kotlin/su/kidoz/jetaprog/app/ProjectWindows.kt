@@ -4,7 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
+import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.mcp.server.SseConfig
 import su.kidoz.jetaprog.settings.recent.RecentProjectsService
 import su.kidoz.jetaprog.settings.window.WindowStateStore
@@ -37,7 +39,7 @@ internal class ProjectWindows {
     // A symlink and its target share workspace state and the same per-project MCP configuration.
     private fun projectRoot(path: String): File =
         try {
-            File(path).canonicalFile
+            File(path).canonicalFile.let { if (it.isFile && path.isDotNetEntry()) it.parentFile else it }
         } catch (_: IOException) {
             File(path).absoluteFile.normalize()
         }
@@ -45,6 +47,13 @@ internal class ProjectWindows {
     private fun focusExisting(path: String): Boolean {
         val target = projectRoot(path)
         val existing = windows.firstOrNull { it.owns(target) } ?: return false
+        if (path.isDotNetEntry() && File(path).isFile) {
+            val session = existing.app.session.value
+            if (session != null && projectRoot(session.projectPath) == target) {
+                val entry = File(session.projectPath, File(path).name)
+                session.dotNet.dispatch(DotNetIntent.Open(entry.path))
+            }
+        }
         existing.focus()
         return true
     }

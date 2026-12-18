@@ -43,6 +43,9 @@ class FileIconUiTest {
             mapOf(
                 "src\\COMPONENT.CTS" to "TS",
                 "module.ixx" to "C++",
+                "Demo.sln" to "SL",
+                "Demo.SLNX" to "SL",
+                "Directory.Build.props" to "MS",
                 "launcher.pyw" to "Py",
                 "db/query.Postgres.SQL" to "Pg",
                 "query.sr.sql" to "SR",

@@ -53,6 +53,23 @@ class FilePickerViewModelTest {
     }
 
     @Test
+    fun openProjectAlsoAcceptsDotNetEntries() {
+        for (name in listOf(
+            "App.csproj",
+            "App.sln",
+            "App.slnx",
+            "Directory.Build.props",
+        )) {
+            root.resolve(name).createNewFile()
+        }
+        show(FilePickerRequest.openProject(root.path))
+        assertEquals(listOf("Alpha", "beta", "App.csproj", "App.sln", "App.slnx"), entryNames())
+        val solution = root.resolve("App.slnx").path
+        viewModel.dispatch(FilePickerIntent.ActivateEntry(solution))
+        assertEquals(FilePickerEffect.Picked(FilePickerPurpose.OPEN_PROJECT, solution), nextEffect())
+    }
+
+    @Test
     fun directoryModeListsOnlyVisibleFoldersSortedCaseInsensitively() {
         show(FilePickerRequest.openProject(root.absolutePath))
 

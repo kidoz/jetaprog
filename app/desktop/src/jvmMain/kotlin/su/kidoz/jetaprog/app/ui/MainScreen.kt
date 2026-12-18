@@ -69,6 +69,7 @@ import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.build.DotNetSelection
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -2251,6 +2252,7 @@ private fun MainScreenContent(
         // Run Configuration Dialog
         RunConfigurationDialog(
             state = configurationState,
+            workspaceSelector = { DotNetSelection(session.projectPath, session.dotNet) },
             onSave = { config, close ->
                 session.configurationViewModel.dispatch(ConfigurationIntent.SaveFromDialog(config, close))
             },

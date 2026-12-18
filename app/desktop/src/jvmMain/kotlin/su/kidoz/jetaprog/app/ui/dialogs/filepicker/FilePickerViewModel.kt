@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.filepicker
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -144,7 +145,10 @@ public class FilePickerViewModel(
                 load(target)
             }
 
-            fileSystem.isFile(target) && state.mode == FilePickerMode.OPEN_FILE -> {
+            fileSystem.isFile(target) && (
+                state.mode == FilePickerMode.OPEN_FILE ||
+                    (state.request?.purpose == FilePickerPurpose.OPEN_PROJECT && target.isDotNetEntry())
+            ) -> {
                 pick(target)
             }
 

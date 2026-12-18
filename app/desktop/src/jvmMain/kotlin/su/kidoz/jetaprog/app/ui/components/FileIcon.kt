@@ -59,6 +59,7 @@ internal fun fileBadgeFor(
     palette: IntelliJPalette,
 ): Pair<Color, String> {
     val name = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase()
+    if (name.endsWith(".sln") || name.endsWith(".slnx")) return palette.fileIconGradle to "SL"
     if (name.endsWith(".gradle.kts")) return palette.fileIconGradle to "Gr"
     return when (LanguageDefinitionRegistry.detect(name)) {
         LanguageId.KOTLIN -> palette.iconKotlin to "K"

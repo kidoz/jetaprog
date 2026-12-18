@@ -41,6 +41,7 @@ import su.kidoz.jetaprog.app.viewmodel.CloneRepositoryViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.NewProjectViewModel
 import su.kidoz.jetaprog.app.viewmodel.SettingsViewModel
+import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
 import su.kidoz.jetaprog.database.JvmDatabaseProfileStore
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.state.EditorIntent
@@ -255,10 +256,12 @@ public class JetaProgApplication(
         welcomeViewModel.perform(WelcomeIntent.OpeningChanged(ProjectOpening(projectPath)))
         var failed: ProjectOpening? = null
         try {
+            val entry = projectPath.takeIf { it.isDotNetEntry() && fileSystem.isFile(it) }
+            val folder = entry?.let(fileSystem::parent) ?: projectPath
             check(
-                fileSystem.isDirectory(projectPath),
+                fileSystem.isDirectory(folder),
             ) { "This folder is unavailable. Check its location or reconnect the drive." }
-            startProject(projectPath)
+            startProject(folder, entry)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -273,7 +276,10 @@ public class JetaProgApplication(
         }
     }
 
-    private suspend fun startProject(projectPath: String) {
+    private suspend fun startProject(
+        projectPath: String,
+        entry: String?,
+    ) {
         suspend fun report(stage: ProjectOpeningStage) {
             welcomeViewModel.perform(WelcomeIntent.OpeningChanged(ProjectOpening(projectPath, stage = stage)))
         }
@@ -294,7 +300,7 @@ public class JetaProgApplication(
                         // Retain ownership for cleanup even if cancellation wins the dispatch back to Main.
                         createProjectSession(projectPath, server).also { starting = it }
                     }
-                newSession.initialize(::report)
+                newSession.initialize(::report, entry)
                 report(ProjectOpeningStage.FINISHING)
                 try {
                     startup.await()
@@ -419,6 +425,14 @@ public class JetaProgApplication(
             keymapManager = keymapManager,
             ideMcpEndpoint = {
                 server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
+            },
+            approveDotNet = {
+                gradleApprovals.confirm(
+                    title = "Trust this .NET workspace?",
+                    message =
+                        "MSBuild and Roslyn can run code from $projectPath and imported projects. " +
+                            "Allow evaluation and automatic refresh for this session only if you trust these files.",
+                )
             },
             approveGradle = {
                 gradleApprovals.confirm(
