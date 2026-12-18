@@ -74,6 +74,23 @@ If both lockfiles exist, choose which manager to use. A uv workspace shares its 
 - Use the gutter beside a saved pytest test to run or debug it. **Discover tests** runs pytest collection, which can execute project code.
 - Install the tools you use separately. Put uv or Poetry 2 on your PATH, install pytest and debugpy in the chosen environment, and make Ruff available there or on PATH. Pyright or pylsp provides language intelligence.
 
+### .NET and C#
+
+Open a folder, a `.csproj`, or a classic `.sln` or XML `.slnx` solution. In **Run Configurations**,
+choose the solution or standalone project, then the startup project and target framework.
+Selections are local to this machine. Build and Test use the selected entry. Run and Debug use
+the startup project. Build the matching configuration before debugging.
+
+Choose **Sync .NET** for a trusted workspace to evaluate MSBuild imports, shared properties,
+central package versions and C# language levels. Sync uses the installed `dotnet` SDK and
+respects `global.json`. The usual defaults are C# 14 for `net10.0` and C# 15 for `net11.0`.
+Evaluation and automatic refresh are allowed for the current session. Without sync the IDE
+uses project-file estimates. Explicit launches can run project code.
+
+For semantic assistance, put `roslyn-language-server` on PATH before syncing. For debugging,
+install `netcoredbg` or configure a compatible adapter. The editor also provides offline syntax
+highlighting, symbol navigation and MSBuild XML completions.
+
 ### AI integration
 - Embedded **Model Context Protocol (MCP)** server exposing IDE tools, resources,
   and prompts to external AI agents (e.g. Claude)
