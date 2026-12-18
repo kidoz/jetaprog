@@ -24,13 +24,19 @@ internal class DiskDiff(
             buildList<Int> {
                 var inChange = false
                 for (index in editor.indices) {
-                    val changed = editor[index].sign != ' ' || disk[index].sign != ' ' || endingChanged(index)
+                    val changed = isChanged(index, showWhitespace = true)
                     if (changed && !inChange) add(index)
                     inChange = changed
                 }
             }
         }
     val lineEndingsOnly = blocks.isEmpty() && hasEndingChanges
+
+    /** Search and difference navigation include ending-only changes when their markers are visible. */
+    fun isChanged(
+        index: Int,
+        showWhitespace: Boolean,
+    ): Boolean = editor[index].sign != ' ' || disk[index].sign != ' ' || (showWhitespace && endingChanged(index))
 
     fun endingChanged(index: Int): Boolean =
         editorEndings[index] != null && diskEndings[index] != null && editorEndings[index] != diskEndings[index]

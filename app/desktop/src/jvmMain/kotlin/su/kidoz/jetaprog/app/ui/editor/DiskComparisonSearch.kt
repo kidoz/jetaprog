@@ -1,8 +1,11 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -37,14 +40,22 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.panels.SearchOptionToggle
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.FindMatch
 import su.kidoz.jetaprog.editor.search.TextSearchMatcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
+
+internal enum class DiskSearchScope {
+    ALL,
+    CHANGES,
+    CHANGES_WITH_ENDINGS,
+}
 
 internal data class DiskHit(
     val row: Int,
@@ -56,6 +67,7 @@ internal data class DiskHit(
 internal fun findDiskMatches(
     diff: DiskDiff,
     query: TextSearchQuery,
+    scope: DiskSearchScope = DiskSearchScope.ALL,
     checkActive: () -> Unit = {},
 ): List<DiskHit> {
     // Compile once per search, using the same literal escaping and word boundaries as Find in Files.
@@ -73,8 +85,10 @@ internal fun findDiskMatches(
             if (hits.size % 512 == 0) checkActive()
         }
     }
+    val includeEndings = scope == DiskSearchScope.CHANGES_WITH_ENDINGS
     for (row in diff.editor.indices) {
         if (row % 256 == 0) checkActive()
+        if (scope != DiskSearchScope.ALL && !diff.isChanged(row, includeEndings)) continue
         scan(row, false, diff.editor[row].text)
         scan(row, true, diff.disk[row].text)
     }
@@ -124,6 +138,7 @@ internal class DiskMatches(
 
 internal class DiskSearch {
     var query by mutableStateOf<TextSearchQuery?>(null)
+    var changesOnly by mutableStateOf(false)
     val field = FocusRequester()
     var focused by mutableStateOf(false)
 
@@ -133,6 +148,7 @@ internal class DiskSearch {
 
     fun close(safe: FocusRequester) {
         query = null
+        changesOnly = false
         focused = false
         safe.requestFocus()
     }
@@ -166,17 +182,28 @@ internal class DiskSearch {
 @Composable
 internal fun rememberDiskMatches(
     diff: DiskDiff?,
-    query: TextSearchQuery?,
+    search: DiskSearch,
     large: Boolean,
     list: LazyListState,
+    showWhitespace: Boolean,
 ): DiskMatches? {
-    if (diff == null || query == null || query.query.isEmpty()) return null
-    var matches by remember(diff, query) {
-        mutableStateOf(if (large) null else DiskMatches(findDiskMatches(diff, query)))
+    val query = search.query ?: return null
+    if (diff == null || query.query.isEmpty()) return null
+    val scope =
+        when {
+            !search.changesOnly -> DiskSearchScope.ALL
+            showWhitespace && diff.hasEndingChanges -> DiskSearchScope.CHANGES_WITH_ENDINGS
+            else -> DiskSearchScope.CHANGES
+        }
+    var matches by remember(diff, query, scope) {
+        mutableStateOf(if (large) null else DiskMatches(findDiskMatches(diff, query, scope)))
     }
-    LaunchedEffect(diff, query) {
+    LaunchedEffect(diff, query, scope) {
         if (large) {
-            matches = withContext(Dispatchers.Default) { DiskMatches(findDiskMatches(diff, query) { ensureActive() }) }
+            matches =
+                withContext(Dispatchers.Default) {
+                    DiskMatches(findDiskMatches(diff, query, scope) { ensureActive() })
+                }
         }
     }
     val target = matches?.target
@@ -209,7 +236,7 @@ internal fun DiskSearchBar(
             }
 
             count == 0 -> {
-                "No matches"
+                if (search.changesOnly) "No matches in changes" else "No matches"
             }
 
             else -> {
@@ -217,15 +244,16 @@ internal fun DiskSearchBar(
                 "${matches.index + 1} of $count · $side"
             }
         }
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         IntelliJTextField(
             value = query,
             onValueChange = { search.query = request.copy(query = it) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).widthIn(min = Dimensions.popupSearchWidth.dp / 2),
             placeholder = "Find in both panes",
             inputModifier =
                 Modifier
@@ -242,25 +270,41 @@ internal fun DiskSearchBar(
                 }
             },
         )
-        SearchOptionToggle(
-            label = "Aa",
-            description = "Match case",
-            selected = request.caseSensitive,
-            onToggle = { search.query = request.copy(caseSensitive = !request.caseSensitive) },
-        )
-        SearchOptionToggle(
-            label = "W",
-            description = "Whole words",
-            selected = request.wholeWord,
-            onToggle = { search.query = request.copy(wholeWord = !request.wholeWord) },
-        )
-        ToolWindowButton(
-            Icons.Filled.KeyboardArrowUp,
-            { matches?.move(-1) },
-            "Previous match (Shift+F3)",
-            enabled = count > 0,
-        )
-        ToolWindowButton(Icons.Filled.KeyboardArrowDown, { matches?.move(1) }, "Next match (F3)", enabled = count > 0)
-        ToolWindowButton(Icons.Filled.Close, { search.close(safe) }, "Close find (Esc)")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SearchOptionToggle(
+                label = "Aa",
+                description = "Match case",
+                selected = request.caseSensitive,
+                onToggle = { search.query = request.copy(caseSensitive = !request.caseSensitive) },
+            )
+            SearchOptionToggle(
+                label = "W",
+                description = "Whole words",
+                selected = request.wholeWord,
+                onToggle = { search.query = request.copy(wholeWord = !request.wholeWord) },
+            )
+            IntelliJCheckbox(
+                checked = search.changesOnly,
+                onCheckedChange = { search.changesOnly = it },
+                label = "Changes only",
+                modifier = Modifier.padding(horizontal = Spacing.xs.dp),
+            )
+            ToolWindowButton(
+                Icons.Filled.KeyboardArrowUp,
+                { matches?.move(-1) },
+                "Previous match (Shift+F3)",
+                enabled = count > 0,
+            )
+            ToolWindowButton(
+                Icons.Filled.KeyboardArrowDown,
+                { matches?.move(1) },
+                "Next match (F3)",
+                enabled = count > 0,
+            )
+            ToolWindowButton(Icons.Filled.Close, { search.close(safe) }, "Close find (Esc)")
+        }
     }
 }

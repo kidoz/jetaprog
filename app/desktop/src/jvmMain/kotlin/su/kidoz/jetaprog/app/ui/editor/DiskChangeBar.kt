@@ -171,7 +171,7 @@ internal fun DiskComparison(
     val horizontal = remember(result, wrap, showWhitespace) { if (wrap) null else DiskComparisonScroll() }
     val blocks = if (showWhitespace) result?.whitespaceBlocks.orEmpty() else result?.blocks.orEmpty()
     val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = blocks.firstOrNull() ?: 0) }
-    val matches = rememberDiskMatches(result, search.query, large, list)
+    val matches = rememberDiskMatches(result, search, large, list, showWhitespace)
     LaunchedEffect(result, showWhitespace) {
         if (showWhitespace && result?.lineEndingsOnly == true && matches?.target == null) {
             list.scrollToItem(blocks.first())
@@ -383,7 +383,7 @@ private fun ComparisonRow(
     val left = diff.editor[index]
     val right = diff.disk[index]
     val endingChanged = showWhitespace && diff.endingChanged(index)
-    val active = selected && (left.sign != ' ' || right.sign != ' ' || endingChanged)
+    val active = selected && diff.isChanged(index, showWhitespace)
     val ranges =
         remember(left, right) {
             if (left.counterpart != null) diskChangeRanges(left.text, right.text) else null

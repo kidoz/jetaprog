@@ -99,4 +99,39 @@ class DiskComparisonSearchTest {
         results.move(-1)
         assertEquals(3, results.target?.hit?.row)
     }
+
+    @Test
+    fun changesOnlySearchesEveryRowOfEachBlockOnBothSides() {
+        val diff =
+            compareDiskText(
+                "cache\nfirst\nold cache\nold cache2\nmiddle\nremoved cache\nend",
+                "cache\nadded cache\nfirst\nnew cache\nnew cache2\nmiddle\nend",
+            )
+        val hits = findDiskMatches(diff, TextSearchQuery("cache"), DiskSearchScope.CHANGES)
+        assertEquals(listOf(1, 3, 3, 4, 4, 6), hits.map { it.row })
+        assertEquals(listOf(true, false, true, false, true, false), hits.map { it.disk })
+        assertEquals(listOf(6, 4, 4, 4, 4, 8), hits.map { it.match.start })
+    }
+
+    @Test
+    fun endingVisibilityOnlyAffectsLinesWithDifferentTerminators() {
+        val diff = compareDiskText("cache\r\ncache\ncache ", "cache\ncache\ncache")
+        val query = TextSearchQuery("cache")
+        assertEquals(listOf(2, 2), findDiskMatches(diff, query, DiskSearchScope.CHANGES).map { it.row })
+        val visible = DiskSearchScope.CHANGES_WITH_ENDINGS
+        assertEquals(listOf(0, 0, 2, 2), findDiskMatches(diff, query, visible).map { it.row })
+        assertTrue(findDiskMatches(diff, TextSearchQuery("CRLF"), visible).isEmpty())
+    }
+
+    @Test
+    fun skippingIdenticalRowsStillChecksForCancellation() {
+        val text = "cache\n".repeat(1000)
+        val diff = compareDiskText(text, text)
+        val query = TextSearchQuery("cache")
+        assertTrue(findDiskMatches(diff, query, DiskSearchScope.CHANGES).isEmpty())
+        var checks = 0
+        assertFailsWith<CancellationException> {
+            findDiskMatches(diff, query, DiskSearchScope.CHANGES) { if (++checks == 2) throw CancellationException() }
+        }
+    }
 }
