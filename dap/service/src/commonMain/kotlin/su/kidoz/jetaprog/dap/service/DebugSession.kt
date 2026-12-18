@@ -21,6 +21,8 @@ import su.kidoz.jetaprog.dap.protocol.ContinuedEventBody
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
+import su.kidoz.jetaprog.dap.protocol.EvaluateContext
+import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
 import su.kidoz.jetaprog.dap.protocol.ExitedEventBody
 import su.kidoz.jetaprog.dap.protocol.OutputCategory
 import su.kidoz.jetaprog.dap.protocol.OutputEventBody
@@ -299,6 +301,29 @@ public class DebugSession(
     public suspend fun evaluate(expression: String): Result<String> {
         val frameId = _selectedFrame.value?.id
         return client.evaluate(expression, frameId).map { it.result }
+    }
+
+    /** Evaluate an explicit user request only in the selected, suspended frame. */
+    public suspend fun quickEvaluate(
+        expression: String,
+        frameId: Int,
+    ): Result<EvaluateResponseBody> = evaluateInFrame(expression, frameId, EvaluateContext.REPL)
+
+    /** Evaluate a saved watch in the selected paused frame, retaining child references. */
+    public suspend fun evaluateWatch(
+        expression: String,
+        frameId: Int,
+    ): Result<EvaluateResponseBody> = evaluateInFrame(expression, frameId, EvaluateContext.WATCH)
+
+    private suspend fun evaluateInFrame(
+        expression: String,
+        frameId: Int,
+        context: EvaluateContext,
+    ): Result<EvaluateResponseBody> {
+        if (_state.value != DebugState.PAUSED || _selectedFrame.value?.id != frameId) {
+            return Result.failure(IllegalStateException("Select a paused stack frame to evaluate an expression."))
+        }
+        return client.evaluate(expression, frameId, context)
     }
 
     /**

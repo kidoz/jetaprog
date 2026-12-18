@@ -67,6 +67,118 @@ class DebuggerPanelUiTest {
         )
 
     @Test
+    fun quickEvaluateUsesSelectionAndShowsErrorsAndResults() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val state = mutableStateOf(paused.copy(dotNetSession = true))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    val evaluation = state.value.quickEvaluation
+                    if (evaluation == null) {
+                        DebugBottomContent(state.value, commands::add, {}, {}, evaluationSeed = { "count + 1" })
+                    } else {
+                        Box(
+                            Modifier
+                                .width(Dimensions.dialogMinWidth.dp)
+                                .background(LocalIntelliJColors.current.toolWindowBackground)
+                                .testTag("evaluation"),
+                        ) {
+                            QuickEvaluateContent(
+                                evaluation,
+                                commands::add,
+                                state.value.watches
+                                    .map { it.expr }
+                                    .toSet(),
+                            )
+                        }
+                    }
+                }
+            }
+            onNodeWithContentDescription("Quick Evaluate").performClick()
+            assertEquals(DebugIntent.OpenQuickEvaluate("count + 1"), commands.single())
+            val opened = QuickEvaluation("count + 1")
+            state.value = state.value.copy(quickEvaluation = opened)
+            onNodeWithText("Evaluate").performClick()
+            assertEquals(DebugIntent.EvaluateExpression("count + 1"), commands.last())
+            state.value = state.value.copy(quickEvaluation = opened.copy(loading = true))
+            onNodeWithText("Evaluate").assertIsNotEnabled()
+            onNodeWithText("Add to Watches").assertIsNotEnabled()
+            state.value = state.value.copy(quickEvaluation = opened.copy(result = "42", type = "int"))
+            onNodeWithText("Result · int").assertIsDisplayed()
+            onNodeWithText("42").assertIsDisplayed()
+            onNodeWithTag("evaluation").saveUiArtifacts("quick-evaluate-dark")
+            onNodeWithText("Add to Watches").performClick()
+            assertEquals(DebugIntent.AddWatch("count + 1"), commands.last())
+            val watch = WatchView("count + 1", "count + 1", "42", false)
+            state.value = state.value.copy(watches = listOf(watch))
+            onNodeWithText("In Watches").assertIsNotEnabled()
+            onNodeWithText("42").assertIsDisplayed()
+            dark.value = false
+            val field = onNodeWithContentDescription("C# expression")
+            field.performTextReplacement("  ")
+            onNodeWithText("Add to Watches").assertIsNotEnabled()
+            field.performTextReplacement("  count + 2  ")
+            onNodeWithText("Add to Watches").performClick()
+            assertEquals(DebugIntent.AddWatch("count + 2"), commands.last())
+            field.performTextReplacement("missing")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.EvaluateExpression("missing"), commands.last())
+            val error = QuickEvaluation("missing", error = "Unknown name")
+            state.value = state.value.copy(quickEvaluation = error)
+            onNodeWithText("Unknown name").assertIsDisplayed()
+            onNodeWithTag("evaluation").saveUiArtifacts("quick-evaluate-light")
+            onNodeWithText("Close").performClick()
+            assertEquals(DebugIntent.CloseQuickEvaluate, commands.last())
+        }
+
+    @Test
+    fun quickEvaluateNavigatesObjectAndArrayRows() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(10, "data", "{Sample}", 0, true, false, VarKind.OBJECT)
+            val array = VarView(11, "Values", "{int[2]}", 1, true, false, VarKind.ARRAY)
+            val result = QuickEvaluation("data", result = root.value, type = "Sample")
+            val rows = mutableStateOf(listOf(root))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .width(Dimensions.dialogMinWidth.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("tree"),
+                    ) {
+                        QuickEvaluateContent(result.copy(variables = rows.value), commands::add)
+                    }
+                }
+            }
+            onNodeWithText("Result · Sample").assertIsDisplayed()
+            onNodeWithText("{Sample}").performClick()
+            assertEquals(DebugIntent.ToggleEvaluationVariable(10), commands.single())
+            rows.value = listOf(root.copy(expanded = true), array)
+            onNodeWithText("Values").requestFocus().performKeyInput { pressKey(Key.DirectionRight) }
+            assertEquals(DebugIntent.ToggleEvaluationVariable(11), commands.last())
+            rows.value =
+                listOf(
+                    root.copy(expanded = true),
+                    array.copy(expanded = true),
+                    VarView(0, "[0]", "20", 2, false, false, VarKind.NUMBER),
+                    VarView(0, "[1]", "22", 2, false, false, VarKind.NUMBER),
+                )
+            onNodeWithText("[0]").assertIsDisplayed()
+            onNodeWithText("22").assertIsDisplayed()
+            onNodeWithTag("tree").saveUiArtifacts("quick-tree-dark")
+            dark.value = false
+            onNodeWithTag("tree").saveUiArtifacts("quick-tree-light")
+            onNodeWithText("Values").requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
+            assertEquals(3, commands.size)
+            assertEquals(DebugIntent.ToggleEvaluationVariable(11), commands.last())
+            onNodeWithContentDescription("C# expression").performTextReplacement("other")
+            onNodeWithText("Values").assertDoesNotExist()
+        }
+
+    @Test
     fun editCSharpConditionAndExceptionFilters() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -100,6 +212,57 @@ class DebuggerPanelUiTest {
                 )
             assertEquals(expected, commands.single())
             assertEquals(1, dismissals)
+        }
+
+    @Test
+    fun watchRowsExpandByMouseAndKeyboardAndKeepRemovalOnTheRoot() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(10, "data", "{Sample}", 0, true, false, VarKind.OBJECT)
+            val array = VarView(11, "Values", "{int[2]}", 1, true, false, VarKind.ARRAY)
+            val watch = WatchView("data", "data", root.value, false, listOf(root))
+            val current = mutableStateOf(watch)
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("watches"),
+                    ) {
+                        val state = paused.copy(watches = listOf(current.value) + paused.watches)
+                        DebugBottomContent(state, commands::add, {}, {})
+                    }
+                }
+            }
+            onNodeWithText("data").performClick()
+            assertEquals(DebugIntent.ToggleWatchVariable("data", 10), commands.single())
+            val opened = root.copy(expanded = true)
+            current.value = watch.copy(variables = listOf(opened, array))
+            onNodeWithText("Values").requestFocus().performKeyInput { pressKey(Key.DirectionRight) }
+            assertEquals(DebugIntent.ToggleWatchVariable("data", 11), commands.last())
+            current.value =
+                watch.copy(
+                    variables =
+                        listOf(
+                            opened,
+                            array.copy(expanded = true),
+                            VarView(0, "[0]", "20", 2, false, false, VarKind.NUMBER),
+                            VarView(0, "[1]", "22", 2, false, false, VarKind.NUMBER),
+                        ),
+                )
+            onNodeWithText("[1]").assertIsDisplayed()
+            onNodeWithText("Queue is empty").assertIsDisplayed()
+            onNodeWithContentDescription("Remove watch Values").assertDoesNotExist()
+            onNodeWithTag("watches").saveUiArtifacts("watch-tree-dark")
+            dark.value = false
+            onNodeWithTag("watches").saveUiArtifacts("watch-tree-light")
+            onNodeWithText("data").requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
+            assertEquals(DebugIntent.ToggleWatchVariable("data", 10), commands.last())
+            onNodeWithContentDescription("Remove watch data").performClick()
+            assertEquals(DebugIntent.RemoveWatch("data"), commands.last())
+            assertEquals(4, commands.size)
         }
 
     @Test

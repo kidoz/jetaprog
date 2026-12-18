@@ -157,6 +157,43 @@ when user code leaves it unhandled. These settings also apply to Test Explorer.
 **Mute breakpoints** temporarily suspends the selected stops. The adapter may
 still pause on an unhandled exception.
 
+#### Inspect C# expressions
+
+When a .NET program or test pauses, select a stack frame and hover over a local
+variable in its source file. The popup uses the values already loaded for that
+frame, so hovering never calls a method or property getter.
+
+For an expression such as `count + 1`, select it in the C# editor and choose
+**Quick Evaluate** from the context menu or the debugger toolbar. Edit the
+expression if needed and press **Enter** or **Evaluate**. The debugger shows
+the value and type or an error. Expand an object or collection to inspect
+nested properties and indexed elements such as `Values[0]`. Click a row or
+use the right and left arrow keys to expand and collapse it. The debugger
+adapter determines which members appear. For example, netcoredbg can show a
+`List<T>` with `Count` and an expandable backing array named `_items`.
+
+Expanding a row requests its children without evaluating the original
+expression again. Explicit evaluations and property getters can run code.
+Evaluate again to refresh the result. Changing frames, resuming or closing
+Quick Evaluate clears its result. Choose **Add to Watches** to save the
+expression in the field. If it already has a result, the watch reuses it
+for this stop. You can keep editing expressions in Quick Evaluate.
+
+#### Inspect saved watches
+
+In a C# file, select an expression or right-click a word and choose **Add to
+Watches**. This opens the Debugger panel. You can prepare watches before
+launching a session or enter them directly in **Add watch** and press **Enter**.
+
+While paused, expand a watch to inspect properties and elements. Click a row
+or use the right and left arrow keys. You can retry a failed expansion by
+opening the row again.
+
+Watches evaluate automatically at each stop and when you switch frames.
+Expressions and property getters can run code. Each watch has its own tree,
+which starts collapsed in each new frame. Only the expression is saved with
+the project. Use the close button on the watch to remove it.
+
 #### .NET Test Explorer
 
 Open **View → Test Explorer** in a .NET workspace and use **Sync .NET** for a
@@ -188,7 +225,7 @@ set `JETAPROG_DOTNET_TESTS=1` and run
 
 To check breakpoints, local variables and stepping with both SDKs, set
 `JETAPROG_NETCOREDBG` to the debugger executable path and run
-`./gradlew :app:desktop:jvmTest --tests '*DotNetTestDebugTest'`.
+`./gradlew :app:desktop:jvmTest --tests '*DotNetTestDebugTest' --tests '*DotNetBreakpointTest'`.
 
 ### AI integration
 - Embedded **Model Context Protocol (MCP)** server exposing IDE tools, resources,

@@ -16,6 +16,8 @@ import su.kidoz.jetaprog.dap.protocol.DapScope
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
+import su.kidoz.jetaprog.dap.protocol.EvaluateContext
+import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -50,6 +52,10 @@ class DebugInspectionTest {
             events.emit(stop)
             runCurrent()
             assertEquals(top, session.selectedFrame.value)
+            val watch = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            coEvery { client.evaluate("data", top.id, EvaluateContext.WATCH) } returns Result.success(watch)
+            assertEquals(watch, session.evaluateWatch("data", top.id).getOrThrow())
+            assertTrue(session.evaluateWatch("data", caller.id).isFailure)
             val first = session.inspectionId
             assertEquals(
                 "first",
@@ -88,6 +94,7 @@ class DebugInspectionTest {
             assertTrue(session.variables.value.isEmpty())
             assertTrue(session.stackFrames.value.isEmpty())
             assertEquals(DebugState.RUNNING, session.state.value)
+            assertTrue(session.evaluateWatch("data", top.id).isFailure)
 
             // Resume while the new top frame is still loading.
             val pending = CompletableDeferred<List<DapVariable>>()

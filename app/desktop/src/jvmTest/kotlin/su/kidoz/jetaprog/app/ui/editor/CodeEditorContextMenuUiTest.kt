@@ -38,9 +38,13 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.editor.syntax.Token
+import su.kidoz.jetaprog.editor.syntax.TokenList
+import su.kidoz.jetaprog.editor.syntax.TokenType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -123,6 +127,99 @@ class CodeEditorContextMenuUiTest {
             )
         }
     }
+
+    @Test
+    fun hoverDoesNotMislabelMembersOrCommentsAsLocals() {
+        val lines = EditorLineIndex("obj.count // count")
+        val tokens = EditorSyntaxTokens(TokenList(listOf(Token(TokenType.COMMENT_LINE, 10, 8))))
+        val debug = EditorDebugInfo(emptySet(), 1, mapOf("count" to "41"), false, {})
+        assertNull(localInspection(lines, tokens, TextPosition(0, 5), debug))
+        assertNull(localInspection(lines, tokens, TextPosition(0, 14), debug))
+    }
+
+    @Test
+    fun pausedCSharpHoverUsesLocalsAndTheMenuForwardsTheSelectedExpression() =
+        runComposeUiTest {
+            val requests = mutableListOf<String>()
+            val watches = mutableListOf<String>()
+            val hovered = mutableListOf<TextPosition>()
+            val debug =
+                EditorDebugInfo(
+                    breakpointLines = emptySet(),
+                    executionLine = 1,
+                    variableValues = mapOf("count" to "41"),
+                    showInlineValues = false,
+                    onToggleBreakpoint = {},
+                    quickEvaluate = requests::add,
+                    addWatch = watches::add,
+                    variableTypes = mapOf("count" to "int"),
+                )
+            val active = mutableStateOf<EditorDebugInfo?>(debug)
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(
+                        state = EditorState(content = "var count = 41;", languageId = LanguageId.CSHARP),
+                        onContentChange = { error("Unexpected edit") },
+                        debug = active.value,
+                        onHoverRequest = hovered::add,
+                    )
+                }
+            }
+            field().performMouseInput {
+                moveTo(Offset(5f, yForLine(0)))
+                moveTo(Offset(60f, yForLine(0)))
+            }
+            waitForIdle()
+            assertTrue((hovered.lastOrNull()?.column ?: -1) in 4..8, hovered.toString())
+            mainClock.advanceTimeBy(600)
+            waitForIdle()
+            onAllNodesWithText("int count = 41").assertCountEquals(1)
+            assertTrue(requests.isEmpty())
+            rightClick(x = 60f, line = 0)
+            onNodeWithText("Quick Evaluate…").performClick()
+            waitForIdle()
+            assertEquals(listOf("count"), requests)
+            assertTrue(watches.isEmpty())
+            rightClick(x = 60f, line = 0)
+            onNodeWithText("Add to Watches").performClick()
+            assertEquals(listOf("count"), watches)
+            active.value = debug.copy(watchedExpressions = watches.toSet())
+            waitForIdle()
+            rightClick(x = 60f, line = 0)
+            onNodeWithText("Add to Watches").assertIsNotEnabled()
+            escapeMenu()
+            active.value = null
+            waitForIdle()
+            onAllNodesWithText("int count = 41").assertCountEquals(0)
+            rightClick(x = 60f, line = 0)
+            onAllNodesWithText("Quick Evaluate…").assertCountEquals(0)
+            onAllNodesWithText("Add to Watches").assertCountEquals(0)
+        }
+
+    @Test
+    fun addWatchBeforeLaunchUsesTheWholeSelectionWithoutEditingIt() =
+        runComposeUiTest {
+            val watches = mutableListOf<String>()
+            val content = "count + 1"
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CodeEditor(
+                        state = EditorState(content = content, languageId = LanguageId.CSHARP),
+                        onContentChange = { error("Unexpected edit") },
+                        debug = EditorDebugInfo(emptySet(), null, emptyMap(), false, {}, addWatch = watches::add),
+                    )
+                }
+            }
+            rightClick(x = 600f, line = 0)
+            onNodeWithText("Add to Watches").assertIsNotEnabled()
+            onAllNodesWithText("Quick Evaluate…").assertCountEquals(0)
+            onNodeWithText("Select All").performClick()
+            waitForIdle()
+            rightClick(x = 30f, line = 0)
+            onNodeWithText("Add to Watches").performClick()
+            assertEquals(listOf(content), watches)
+            field().assertTextEquals(content)
+        }
 
     @Test
     fun rightClickListsTheTextActionsThenTheEditorActions() =

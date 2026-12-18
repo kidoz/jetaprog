@@ -896,6 +896,11 @@ public fun CodeEditor(
 
     // Read by the content area's pointer handling, which outlives recompositions.
     val wordWrapEnabled = settings.wordWrap
+    val inspectLocals = debug?.quickEvaluate != null && debug.executionLine != null && preview == null
+    val localHover =
+        remember(uri, inspectLocals, state.documentVersion) {
+            if (inspectLocals) mutableStateOf<TextPosition?>(null) else null
+        }
     val liveLines by rememberUpdatedState(documentLines)
     val liveViewport by rememberUpdatedState(viewport)
     // An edited line can keep its old wrap table until the first layout measures the new breaks.
@@ -1001,7 +1006,7 @@ public fun CodeEditor(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .pointerInput(uri, charWidthPx, lineHeightPxF, wordWrapEnabled) {
+                            .pointerInput(uri, charWidthPx, lineHeightPxF, wordWrapEnabled, localHover) {
                                 // Track the mouse to request hover info for the symbol under it
                                 var lastHoverPosition: TextPosition? = null
                                 var swallowRelease = false
@@ -1033,14 +1038,22 @@ public fun CodeEditor(
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.type == PointerEventType.Press ||
+                                            event.type == PointerEventType.Scroll ||
+                                            event.type == PointerEventType.Exit
+                                        ) {
+                                            localHover?.value = null
+                                        }
                                         val tracked =
-                                            event.type == PointerEventType.Move ||
+                                            event.type == PointerEventType.Enter ||
+                                                event.type == PointerEventType.Move ||
                                                 event.type == PointerEventType.Press
                                         val pointer = event.changes.firstOrNull()?.position
                                         if (tracked && pointer != null && overScrollbar(pointer)) {
                                             // Leaving the text for a scrollbar ends any hover.
                                             if (lastHoverPosition != null) {
                                                 lastHoverPosition = null
+                                                localHover?.value = null
                                                 onHoverDismiss()
                                             }
                                             continue
@@ -1053,7 +1066,8 @@ public fun CodeEditor(
                                                 }
                                             }
 
-                                            PointerEventType.Move -> {
+                                            PointerEventType.Enter, PointerEventType.Move -> {
+                                                if (event.type == PointerEventType.Enter && localHover == null) continue
                                                 if (event.buttons.isPrimaryPressed) continue
                                                 val pointer =
                                                     event.changes.firstOrNull()?.position ?: continue
@@ -1067,6 +1081,7 @@ public fun CodeEditor(
                                                         }
                                                 if (sourcePosition != lastHoverPosition) {
                                                     lastHoverPosition = sourcePosition
+                                                    localHover?.value = sourcePosition
                                                     if (sourcePosition != null) {
                                                         onHoverRequest(sourcePosition)
                                                     } else {
@@ -1366,6 +1381,11 @@ public fun CodeEditor(
                                 ) {
                                     selectWord()
                                 }
+                            },
+                            debug = debug,
+                            selectedText = {
+                                val range = textFieldValue.selection
+                                textFieldValue.text.substring(range.min, range.max)
                             },
                             goToDeclaration = onGoToDefinition,
                             goToDeclarationShortcut = goToDeclarationShortcut,
@@ -1953,13 +1973,15 @@ public fun CodeEditor(
                         )
                     }
 
-                    if (state.hoverState.isVisible || state.hoverState.isLoading) {
-                        HoverPopup(
-                            state = state.hoverState,
-                            onDismiss = onHoverDismiss,
-                            offset = anchorPopup(state.hoverState.position, true),
-                        )
-                    }
+                    EditorHover(
+                        state.hoverState,
+                        localHover,
+                        documentLines,
+                        syntaxTokens,
+                        debug,
+                        onHoverDismiss,
+                        anchorPopup,
+                    )
 
                     if (state.signatureHelpState.isVisible || state.signatureHelpState.isLoading) {
                         SignatureHelpPopup(
@@ -2001,6 +2023,14 @@ public data class EditorDebugInfo(
     val variableValues: Map<String, String>,
     val showInlineValues: Boolean,
     val onToggleBreakpoint: (Int) -> Unit,
+    /** Explicit evaluation action available while paused in a C# program. */
+    val quickEvaluate: ((String) -> Unit)? = null,
+    /** Current frame's local types for the hover popup. */
+    val variableTypes: Map<String, String> = emptyMap(),
+    /** Saves an expression from a C# editor, including before a debug session starts. */
+    val addWatch: ((String) -> Unit)? = null,
+    /** Expressions already saved for the project. */
+    val watchedExpressions: Set<String> = emptySet(),
 )
 
 private const val LARGE_DOCUMENT_VERSIONS = 16
@@ -2057,6 +2087,8 @@ private class EditorMenuActions(
     private val insertSnippet: (() -> Unit)?,
     private val caretPosition: () -> TextPosition,
     val prepareSelection: (Offset, () -> Unit) -> Unit,
+    private val debug: EditorDebugInfo?,
+    private val selectedText: () -> String,
     private val goToDeclaration: ((TextPosition) -> Unit)?,
     private val goToDeclarationShortcut: String?,
     private val findUsages: ((TextPosition) -> Unit)?,
@@ -2077,6 +2109,18 @@ private class EditorMenuActions(
                 actionItem("Save Selection As…", null, it, startsGroup = true)
             },
             insertSnippet?.let { actionItem("Insert Snippet…", null, it) },
+            debug?.quickEvaluate?.let { open ->
+                actionItem("Quick Evaluate…", null, { open(selectedText()) }, startsGroup = true)
+            },
+            debug?.addWatch?.let { add ->
+                val expression = selectedText().trim()
+                IdeContextMenuItem(
+                    "Add to Watches",
+                    onClick = { add(expression) },
+                    enabled = expression.isNotEmpty() && expression !in debug.watchedExpressions,
+                    startsGroup = debug.quickEvaluate == null,
+                )
+            },
             goToDeclaration?.let { action ->
                 actionItem(
                     "Go to Declaration",

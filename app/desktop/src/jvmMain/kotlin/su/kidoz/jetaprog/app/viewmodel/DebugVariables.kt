@@ -3,10 +3,18 @@ package su.kidoz.jetaprog.app.viewmodel
 import su.kidoz.jetaprog.app.ui.debug.VarKind
 import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.dap.protocol.DapVariable
+import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
+
+/** A separate expansion cache per expression, even when the adapter reuses a reference. */
+internal fun EvaluateResponseBody.variableTree(expression: String): DebugVariables? {
+    if (variablesReference <= 0) return null
+    val root = DapVariable(expression, result, type, variablesReference = variablesReference)
+    return DebugVariables(listOf(root))
+}
 
 /** Child references are valid only for this frame at this stop. */
 internal class DebugVariables(
-    roots: List<DapVariable>,
+    private val roots: List<DapVariable>,
 ) {
     private val expanded = mutableSetOf<Int>()
     private val loading = mutableSetOf<Int>()
@@ -14,6 +22,9 @@ internal class DebugVariables(
     private val children = mutableMapOf<Int, List<DapVariable>>()
     private val levels = mutableMapOf<Pair<Int, Int>, List<VarView>>()
     private val rootRows = convert(roots, 0)
+
+    /** Share the current result with a new watch without copying expansion state or pending requests. */
+    fun collapsedCopy(): DebugVariables = DebugVariables(roots)
 
     /** True when a request is needed. A second click while loading cancels expansion. */
     fun toggle(reference: Int): Boolean {
@@ -76,7 +87,8 @@ internal class DebugVariables(
         fun kindOf(v: DapVariable): VarKind {
             if (v.variablesReference > 0) {
                 val isArray =
-                    v.value.startsWith("[") || (v.type?.contains("Array") == true) || (v.type?.contains("List") == true)
+                    v.value.startsWith("[") || v.type?.endsWith("[]") == true ||
+                        v.type?.contains("Array") == true || v.type?.contains("List") == true
                 return if (isArray) VarKind.ARRAY else VarKind.OBJECT
             }
             return when {

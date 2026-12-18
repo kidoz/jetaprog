@@ -19,8 +19,10 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugStatus
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.app.ui.debug.FrameView
+import su.kidoz.jetaprog.app.ui.debug.QuickEvaluation
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.debug.ThreadView
+import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.app.ui.debug.WatchView
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
@@ -62,8 +64,10 @@ public class DebugViewModel(
     private var rawFrames: List<DapStackFrame> = emptyList()
     private var rootVars: List<DapVariable> = emptyList()
     private var tree = DebugVariables(emptyList())
+    private var evaluationTree: DebugVariables? = null
     private var inspectionId = -1L
     private var watchJob: Job? = null
+    private val watchTrees = mutableMapOf<String, DebugVariables>()
 
     private val restore =
         scope.launch {
@@ -166,11 +170,47 @@ public class DebugViewModel(
             }
 
             is DebugIntent.ToggleVariable -> {
-                toggleVariable(intent.reference)
+                toggleVariable(intent.reference, { tree }) { copy(variables = it) }
+            }
+
+            is DebugIntent.ToggleEvaluationVariable -> {
+                val evaluation = state.value.quickEvaluation
+                if (state.value.canEvaluate &&
+                    evaluation?.variables?.any { it.expandable && it.reference == intent.reference } == true
+                ) {
+                    toggleVariable(intent.reference, { evaluationTree }) {
+                        copy(quickEvaluation = quickEvaluation?.copy(variables = it))
+                    }
+                }
+            }
+
+            is DebugIntent.OpenQuickEvaluate -> {
+                if (state.value.canEvaluate) {
+                    setEvaluation(QuickEvaluation(intent.expression.trim()))
+                }
+            }
+
+            is DebugIntent.EvaluateExpression -> {
+                if (session != null) quickEvaluate(session, intent.expression.trim())
+            }
+
+            DebugIntent.CloseQuickEvaluate -> {
+                setEvaluation(null)
             }
 
             is DebugIntent.AddWatch -> {
                 addWatch(intent.expr)
+            }
+
+            is DebugIntent.ToggleWatchVariable -> {
+                val watch = state.value.watches.firstOrNull { it.id == intent.id }
+                if (state.value.pendingCommand == null &&
+                    watch?.variables?.any { it.expandable && it.reference == intent.reference } == true
+                ) {
+                    toggleVariable(intent.reference, { watchTrees[intent.id] }) { rows ->
+                        copy(watches = watches.map { if (it.id == intent.id) it.copy(variables = rows) else it })
+                    }
+                }
             }
 
             is DebugIntent.RemoveWatch -> {
@@ -211,7 +251,9 @@ public class DebugViewModel(
         rootVars = emptyList()
         inspectionId = -1L
         tree = DebugVariables(emptyList())
+        evaluationTree = null
         watchJob?.cancel()
+        watchTrees.clear()
         _state.update {
             it.copy(
                 status = DebugStatus.TERMINATED,
@@ -227,10 +269,12 @@ public class DebugViewModel(
                 selectedFrameId = null,
                 variables = emptyList(),
                 variableValues = emptyMap(),
+                variableTypes = emptyMap(),
+                quickEvaluation = null,
                 stoppedAt = null,
                 commandError = null,
                 pendingCommand = null,
-                watches = it.watches.map { w -> w.copy(value = "—", error = false) },
+                watches = it.resetWatches(paused = false),
             )
         }
         if (session == null) return
@@ -327,6 +371,11 @@ public class DebugViewModel(
         rawFrames = frames
         rootVars = roots
         if (rowsChanged) tree = DebugVariables(roots)
+        if (changed) {
+            evaluationTree = null
+            watchJob?.cancel()
+            watchTrees.clear()
+        }
         val top = frames.firstOrNull()
         _state.update { previous ->
             previous.copy(
@@ -338,6 +387,14 @@ public class DebugViewModel(
                 stoppedAt = top?.source?.path?.let { SourceLocation(it, top.line) },
                 variables = if (rowsChanged) tree.rows() else previous.variables,
                 variableValues = if (rowsChanged) roots.associate { it.name to it.value } else previous.variableValues,
+                variableTypes =
+                    if (rowsChanged) {
+                        roots.associate { it.name to it.type.orEmpty() }
+                    } else {
+                        previous.variableTypes
+                    },
+                watches = if (changed) previous.resetWatches(selected != null) else previous.watches,
+                quickEvaluation = if (changed) null else previous.quickEvaluation,
                 pendingCommand = if (changed) null else previous.pendingCommand,
                 commandError = if (changed) null else previous.commandError,
             )
@@ -354,40 +411,103 @@ public class DebugViewModel(
             source = source?.path?.let { SourceLocation(it, line) },
         )
 
-    private suspend fun toggleVariable(reference: Int) {
+    private suspend fun toggleVariable(
+        reference: Int,
+        currentTree: () -> DebugVariables?,
+        publish: DebugUiState.(List<VarView>) -> DebugUiState,
+    ) {
         val session = active ?: return
-        val current = tree
+        val current = currentTree() ?: return
         if (_state.value.status != DebugStatus.PAUSED || session.inspectionId != inspectionId) return
         if (current.toggle(reference)) {
-            _state.update { it.copy(variables = current.rows()) }
+            _state.update { it.publish(current.rows()) }
             val result = session.client.variables(reference)
-            if (tree !== current || session.inspectionId != inspectionId) return
+            if (currentTree() !== current || session.inspectionId != inspectionId) return
             current.complete(reference, result)
         }
-        _state.update { it.copy(variables = current.rows()) }
+        _state.update { it.publish(current.rows()) }
+    }
+
+    private fun setEvaluation(
+        evaluation: QuickEvaluation?,
+        variables: DebugVariables? = null,
+    ) {
+        evaluationTree = variables
+        _state.update { it.copy(quickEvaluation = evaluation) }
+    }
+
+    private suspend fun quickEvaluate(
+        session: DebugSession,
+        expression: String,
+    ) {
+        val snapshot = state.value
+        val frame = snapshot.selectedFrameId ?: return
+        val inspection = inspectionId
+        if (!snapshot.canEvaluate || snapshot.quickEvaluation?.loading != false ||
+            expression.isEmpty() || session.inspectionId != inspection
+        ) {
+            return
+        }
+        val pending = QuickEvaluation(expression, loading = true)
+        setEvaluation(pending)
+        val response = session.quickEvaluate(expression, frame)
+        if (active !== session || inspection != session.inspectionId || state.value.quickEvaluation !== pending) return
+        val body =
+            response.getOrElse {
+                setEvaluation(QuickEvaluation(expression, error = it.message ?: "Evaluation failed"))
+                return
+            }
+        val variables = body.variableTree(expression)
+        setEvaluation(
+            QuickEvaluation(
+                expression,
+                result = body.result,
+                type = body.type,
+                variables = variables?.rows().orEmpty(),
+            ),
+            variables,
+        )
     }
 
     private suspend fun addWatch(expr: String) {
         val trimmed = expr.trim()
-        if (trimmed.isEmpty() || _state.value.watches.any { it.expr == trimmed }) return
-        val watch = WatchView(trimmed, trimmed, "—", error = false)
+        val snapshot = state.value
+        if (trimmed.isEmpty() || snapshot.watches.any { it.expr == trimmed }) return
+        // Saving an evaluated expression must not run a method or getter a second time.
+        val evaluation =
+            snapshot.quickEvaluation?.takeIf {
+                it.expression == trimmed && snapshot.canEvaluate && active?.inspectionId == inspectionId
+            }
+        val value = evaluation?.result ?: evaluation?.error
+        val variables = if (evaluation?.result != null) evaluationTree?.collapsedCopy() else null
+        if (variables != null) watchTrees[trimmed] = variables
+        val watch =
+            WatchView(
+                trimmed,
+                trimmed,
+                value ?: "—",
+                error = evaluation?.error != null,
+                variables = variables?.rows().orEmpty(),
+            )
         _state.update { it.copy(watches = it.watches + watch) }
         persist()
-        active?.let { evaluateWatch(it, watch, inspectionId) }
+        if (value == null) active?.let { evaluateWatch(it, watch, inspectionId) }
     }
 
     private suspend fun removeWatch(id: String) {
+        watchTrees.remove(id)
         _state.update { it.copy(watches = it.watches.filterNot { w -> w.id == id }) }
         persist()
     }
 
-    private fun refreshWatches(session: DebugSession) {
-        watchJob?.cancel()
-        val paused = _state.value.selectedFrameId != null
+    private fun DebugUiState.resetWatches(paused: Boolean): List<WatchView> {
         val pending = if (paused) "Evaluating…" else "—"
-        _state.update { it.copy(watches = it.watches.map { w -> w.copy(value = pending, error = false) }) }
+        return watches.map { it.copy(value = pending, error = false, variables = emptyList()) }
+    }
+
+    private fun refreshWatches(session: DebugSession) {
         val watches = _state.value.watches
-        if (!paused || watches.isEmpty()) return
+        if (_state.value.selectedFrameId == null || watches.isEmpty()) return
         val request = inspectionId
         watchJob =
             scope.launch {
@@ -400,13 +520,17 @@ public class DebugViewModel(
         watch: WatchView,
         request: Long,
     ) {
-        if (session !== active || request != session.inspectionId || _state.value.selectedFrameId == null) return
-        if (_state.value.watches.none { it === watch }) return
-        val result = session.evaluate(watch.expr)
-        if (session !== active || request != session.inspectionId) return
+        val frame = state.value.selectedFrameId ?: return
+        if (session !== active || request != session.inspectionId || state.value.watches.none { it === watch }) return
+        val result = session.evaluateWatch(watch.expr, frame)
+        if (session !== active || request != session.inspectionId || state.value.watches.none { it === watch }) return
         val evaluated =
             result.fold(
-                onSuccess = { watch.copy(value = it, error = false) },
+                onSuccess = { body ->
+                    val variables = body.variableTree(watch.expr)
+                    if (variables != null) watchTrees[watch.id] = variables
+                    watch.copy(value = body.result, error = false, variables = variables?.rows().orEmpty())
+                },
                 onFailure = { watch.copy(value = it.message ?: "Evaluation failed", error = true) },
             )
         _state.update { state ->

@@ -22,7 +22,6 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.dap.protocol.DapEvent
 import su.kidoz.jetaprog.dap.protocol.DapRequest
 import su.kidoz.jetaprog.dap.protocol.DapResponse
-import java.io.BufferedReader
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -70,7 +69,7 @@ public class DapTransport(
 
         readerJob =
             scope.launch(Dispatchers.IO) {
-                val reader = inputStream.bufferedReader()
+                val reader = inputStream.buffered()
                 try {
                     while (isActive) {
                         val message = readMessage(reader) ?: break
@@ -104,31 +103,28 @@ public class DapTransport(
         }
     }
 
-    private fun readMessage(reader: BufferedReader): JsonObject? {
-        // Read headers
+    private fun readMessage(reader: InputStream): JsonObject? {
         var contentLength = -1
         while (true) {
-            val line = reader.readLine() ?: return null
-            if (line.isEmpty()) break
-
-            if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                contentLength = line.substringAfter(":").trim().toIntOrNull() ?: -1
+            val header =
+                buildString {
+                    while (true) {
+                        val byte = reader.read()
+                        if (byte == -1) return null
+                        if (byte == '\n'.code) break
+                        if (byte != '\r'.code) append(byte.toChar())
+                    }
+                }
+            if (header.isEmpty()) break
+            if (header.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLength = header.substringAfter(':').trim().toIntOrNull() ?: return null
             }
         }
-
+        // DAP counts UTF-8 bytes, including when a value contains non-ASCII text.
         if (contentLength <= 0) return null
-
-        // Read body
-        val buffer = CharArray(contentLength)
-        var totalRead = 0
-        while (totalRead < contentLength) {
-            val read = reader.read(buffer, totalRead, contentLength - totalRead)
-            if (read == -1) return null
-            totalRead += read
-        }
-
-        val content = String(buffer)
-        return json.decodeFromString<JsonObject>(content)
+        val body = reader.readNBytes(contentLength)
+        if (body.size != contentLength) return null
+        return json.decodeFromString<JsonObject>(body.decodeToString())
     }
 
     private suspend fun handleMessage(message: JsonObject) {

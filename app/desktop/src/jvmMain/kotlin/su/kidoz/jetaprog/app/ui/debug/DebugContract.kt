@@ -91,6 +91,8 @@ public data class WatchView(
     val value: String,
     /** Whether [value] is an error. */
     val error: Boolean,
+    /** Expandable result and visible descendants for this frame only. */
+    val variables: List<VarView> = emptyList(),
 )
 
 /** A user breakpoint shown in the Breakpoints panel and editor gutter. */
@@ -115,6 +117,23 @@ public data class BreakpointView(
     /** `File.kt:line` display label. */
     val where: String get() = "${file.substringAfterLast('/').substringAfterLast('\\')}:$line"
 }
+
+/** A transient expression and its adapter response, scoped to one paused frame. */
+@Immutable
+public data class QuickEvaluation(
+    /** Expression initially selected or most recently submitted. */
+    val expression: String,
+    /** Whether the adapter is still evaluating. */
+    val loading: Boolean = false,
+    /** Full formatted result, including empty strings. */
+    val result: String? = null,
+    /** Runtime type when supplied by the adapter. */
+    val type: String? = null,
+    /** Adapter error, shown without changing the execution status. */
+    val error: String? = null,
+    /** Expandable result and its visible descendants. Scalar results use [result] directly. */
+    val variables: List<VarView> = emptyList(),
+)
 
 /** A source location, used to drive the editor's current-line decoration. */
 @Immutable
@@ -170,7 +189,15 @@ public data class DebugUiState(
     val conditionError: String? = null,
     /** Failure configuring the selected exception filters. */
     val exceptionError: String? = null,
-)
+    /** Types of the current frame's locals for passive inspection. */
+    val variableTypes: Map<String, String> = emptyMap(),
+    /** Open Quick Evaluate dialog, or null when closed. */
+    val quickEvaluation: QuickEvaluation? = null,
+) {
+    /** True when a .NET frame is selected and ready for an explicit evaluation. */
+    public val canEvaluate: Boolean
+        get() = dotNetSession && status == DebugStatus.PAUSED && selectedFrameId != null && pendingCommand == null
+}
 
 /** User intents for the debugger. */
 public sealed interface DebugIntent {
@@ -207,9 +234,33 @@ public sealed interface DebugIntent {
         val reference: Int,
     ) : DebugIntent
 
+    /** Open Quick Evaluate without executing the selected source. */
+    public data class OpenQuickEvaluate(
+        val expression: String = "",
+    ) : DebugIntent
+
+    /** Evaluate an expression once in the current frame. */
+    public data class EvaluateExpression(
+        val expression: String,
+    ) : DebugIntent
+
+    /** Expand or collapse a row in the current Quick Evaluate result. */
+    public data class ToggleEvaluationVariable(
+        val reference: Int,
+    ) : DebugIntent
+
+    /** Close Quick Evaluate and discard any pending reply. */
+    public data object CloseQuickEvaluate : DebugIntent
+
     /** Add a watch expression. */
     public data class AddWatch(
         val expr: String,
+    ) : DebugIntent
+
+    /** Expand or collapse one result within a saved watch. */
+    public data class ToggleWatchVariable(
+        val id: String,
+        val reference: Int,
     ) : DebugIntent
 
     /** Remove a watch expression. */

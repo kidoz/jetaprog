@@ -9,6 +9,7 @@ import su.kidoz.jetaprog.app.debug.DebugPrefsStore
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugStatus
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
+import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.app.viewmodel.DebugViewModel
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.configuration.ConfigurationId
@@ -97,6 +98,44 @@ class DotNetBreakpointTest {
             }
         }
 
+    private suspend fun inspectObject(model: DebugViewModel) {
+        val result = model.perform(DebugIntent.EvaluateExpression("data")).quickEvaluation
+        val root = result?.variables?.singleOrNull()
+        assertTrue(root != null && root.expandable, result.toString())
+
+        suspend fun expand(row: VarView): List<VarView> {
+            val state = model.perform(DebugIntent.ToggleEvaluationVariable(row.reference))
+            return state.quickEvaluation?.variables.orEmpty()
+        }
+
+        val members = expand(root)
+        val values = members.singleOrNull { it.name == "Values" }
+        assertTrue(values != null && values.expandable, members.toString())
+        val rows = expand(values)
+        assertEquals("20", rows.singleOrNull { it.name == "[0]" && it.depth == 2 }?.value, rows.toString())
+        assertEquals("22", rows.singleOrNull { it.name == "[1]" && it.depth == 2 }?.value, rows.toString())
+        val list = members.singleOrNull { it.name == "Numbers" }
+        assertTrue(list != null && list.expandable, members.toString())
+        val collection = expand(list)
+        assertEquals("2", collection.singleOrNull { it.name == "Count" && it.depth == 2 }?.value, collection.toString())
+        assertEquals(listOf(root), expand(root))
+    }
+
+    private suspend fun inspectWatch(model: DebugViewModel) {
+        val added = model.perform(DebugIntent.AddWatch("data")).watches.single()
+        val root = added.variables.singleOrNull()
+        assertTrue(root != null && root.expandable, added.toString())
+        val members = model.perform(DebugIntent.ToggleWatchVariable(added.id, root.reference)).watches.single()
+        val values = members.variables.singleOrNull { it.name == "Values" }
+        assertTrue(values != null && values.expandable, members.toString())
+        val nested = model.perform(DebugIntent.ToggleWatchVariable(added.id, values.reference)).watches.single()
+        assertEquals(
+            "22",
+            nested.variables.singleOrNull { it.name == "[1]" && it.depth == 2 }?.value,
+            nested.toString(),
+        )
+    }
+
     private suspend fun launchExample(
         major: String,
         sdk: String,
@@ -115,10 +154,10 @@ class DotNetBreakpointTest {
             val source = root.resolve("Program.cs")
             source.writeText(
                 """
-                using System;
+                using System; string greeting = "Привет"; var data = new Sample();
                 for (int i = 0; i < 5; i++)
                 {
-                    Console.WriteLine(i);
+                    Console.WriteLine(greeting + i);
                 }
                 try {
                     throw new InvalidOperationException("caught");
@@ -131,6 +170,10 @@ class DotNetBreakpointTest {
                 });
                 try { task.Wait(); } catch (AggregateException) {}
                 try { throw new Exception("cleared"); } catch (Exception) {}
+                class Sample {
+                    public int[] Values { get; } = [20, 22];
+                    public System.Collections.Generic.List<int> Numbers { get; } = [1, 2];
+                }
                 """.trimIndent(),
             )
             val build = processes.execute(listOf("dotnet", "build"), workingDirectory = root.path).getOrThrow()
@@ -151,10 +194,34 @@ class DotNetBreakpointTest {
                 val line = SourceLocation(source.path, 4)
                 val first = model.state.first { it.stoppedAt == line && "i" in it.variableValues }
                 assertEquals("2", first.variableValues["i"])
+                assertTrue(first.variableTypes["i"].orEmpty().isNotBlank())
+                inspectWatch(model)
+                model.perform(DebugIntent.OpenQuickEvaluate("i + 40"))
+                val number = model.perform(DebugIntent.EvaluateExpression("i + 40")).quickEvaluation
+                assertEquals("42", number?.result)
+                assertTrue(number?.type.orEmpty().isNotBlank())
+                val saved = model.perform(DebugIntent.AddWatch("i + 40"))
+                assertEquals("42", saved.watches.last().value)
+                assertEquals(listOf("data", "i + 40"), DebugPrefsStore(files, root.path).load().watches)
+                val text = model.perform(DebugIntent.EvaluateExpression("greeting")).quickEvaluation
+                assertTrue(text?.result.orEmpty().contains("Привет"), text.toString())
+                inspectObject(model)
+                val bad = model.perform(DebugIntent.EvaluateExpression("missingName")).quickEvaluation
+                assertTrue(bad?.error.orEmpty().isNotBlank(), bad.toString())
+                assertTrue(bad?.variables.orEmpty().isEmpty())
+                assertEquals("3", model.perform(DebugIntent.EvaluateExpression("i + 1")).quickEvaluation?.result)
                 val invalid = bp.copy(condition = "missingName == 3")
                 model.perform(DebugIntent.ApplyBreakpoints(listOf(invalid), thrown))
                 model.perform(DebugIntent.Resume)
-                val failure = model.state.first { it.stoppedAt == line && it.variableValues["i"] == "3" }
+                val failure =
+                    model.state.first {
+                        it.stoppedAt == line && it.variableValues["i"] == "3" && it.watches.last().value == "43"
+                    }
+                val data = failure.watches.first()
+                assertFalse(data.variables.single().expanded)
+                model.perform(DebugIntent.RemoveWatch("data"))
+                model.perform(DebugIntent.RemoveWatch("i + 40"))
+                assertNull(failure.quickEvaluation)
                 assertTrue(failure.conditionError.orEmpty().contains("missingName"))
                 model.perform(DebugIntent.ApplyBreakpoints(listOf(bp.copy(condition = "i == 4")), thrown))
                 model.perform(DebugIntent.Resume)

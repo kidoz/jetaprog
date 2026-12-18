@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.DataArray
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lan
@@ -491,11 +492,12 @@ public fun DebugBottomContent(
     modifier: Modifier = Modifier,
     onOpenLocation: ((SourceLocation) -> Unit)? = null,
     onStart: (() -> Unit)? = null,
+    evaluationSeed: () -> String = { "" },
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compact = maxHeight < (Dimensions.panelHeaderHeight * 4).dp
         Column(Modifier.fillMaxSize()) {
-            DebugToolbar(state, dispatch, onRestart, onShowBreakpoints, onOpenLocation, onStart)
+            DebugToolbar(state, dispatch, onRestart, onShowBreakpoints, onOpenLocation, onStart, evaluationSeed)
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) { VariablesTree(state, dispatch, compact) }
                 Box(
@@ -518,6 +520,7 @@ private fun DebugToolbar(
     onShowBreakpoints: () -> Unit,
     onOpenLocation: ((SourceLocation) -> Unit)?,
     onStart: (() -> Unit)?,
+    evaluationSeed: () -> String,
 ) {
     val paused = state.status == DebugStatus.PAUSED
     val running = state.status == DebugStatus.RUNNING
@@ -594,6 +597,11 @@ private fun DebugToolbar(
                 enabled = paused && ready,
             ) { dispatch(DebugIntent.StepOut) }
             ToolbarDivider()
+            if (state.dotNetSession) {
+                ToolbarButton(Icons.Default.Functions, "Quick Evaluate", enabled = state.canEvaluate) {
+                    dispatch(DebugIntent.OpenQuickEvaluate(evaluationSeed()))
+                }
+            }
             ToolbarButton(
                 Icons.Default.Visibility,
                 if (state.showInlineValues) "Hide inline values" else "Show inline values",
@@ -728,18 +736,27 @@ private fun VariablesTree(
                 modifier = Modifier.padding(horizontal = Spacing.md.dp),
             )
         } else {
-            // Different expanded objects can have identically named primitive children.
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(state.variables) { v -> VariableRow(v, dispatch) }
-            }
+            VariableList(state.variables, Modifier.fillMaxSize()) { dispatch(DebugIntent.ToggleVariable(it)) }
         }
+    }
+}
+
+@Composable
+internal fun VariableList(
+    rows: List<VarView>,
+    modifier: Modifier,
+    onToggle: (Int) -> Unit,
+) {
+    // Different expanded objects can have identically named primitive children.
+    LazyColumn(modifier = modifier) {
+        items(rows) { v -> VariableRow(v, onToggle) }
     }
 }
 
 @Composable
 private fun VariableRow(
     v: VarView,
-    dispatch: (DebugIntent) -> Unit,
+    onToggle: (Int) -> Unit,
 ) {
     Row(
         modifier =
@@ -762,7 +779,7 @@ private fun VariableRow(
                     when (event.key) {
                         Key.DirectionLeft, Key.DirectionRight -> {
                             if (v.expanded == (event.key == Key.DirectionLeft)) {
-                                dispatch(DebugIntent.ToggleVariable(v.reference))
+                                onToggle(v.reference)
                             }
                             true
                         }
@@ -772,7 +789,7 @@ private fun VariableRow(
                         }
                     }
                 }.clickable(enabled = v.expandable, indication = null, interactionSource = null) {
-                    dispatch(DebugIntent.ToggleVariable(v.reference))
+                    onToggle(v.reference)
                 }.padding(start = (v.depth.coerceAtMost(MAX_INDENT) * Spacing.lg + Spacing.sm).dp, end = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -896,7 +913,16 @@ private fun WatchesPanel(
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("WATCHES")
         LazyColumn(modifier = Modifier.weight(1f)) {
-            items(state.watches, key = { it.id }) { w -> WatchRow(w, dispatch) }
+            state.watches.forEach { watch ->
+                item(key = watch.id) { WatchRow(watch, dispatch) }
+                if (watch.variables.size > 1) {
+                    items(count = watch.variables.size - 1, key = { watch.id to it }) { index ->
+                        VariableRow(watch.variables[index + 1]) {
+                            dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))
+                        }
+                    }
+                }
+            }
         }
         Row(
             modifier =
@@ -969,20 +995,11 @@ private fun WatchRow(
     dispatch: (DebugIntent) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
+    val root = w.variables.firstOrNull()
     Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.treeNodeHeight.dp)
-                .padding(horizontal = Spacing.sm.dp),
+        modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Default.Visibility,
-            contentDescription = null,
-            tint = colors.iconFile,
-            modifier = Modifier.padding(end = Spacing.xs.dp).size(Dimensions.iconSm.dp),
-        )
         TooltipArea(
             modifier = Modifier.weight(1f),
             tooltip = {
@@ -994,33 +1011,54 @@ private fun WatchRow(
                 )
             },
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val maxValueWidth = maxWidth / 2
-                Row(Modifier.fillMaxWidth()) {
-                    Text(
-                        w.expr,
-                        color = colors.info,
-                        fontSize = 12.sp,
-                        fontFamily = JetaProgFonts.codeFont,
-                        modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(" = ", color = colors.textMuted, fontSize = 12.sp)
-                    Text(
-                        w.value.debugPreview(),
-                        color = if (w.error) colors.error else colors.debugVarNumber,
-                        fontSize = 12.sp,
-                        fontFamily = JetaProgFonts.codeFont,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = maxValueWidth),
-                    )
-                }
+            if (root != null) {
+                VariableRow(root) { dispatch(DebugIntent.ToggleWatchVariable(w.id, it)) }
+            } else {
+                WatchValue(w)
             }
         }
-        InspectValue(w.expr, w.value)
+        if (root == null) InspectValue(w.expr, w.value)
         ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
+    }
+}
+
+@Composable
+private fun WatchValue(w: WatchView) {
+    val colors = LocalIntelliJColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().height(Dimensions.treeNodeHeight.dp).padding(start = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Default.Visibility,
+            contentDescription = null,
+            tint = colors.iconFile,
+            modifier = Modifier.padding(end = Spacing.xs.dp).size(Dimensions.iconSm.dp),
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val maxValueWidth = maxWidth / 2
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    w.expr,
+                    color = colors.info,
+                    fontSize = 12.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(" = ", color = colors.textMuted, fontSize = 12.sp)
+                Text(
+                    w.value.debugPreview(),
+                    color = if (w.error) colors.error else colors.debugVarNumber,
+                    fontSize = 12.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = maxValueWidth),
+                )
+            }
+        }
     }
 }
 

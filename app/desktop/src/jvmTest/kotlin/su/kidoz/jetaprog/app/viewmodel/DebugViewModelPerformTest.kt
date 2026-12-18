@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.app.ui.debug.DebugStatus
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
+import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugSession
 import su.kidoz.jetaprog.dap.service.DebugState
@@ -32,6 +33,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -113,6 +115,181 @@ class DebugViewModelPerformTest {
     }
 
     @Test
+    fun quickEvaluationDropsLateRepliesOnFrameChangeOrDismissal() =
+        runTest {
+            every { session.isDotNet } returns true
+            every { session.exceptionError } returns MutableStateFlow(null)
+            val reply = CompletableDeferred<EvaluateResponseBody>()
+            coEvery { session.quickEvaluate("value", 1) } coAnswers { Result.success(reply.await()) }
+            coEvery { session.quickEvaluate("value", 2) } returns Result.success(EvaluateResponseBody("42", "int"))
+            val model = pausedModel()
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate("value"))
+                val pending = launch { model.perform(DebugIntent.EvaluateExpression("value")) }
+                runCurrent()
+                assertTrue(
+                    model.state.value.quickEvaluation
+                        ?.loading == true,
+                )
+                model.perform(DebugIntent.CloseQuickEvaluate)
+                assertNull(model.state.value.quickEvaluation)
+                model.perform(DebugIntent.OpenQuickEvaluate("value"))
+                frame.value = caller
+                runCurrent()
+                assertNull(model.state.value.quickEvaluation)
+                model.perform(DebugIntent.OpenQuickEvaluate("value"))
+                val fresh = model.perform(DebugIntent.EvaluateExpression("value"))
+                assertEquals("42", fresh.quickEvaluation?.result)
+                reply.complete(EvaluateResponseBody("stale"))
+                pending.join()
+                assertEquals(
+                    "42",
+                    model.state.value.quickEvaluation
+                        ?.result,
+                )
+                assertTrue(
+                    model.state.value.watches
+                        .isEmpty(),
+                )
+                status.value = DebugState.RUNNING
+                runCurrent()
+                assertNull(model.perform(DebugIntent.OpenQuickEvaluate("value")).quickEvaluation)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    private fun evaluationModel(): DebugViewModel {
+        every { session.isDotNet } returns true
+        every { session.exceptionError } returns MutableStateFlow(null)
+        coEvery { session.quickEvaluate("data", 1) } returns
+            Result.success(EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7))
+        return pausedModel()
+    }
+
+    @Test
+    fun savingQuickEvaluationReusesTheValueAndKeepsExpansionIndependent() =
+        runTest {
+            val model = evaluationModel()
+            val client = session.client
+            coEvery { client.variables(7) } returns Result.success(listOf(DapVariable("count", "12")))
+            coEvery { session.evaluateWatch("data", 2) } returns Result.success(EvaluateResponseBody("new frame"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate("data"))
+                model.perform(DebugIntent.EvaluateExpression("data"))
+                val expanded = model.perform(DebugIntent.ToggleEvaluationVariable(7)).quickEvaluation
+                val saved = model.perform(DebugIntent.AddWatch("  data  "))
+                assertEquals(expanded, saved.quickEvaluation)
+                val watch = saved.watches.single()
+                assertEquals("{Sample}", watch.value)
+                assertFalse(watch.variables.single().expanded)
+                assertEquals(saved.watches, model.perform(DebugIntent.AddWatch("data")).watches)
+                model.perform(DebugIntent.CloseQuickEvaluate)
+                val nested = model.perform(DebugIntent.ToggleWatchVariable("data", 7))
+                assertEquals(
+                    listOf("data", "count"),
+                    nested.watches
+                        .single()
+                        .variables
+                        .map { it.name },
+                )
+                coVerify(exactly = 1) { session.quickEvaluate("data", 1) }
+                coVerify(exactly = 0) { session.evaluateWatch(any(), 1) }
+                frame.value = caller
+                runCurrent()
+                val refreshed =
+                    model.state.value.watches
+                        .single()
+                assertEquals("new frame", refreshed.value)
+                assertTrue(refreshed.variables.isEmpty())
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun addingEditedInputEvaluatesTheNewExpressionOnlyOnce() =
+        runTest {
+            val model = evaluationModel()
+            coEvery { session.evaluateWatch("count + 1", 1) } returns Result.success(EvaluateResponseBody("42"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate("data"))
+                model.perform(DebugIntent.EvaluateExpression("data"))
+                model.perform(DebugIntent.AddWatch("  "))
+                model.perform(DebugIntent.AddWatch("count + 1"))
+                val state = model.perform(DebugIntent.AddWatch(" count + 1 "))
+                val watch = state.watches.single()
+                assertEquals("count + 1", watch.expr)
+                assertEquals("42", watch.value)
+                assertTrue(watch.variables.isEmpty())
+                assertEquals("data", state.quickEvaluation?.expression)
+                coVerify(exactly = 1) { session.evaluateWatch(any(), 1) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun resultExpansionRetriesAndCachesChildrenIndependentlyOfLocals() =
+        runTest {
+            val model = evaluationModel()
+            val client = session.client
+            val expand = DebugIntent.ToggleEvaluationVariable(7)
+            val array = DapVariable("Values", "{int[1]}", "int[]", variablesReference = 8)
+            coEvery { client.variables(7) } returnsMany
+                listOf(Result.failure(IllegalStateException("Unavailable")), Result.success(listOf(array)))
+            coEvery { client.variables(8) } returns Result.success(listOf(DapVariable("[0]", "42")))
+            try {
+                runCurrent()
+                val locals = model.perform(DebugIntent.OpenQuickEvaluate()).variables
+                val initial = model.perform(DebugIntent.EvaluateExpression("data")).quickEvaluation
+                assertEquals("data", initial?.variables?.single()?.name)
+                coVerify(exactly = 0) { client.variables(any()) }
+                val failed = model.perform(expand).quickEvaluation
+                assertEquals("Unavailable", failed?.variables?.single()?.failure)
+                model.perform(expand)
+                val nested = model.perform(DebugIntent.ToggleEvaluationVariable(8))
+                assertEquals(listOf("data", "Values", "[0]"), nested.quickEvaluation?.variables?.map { it.name })
+                assertEquals(locals, nested.variables)
+                assertEquals(initial, model.perform(expand).quickEvaluation)
+                assertEquals(nested.quickEvaluation, model.perform(expand).quickEvaluation)
+                coVerify(exactly = 1) { session.quickEvaluate("data", 1) }
+                coVerify(exactly = 2) { client.variables(7) }
+                coVerify(exactly = 1) { client.variables(8) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun delayedChildrenCannotReplaceAnotherEvaluationWithTheSameReference() =
+        runTest {
+            val model = evaluationModel()
+            val delayed = CompletableDeferred<List<DapVariable>>()
+            coEvery { session.client.variables(7) } coAnswers { Result.success(delayed.await()) }
+            val evaluate = DebugIntent.EvaluateExpression("data")
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate())
+                model.perform(evaluate)
+                val pending = launch { model.perform(DebugIntent.ToggleEvaluationVariable(7)) }
+                runCurrent()
+                val loading = model.state.value.quickEvaluation
+                assertTrue(loading?.variables?.single()?.loading == true)
+                val fresh = model.perform(evaluate)
+                delayed.complete(listOf(DapVariable("stale", "0")))
+                pending.join()
+                assertEquals(fresh.quickEvaluation, model.state.value.quickEvaluation)
+                assertEquals(fresh.variables, model.state.value.variables)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun changingFramesDiscardsOldChildrenAndMovesTheSelectedMarker() =
         runTest {
             val response = CompletableDeferred<List<DapVariable>>()
@@ -157,11 +334,97 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun watchesWithSharedReferencesHaveSeparateChildrenAndRefreshWithTheFrame() =
+        runTest {
+            val model = pausedModel()
+            val client = session.client
+            val result = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            coEvery { session.evaluateWatch(any(), 1) } returns Result.success(result)
+            coEvery { session.evaluateWatch("data", 2) } returns Result.success(EvaluateResponseBody("42"))
+            coEvery { session.evaluateWatch("other", 2) } returns Result.failure(IllegalStateException("Out of scope"))
+            coEvery { client.variables(7) } returns Result.success(listOf(DapVariable("child", "12")))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.AddWatch("data"))
+                val initial = model.perform(DebugIntent.AddWatch("other"))
+                coVerify(exactly = 0) { client.variables(any()) }
+                val toggle = DebugIntent.ToggleWatchVariable("data", 7)
+                val expanded = model.perform(toggle)
+                assertEquals(
+                    listOf("data", "child"),
+                    expanded.watches
+                        .first()
+                        .variables
+                        .map { it.name },
+                )
+                assertEquals(initial.watches.last(), expanded.watches.last())
+                assertEquals(initial.variables, expanded.variables)
+                assertEquals(initial.watches, model.perform(toggle).watches)
+                assertEquals(expanded.watches, model.perform(toggle).watches)
+                coVerify(exactly = 1) { client.variables(7) }
+                coVerify(exactly = 1) { session.evaluateWatch("data", 1) }
+                frame.value = caller
+                runCurrent()
+                val refreshed = model.perform(toggle).watches
+                assertEquals(listOf("42", "Out of scope"), refreshed.map { it.value })
+                assertTrue(refreshed.last().error)
+                assertTrue(refreshed.all { it.variables.isEmpty() })
+                status.value = DebugState.RUNNING
+                runCurrent()
+                assertTrue(
+                    model.state.value.watches
+                        .all { it.value == "—" && !it.error },
+                )
+                coVerify(exactly = 1) { client.variables(7) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun delayedWatchChildrenCannotPopulateARecreatedWatchOrAnotherFrame() =
+        runTest {
+            val model = pausedModel()
+            val client = session.client
+            val result = EvaluateResponseBody("{Sample}", "Sample", variablesReference = 7)
+            coEvery { session.evaluateWatch("data", any()) } returns Result.success(result)
+            val add = DebugIntent.AddWatch("data")
+            val toggle = DebugIntent.ToggleWatchVariable("data", 7)
+            try {
+                runCurrent()
+                val original = model.perform(add).watches
+                for (remove in listOf(true, false)) {
+                    val delayed = CompletableDeferred<List<DapVariable>>()
+                    coEvery { client.variables(7) } coAnswers { Result.success(delayed.await()) }
+                    val pending = launch { model.perform(toggle) }
+                    runCurrent()
+                    val loading =
+                        model.state.value.watches
+                            .single()
+                    assertTrue(loading.variables.single().loading)
+                    if (remove) {
+                        model.perform(DebugIntent.RemoveWatch("data"))
+                        model.perform(add)
+                    } else {
+                        frame.value = caller
+                        runCurrent()
+                    }
+                    delayed.complete(listOf(DapVariable("stale", "0")))
+                    pending.join()
+                    assertEquals(original, model.state.value.watches)
+                }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun watchRepliesNeverReinsertRemovedExpressionsOrRerunUnrelatedWatches() =
         runTest {
             val response = CompletableDeferred<String>()
-            coEvery { session.evaluate("count") } returns Result.success("12")
-            coEvery { session.evaluate("slow") } coAnswers { Result.success(response.await()) }
+            coEvery { session.evaluateWatch("count", 1) } returns Result.success(EvaluateResponseBody("12"))
+            coEvery { session.evaluateWatch("slow", 1) } coAnswers
+                { Result.success(EvaluateResponseBody(response.await())) }
             val model = pausedModel()
             try {
                 model.perform(DebugIntent.AddWatch("count"))
@@ -176,7 +439,7 @@ class DebugViewModelPerformTest {
                         .single()
                         .value,
                 )
-                coVerify(exactly = 1) { session.evaluate("count") }
+                coVerify(exactly = 1) { session.evaluateWatch("count", 1) }
             } finally {
                 model.dispose()
             }

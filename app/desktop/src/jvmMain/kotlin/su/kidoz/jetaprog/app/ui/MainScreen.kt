@@ -144,6 +144,7 @@ import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugSidePanel
+import su.kidoz.jetaprog.app.ui.debug.QuickEvaluateDialog
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
@@ -177,6 +178,7 @@ import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.MissingFileBar
+import su.kidoz.jetaprog.app.ui.editor.evaluationSelection
 import su.kidoz.jetaprog.app.ui.editor.recoveryRequest
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
@@ -680,6 +682,13 @@ private fun MainScreenContent(
     val gitState by session.gitViewModel.state.collectAsState()
     val debugger by session.debugger.current.collectAsState()
     val debugState = debugger?.state?.collectAsState()?.value ?: session.idleDebugState
+    val watchedExpressions = remember(debugState.watches) { debugState.watches.map { it.expr }.toSet() }
+    val quickEvaluate: ((String) -> Unit)? =
+        if (debugState.canEvaluate) {
+            { expression -> session.debugViewModel.dispatch(DebugIntent.OpenQuickEvaluate(expression)) }
+        } else {
+            null
+        }
     val openDebugLocation: (SourceLocation) -> Unit = { location ->
         session.editorViewModel.dispatch(
             EditorIntent.NavigateTo(
@@ -876,6 +885,16 @@ private fun MainScreenContent(
     val openDebuggerTab: () -> Unit = {
         selectedBottomTab = BottomTab.DEBUGGER
     }
+    val dispatchDebug: (DebugIntent) -> Unit = { intent ->
+        session.debugViewModel.dispatch(intent)
+        if (intent is DebugIntent.AddWatch) openDebuggerTab()
+    }
+    val addWatch: ((String) -> Unit)? =
+        if (!debugState.hasSession || debugState.dotNetSession) {
+            { expression -> dispatchDebug(DebugIntent.AddWatch(expression)) }
+        } else {
+            null
+        }
     val openDatabaseTab: () -> Unit = {
         selectedBottomTab = BottomTab.DATABASE
     }
@@ -2205,6 +2224,13 @@ private fun MainScreenContent(
                                                                     ?.takeIf { it.path == path }
                                                                     ?.line,
                                                             variableValues = debugState.variableValues,
+                                                            variableTypes = debugState.variableTypes,
+                                                            quickEvaluate =
+                                                                quickEvaluate?.takeIf {
+                                                                    path.endsWith(".cs", true)
+                                                                },
+                                                            addWatch = addWatch?.takeIf { path.endsWith(".cs", true) },
+                                                            watchedExpressions = watchedExpressions,
                                                             showInlineValues = debugState.showInlineValues,
                                                             onToggleBreakpoint = { line ->
                                                                 session.debugViewModel.dispatch(
@@ -2416,7 +2442,15 @@ private fun MainScreenContent(
                             BottomTab.DEBUGGER -> {
                                 DebugBottomContent(
                                     state = debugState,
-                                    dispatch = { intent -> session.debugViewModel.dispatch(intent) },
+                                    evaluationSeed = {
+                                        val current = editor.value
+                                        if (current.activeDocumentUri?.value?.endsWith(".cs", true) == true) {
+                                            current.evaluationSelection()
+                                        } else {
+                                            ""
+                                        }
+                                    },
+                                    dispatch = dispatchDebug,
                                     onRestart = {
                                         session.configurationViewModel.dispatch(ConfigurationIntent.Restart)
                                     },
@@ -2572,6 +2606,10 @@ private fun MainScreenContent(
             onIntent = { intent -> app.settingsViewModel.dispatch(intent) },
             effectiveShortcuts = app.keymapManager.getAllShortcuts(),
         )
+
+        debugState.quickEvaluation?.let { evaluation ->
+            QuickEvaluateDialog(evaluation, dispatchDebug, watchedExpressions)
+        }
 
         if (showBreakpointsDialog) {
             BreakpointsDialog(

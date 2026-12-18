@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
 import su.kidoz.jetaprog.dap.protocol.DisconnectArguments
 import su.kidoz.jetaprog.dap.protocol.EvaluateArguments
+import su.kidoz.jetaprog.dap.protocol.EvaluateContext
 import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
 import su.kidoz.jetaprog.dap.protocol.InitializeRequestArguments
 import su.kidoz.jetaprog.dap.protocol.LaunchRequestArguments
@@ -280,16 +281,19 @@ public class DapClient(
      *
      * @param expression The expression to evaluate.
      * @param frameId Optional stack frame context.
+     * @param context How the client will use the evaluation.
      * @return The evaluation result.
      */
     public suspend fun evaluate(
         expression: String,
         frameId: Int? = null,
+        context: EvaluateContext? = null,
     ): Result<EvaluateResponseBody> {
         val args =
             EvaluateArguments(
                 expression = expression,
                 frameId = frameId,
+                context = context,
             )
         return sendRequest<EvaluateResponseBody>("evaluate", args)
     }

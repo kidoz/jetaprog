@@ -28,7 +28,13 @@ import kotlin.test.assertTrue
 @EnabledIfEnvironmentVariable(named = "JETAPROG_NETCOREDBG", matches = ".+")
 class DotNetTestDebugTest {
     private val processes = JvmProcessExecutor()
-    private val tools = DotNetToolchain(debugger = System.getenv("JETAPROG_NETCOREDBG"))
+
+    // A reused SDK build server can retain a sibling fixture's temporary NuGet paths after cleanup.
+    private val tools =
+        DotNetToolchain(
+            debugger = System.getenv("JETAPROG_NETCOREDBG"),
+            environment = mapOf("DOTNET_CLI_USE_MSBUILD_SERVER" to "0", "MSBUILDDISABLENODEREUSE" to "1"),
+        )
 
     @Test
     fun vstest() = exercise(platform = false)
@@ -67,6 +73,10 @@ class DotNetTestDebugTest {
                     withTimeout(45000) {
                         val result = async { client.execute(project, target, selected) }
                         model.state.first { it.stoppedAt == breakpoint && it.variableValues["left"] == "20" }
+                        model.perform(DebugIntent.OpenQuickEvaluate("left + 22"))
+                        val evaluation = model.perform(DebugIntent.EvaluateExpression("left + 22"))
+                        assertEquals("42", evaluation.quickEvaluation?.result)
+                        model.perform(DebugIntent.CloseQuickEvaluate)
                         model.perform(DebugIntent.StepOver)
                         model.state.first {
                             it.stoppedAt == SourceLocation(file, 6) &&
