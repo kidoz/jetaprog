@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
@@ -2091,7 +2092,7 @@ private class EditorMenuActions(
 internal fun shortcutLabel(
     key: Key,
     alt: Boolean = false,
-): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString()
+): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString(DefaultKeymap.isMac)
 
 private val IDENTIFIER_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 

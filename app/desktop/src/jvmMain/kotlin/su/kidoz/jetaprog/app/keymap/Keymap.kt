@@ -63,10 +63,10 @@ public data class KeyboardShortcut(
     public fun toDisplayString(isMac: Boolean = false): String =
         buildString {
             if (isMac) {
-                if (ctrl) append("⌃")
+                if (ctrl && meta) append("⌃")
                 if (alt) append("⌥")
                 if (shift) append("⇧")
-                if (meta) append("⌘")
+                if (meta || ctrl) append("⌘")
             } else {
                 if (ctrl) append("Ctrl+")
                 if (alt) append("Alt+")

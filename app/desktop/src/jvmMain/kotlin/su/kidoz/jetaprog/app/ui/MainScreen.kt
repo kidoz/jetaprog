@@ -557,6 +557,8 @@ private fun MainScreenContent(
     coroutineScope: kotlinx.coroutines.CoroutineScope,
 ) {
     val app = window.app
+    val customBindings by app.keymapManager.customShortcuts.collectAsState()
+    val shortcuts = remember(app, customBindings) { app.keymapManager.getAllShortcuts() }
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
@@ -620,8 +622,16 @@ private fun MainScreenContent(
         }
     }
     // Printed next to those two items, the way the Navigate menu prints them.
-    val goToDeclarationShortcut = app.keymapManager.getShortcut(NavigationActions.GOTO_DECLARATION)?.toDisplayString()
-    val findUsagesShortcut = app.keymapManager.getShortcut(NavigationActions.FIND_USAGES)?.toDisplayString()
+    val goToDeclarationShortcut =
+        app.keymapManager
+            .getShortcut(
+                NavigationActions.GOTO_DECLARATION,
+            )?.toDisplayString(DefaultKeymap.isMac)
+    val findUsagesShortcut =
+        app.keymapManager
+            .getShortcut(
+                NavigationActions.FIND_USAGES,
+            )?.toDisplayString(DefaultKeymap.isMac)
     val terminalState by session.terminalViewModel.state.collectAsState()
     val viewports = rememberWorkspaceViewports()
     LaunchedEffect(editorTabs, viewports) {
@@ -1104,7 +1114,7 @@ private fun MainScreenContent(
         }
     }
 
-    fun agentSessionShortcut(action: String): String? = app.keymapManager.getShortcut(action)?.toDisplayString()
+    fun shortcutLabel(action: String): String? = shortcuts[action]?.toDisplayString(DefaultKeymap.isMac)
 
     // File, Run and tool-window shortcuts arrive as action ids (see
     // ProjectSession.handleKeyEvent) and run through the same callbacks as their
@@ -1319,19 +1329,14 @@ private fun MainScreenContent(
                 panelOnly,
                 rail = {
                     // Activity bar (far left)
-                    val bindings by app.keymapManager.customShortcuts.collectAsState()
                     val stripeShortcuts =
-                        remember(app, bindings) {
-                            app.keymapManager
-                                .getAllShortcuts()
+                        remember(shortcuts) {
+                            shortcuts
                                 .mapNotNull { (action, shortcut) ->
                                     val item =
-                                        if (action ==
-                                            FileActions.SETTINGS
-                                        ) {
-                                            ActivityBarItem.SETTINGS
-                                        } else {
-                                            toolWindowItemFor(action)
+                                        when (action) {
+                                            FileActions.SETTINGS -> ActivityBarItem.SETTINGS
+                                            else -> toolWindowItemFor(action)
                                         }
                                     item?.let { it to shortcut.toDisplayString(DefaultKeymap.isMac) }
                                 }.toMap()
@@ -1502,8 +1507,8 @@ private fun MainScreenContent(
                             onCycleSession = cycleAgentSession,
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
-                                    next = agentSessionShortcut(AgentActions.NEXT_SESSION),
-                                    previous = agentSessionShortcut(AgentActions.PREVIOUS_SESSION),
+                                    next = shortcutLabel(AgentActions.NEXT_SESSION),
+                                    previous = shortcutLabel(AgentActions.PREVIOUS_SESSION),
                                 ),
                         )
                     val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainDocked
@@ -2090,8 +2095,6 @@ private fun MainScreenContent(
                                         )
                                     }
                                 } else {
-                                    val overrides by app.keymapManager.customShortcuts.collectAsState()
-                                    val shortcuts = remember(app, overrides) { app.keymapManager.getAllShortcuts() }
                                     EmptyEditorPlaceholder(shortcuts = shortcuts) { action ->
                                         when (action) {
                                             CommandActions.COMMAND_PALETTE -> {

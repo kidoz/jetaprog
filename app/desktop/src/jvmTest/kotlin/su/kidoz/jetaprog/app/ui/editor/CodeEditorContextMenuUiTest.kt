@@ -32,6 +32,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -152,11 +153,11 @@ class CodeEditorContextMenuUiTest {
                 "the keymap's hint, as the menus print it",
             )
             assertEquals(listOf("Find Usages", "Alt+F7"), rows[5].texts)
-            assertEquals(listOf("Cut", "Ctrl+X"), rows[0].texts)
-            assertEquals(listOf("Format Document", "Ctrl+Alt+L"), rows[6].texts)
-            assertEquals(listOf("Toggle Line Comment", "Ctrl+/"), rows[7].texts)
-            assertEquals(listOf("Duplicate Line", "Ctrl+D"), rows[8].texts)
-            assertEquals(listOf("Delete Line", "Ctrl+Y"), rows[9].texts)
+            assertEquals(listOf("Cut", if (DefaultKeymap.isMac) "⌘X" else "Ctrl+X"), rows[0].texts)
+            assertEquals(listOf("Format Document", if (DefaultKeymap.isMac) "⌥⌘L" else "Ctrl+Alt+L"), rows[6].texts)
+            assertEquals(listOf("Toggle Line Comment", if (DefaultKeymap.isMac) "⌘/" else "Ctrl+/"), rows[7].texts)
+            assertEquals(listOf("Duplicate Line", if (DefaultKeymap.isMac) "⌘D" else "Ctrl+D"), rows[8].texts)
+            assertEquals(listOf("Delete Line", if (DefaultKeymap.isMac) "⌘Y" else "Ctrl+Y"), rows[9].texts)
         }
 
     @Test
