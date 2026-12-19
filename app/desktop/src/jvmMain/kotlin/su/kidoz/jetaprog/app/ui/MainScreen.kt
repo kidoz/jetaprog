@@ -206,10 +206,10 @@ import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.SolutionExplorer
 import su.kidoz.jetaprog.app.ui.panels.SolutionView
-import su.kidoz.jetaprog.app.ui.panels.TerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.TestExplorer
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
+import su.kidoz.jetaprog.app.ui.panels.WorkspaceTerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -669,16 +669,11 @@ private fun MainScreenContent(
             .getShortcut(
                 NavigationActions.FIND_USAGES,
             )?.toDisplayString(DefaultKeymap.isMac)
-    val terminalState by session.terminalViewModel.state.collectAsState()
     val viewports = rememberWorkspaceViewports()
     LaunchedEffect(editorTabs, viewports) {
         snapshotFlow { editorTabs.value }.collect { tabs ->
             viewports.editors.keys.retainAll(tabs.map { it.uri }.toSet())
         }
-    }
-    val terminalIds = terminalState.tabs.map { it.id }
-    LaunchedEffect(terminalIds) {
-        viewports.terminals.keys.retainAll(terminalIds.toSet())
     }
     val build = session.gradle.state
     val gradleState by remember(build) {
@@ -788,12 +783,7 @@ private fun MainScreenContent(
     var editorFocusRequest by remember(session) { mutableStateOf(0) }
 
     var terminalFocusRequest by remember(session) { mutableStateOf(0) }
-    val closeBottomPanel: () -> Unit = {
-        if (terminalState.isVisible) {
-            session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
-        }
-        selectedBottomTab = null
-    }
+    val closeBottomPanel: () -> Unit = { selectedBottomTab = null }
 
     var compactDiff by remember(narrowWorkspace, selectedActivityItem) { mutableStateOf(false) }
     val compactTool =
@@ -908,12 +898,7 @@ private fun MainScreenContent(
 
     val openTerminalTab: () -> Unit = {
         terminalFocusRequest++
-        if (!terminalState.isVisible) {
-            session.terminalViewModel.dispatch(TerminalIntent.ToggleVisibility)
-        }
-        if (terminalState.tabs.isEmpty()) {
-            session.terminalViewModel.dispatch(TerminalIntent.CreateTerminal())
-        }
+        session.terminalViewModel.dispatch(TerminalIntent.EnsureTerminal)
         selectedBottomTab = BottomTab.TERMINAL
     }
     val openBuildTab: () -> Unit = {
@@ -2446,12 +2431,7 @@ private fun MainScreenContent(
                     ) { currentTab ->
                         when (currentTab) {
                             BottomTab.TERMINAL -> {
-                                TerminalPanel(
-                                    state = terminalState,
-                                    focusRequest = terminalFocusRequest,
-                                    onIntent = { intent -> session.terminalViewModel.dispatch(intent) },
-                                    embedded = true,
-                                )
+                                WorkspaceTerminalPanel(session.terminalViewModel, terminalFocusRequest)
                             }
 
                             BottomTab.RUN -> {

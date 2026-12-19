@@ -7,8 +7,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -69,6 +71,47 @@ class TerminalViewModelTest {
             assertTrue(state.tabs.isEmpty())
             viewModel.dispose()
             assertEquals(1, backend.disposeCount)
+        }
+
+    @Test
+    fun shutdownDuringStartupReleasesTheBackendBeforeItCanCollectOutput() =
+        runTest {
+            val backend = FakeTerminalBackend()
+            lateinit var model: TerminalViewModel
+            model =
+                TerminalViewModel(
+                    backendFactory = {
+                        model.dispose()
+                        Result.success(backend)
+                    },
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            model.dispatch(TerminalIntent.EnsureTerminal)
+            runCurrent()
+            assertEquals(1, backend.disposeCount)
+            assertEquals(0, backend.collectorCount)
+        }
+
+    @Test
+    fun repeatedOpenRequestsReuseTheShellAndNewTerminalStillAddsATab() =
+        runTest {
+            val first = FakeTerminalBackend()
+            val second = FakeTerminalBackend()
+            val model = viewModelWith(first, second)
+            repeat(2) { model.dispatch(TerminalIntent.EnsureTerminal) }
+            val opened = model.state.value
+            assertEquals(".", opened.tabs.single().workingDirectory)
+            assertEquals(1, first.collectorCount)
+            assertEquals(0, second.collectorCount)
+
+            model.dispatch(TerminalIntent.CreateTerminal(name = "Build", workingDirectory = "src"))
+            val active = model.state.value.activeTab
+            assertEquals("Build 2", active?.name)
+            assertEquals("src", active?.workingDirectory)
+            assertEquals(1, second.collectorCount)
+            model.dispose()
+            assertEquals(1, first.disposeCount)
+            assertEquals(1, second.disposeCount)
         }
 
     @Test

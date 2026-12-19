@@ -4,14 +4,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
 import su.kidoz.jetaprog.editor.navigation.index.IndexedSymbol
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
+import kotlin.io.path.createTempFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,6 +25,94 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
+    @Test
+    fun emptyIndexesLeaveNoScheduledWakeups() =
+        runTest {
+            val index = SessionIndex(backgroundScope, {}, {}, { true }, testScheduler.timeSource)
+            val monitor = launch { monitorIndexPressure(index) { false } }
+            // advanceUntilIdle stops when only background work remains. Bound a regressed polling loop.
+            backgroundScope.launch {
+                delay(1.minutes)
+                monitor.cancel()
+            }
+            advanceUntilIdle()
+            assertEquals(0L, testScheduler.currentTime)
+            index.prepare("Open.java")
+            runCurrent()
+            assertTrue(index.releaseIfIdle(Duration.ZERO))
+            advanceUntilIdle()
+            assertEquals(0L, testScheduler.currentTime)
+            monitor.cancelAndJoin()
+        }
+
+    @Test
+    fun samplingStartsWithTheFirstIndexAndResetsAfterTheLastRelease() =
+        runTest {
+            val workspace = SessionIndex(backgroundScope, {}, {}, { true }, testScheduler.timeSource)
+            val kotlin = SessionIndex(backgroundScope, {}, {}, { true }, testScheduler.timeSource)
+            val samples = mutableListOf<Long>()
+            backgroundScope.launch {
+                monitorIndexPressure(workspace, kotlin) {
+                    samples.add(testScheduler.currentTime)
+                    false
+                }
+            }
+
+            advanceTimeBy(6.seconds)
+            workspace.prepare("Open.java")
+            advanceTimeBy(5.seconds)
+            kotlin.prepare(null)
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            assertEquals(listOf(16_000L), samples)
+
+            assertTrue(workspace.releaseIfIdle(Duration.ZERO))
+            advanceTimeBy(12.seconds)
+            assertTrue(kotlin.releaseIfIdle(Duration.ZERO))
+            advanceTimeBy(45.seconds)
+            workspace.prepare(null)
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            assertEquals(listOf(16_000L, 26_000L, 83_000L), samples)
+        }
+
+    @Test
+    fun directKotlinWritesWakeTheMonitorAndReceiveAnIdleGracePeriod() =
+        runTest {
+            val file = createTempFile(suffix = ".kt").toFile()
+            try {
+                file.writeText("class Sample")
+                val symbols = KotlinSymbolIndex()
+                val index =
+                    SessionIndex(
+                        backgroundScope,
+                        scan = { error("Unexpected scan") },
+                        update = { error("Unexpected update") },
+                        clearIfIdle = symbols::clearIfIdle,
+                        clock = testScheduler.timeSource,
+                        externalFiles = symbols.indexedFilesPresent,
+                    )
+                var pressure = false
+                backgroundScope.launch { monitorIndexPressure(index) { pressure } }
+                runCurrent()
+                symbols.indexFile(file.absolutePath)
+                // Start pressure after real file I/O, which can run alongside the virtual clock.
+                pressure = true
+                assertTrue(index.resident)
+                assertFalse(index.started)
+                // Two high samples start the grace period for files the server indexed directly.
+                advanceTimeBy(79.seconds)
+                runCurrent()
+                assertTrue(symbols.hasIndexedFiles)
+                advanceTimeBy(1.seconds)
+                runCurrent()
+                assertFalse(symbols.hasIndexedFiles)
+                assertFalse(index.resident)
+            } finally {
+                file.delete()
+            }
+        }
+
     @Test
     fun customHeapThresholdAndIdlePeriodAreBothRequired() =
         runTest {

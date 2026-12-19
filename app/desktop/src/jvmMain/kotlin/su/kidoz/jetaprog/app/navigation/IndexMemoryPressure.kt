@@ -2,6 +2,9 @@ package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -13,16 +16,22 @@ internal suspend fun monitorIndexPressure(
     heapPercent: Int = 80,
     underPressure: (Int) -> Boolean = ::heapUnderPressure,
 ) {
-    if (idleMinutes <= 0) return
-    var previous = false
-    while (currentCoroutineContext().isActive) {
-        delay(10.seconds)
-        val high = indexes.any { it.resident } && underPressure(heapPercent)
-        if (high && previous) {
-            for (index in indexes) index.releaseIfIdle(idleMinutes.minutes)
+    if (idleMinutes <= 0 || indexes.isEmpty()) return
+    val signals = indexes.flatMap { it.residencySignals }
+    combine(signals) { states -> states.any { it } }
+        .distinctUntilChanged()
+        .collectLatest { resident ->
+            if (!resident) return@collectLatest
+            var previous = false
+            while (currentCoroutineContext().isActive) {
+                delay(10.seconds)
+                val high = indexes.any { it.resident } && underPressure(heapPercent)
+                if (high && previous) {
+                    for (index in indexes) index.releaseIfIdle(idleMinutes.minutes)
+                }
+                previous = high
+            }
         }
-        previous = high
-    }
 }
 
 private fun heapUnderPressure(percent: Int): Boolean {

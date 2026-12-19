@@ -114,6 +114,15 @@ public data class TerminalState(
  * Intents for terminal actions.
  */
 public sealed interface TerminalIntent {
+    /** Open the first shell on explicit request, keeping any existing tabs. */
+    public data object EnsureTerminal : TerminalIntent
+
+    /** Track the embedded panel without starting or stopping a shell. */
+    public data class SetVisibility(
+        /** Whether the terminal panel is currently displayed. */
+        val visible: Boolean,
+    ) : TerminalIntent
+
     public data class CreateTerminal(
         val name: String = "Terminal",
         val workingDirectory: String? = null,
@@ -190,7 +199,9 @@ public class TerminalViewModel(
 
     private suspend fun handleIntent(intent: TerminalIntent) {
         when (intent) {
-            is TerminalIntent.CreateTerminal -> createTerminal(intent.name, intent.workingDirectory)
+            TerminalIntent.EnsureTerminal -> ensureTerminal()
+            is TerminalIntent.SetVisibility -> _state.update { it.copy(isVisible = intent.visible) }
+            is TerminalIntent.CreateTerminal -> createTerminal(intent)
             is TerminalIntent.CloseTerminal -> closeTerminal(intent.tabId)
             is TerminalIntent.SwitchTerminal -> switchTerminal(intent.tabIndex)
             is TerminalIntent.RenameTerminal -> renameTerminal(intent.tabId, intent.newName)
@@ -205,18 +216,19 @@ public class TerminalViewModel(
         }
     }
 
-    private suspend fun createTerminal(
-        name: String,
-        workingDirectory: String?,
-    ) {
+    private suspend fun ensureTerminal() {
+        if (_state.value.tabs.isEmpty()) createTerminal(TerminalIntent.CreateTerminal())
+    }
+
+    private suspend fun createTerminal(intent: TerminalIntent.CreateTerminal) {
         val id = nextTabId++
-        val cwd = workingDirectory ?: defaultWorkingDirectory
+        val cwd = intent.workingDirectory ?: defaultWorkingDirectory
         val emulator = TerminalEmulator(columns = DEFAULT_TERMINAL_COLUMNS, rows = DEFAULT_TERMINAL_ROWS)
         terminalEmulators[id] = emulator
         val tab =
             TerminalTab(
                 id = id,
-                name = "$name $id",
+                name = "${intent.name} $id",
                 workingDirectory = cwd,
                 isRunning = true,
             ).applySnapshot(emulator.snapshot())
@@ -279,9 +291,11 @@ public class TerminalViewModel(
         tabId: Int,
         workingDirectory: String,
     ) {
+        // Protect the return to Main too, so shutdown cannot discard a newly started backend
+        // before the disposal check below takes ownership of it.
         val backendResult =
-            withContext(ioDispatcher + NonCancellable) {
-                backendFactory(workingDirectory)
+            withContext(NonCancellable) {
+                withContext(ioDispatcher) { backendFactory(workingDirectory) }
             }
         if (backendResult.isFailure) {
             appendError(

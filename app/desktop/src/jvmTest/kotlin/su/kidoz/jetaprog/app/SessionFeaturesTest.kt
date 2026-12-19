@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.keymap.keyDown
 import su.kidoz.jetaprog.app.keymap.keyUp
 import su.kidoz.jetaprog.app.plugin.createSolution
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
+import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import java.io.File
 import java.nio.file.Files
@@ -52,6 +53,28 @@ class SessionFeaturesTest {
             assertEquals(listOf("Test Explorer (idle, unloads after 2 min)"), session.loadedFeatures())
             assertNull(session.packages.current.value)
             assertSame(assertNotNull(session.packages.activate()), session.packages.current.value)
+        }
+
+    @Test
+    fun unusedTerminalStaysUninitializedThroughShutdown() {
+        lateinit var closed: ProjectSession
+        withProject({ createSolution(it) }) { session, _ ->
+            closed = session
+            assertNull(session.currentTerminal)
+        }
+        assertNull(closed.currentTerminal)
+    }
+
+    @Test
+    fun directTerminalActionsShareOneModelWithoutStartingAShell() =
+        withProject({ it }) { session, _ ->
+            assertNull(session.currentTerminal)
+            session.terminalViewModel.dispatch(TerminalIntent.ResizePanel(300))
+            val model = assertNotNull(session.currentTerminal)
+            val state = withTimeout(5000) { model.state.first { it.panelHeight == 300 } }
+            assertSame(model, session.terminalViewModel)
+            assertFalse(state.isVisible)
+            assertTrue(state.tabs.isEmpty())
         }
 
     @Test
@@ -114,6 +137,8 @@ class SessionFeaturesTest {
             assertFalse(session.kotlinIndex.started)
             val structure = session.navigationService.getFileStructure(root.resolve("Widget.java").path)
             assertTrue(structure.any { it.target.name == "WidgetService" })
+            assertTrue(session.workspaceIndex.resident)
+            assertFalse(session.kotlinIndex.resident)
             assertFalse(session.workspaceIndex.started)
             val results =
                 kotlinx.coroutines.coroutineScope {
@@ -139,6 +164,8 @@ class SessionFeaturesTest {
             assertTrue(session.kotlinIndex.started)
             assertEquals(listOf("Kotlin index"), session.loadedFeatures())
             assertTrue(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertFalse(session.workspaceIndex.resident)
+            assertFalse(session.kotlinIndex.resident)
             assertTrue(
                 session.pluginReports
                     .first()

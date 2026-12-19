@@ -20,6 +20,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
+import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.FakeTerminalBackend
@@ -27,10 +29,54 @@ import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class TerminalTabBarUiTest {
+    @Test
+    fun restoringPanelWaitsForExplicitStartAndHidingPreservesOutput() {
+        val dispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        val backend = FakeTerminalBackend()
+        val model = TerminalViewModel(backendFactory = { Result.success(backend) }, ioDispatcher = dispatcher)
+        try {
+            runComposeUiTest {
+                val shown = mutableStateOf(true)
+                setContent {
+                    JetaProgTheme(darkTheme = true) {
+                        WorkspaceViewportHost(model) {
+                            if (shown.value) WorkspaceTerminalPanel(model, focusRequest = 0)
+                        }
+                    }
+                }
+                onNodeWithText("New Terminal").assertIsDisplayed()
+                runOnIdle {
+                    assertTrue(model.state.value.isVisible)
+                    assertEquals(0, backend.collectorCount)
+                }
+                onNodeWithText("New Terminal").performClick()
+                onNodeWithText("Terminal 1").assertIsSelected()
+                runOnIdle { shown.value = false }
+                runOnIdle {
+                    assertFalse(model.state.value.isVisible)
+                    assertEquals(0, backend.disposeCount)
+                    backend.emit(TerminalBackendOutput.Text("background output"))
+                    val active = model.state.value.activeTab
+                    assertEquals(listOf("background output"), active?.lines)
+                    shown.value = true
+                }
+                onNodeWithText("Terminal 1").assertIsSelected()
+                onNodeWithText("background output", substring = true, useUnmergedTree = true).assertIsDisplayed()
+                runOnIdle { assertEquals(1, backend.collectorCount) }
+            }
+        } finally {
+            model.dispose()
+            Dispatchers.resetMain()
+        }
+        assertEquals(1, backend.disposeCount)
+    }
+
     @Test
     fun newTerminalFollowsTheLastTabAndRemainsAvailableWhenTabsOverflow() {
         val dispatcher = UnconfinedTestDispatcher()

@@ -3,6 +3,8 @@ package su.kidoz.jetaprog.app.navigation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Duration
@@ -16,20 +18,27 @@ internal class SessionIndex(
     private val update: suspend (String) -> Unit,
     private val clearIfIdle: () -> Boolean,
     private val clock: TimeSource = TimeSource.Monotonic,
-    private val hasExternalFiles: () -> Boolean = { false },
+    private val externalFiles: StateFlow<Boolean>? = null,
 ) {
     private val lock = Mutex()
     private var local = mutableSetOf<String>()
 
-    @Volatile
+    private val prepared = MutableStateFlow(false)
     private var lastUse: TimeMark? = null
+        set(value) {
+            field = value
+            prepared.value = value != null
+        }
+
+    // The embedded server can fill the Kotlin index without going through prepare().
+    val residencySignals: List<StateFlow<Boolean>> = listOfNotNull(prepared, externalFiles)
 
     @Volatile
     private var initial: Deferred<Unit>? = null
 
     val started: Boolean get() = initial != null
 
-    val resident: Boolean get() = lastUse != null || hasExternalFiles()
+    val resident: Boolean get() = residencySignals.any { it.value }
 
     suspend fun prepare(path: String?) {
         val walk =
@@ -69,7 +78,7 @@ internal class SessionIndex(
             val last = lastUse
             if (last == null) {
                 // A direct write by the embedded server also gets a grace period.
-                if (hasExternalFiles()) lastUse = clock.markNow()
+                if (externalFiles?.value == true) lastUse = clock.markNow()
                 return false
             }
             if (initial?.isCompleted == false || last.elapsedNow() < minimumIdle) return false

@@ -194,14 +194,46 @@ can report the result of a command that finishes later.
 covers ordinary keys, shortcut overrides, command removal and project shutdown.
 The startup benchmark checks for an unused palette before and after each close.
 
+## Terminal
+
+The [project session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+creates its terminal model on the first terminal action or when the Terminal
+panel is displayed. Project shutdown checks whether the model exists before
+disposing it. A session that never uses the terminal skips both steps.
+
+Restoring the [Terminal panel](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/panels/TerminalPanel.kt)
+shows the empty panel without starting a shell. An explicit open request
+starts a shell in the project directory if there are no tabs. Repeated open
+requests reuse the active tab. **New Terminal** creates an additional tab.
+
+Hiding the panel stops the UI from collecting output. The
+[terminal model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/TerminalViewModel.kt)
+continues processing output so the terminal is up to date when reopened.
+If the project closes during shell startup, the model receives the new
+backend and disposes it before it can start collecting output.
+
+The [panel test](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/ui/panels/TerminalTabBarUiTest.kt)
+checks hidden output with a simulated shell. The [model tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/viewmodel/TerminalViewModelTest.kt)
+cover repeated opens and shutdown during shell startup. The startup benchmark
+checks that opening and closing an unused project leaves the model uninitialized.
+
+## Index monitoring on demand
+
+The [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
+waits without a timer until the first file lookup, workspace scan or direct
+write from the embedded Kotlin server. It samples heap usage every ten
+seconds while either index is resident. Releasing the last index stops
+the timer and resets the consecutive high sample count.
+
+The [index tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/SessionIndexTest.kt)
+use a virtual clock to check sampling across loads and releases, including
+the idle grace period for files written directly by the Kotlin server.
+
 ## Other work that starts without an editor tab
 
 The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
-constructs terminal and Kotlin analysis objects. The empty-project histogram
-contained those objects but no Kotlin compiler environment. The
-[index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
-wakes every ten seconds with default settings and skips heap checks when no
-index is resident. These are lower priorities than the watcher.
+constructs Kotlin analysis objects. The empty-project histogram contained
+those objects but no Kotlin compiler environment.
 The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
 starts by design so clients can connect before the first edit.
 

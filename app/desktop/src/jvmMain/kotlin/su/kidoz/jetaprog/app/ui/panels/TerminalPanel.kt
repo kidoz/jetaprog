@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -128,10 +129,30 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.text.BreakIterator
 import java.util.Locale
+
+/** Observe terminal output only while the panel is shown. Restoring a layout must not start a shell. */
+@Composable
+internal fun WorkspaceTerminalPanel(
+    model: TerminalViewModel,
+    focusRequest: Int,
+) {
+    val state by model.state.collectAsState()
+    val viewports = rememberWorkspaceViewports()
+    val terminalIds = state.tabs.map { it.id }
+    LaunchedEffect(viewports, terminalIds) {
+        viewports.terminals.keys.retainAll(terminalIds.toSet())
+    }
+    DisposableEffect(model) {
+        model.dispatch(TerminalIntent.SetVisibility(true))
+        onDispose { model.dispatch(TerminalIntent.SetVisibility(false)) }
+    }
+    TerminalPanel(state, model::dispatch, embedded = true, focusRequest = focusRequest)
+}
 
 /**
  * Terminal panel with tabs and search.

@@ -1,6 +1,9 @@
 package su.kidoz.jetaprog.plugins.kotlin
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,10 +38,13 @@ public class KotlinSymbolIndex(
         }
     }
 
-    /** Direct updates from the embedded server can populate a file before any project query. */
-    @Volatile
-    public var hasIndexedFiles: Boolean = false
-        private set
+    private val filesPresent = MutableStateFlow(false)
+
+    /** Tracks file presence, including direct updates from the embedded server before any project query. */
+    public val indexedFilesPresent: StateFlow<Boolean> = filesPresent.asStateFlow()
+
+    /** Whether the index currently holds any files. */
+    public val hasIndexedFiles: Boolean get() = filesPresent.value
 
     private var indexedRoot: String? = null
     private var symbolsByFile = mutableMapOf<String, List<KotlinSymbol>>()
@@ -92,7 +98,7 @@ public class KotlinSymbolIndex(
 
                     // Add new symbols
                     symbolsByFile[filePath] = symbols
-                    hasIndexedFiles = true
+                    filesPresent.value = true
                     symbols.forEach { symbol ->
                         symbolsByName.getOrPut(symbol.name) { mutableListOf() }.add(symbol)
                         symbolsByFqName[symbol.fqName] = symbol
@@ -107,7 +113,7 @@ public class KotlinSymbolIndex(
         try {
             if (active.get() != 0) return false
             symbolsByFile = mutableMapOf()
-            hasIndexedFiles = false
+            filesPresent.value = false
             symbolsByName = mutableMapOf()
             symbolsByFqName = mutableMapOf()
             return true
@@ -122,7 +128,7 @@ public class KotlinSymbolIndex(
     public suspend fun removeFile(filePath: String): Unit =
         mutex.withLock {
             val removed = symbolsByFile.remove(filePath) ?: return@withLock
-            hasIndexedFiles = symbolsByFile.isNotEmpty()
+            filesPresent.value = symbolsByFile.isNotEmpty()
             removed.forEach { symbol ->
                 symbolsByName[symbol.name]?.let { list ->
                     list.remove(symbol)

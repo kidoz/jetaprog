@@ -366,7 +366,7 @@ public class ProjectSession(
             sessionScope,
             scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
             clearIfIdle = kotlinSymbolIndex::clearIfIdle,
-            hasExternalFiles = { kotlinSymbolIndex.hasIndexedFiles },
+            externalFiles = kotlinSymbolIndex.indexedFilesPresent,
             update = { path ->
                 if (indexableFile(path)) kotlinSymbolIndex.indexFile(path) else kotlinSymbolIndex.removeFile(path)
             },
@@ -869,11 +869,14 @@ public class ProjectSession(
         )
     }
 
-    /**
-     * The terminal view model.
-     */
-    public val terminalViewModel: TerminalViewModel =
-        TerminalViewModel(defaultWorkingDirectory = projectPath)
+    private val terminalDelegate = lazy { TerminalViewModel(defaultWorkingDirectory = projectPath) }
+
+    /** The panel and terminal commands share one model until project shutdown. */
+    public val terminalViewModel: TerminalViewModel by terminalDelegate
+
+    /** Inspect or dispose the terminal without creating it in an unused project. */
+    internal val currentTerminal: TerminalViewModel?
+        get() = if (terminalDelegate.isInitialized()) terminalDelegate.value else null
 
     /** The build panel, created on the first build action. */
     public val gradleViewModel: GradleViewModel get() = checkNotNull(gradle.tools.activate()).panel
@@ -1894,7 +1897,7 @@ public class ProjectSession(
         languageRegistry.shutdown()
         editorViewModel.dispose()
         palette.value?.dispose()
-        terminalViewModel.dispose()
+        currentTerminal?.dispose()
         textSearchViewModel.dispose()
         gitViewModel.dispose()
         releaseTools?.cancel()
@@ -1909,6 +1912,7 @@ public class ProjectSession(
     override fun dispose() {
         keymapManager.sequence.reset()
         palette.value?.dispose()
+        currentTerminal?.dispose()
         tests.dispose()
         packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()

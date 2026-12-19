@@ -84,12 +84,16 @@ internal suspend fun JetaProgApplication.measureStartup(
             ),
         )
         closeProject()
+        assertNull(session.currentTerminal, "Closing an idle project created the terminal")
         assertNull(session.currentCommandPalette.value, "Closing an idle project created the command palette")
         assertNull(this.session.value)
     }
 }
 
 internal suspend fun ProjectSession.assertIdleStartup() {
+    assertFalse(workspaceIndex.resident, "Unexpected workspace index on startup")
+    assertFalse(kotlinIndex.resident, "Unexpected Kotlin index on startup")
+    assertNull(currentTerminal, "Unexpected terminal creation on startup")
     assertNull(currentCommandPalette.value, "Unexpected command palette creation on startup")
     val database = databaseViewModel.state.value
     assertFalse(database.isLoadingProfiles || database.profilesLoaded, "Unexpected database profile read on startup")
