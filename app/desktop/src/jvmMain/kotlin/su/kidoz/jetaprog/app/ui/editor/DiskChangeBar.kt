@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -66,10 +67,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.panels.DiffKind
@@ -142,6 +145,35 @@ internal fun DiskChangeBar(
     }
 }
 
+@Composable
+internal fun DiskComparisonTitle(
+    name: String,
+    actions: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val title = "Compare · $name"
+            val width = rememberTextMeasurer().measure(title, LocalTextStyle.current, softWrap = false).size.width
+            val compact = width > constraints.maxWidth
+            val separator = name.lastIndexOfAny(charArrayOf('/', '\\'))
+            val display = if (compact && separator >= 0) "Compare · …${name.substring(separator)}" else title
+            ToolWindowTooltip(name, enabled = compact) {
+                Text(
+                    display,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        actions()
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DiskComparison(
@@ -181,7 +213,7 @@ internal fun DiskComparison(
     }
     // Reveal on search navigation. An explicit reset must be able to hide the current hit again.
     val targetSection = target?.hit?.let { folds.sectionAt(it.row) }
-    val reveal = remember(target, collapse, ranges) { targetSection }
+    val reveal = remember(target, collapse, ranges) { if (target?.keepFolded == true) null else targetSection }
     val foldedLine =
         if (targetSection != null && reveal == null && result != null) {
             // Aligned rows can have different gutter numbers after an insertion or deletion.
@@ -191,13 +223,13 @@ internal fun DiskComparison(
         } else {
             null
         }
-    val rows =
-        remember(result, folds, reveal) {
-            DiskRows(result?.editor?.size ?: 0, if (reveal == null) folds else folds - reveal)
-        }
+    val rowCount = result?.editor?.size ?: 0
+    val foldedRows = remember(rowCount, folds) { DiskRows(rowCount, folds) }
+    val rows = remember(foldedRows, reveal) { if (reveal == null) foldedRows else DiskRows(rowCount, folds - reveal) }
     val visibleBlocks = remember(blocks, rows) { rows.blockItems(blocks) }
     val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = visibleBlocks.firstOrNull() ?: 0) }
     LaunchedEffect(target, list, collapse) {
+        if (target?.keepFolded == true) return@LaunchedEffect
         val row = target?.hit?.row ?: return@LaunchedEffect
         if (list.layoutInfo.visibleItemsInfo.none { it.key == row }) list.scrollToItem(rows.item(row))
     }
@@ -206,7 +238,8 @@ internal fun DiskComparison(
             list.scrollToItem(visibleBlocks.first())
         }
     }
-    var focusFold by remember(target, rows) { mutableStateOf(false) }
+    var focusFold by remember(target) { mutableStateOf(target?.keepFolded == true) }
+    var matchFoldFocused by remember(target, rows) { mutableStateOf(false) }
     val navigation = remember(list, blocks, rows) { DiffNavigation(list, visibleBlocks) }
     LaunchedEffect(navigation, restoreDifference, target) {
         val index = restoreDifference ?: return@LaunchedEffect
@@ -218,6 +251,15 @@ internal fun DiskComparison(
         mutableStateOf<DiskReviewPosition?>(null)
     }
     val backShortcut = diskBackShortcut(multipleChanges = blocks.size > 1)
+    val activeBack = backShortcut.takeIf { previousPosition != null }
+    val groups = remember(matches, folds) { matches?.let { DiskFoldNavigation(it, folds) } }?.takeIf { it.available }
+
+    fun moveFold(direction: FoldDirection) {
+        val row = groups?.move(direction) ?: return
+        // Leaving a temporary reveal can change the destination index above or below the viewport.
+        list.locateFold(rows, row, horizontal, foldedRows)?.let { previousPosition = it }
+    }
+
     val returnToPosition: (() -> Unit)? =
         previousPosition?.let { position ->
             {
@@ -260,7 +302,13 @@ internal fun DiskComparison(
                         false
                     }
                 }.onPreviewKeyEvent { event ->
+                    val direction = FoldDirection.entries.firstOrNull { it.shortcut.matches(event) }
                     when {
+                        direction != null && groups != null && direction.shortcut != activeBack -> {
+                            if (event.type == KeyEventType.KeyDown) moveFold(direction)
+                            true
+                        }
+
                         search.handleKey(event, matches, safe) -> {
                             if (foldedLine != null && event.key == Key.F3 && event.type == KeyEventType.KeyDown) {
                                 search.field.requestFocus()
@@ -284,15 +332,12 @@ internal fun DiskComparison(
                 },
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Compare · $name",
-                    Modifier.weight(1f),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
-                )
-                if (search.query == null) IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
+            DiskComparisonTitle(name) {
+                if (search.query == null) {
+                    IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
+                } else if (groups != null) {
+                    MatchingFoldButtons(groups.position, groups.total, activeBack, ::moveFold)
+                }
             }
             DiskSearchBar(
                 search,
@@ -340,10 +385,15 @@ internal fun DiskComparison(
                     }, label = "Show whitespace")
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                Text(if (draft) "Editor with draft" else "Editor", Modifier.weight(1f), color = colors.textPrimary)
-                Text("On disk", Modifier.weight(1f), color = colors.textPrimary)
-            }
+            DiskComparisonHeadings(
+                draft,
+                returnShortcut =
+                    if (matchFoldFocused && returnToPosition != null) {
+                        backShortcut?.toDisplayString(DefaultKeymap.isMac)
+                    } else {
+                        null
+                    },
+            )
             if (result != null) {
                 val gutter = comparisonGutterWidth(result.editor.size)
                 val current = navigation.current
@@ -365,6 +415,8 @@ internal fun DiskComparison(
                                 DiskFoldButton(
                                     section,
                                     hasCurrentMatch = marked,
+                                    hiddenMatches = matches?.countIn(section.hidden) ?: 0,
+                                    onFocusChange = { if (marked) matchFoldFocused = it },
                                     onArrival = if (marked && focusFold) ({ focusFold = false }) else null,
                                 ) { next ->
                                     if (section.canReset && next.hidden == section.section) {
@@ -442,6 +494,35 @@ internal fun DiskComparison(
 
 private const val SYNC_COMPARISON_LIMIT = 16384
 private const val SPAN_ALPHA = 0.32f
+
+@Composable
+internal fun DiskComparisonHeadings(
+    draft: Boolean,
+    returnShortcut: String?,
+) {
+    val colors = LocalIntelliJColors.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        Text(if (draft) "Editor with draft" else "Editor", Modifier.weight(1f), color = colors.textPrimary)
+        Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("On disk", color = colors.textPrimary)
+            if (returnShortcut != null) {
+                Text(
+                    "Press $returnShortcut to return",
+                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun ComparisonSummary(

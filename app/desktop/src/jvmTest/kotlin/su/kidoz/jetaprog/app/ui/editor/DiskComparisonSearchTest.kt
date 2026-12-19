@@ -7,6 +7,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DiskComparisonSearchTest {
@@ -133,5 +135,78 @@ class DiskComparisonSearchTest {
         assertFailsWith<CancellationException> {
             findDiskMatches(diff, query, DiskSearchScope.CHANGES) { if (++checks == 2) throw CancellationException() }
         }
+    }
+
+    @Test
+    fun foldCountsIncludeEveryOccurrenceOnBothSidesAndBothBoundaryRows() {
+        val text = "cache\ncache cache\nskip\ncache\ncache"
+        val results = DiskMatches(findDiskMatches(compareDiskText(text, text), TextSearchQuery("cache")))
+        assertEquals(6, results.countIn(1..3))
+        assertEquals(4, results.countIn(1..1))
+        assertEquals(0, results.countIn(2..2))
+        assertEquals(0, results.countIn(IntRange.EMPTY))
+        assertEquals(2, results.countIn(4..Int.MAX_VALUE))
+        assertEquals(0, results.countIn(5..9))
+        assertEquals(0, DiskMatches(emptyList()).countIn(1..3))
+    }
+
+    @Test
+    fun foldCountsFollowTheHiddenRangeAndSearchScope() {
+        val local = List(25) { "cache $it" }.joinToString("\n")
+        val diff = compareDiskText(local, local.replace("cache 11", "updated"))
+        val query = TextSearchQuery("cache")
+        val all = DiskMatches(findDiskMatches(diff, query))
+        val changes = DiskMatches(findDiskMatches(diff, query, DiskSearchScope.CHANGES))
+        val fold = DiskFold(diff.folds.first())
+        assertEquals(16, all.countIn(fold.hidden))
+        assertEquals(6, all.countIn(fold.showFirst().hidden))
+        assertEquals(6, all.countIn(fold.showLast().hidden))
+        assertEquals(0, all.countIn(fold.toggle().hidden))
+        assertEquals(0, changes.countIn(fold.hidden))
+        assertEquals(1, changes.countIn(11..11))
+    }
+
+    @Test
+    fun foldNavigationSkipsEmptyGroupsAndFindsNeighborsOfAVisibleHit() {
+        val text = "cache cache\nskip\ncache\ncache\nskip\ncache"
+        val matches = DiskMatches(findDiskMatches(compareDiskText(text, text), TextSearchQuery("cache")))
+        val folds = listOf(0..0, 1..1, 3..4, 5..5).map(::DiskFold)
+        val navigation = DiskFoldNavigation(matches, folds)
+        matches.move(4)
+        assertEquals(3, navigation.total)
+        assertNull(navigation.position)
+        assertEquals(3, navigation.move(FoldDirection.NEXT))
+        assertEquals(2, navigation.position)
+        assertEquals(6, matches.index)
+        assertEquals(5, navigation.move(FoldDirection.NEXT))
+        assertEquals(3, navigation.position)
+        assertEquals(0, navigation.move(FoldDirection.NEXT))
+        assertEquals(1, navigation.position)
+        assertEquals(0, matches.index)
+        matches.move(5)
+        assertEquals(0, navigation.move(FoldDirection.PREVIOUS))
+        assertEquals(3, matches.index)
+        assertEquals(5, navigation.move(FoldDirection.PREVIOUS))
+        assertEquals(3, navigation.position)
+        assertEquals(9, matches.index)
+    }
+
+    @Test
+    fun singleMatchingFoldIsReachableOnlyFromOutside() {
+        val text = "cache\ncache"
+        val matches = DiskMatches(findDiskMatches(compareDiskText(text, text), TextSearchQuery("cache")))
+        val fold = DiskFold(1..1)
+        val navigation = DiskFoldNavigation(matches, listOf(fold))
+        assertTrue(navigation.available)
+        assertNull(navigation.position)
+        assertEquals(1, navigation.total)
+        assertEquals(1, navigation.move(FoldDirection.PREVIOUS))
+        assertEquals(3, matches.index)
+        assertTrue(matches.target!!.keepFolded)
+        assertFalse(navigation.available)
+        matches.move(1)
+        assertFalse(matches.target!!.keepFolded)
+        assertFalse(DiskFoldNavigation(matches, listOf(fold.toggle())).available)
+        assertFalse(DiskFoldNavigation(DiskMatches(emptyList()), listOf(fold)).available)
     }
 }

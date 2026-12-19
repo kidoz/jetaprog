@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -111,6 +112,7 @@ internal fun findDiskMatches(
 /** One reveal per navigation command, even when the selected row is recycled by the lazy list. */
 internal class DiskSearchTarget(
     val hit: DiskHit,
+    val keepFolded: Boolean = false,
 ) {
     var revealed = false
 }
@@ -133,6 +135,24 @@ internal class DiskMatches(
         target = hits.getOrNull(index)?.let(::DiskSearchTarget)
     }
 
+    fun selectFold(destination: Int) {
+        index = destination
+        target = DiskSearchTarget(hits[index], keepFolded = true)
+    }
+
+    fun countIn(rows: IntRange): Int {
+        val indices = indicesIn(rows)
+        return indices.last - indices.first + 1
+    }
+
+    /** Occurrences on both sides of the hidden rows, without scanning or copying the hit list. */
+    fun indicesIn(rows: IntRange): IntRange {
+        if (rows.isEmpty()) return IntRange.EMPTY
+        val first = hits.binarySearch { if (it.row < rows.first) -1 else 1 }.inv()
+        val end = hits.binarySearch { if (it.row <= rows.last) -1 else 1 }.inv()
+        return first until end
+    }
+
     /** Binary search keeps row rendering independent of the number of matches above the viewport. */
     fun cell(
         row: Int,
@@ -146,6 +166,46 @@ internal class DiskMatches(
         var end = first
         while (end < hits.size && hits[end].row == row && hits[end].disk == disk) end++
         return hits.subList(first, end)
+    }
+}
+
+internal enum class FoldDirection(
+    val label: String,
+    val shortcut: KeyboardShortcut,
+) {
+    PREVIOUS("Previous matching fold", KeyboardShortcut(Key.F3, alt = true, shift = true)),
+    NEXT("Next matching fold", KeyboardShortcut(Key.F3, alt = true)),
+}
+
+@Composable
+internal fun MatchingFoldButtons(
+    position: Int?,
+    total: Int,
+    backShortcut: KeyboardShortcut?,
+    onMove: (FoldDirection) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                position != null -> "Fold $position of $total"
+                total == 1 -> "1 matching fold"
+                else -> "$total matching folds"
+            },
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            maxLines = 1,
+            style = MaterialTheme.typography.labelMedium,
+            color = LocalIntelliJColors.current.textSecondary,
+        )
+        for (direction in FoldDirection.entries) {
+            val label = direction.label
+            val key = direction.shortcut.takeUnless { it == backShortcut }?.toDisplayString(DefaultKeymap.isMac)
+            ToolWindowButton(
+                if (direction == FoldDirection.NEXT) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                { onMove(direction) },
+                label,
+                tooltipText = if (key == null) label else "$label ($key)",
+            )
+        }
     }
 }
 

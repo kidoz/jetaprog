@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,7 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -80,6 +84,52 @@ internal data class DiskFold(
     fun reset(): DiskFold = DiskFold(section)
 
     fun toggle(): DiskFold = if (hidden.isEmpty()) reset() else open()
+}
+
+// The hit list is ordered by row, then pane. Keep just the endpoints for each matching section.
+internal class DiskFoldNavigation(
+    private val matches: DiskMatches,
+    folds: List<DiskFold>,
+) {
+    private val groups =
+        if (matches.hits.isEmpty()) {
+            emptyList()
+        } else {
+            folds.mapNotNull { matches.indicesIn(it.hidden).takeUnless(IntRange::isEmpty) }
+        }
+
+    val available: Boolean
+        get() = groups.size > 1 || (groups.size == 1 && matches.index !in groups.first())
+
+    val total: Int get() = groups.size
+
+    // A temporary search preview keeps its place. Manually exposed hits can sit between groups.
+    val position: Int? get() = groupIndex().takeIf { it >= 0 }?.plus(1)
+
+    private fun groupIndex(): Int {
+        val current = matches.index
+        return groups.binarySearch {
+            when {
+                it.last < current -> -1
+                it.first > current -> 1
+                else -> 0
+            }
+        }
+    }
+
+    fun move(direction: FoldDirection): Int {
+        val group = groupIndex()
+        // A visible hit between folds starts at the insertion point. Skip the entire current group otherwise.
+        val next = if (group < 0) group.inv() else group + 1
+        val previous = (if (group < 0) group.inv() else group) - 1
+        val index =
+            when (direction) {
+                FoldDirection.NEXT -> groups[next % groups.size].first
+                FoldDirection.PREVIOUS -> groups[previous.mod(groups.size)].last
+            }
+        matches.selectFold(index)
+        return matches.hits[index].row
+    }
 }
 
 /** Search only needs to open a section if the active match is still hidden. */
@@ -180,10 +230,12 @@ internal fun LazyListState.locateFold(
     rows: DiskRows,
     row: Int,
     horizontal: DiskComparisonScroll?,
+    destinationRows: DiskRows = rows,
 ): DiskReviewPosition? {
-    val item = rows.item(row)
+    val item = destinationRows.item(row)
     val layout = layoutInfo
-    val header = layout.visibleItemsInfo.firstOrNull { it.index == item }
+    val key = destinationRows.key(item)
+    val header = layout.visibleItemsInfo.firstOrNull { it.key == key }
     if (header != null &&
         header.offset >= layout.viewportStartOffset &&
         header.offset + header.size <= layout.viewportEndOffset
@@ -204,6 +256,8 @@ internal fun LazyListState.locateFold(
 internal fun DiskFoldButton(
     fold: DiskFold,
     hasCurrentMatch: Boolean = false,
+    hiddenMatches: Int = 0,
+    onFocusChange: (Boolean) -> Unit = {},
     onArrival: (() -> Unit)? = null,
     update: (DiskFold) -> Unit,
 ) {
@@ -241,7 +295,8 @@ internal fun DiskFoldButton(
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            // The compact count is below the action. Keep the three button tops aligned.
+            verticalAlignment = if (hiddenMatches > 0) Alignment.Top else Alignment.CenterVertically,
         ) {
             if (fold.canStep) {
                 IntelliJButton("Show first $REVEAL_STEP", { step(fold.showFirst()) })
@@ -249,28 +304,67 @@ internal fun DiskFoldButton(
             BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 val narrowMatch = hasCurrentMatch && maxWidth < Dimensions.popupSearchWidth.dp / 2
                 val shortLabel = (compact && fold.canReset) || narrowMatch
-                IntelliJButton(
-                    if (shortLabel) "$action $count $unit" else "$action $count unchanged $unit",
-                    { update(fold.toggle()) },
-                    modifier =
-                        Modifier.fillMaxWidth().focusRequester(center).semantics {
-                            if (hasCurrentMatch) stateDescription = "Contains current match"
-                        },
-                    icon = if (shortLabel) null else icon,
-                )
-                if (hasCurrentMatch) FoldMatchMarker(showLabel = maxWidth >= Dimensions.dialogMinWidth.dp)
+                val label = if (shortLabel) "$action $count $unit" else "$action $count unchanged $unit"
+                val matches =
+                    when (hiddenMatches) {
+                        0 -> null
+                        1 -> "1 match"
+                        else -> "$hiddenMatches matches"
+                    }
+                val wide = maxWidth >= Dimensions.dialogMinWidth.dp
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        IntelliJButton(
+                            label,
+                            { update(fold.toggle()) },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(center)
+                                    .onFocusChanged { onFocusChange(it.isFocused) }
+                                    .semantics {
+                                        if (matches != null) contentDescription = "$label, $matches hidden"
+                                        if (hasCurrentMatch) stateDescription = "Contains current match"
+                                    },
+                            icon = if (shortLabel) null else icon,
+                        )
+                        if (hasCurrentMatch) FoldMatchMarker(showLabel = wide)
+                        if (wide && matches != null) {
+                            FoldMatchCount(matches, Modifier.align(Alignment.CenterEnd).padding(end = Spacing.md.dp))
+                        }
+                    }
+                    if (!wide && matches != null) {
+                        FoldMatchCount(matches, Modifier.padding(top = Spacing.xxs.dp))
+                    }
+                }
             }
             if (fold.canStep) {
                 IntelliJButton("Show last $REVEAL_STEP", { step(fold.showLast()) })
             }
             if (fold.canReset) {
                 if (compact) {
-                    ToolWindowButton(Icons.Filled.RestartAlt, ::reset, "Reset section")
+                    ToolWindowButton(
+                        Icons.Filled.RestartAlt,
+                        ::reset,
+                        "Reset section",
+                        modifier = if (hiddenMatches > 0) Modifier.padding(top = Spacing.xs.dp) else Modifier,
+                    )
                 } else {
                     IntelliJButton("Reset section", ::reset, icon = Icons.Filled.RestartAlt)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FoldMatchCount(
+    label: String,
+    modifier: Modifier,
+) {
+    // The fold button announces the count and remains the only action.
+    Box(modifier.clearAndSetSemantics {}) {
+        Text(label, color = LocalIntelliJColors.current.textSecondary, style = MaterialTheme.typography.labelMedium)
     }
 }
 

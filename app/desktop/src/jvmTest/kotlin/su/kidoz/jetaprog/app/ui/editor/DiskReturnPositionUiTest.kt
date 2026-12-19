@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
@@ -49,6 +52,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -200,6 +204,8 @@ class DiskReturnPositionUiTest {
             go().performClick()
             onNode(current).assertIsFocused()
             back().assertDoesNotExist()
+            returnHint().assertDoesNotExist()
+            capture("already-visible")
             list.performScrollToIndex(72)
             go().performClick()
             go().performClick()
@@ -449,5 +455,124 @@ class DiskReturnPositionUiTest {
             onNodeWithContentDescription("Find in both panes").performClick().performTextInput("k")
             onNodeWithText("No matches").assertIsDisplayed()
             onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()
+        }
+
+    private fun ComposeUiTest.returnHint(): SemanticsNodeInteraction {
+        val shortcut = keymap.getAllShortcuts().getValue(NavigationActions.BACK)
+        return onNodeWithText("Press ${shortcut.toDisplayString(DefaultKeymap.isMac)} to return")
+    }
+
+    @Test
+    fun editorJumpShowsBackAtTheFocusedFold() =
+        runComposeUiTest {
+            show()
+            returnHint().assertDoesNotExist()
+            capture("origin-dark")
+            jump()
+            capture("arrival-dark")
+            returnHint().assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 12 unchanged lines")
+            pressBack()
+            returnHint().assertDoesNotExist()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            capture("resumed")
+        }
+
+    @Test
+    fun diskJumpDismissesTheHintWhenFocusLeavesTheFold() =
+        runComposeUiTest {
+            show(lower = true)
+            val field = onNodeWithContentDescription("Find in both panes")
+            field.assertIsFocused().performKeyInput { repeat(2) { pressKey(Key.Tab) } }
+            go().assertIsFocused().performKeyInput { pressKey(Key.Spacebar) }
+            onNode(current).assertIsFocused()
+            returnHint().assertIsDisplayed()
+            capture("arrival-light")
+            field.performClick().assertIsFocused()
+            returnHint().assertDoesNotExist()
+            onNodeWithText("2 of 2 · Disk line\u00A098 · Folded").assertIsDisplayed()
+            back().assertIsDisplayed()
+            capture("blur")
+        }
+
+    @Test
+    fun foldHintFollowsTheConfiguredBackKey() =
+        runComposeUiTest {
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F8, shift = true))
+            show()
+            jump()
+            returnHint().assertIsDisplayed()
+            capture("custom-fold")
+            onNode(current).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F8) } }
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            back().assertDoesNotExist()
+        }
+
+    @Test
+    fun liveRemapUpdatesTheFocusedHintAndSuppressesFindConflicts() =
+        runComposeUiTest {
+            show()
+            jump()
+            val original = returnHint().assertIsDisplayed()
+            runOnIdle { keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F8)) }
+            original.assertDoesNotExist()
+            returnHint().assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("live")
+            runOnIdle { keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F3)) }
+            onNodeWithText("Press ", substring = true).assertDoesNotExist()
+            back().assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("conflict")
+        }
+
+    @Test
+    fun spaceStillOpensTheFoldAndDismissesTheHint() =
+        runComposeUiTest {
+            show()
+            jump()
+            returnHint().assertIsDisplayed()
+            onNode(current).performKeyInput { pressKey(Key.Spacebar) }
+            returnHint().assertDoesNotExist()
+            onNodeWithText("Hide 12 unchanged lines").assertIsFocused()
+            back().assertIsDisplayed()
+            capture("opened")
+        }
+
+    @Test
+    fun compactFoldKeepsTheHintOutsideItsControls() =
+        runComposeUiTest {
+            val shortcut = DefaultKeymap.shortcutsFor(mac = false).getValue(NavigationActions.BACK).toDisplayString()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Column(
+                        Modifier.width(Dimensions.dialogMinWidth.dp).padding(Spacing.lg.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+                    ) {
+                        DiskComparisonHeadings(draft = true, returnShortcut = shortcut)
+                        DiskFoldButton(
+                            DiskFold(0 until 123456).showLast(),
+                            hasCurrentMatch = true,
+                        ) {}
+                    }
+                }
+            }
+            val button = onNode(current).performSemanticsAction(SemanticsActions.RequestFocus)
+            button.assertIsFocused().assertTextEquals("Show 123451 lines")
+            val hint = onNodeWithText("Press $shortcut to return").assertIsDisplayed()
+            onNodeWithText("Show first 5").assertIsDisplayed()
+            onNodeWithText("Show last 5").assertIsDisplayed()
+            onNodeWithContentDescription("Reset section").assertIsDisplayed()
+            onNode(isRoot() and hasAnyDescendant(hasText("Show first 5")), useUnmergedTree = true)
+                .saveUiArtifacts("return-compact-fold")
+            val layouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText("Show 123451 lines", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            assertFalse(layouts.single().isLineEllipsized(0))
+            val hints = mutableListOf<TextLayoutResult>()
+            hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(hints)) }
+            assertFalse(hints.single().isLineEllipsized(0))
+            val hintBottom = hint.fetchSemanticsNode().boundsInWindow.bottom
+            assertTrue(hintBottom <= button.fetchSemanticsNode().boundsInWindow.top)
         }
 }

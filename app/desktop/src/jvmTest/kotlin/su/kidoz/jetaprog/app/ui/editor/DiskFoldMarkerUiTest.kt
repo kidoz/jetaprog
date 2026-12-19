@@ -3,9 +3,11 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -32,6 +35,10 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.KeymapManager
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -236,5 +243,316 @@ class DiskFoldMarkerUiTest {
             onNodeWithText("Show first 5").performClick()
             onAllNodes(current).assertCountEquals(0)
             onNodeWithText("Show 123446 lines").assertIsDisplayed()
+        }
+
+    private fun ComposeUiTest.countLabel(count: Int) = onNodeWithText("$count matches", useUnmergedTree = true)
+
+    @Test
+    fun bothFoldCountsAddUpToTheSearchTotal() =
+        runComposeUiTest {
+            show()
+            capture("counts")
+            countLabel(2).assertIsDisplayed()
+            countLabel(6).assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 8 unchanged lines")
+            onNodeWithText("1 of 8 · Editor line\u00A03 · Folded").assertIsDisplayed()
+        }
+
+    @Test
+    fun partialFoldCountsOnlyOccurrencesStillHidden() =
+        runComposeUiTest {
+            show(lower = true)
+            capture("counts-light")
+            onAllNodesWithText("Show first 5")[1].performClick()
+            onNode(current).assertTextEquals("Show 5 unchanged lines")
+            capture("counts-partial")
+            countLabel(4).assertIsDisplayed()
+            countLabel(6).assertDoesNotExist()
+            onNodeWithText("Reset section").performClick()
+            countLabel(6).assertIsDisplayed()
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            capture("counts-reset")
+        }
+
+    @Test
+    fun countsRemainOnOtherFoldsWhenTheCurrentMatchIsVisible() =
+        runComposeUiTest {
+            show()
+            onNodeWithText("Reveal match").performClick()
+            onAllNodes(current).assertCountEquals(0)
+            countLabel(2).assertDoesNotExist()
+            onNodeWithText("Show 10 unchanged lines").performScrollTo()
+            countLabel(6).assertIsDisplayed()
+            capture("counts-reveal")
+        }
+
+    @Test
+    fun countIsPartOfTheFoldActionAndDoesNotAdvanceTheMatch() =
+        runComposeUiTest {
+            show()
+            onNodeWithContentDescription("Show 8 unchanged lines, 2 matches hidden").assertIsFocused()
+            onNodeWithContentDescription("Show 10 unchanged lines, 6 matches hidden").assertIsDisplayed()
+            countLabel(6).performMouseInput { click() }
+            onNodeWithText("Hide 10 unchanged lines").assertIsFocused()
+            countLabel(6).assertDoesNotExist()
+            countLabel(2).assertIsDisplayed()
+            onNodeWithText("1 of 8 · Editor line\u00A03 · Folded").assertIsDisplayed()
+            capture("counts-click")
+        }
+
+    @Test
+    fun countsClearWithScopeAndClosingFind() =
+        runComposeUiTest {
+            show()
+            countLabel(2).assertIsDisplayed()
+            val changes = onNodeWithText("Changes only").performClick()
+            onNodeWithText("No matches in changes").assertIsDisplayed()
+            countLabel(2).assertDoesNotExist()
+            countLabel(6).assertDoesNotExist()
+            nextFold().assertDoesNotExist()
+            onNodeWithText("Fold 1 of 2").assertDoesNotExist()
+            capture("counts-scope")
+            changes.performClick()
+            countLabel(6).assertIsDisplayed()
+            onNodeWithContentDescription("Close find (Esc)").performClick()
+            countLabel(6).assertDoesNotExist()
+            nextFold().assertDoesNotExist()
+            capture("counts-closed")
+        }
+
+    @Test
+    fun compactCountDoesNotClipTheFoldLabelOrReset() =
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Column(Modifier.width(Dimensions.dialogMinWidth.dp).padding(Spacing.lg.dp)) {
+                        DiskFoldButton(
+                            DiskFold(0 until 123456).showLast(),
+                            hasCurrentMatch = true,
+                            hiddenMatches = 246902,
+                        ) {}
+                    }
+                }
+            }
+            val count = countLabel(246902).assertIsDisplayed()
+            val label = onNodeWithText("Show 123451 lines", useUnmergedTree = true)
+            onNodeWithContentDescription("Reset section").assertIsDisplayed()
+            val labels = mutableListOf<TextLayoutResult>()
+            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(labels)) }
+            count.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(labels)) }
+            onNode(isRoot(), useUnmergedTree = true).saveUiArtifacts("marker-counts-compact")
+            for (layout in labels) {
+                assertTrue(layout.lineCount == 1)
+                assertFalse(layout.isLineEllipsized(0))
+                assertTrue(layout.getLineRight(0) <= layout.size.width)
+            }
+            val first = onNodeWithText("Show first 5").fetchSemanticsNode().boundsInRoot
+            assertTrue(first.top == onNode(current).fetchSemanticsNode().boundsInRoot.top)
+            assertTrue(count.fetchSemanticsNode().boundsInRoot.top >= label.fetchSemanticsNode().boundsInRoot.bottom)
+        }
+
+    private fun ComposeUiTest.nextFold() = onNodeWithContentDescription("Next matching fold")
+
+    private fun ComposeUiTest.previousFold() = onNodeWithContentDescription("Previous matching fold")
+
+    @Test
+    fun nextFoldSkipsTheOtherPaneAndKeepsTheDestinationClosed() =
+        runComposeUiTest {
+            show()
+            capture("groups-start")
+            nextFold().assertIsDisplayed().performClick()
+            onNode(current).assertIsFocused().assertTextEquals("Show 10 unchanged lines")
+            onNodeWithText("3 of 8 · Editor line\u00A020 · Folded").assertIsDisplayed()
+            countLabel(2).assertIsDisplayed()
+            countLabel(6).assertIsDisplayed()
+            onNodeWithContentDescription("Return to previous position").assertDoesNotExist()
+            capture("groups-next")
+            onNode(current).performKeyInput { pressKey(Key.F3) }
+            onNodeWithText("4 of 8 · Disk").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assertIsFocused()
+            capture("groups-single")
+        }
+
+    @Test
+    fun previousFoldLandsOnTheLastHitInThePrecedingSection() =
+        runComposeUiTest {
+            show(lower = true)
+            previousFold().assertIsDisplayed().performClick()
+            onNode(current).assertIsFocused().assertTextEquals("Show 8 unchanged lines")
+            onNodeWithText("2 of 8 · Disk line\u00A03 · Folded").assertIsDisplayed()
+            onNodeWithText("Fold 1 of 2").assertIsDisplayed()
+            capture("groups-previous")
+            onNodeWithText("Reveal match").performClick()
+            onNodeWithText("2 of 8 · Disk").assertIsDisplayed()
+            capture("groups-reveal")
+        }
+
+    @Test
+    fun keyboardFoldNavigationWrapsInBothDirections() =
+        runComposeUiTest {
+            show()
+            onNode(current).performKeyInput {
+                withKeyDown(Key.AltLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
+            }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            capture("groups-last")
+            onNode(current).assertIsFocused().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.F3) } }
+            onNodeWithText("1 of 8 · Editor line\u00A03 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 8 unchanged lines")
+            capture("groups-first")
+        }
+
+    @Test
+    fun navigationSkipsExposedLinesAndPreservesPartialSections() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            previousFold().performClick()
+            nextFold().performClick()
+            onNodeWithText("5 of 8 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 5 unchanged lines")
+            countLabel(4).assertIsDisplayed()
+            onNodeWithText("Reset section").assertIsDisplayed()
+            onNodeWithText("Fold 2 of 2").assertIsDisplayed()
+            capture("groups-partial")
+        }
+
+    @Test
+    fun noGroupControlsWhenOtherResultsAreAlreadyOpen() =
+        runComposeUiTest {
+            show()
+            countLabel(6).performMouseInput { click() }
+            nextFold().assertDoesNotExist()
+            previousFold().assertDoesNotExist()
+            countLabel(2).assertIsDisplayed()
+            onNodeWithText("Fold 1 of 2").assertDoesNotExist()
+            capture("groups-open")
+        }
+
+    @Test
+    fun jumpFromPreviewUsesTheClosedRowMapAndRespectsCustomBack() =
+        runComposeUiTest {
+            val lines = List(100) { if (it == 2 || it == 97) "cache.$it = 30" else "retry.delay.$it = 100" }
+            val local = lines.joinToString("\n")
+            val disk = lines.mapIndexed { i, line -> if (i in 15..79) "retry.delay.$i = 200" else line }
+            val keymap = KeymapManager()
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F3, alt = true))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CompositionLocalProvider(LocalKeymapManager provides keymap) {
+                        DiskComparison("Retry.properties", local, disk.joinToString("\n"), false, {}, {})
+                    }
+                }
+            }
+            onNodeWithText("Collapse unchanged lines").performClick()
+            onNodeWithText("Find").performClick()
+            val field = onNodeWithContentDescription("Find in both panes")
+            field.performTextInput("cache")
+            onNodeWithText("1 of 4 · Editor").assertIsDisplayed()
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.F3) } }
+            onNodeWithText("3 of 4 · Editor line\u00A098 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 17 unchanged lines")
+            val back = onNodeWithContentDescription("Return to previous position")
+            back.assertIsDisplayed()
+            capture("groups-away")
+            onNode(current).performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.F3) } }
+            field.assertIsFocused()
+            back.assertDoesNotExist()
+            onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()
+            onNodeWithText("3 of 4 · Editor line\u00A098 · Folded").assertIsDisplayed()
+            onNodeWithText("Fold 2 of 2").assertIsDisplayed()
+            capture("groups-back")
+        }
+
+    @Test
+    fun compactTitleKeepsBothButtonsVisibleBesideALongPath() =
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Column(Modifier.width(Dimensions.dialogMinWidth.dp).padding(Spacing.lg.dp)) {
+                        DiskComparisonTitle("/atlas/src/main/kotlin/network/client/retry/RetryPolicy.kt") {
+                            MatchingFoldButtons(position = 12345, total = 12345, backShortcut = null) {}
+                        }
+                    }
+                }
+            }
+            val title = onNodeWithText("Compare · …/RetryPolicy.kt").assertIsDisplayed()
+            val titleLayout = mutableListOf<TextLayoutResult>()
+            title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(titleLayout)) }
+            assertFalse(titleLayout.single().isLineEllipsized(0))
+            val label = onNodeWithText("Fold 12345 of 12345").assertIsDisplayed()
+            assertTrue(label.fetchSemanticsNode().config[SemanticsProperties.LiveRegion] == LiveRegionMode.Polite)
+            val layouts = mutableListOf<TextLayoutResult>()
+            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            previousFold().assertIsDisplayed()
+            nextFold().assertIsDisplayed()
+            onNode(isRoot(), useUnmergedTree = true).saveUiArtifacts("marker-groups-compact")
+            val layout = layouts.single()
+            assertTrue(layout.lineCount == 1)
+            assertFalse(layout.isLineEllipsized(0))
+            assertTrue(layout.getLineRight(0) <= layout.size.width)
+        }
+
+    @Test
+    fun foldPositionIsIndependentOfTheResultNumberAndWraps() =
+        runComposeUiTest {
+            val hits = setOf(2, 16, 30, 44, 60)
+            val changes = setOf(11, 25, 39, 53)
+            val lines = List(65) { if (it in hits) "cache.ttl.$it = 30" else "retry.ms.$it = 100" }
+            val local = lines.joinToString("\n")
+            val disk = lines.mapIndexed { i, line -> if (i in changes) "retry.ms.$i = 200" else line }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DiskComparison("Retry.properties", local, disk.joinToString("\n"), false, {}, {})
+                }
+            }
+            onNodeWithText("Collapse unchanged lines").performClick()
+            onNodeWithText("Find").performClick()
+            onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+            onNodeWithText("1 of 10 · Editor").assertIsDisplayed()
+            nextFold().performClick()
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            capture("position-second")
+            onNodeWithText("Fold 2 of 5").assertIsDisplayed()
+            onNode(current).assertIsFocused().performKeyInput { pressKey(Key.F3) }
+            onNodeWithText("4 of 10 · Disk").assertIsDisplayed()
+            onNodeWithText("Fold 2 of 5").assertIsDisplayed()
+            capture("position-preview")
+            previousFold().performClick()
+            onNodeWithText("Fold 1 of 5").assertIsDisplayed()
+            previousFold().performClick()
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
+            onNodeWithText("10 of 10 · Disk line\u00A061 · Folded").assertIsDisplayed()
+            capture("position-last")
+            onNode(current).assertIsFocused().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.F3) } }
+            onNodeWithText("Fold 1 of 5").assertIsDisplayed()
+            onNodeWithText("1 of 10 · Editor line\u00A03 · Folded").assertIsDisplayed()
+            capture("position-wrap")
+        }
+
+    @Test
+    fun exposingTheSelectedLineShowsOnlyTheRemainingFoldCount() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show last 5")[1].performClick()
+            onNodeWithText("8 of 8 · Disk").assertIsDisplayed()
+            onNodeWithText("2 matching folds").assertIsDisplayed()
+            capture("position-exposed")
+            onNodeWithText("Reset section").performClick()
+            onNodeWithText("Fold 2 of 2").assertIsDisplayed()
+            capture("position-reset")
+        }
+
+    @Test
+    fun openingASectionDropsItFromTheTotalAndClosingItRestoresTheOrdinal() =
+        runComposeUiTest {
+            show()
+            countLabel(2).performMouseInput { click() }
+            onNodeWithText("1 of 8 · Editor").assertIsDisplayed()
+            onNodeWithText("1 matching fold").assertIsDisplayed()
+            capture("position-single")
+            onNodeWithText("Hide 8 unchanged lines").performClick()
+            onNodeWithText("Fold 1 of 2").assertIsDisplayed()
+            capture("position-restored")
         }
 }
