@@ -185,6 +185,7 @@ public fun AgentPerspective(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
+    LaunchedEffect(viewModel) { viewModel.loadAgents() }
     val state by viewModel.state.collectAsState()
     AgentSurfaceContent(
         state = state,
@@ -223,6 +224,7 @@ public fun AgentToolWindow(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
 ) {
+    LaunchedEffect(viewModel) { viewModel.loadAgents() }
     val state by viewModel.state.collectAsState()
     AgentSurfaceContent(
         state = state,

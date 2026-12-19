@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.projectUserData
+import su.kidoz.jetaprog.app.agent.scanAgentCatalog
 import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.DotNetTools
@@ -996,6 +997,7 @@ public class ProjectSession(
             checkout = AgentCheckout.MAIN,
             worktreeLauncher = worktreeLauncher,
             onWorktreeReady = { tree -> agentHostSlot?.attach(tree) },
+            discoverCatalog = ::scanAgentCatalog,
             agentChoice = agentChoice,
         ).also { it.observeEditorAvailability(editorViewModel.state) }
 
@@ -1259,7 +1261,7 @@ public class ProjectSession(
         )
 
         // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
-        val sqlCompletionProvider = SqlDatabaseCompletionProvider { databaseViewModel.state.value }
+        val sqlCompletionProvider = SqlDatabaseCompletionProvider(databaseViewModel::ensureProfiles)
         SqlDatabaseCompletionProvider.SUPPORTED_LANGUAGES.forEach { sqlLanguageId ->
             languageRegistry.registerCompletionProvider(
                 languageId = sqlLanguageId,
@@ -1807,7 +1809,8 @@ public class ProjectSession(
                 if (outcome.imported > 0) agentHostSlot?.showMain()
                 outcome
             },
-            agentChoice = AgentChoice(agentChoice.launch),
+            discoverCatalog = ::scanAgentCatalog,
+            agentChoice = agentChoice.forWorktree(),
             remembersAgentChoice = false,
         ).also { agent ->
             agent.observeEditorAvailability(editorViewModel.state)

@@ -141,7 +141,9 @@ public data class DatabaseState(
     /** Operation to retry for a password error on the selected profile. */
     val authRetryAction: PendingDatabaseAction? = null,
     /** Whether profiles are being loaded from disk. */
-    val isLoadingProfiles: Boolean = true,
+    val isLoadingProfiles: Boolean = false,
+    /** True after a successful read, including a file with no saved connections. */
+    val profilesLoaded: Boolean = false,
     /** Status of the in-dialog draft connection test. */
     val dialogTestState: ConnectionTestState = ConnectionTestState.Idle,
     /** Active on-demand password prompt, or null when closed. */
@@ -361,11 +363,19 @@ public class DatabaseViewModel(
     private var consoleSequence: Int = 0
     private var lastRetrySql: String? = null
 
-    init {
-        dispatch(DatabaseIntent.LoadProfiles)
-    }
+    /** Shares the first profile read between visible database tools, SQL completion and user actions. */
+    internal suspend fun ensureProfiles(): DatabaseState =
+        withIntentLock {
+            if (!currentState.profilesLoaded) loadProfiles()
+            currentState
+        }
 
     override suspend fun handleIntent(intent: DatabaseIntent) {
+        // A direct command may arrive before the first panel opens. Never save over an unread store.
+        if (intent != DatabaseIntent.LoadProfiles && !currentState.profilesLoaded) {
+            loadProfiles()
+            if (!currentState.profilesLoaded) return
+        }
         when (intent) {
             DatabaseIntent.LoadProfiles -> {
                 loadProfiles()
@@ -490,8 +500,15 @@ public class DatabaseViewModel(
     }
 
     private suspend fun loadProfiles() {
-        profileStore
-            .load()
+        updateState { copy(isLoadingProfiles = true) }
+        val result =
+            try {
+                profileStore.load()
+            } catch (cancelled: CancellationException) {
+                updateState { copy(isLoadingProfiles = false) }
+                throw cancelled
+            }
+        result
             .onSuccess { loaded ->
                 val profiles = loaded.sortedBy { it.name.lowercase() }
                 val cachedCredentials =
@@ -506,6 +523,7 @@ public class DatabaseViewModel(
                             selectedProfileId?.takeIf { id -> profiles.any { it.id == id } }
                                 ?: profiles.firstOrNull()?.id,
                         profilesWithCredential = cachedCredentials,
+                        profilesLoaded = true,
                         isLoadingProfiles = false,
                         error = null,
                         isAuthError = false,

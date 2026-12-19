@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -156,6 +157,157 @@ class AgentSwitchTest {
         mainDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun aHiddenSessionPreservesItsChoiceAndOnlyScansWhenShown() =
+        runTest {
+            val prefs = "${projectUserData("/proj").path}/agent-prefs.json"
+            files[prefs] = """{"agentId":"grok","modelId":"saved-model"}"""
+            var scans = 0
+            val configs = mutableListOf<StdioAgentConfig>()
+            val vm =
+                viewModel(configs = configs, scan = {
+                    scans++
+                    scanCatalog()
+                })
+            vm.awaitInitialization()
+            vm.dispatch(AgentIntent.DockToToolWindow)
+            vm.dispatch(AgentIntent.SetComposerInput("draft"))
+            runCurrent()
+            assertEquals(0, scans)
+            assertEquals("grok", jsonAgentId(files.getValue(prefs)))
+            assertTrue(files.getValue(prefs).contains("saved-model"))
+            assertTrue(
+                vm.state.value.agentMenu
+                    .isEmpty(),
+            )
+
+            vm.loadAgents()
+            vm.loadAgents()
+            assertEquals(1, scans)
+            assertEquals(
+                "grok",
+                vm.state.value.agent
+                    ?.id,
+            )
+            assertEquals(
+                listOf("grok"),
+                vm.state.value.availableAgents
+                    .map { it.id },
+            )
+            assertTrue(configs.isEmpty())
+            vm.dispatch(AgentIntent.RefreshAgents)
+            runCurrent()
+            assertEquals(2, scans)
+            assertEquals("draft", vm.state.value.composerInput)
+            assertTrue(configs.isEmpty())
+        }
+
+    @Test
+    fun anEmptyScanIsCachedUntilRefresh() =
+        runTest {
+            var scans = 0
+            val vm =
+                viewModel(scan = {
+                    scans++
+                    if (scans == 1) emptyList() else scanCatalog()
+                })
+            vm.loadAgents()
+            vm.loadAgents()
+            assertEquals(1, scans)
+            vm.dispatch(AgentIntent.RefreshAgents)
+            runCurrent()
+            assertEquals(2, scans)
+            val installed = vm.state.value.availableAgents
+            assertEquals("grok", installed.single().id)
+        }
+
+    @Test
+    fun aWindowOpeningAndFirstPromptShareTheSameScan() =
+        runTest {
+            val ready = CompletableDeferred<Unit>()
+            var scans = 0
+            val configs = mutableListOf<StdioAgentConfig>()
+            val vm =
+                viewModel(configs = configs, scan = {
+                    scans++
+                    ready.await()
+                    scanCatalog()
+                })
+            launch { vm.loadAgents() }
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("Build it"))
+            runCurrent()
+            assertTrue(configs.isEmpty())
+            ready.complete(Unit)
+            runCurrent()
+            assertEquals(1, scans)
+            assertEquals(grokLaunch().command, configs.single().command)
+        }
+
+    @Test
+    fun aWorktreeCanUseTheSavedChoiceBeforeMainDiscoversAnything() =
+        runTest {
+            files["${projectUserData("/proj").path}/agent-prefs.json"] = """{"agentId":"grok"}"""
+            val choice = AgentChoice(legacyClaudeLaunch())
+            val main = viewModel(choice = choice, scan = { error("Main must stay idle") })
+            main.awaitInitialization()
+            val configs = mutableListOf<StdioAgentConfig>()
+            val linked =
+                viewModel(
+                    projectPath = "/wt",
+                    configs = configs,
+                    choice = choice.forWorktree(),
+                    remembers = false,
+                    installed = listOf(claudeLaunch(), grokLaunch()),
+                )
+            linked.dispatch(AgentIntent.Send("Build it"))
+            runCurrent()
+            assertEquals(grokLaunch().command, configs.single().command)
+            assertTrue(
+                main.state.value.agentMenu
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun aSavedTranscriptWaitsForDiscoveryAndKeepsItsOwnAgent() =
+        runTest {
+            files["/proj/.jetaprog/agent-navigation.json"] = """{"selectedRecordId":"kimi"}"""
+            files["${projectUserData("/proj").path}/agent-prefs.json"] = """{"agentId":"grok"}"""
+            files["${projectUserData("/proj").path}/agent-history/kimi.json"] =
+                """{"id":"kimi","title":"Kimi","savedAtEpochMillis":2,"agentSessionId":"saved","agentId":"kimi","messages":[{"role":"USER","text":"Explain"}]}"""
+            var scans = 0
+            val configs = mutableListOf<StdioAgentConfig>()
+            val vm =
+                viewModel(configs = configs, scan = {
+                    scans++
+                    scanCatalog()
+                })
+            vm.awaitInitialization()
+            assertEquals(0, scans)
+            assertEquals(
+                "kimi",
+                vm.state.value.agent
+                    ?.id,
+            )
+            assertEquals(SessionRestoration.Pending, vm.state.value.restoration)
+            vm.loadAgents()
+            assertEquals(1, scans)
+            assertEquals("Kimi is not installed.", vm.state.value.agentNotice)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            assertTrue(configs.isEmpty())
+            vm.dispatch(AgentIntent.NewChat)
+            runCurrent()
+            assertEquals(
+                "grok",
+                vm.state.value.agent
+                    ?.id,
+            )
+            assertNull(vm.state.value.agentNotice)
+            assertTrue(configs.isEmpty())
+        }
 
     @Test
     fun anIdleChatArchivesAndReconnectsOnTheChosenAgent() =
@@ -590,8 +742,9 @@ class AgentSwitchTest {
     private fun viewModel(
         projectPath: String = "/proj",
         configs: MutableList<StdioAgentConfig> = mutableListOf(),
-        installed: List<AgentLaunch>,
+        installed: List<AgentLaunch>? = null,
         catalog: List<AgentCatalogEntry> = emptyList(),
+        scan: suspend () -> List<AgentCatalogEntry> = { catalog },
         choice: AgentChoice = AgentChoice(legacyClaudeLaunch()),
         remembers: Boolean = true,
         transport: SwitchTransport? = null,
@@ -608,8 +761,8 @@ class AgentSwitchTest {
                     transports?.add(created)
                 }
             },
-            discoverAgents = { installed },
-            discoverCatalog = { catalog },
+            discoverAgents = installed?.let { launches -> { launches } },
+            discoverCatalog = scan,
             agentChoice = choice,
             onAgentSwitch = onSwitch,
             remembersAgentChoice = remembers,

@@ -122,13 +122,12 @@ import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.agentLabel
 import su.kidoz.jetaprog.app.agent.agentUnavailableNotice
 import su.kidoz.jetaprog.app.agent.checkpointNotice
-import su.kidoz.jetaprog.app.agent.defaultLaunch
 import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
-import su.kidoz.jetaprog.app.agent.discoverInstalledAgents
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
 import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.formatTerminalCommand
+import su.kidoz.jetaprog.app.agent.installedLaunches
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
@@ -279,9 +278,9 @@ import java.util.concurrent.ConcurrentHashMap
  * @param worktreeLauncher Creates the linked checkout for `/worktree`. Null refuses the command.
  * @param onWorktreeReady Tells the host to show the second session. Called again to switch back to it.
  * @param onBringBack Copies this worktree's files into the main checkout. Null refuses `/bring`.
- * @param discoverAgents Finds installed agents. The default reads this machine and starts no process.
+ * @param discoverAgents Optional override for installed launches. By default these come from the same catalog scan.
  * @param discoverCatalog Reads every catalog row, including agents that cannot launch yet.
- * @param agentChoice The agent a new chat launches. Shared with the linked worktree session.
+ * @param agentChoice The agent a new chat launches. Linked worktrees inherit the initial choice.
  * @param onAgentSwitch Tells the other checkout to adopt [AgentLaunch]. Returns a notice to refuse
  *   the change, or null when this chat may switch.
  * @param remembersAgentChoice When true, the selected agent is saved as the project default.
@@ -310,8 +309,8 @@ public class AgentSessionViewModel(
     private val worktreeLauncher: AgentWorktreeLauncher? = null,
     private val onWorktreeReady: (AgentWorktree) -> Unit = {},
     private val onBringBack: (suspend (List<AgentBroughtChange>) -> AgentBringOutcome)? = null,
-    private val discoverAgents: () -> List<AgentLaunch> = { discoverInstalledAgents() },
-    private val discoverCatalog: () -> List<AgentCatalogEntry> = { discoverAgentCatalog() },
+    private val discoverAgents: (() -> List<AgentLaunch>)? = null,
+    private val discoverCatalog: suspend () -> List<AgentCatalogEntry> = { discoverAgentCatalog() },
     private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch(defaultAgentCommand)),
     private val onAgentSwitch: (suspend (AgentLaunch) -> String?)? = null,
     private val remembersAgentChoice: Boolean = true,
@@ -331,7 +330,13 @@ public class AgentSessionViewModel(
     private val fallbackLaunch = legacyClaudeLaunch(defaultAgentCommand)
     private var activeLaunch: AgentLaunch = agentChoice.launch
     private var chosenAgentId: String? = null
-    private var installedAgents: List<AgentLaunch> = emptyList()
+
+    private data class AgentCatalog(
+        val installed: List<AgentLaunch>,
+        val entries: List<AgentCatalogEntry>,
+    )
+
+    private var agents: AgentCatalog? = null
     private val prefsStore = AgentPrefsStore(fileSystem, projectPath)
     private val historyStore = AgentHistoryStore(fileSystem, projectPath)
     private val navigationStore = AgentNavigationStore(fileSystem, projectPath)
@@ -487,27 +492,24 @@ public class AgentSessionViewModel(
             val legacyOwner = prefs.agentId?.takeIf { it.isNotBlank() } ?: CLAUDE_AGENT_ID
             val legacyModel = prefs.modelId
             if (legacyModel != null) modelIds.putIfAbsent(legacyOwner, legacyModel)
-            val installed = discoverAgents()
             if (remembersAgentChoice) {
-                val preferred = defaultLaunch(prefs.agentId, installed, fallbackLaunch)
-                agentChoice.launch = preferred
-                activeLaunch = preferred
-                chosenAgentId = preferred.id
-            } else {
-                activeLaunch = agentChoice.launch
+                chosenAgentId = prefs.agentId
+                agentChoice.prefer(prefs.agentId)
             }
-            publishAgents(installed)
+            val savedChat = _state.value.sessionHistory.firstOrNull { it.id == recordId }
+            val displayId =
+                if (savedChat != null) {
+                    savedChat.agentId?.takeIf { it.isNotBlank() } ?: CLAUDE_AGENT_ID
+                } else {
+                    chosenAgentId
+                }
             _state.update {
                 it.copy(
                     permissions = prefs.permissions,
                     docked = prefs.docked,
                     taskPanelVisible = prefs.taskPanelVisible,
+                    agent = displayId?.let { id -> AgentOption(id, agentLabel(id)) },
                 )
-            }
-            if (_state.value.restoration == SessionRestoration.Pending) {
-                _state.value.sessionHistory
-                    .firstOrNull { it.id == recordId }
-                    ?.let { prepareRestoredAgent(it) }
             }
             prefsLoaded.complete(prefs)
             navigationLoaded.complete(Unit)
@@ -561,7 +563,6 @@ public class AgentSessionViewModel(
                 sendMutex.withLock {
                     prefsLoaded.await()
                     if (_state.value.restoration == SessionRestoration.Pending) return@withLock
-                    publishAgents(discoverAgents())
                     if (ensureConnected() && _state.value.restoration !is SessionRestoration.TranscriptOnly) {
                         client?.let { ensureSession(it) }
                     }
@@ -894,8 +895,7 @@ public class AgentSessionViewModel(
             }
 
             AgentIntent.RefreshAgents -> {
-                prefsLoaded.await()
-                publishAgents(discoverAgents())
+                sendMutex.withLock { catalog(refresh = true) }
             }
 
             is AgentIntent.ReportAgentInstallCopy -> {
@@ -1251,11 +1251,10 @@ public class AgentSessionViewModel(
 
     private suspend fun selectAgent(agentId: String) {
         prefsLoaded.await()
-        val installed = discoverAgents()
-        val catalog = discoverCatalog()
-        publishAgents(installed, catalog)
-        val launch = installed.firstOrNull { it.id == agentId } ?: claudeAdapterFallback(agentId, catalog) ?: return
-        if (launch == activeLaunch) {
+        val menu = catalog(refresh = true)
+        val launch =
+            menu.installed.firstOrNull { it.id == agentId } ?: claudeAdapterFallback(agentId, menu.entries) ?: return
+        if (launch == activeLaunch && _state.value.agent?.id == launch.id) {
             _state.update { it.copy(agentNotice = null) }
             return
         }
@@ -1317,7 +1316,6 @@ public class AgentSessionViewModel(
         }
         // Changing providers carries the visible prompt into the new provider's chat.
         rememberDraft()
-        publishAgents(installedAgents)
         if (reconnect && ensureConnected()) {
             client?.let { ensureSession(it) }
         }
@@ -1326,16 +1324,23 @@ public class AgentSessionViewModel(
     /** Returns a new chat to the saved agent after a restored chat used a different one. */
     private suspend fun alignWithChosenAgent() {
         val chosen = agentChoice.launch
-        if (chosen == activeLaunch) return
-        activeLaunch = chosen
-        if (client != null) resetConnection()
+        if (chosen != activeLaunch) {
+            activeLaunch = chosen
+            if (client != null) resetConnection()
+        }
+        val display =
+            if (agents == null) {
+                chosenAgentId?.let { AgentOption(it, agentLabel(it)) }
+            } else {
+                AgentOption(chosen.id, chosen.label)
+            }
         _state.update {
             it.copy(
                 connection = if (client == null) AgentConnection.DISCONNECTED else it.connection,
-                agent = AgentOption(chosen.id, chosen.label),
+                agent = display,
+                agentNotice = null,
             )
         }
-        publishAgents(installedAgents)
     }
 
     /**
@@ -1345,10 +1350,8 @@ public class AgentSessionViewModel(
      * message cannot resume the chat on a different agent.
      */
     private suspend fun prepareRestoredAgent(record: AgentSessionRecord): Boolean {
-        val installed = discoverAgents()
-        val target = restoredLaunch(record.agentId, installed, fallbackLaunch)
+        val target = restoredLaunch(record.agentId, catalog(refresh = true).installed, fallbackLaunch)
         if (target == null) {
-            publishAgents(installed)
             if (client != null) resetConnection()
             val notice = agentUnavailableNotice(agentLabel(record.agentId))
             _state.update {
@@ -1363,23 +1366,51 @@ public class AgentSessionViewModel(
             if (client != null) resetConnection()
             activeLaunch = target
         }
-        publishAgents(installed)
-        _state.update { it.copy(agentNotice = null) }
+        _state.update { it.copy(agent = AgentOption(target.id, target.label), agentNotice = null) }
         return true
     }
 
-    private fun publishAgents(
-        installed: List<AgentLaunch>,
-        catalog: List<AgentCatalogEntry> = discoverCatalog(),
-    ) {
-        installedAgents = installed
+    /** Populate either Agent surface without starting a transport or resuming a saved conversation. */
+    internal suspend fun loadAgents() {
+        navigationLoaded.await()
+        sendMutex.withLock { catalog() }
+    }
+
+    /** Called under sendMutex so the first connection and a window opening share one scan. */
+    private suspend fun catalog(refresh: Boolean = false): AgentCatalog {
+        if (!refresh) agents?.let { return it }
+        val entries = discoverCatalog()
+        val installed = discoverAgents?.invoke() ?: entries.installedLaunches()
+        if (agents == null) {
+            activeLaunch = agentChoice.resolve(installed)
+            if (remembersAgentChoice) chosenAgentId = activeLaunch.id
+        }
+        val pending =
+            if (_state.value.restoration == SessionRestoration.Pending) {
+                _state.value.sessionHistory.firstOrNull { it.id == recordId }
+            } else {
+                null
+            }
+        var notice: String? = null
+        if (pending != null) {
+            val target = restoredLaunch(pending.agentId, installed, fallbackLaunch)
+            if (target == null) {
+                notice = agentUnavailableNotice(agentLabel(pending.agentId))
+            } else {
+                activeLaunch = target
+            }
+        }
+        val result = AgentCatalog(installed, entries)
+        agents = result
         _state.update {
             it.copy(
                 availableAgents = installed.map { launch -> AgentOption(launch.id, launch.label) },
-                agentMenu = catalog.map { entry -> entry.toMenuRow() },
-                agent = AgentOption(activeLaunch.id, activeLaunch.label),
+                agentMenu = entries.map { entry -> entry.toMenuRow() },
+                agent = if (notice == null) AgentOption(activeLaunch.id, activeLaunch.label) else it.agent,
+                agentNotice = if (pending != null) notice else it.agentNotice,
             )
         }
+        return result
     }
 
     /** The npx Claude adapter, when the catalog row is the selectable fallback. */
@@ -1415,6 +1446,7 @@ public class AgentSessionViewModel(
             val current = client
             if (current != null && current.isOpen && _state.value.connection == AgentConnection.CONNECTED) return true
             if (current != null) resetConnection()
+            catalog()
             if (activeLaunch.command.isEmpty()) {
                 _state.update { it.copy(connection = AgentConnection.ERROR, error = "No agent command configured") }
                 return false
@@ -3375,6 +3407,7 @@ public class AgentSessionViewModel(
         }
         applyDraft(_state.value.taskNavigation.newChatDraft)
         rememberDraft()
+        alignWithChosenAgent()
     }
 
     /**

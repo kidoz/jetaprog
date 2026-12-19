@@ -14,7 +14,7 @@ import su.kidoz.jetaprog.plugins.api.services.TextDocument
  * and dialect keywords/types/functions for PostgreSQL and StarRocks.
  */
 public class SqlDatabaseCompletionProvider(
-    private val stateProvider: () -> DatabaseState,
+    private val stateProvider: suspend () -> DatabaseState,
 ) : CompletionProvider {
     override suspend fun provideCompletionItems(
         document: TextDocument,

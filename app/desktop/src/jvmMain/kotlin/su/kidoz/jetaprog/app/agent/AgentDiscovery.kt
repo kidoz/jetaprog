@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.agent
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import java.io.File
 
@@ -77,13 +79,36 @@ public data class AgentLaunch(
 )
 
 /**
- * The agent a new chat uses. The main checkout and its worktree share one instance.
+ * The agent a new chat uses. A linked checkout can inherit the choice before discovery.
  */
 public class AgentChoice(
     launch: AgentLaunch,
 ) {
-    /** Launch used the next time a chat connects on the saved choice. */
+    private class Preference(
+        val id: String?,
+    )
+
+    private var pending: Preference? = null
+
+    /** Last resolved launch, or the configured fallback before discovery. */
     public var launch: AgentLaunch = launch
+        set(value) {
+            pending = null
+            field = value
+        }
+
+    /** Preserve the preference while the project opens without looking for executables. */
+    internal fun prefer(id: String?) {
+        pending = Preference(id)
+    }
+
+    /** A worktree may open before Main has ever shown the agent menu. */
+    internal fun forWorktree(): AgentChoice = AgentChoice(launch).also { it.pending = pending }
+
+    internal fun resolve(installed: List<AgentLaunch>): AgentLaunch {
+        pending?.let { launch = defaultLaunch(it.id, installed, launch) }
+        return launch
+    }
 }
 
 /**
@@ -120,6 +145,15 @@ public data class AgentCatalogEntry(
     val warning: Boolean = false,
 )
 
+/** Desktop discovery may touch network-mounted directories on the search path. */
+internal suspend fun scanAgentCatalog(): List<AgentCatalogEntry> =
+    withContext(Dispatchers.IO) {
+        discoverAgentCatalog()
+    }
+
+internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
+    mapNotNull { entry -> if (entry.countsAsInstalled) entry.launch else null }
+
 /**
  * Agents whose launch files exist.
  *
@@ -134,9 +168,7 @@ internal fun discoverInstalledAgents(
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
     zcodeBin: String? = System.getenv("ZCODE_BIN"),
 ): List<AgentLaunch> =
-    discoverAgentCatalog(path, pathSeparator, extraDirectories, fileExists, zcodeBin).mapNotNull { entry ->
-        if (entry.countsAsInstalled) entry.launch else null
-    }
+    discoverAgentCatalog(path, pathSeparator, extraDirectories, fileExists, zcodeBin).installedLaunches()
 
 /**
  * Claude, Codex, Grok, Kimi, and ZCode, in that order, with a detail for every row.

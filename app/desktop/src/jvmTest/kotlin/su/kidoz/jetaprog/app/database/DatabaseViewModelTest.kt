@@ -1,8 +1,11 @@
 package su.kidoz.jetaprog.app.database
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -44,6 +47,97 @@ import kotlin.test.assertTrue
 
 internal class DatabaseViewModelTest {
     @Test
+    fun `idle session skips profiles and caches even an empty first read`() =
+        runBlocking {
+            val store = InMemoryProfileStore(emptyList())
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), FakeExecutionService())
+            withContext(Dispatchers.Main) { Unit }
+            assertFalse(vm.state.value.isLoadingProfiles)
+            assertFalse(vm.state.value.profilesLoaded)
+            assertEquals(0, store.reads)
+
+            assertTrue(vm.ensureProfiles().profilesLoaded)
+            vm.ensureProfiles()
+            assertEquals(1, store.reads)
+            val added = DatabaseConnectionProfile.create()
+            store.save(listOf(added))
+            assertEquals(added, vm.perform(DatabaseIntent.LoadProfiles).selectedProfile)
+            assertEquals(2, store.reads)
+            vm.dispose()
+        }
+
+    @Test
+    fun `first SQL completion shares a read with the panel and uses the saved dialect`() =
+        runBlocking {
+            val saved = DatabaseConnectionProfile.create(DatabaseDialect.STARROCKS)
+            val release = CompletableDeferred<Unit>()
+            val store = InMemoryProfileStore(listOf(saved)) { release.await() }
+            val service =
+                FakeExecutionService(
+                    onTest = { _, _ -> error("Completion must not test a connection") },
+                    onIntrospect = { _, _, _ -> error("Completion must not fetch schema metadata") },
+                    onExecute = { _, _, _, _ -> error("Completion must not run a query") },
+                )
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
+            val provider = SqlDatabaseCompletionProvider(vm::ensureProfiles)
+            val editor = EditorState(content = "BUC", languageId = LanguageId.SQL)
+            val completion =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    provider.provideCompletionItems(
+                        TextDocumentAdapter(editor),
+                        TextPosition(0, 3),
+                        CompletionContext(CompletionTriggerKind.Invoked),
+                    )
+                }
+            assertTrue(vm.state.value.isLoadingProfiles)
+            val panel = async(start = CoroutineStart.UNDISPATCHED) { vm.ensureProfiles() }
+            assertFalse(panel.isCompleted)
+            release.complete(Unit)
+            assertTrue(completion.await().items.any { it.label == "BUCKETS" })
+            assertEquals(saved, panel.await().selectedProfile)
+            assertEquals(1, store.reads)
+            vm.dispose()
+        }
+
+    @Test
+    fun `cancelled profile read leaves a later request free to retry`() =
+        runBlocking {
+            val release = CompletableDeferred<Unit>()
+            val store = InMemoryProfileStore(emptyList()) { release.await() }
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), FakeExecutionService())
+            val first = launch(start = CoroutineStart.UNDISPATCHED) { vm.ensureProfiles() }
+            first.cancelAndJoin()
+            assertFalse(vm.state.value.isLoadingProfiles)
+            assertFalse(vm.state.value.profilesLoaded)
+            assertNull(vm.state.value.error)
+            release.complete(Unit)
+            assertTrue(vm.ensureProfiles().profilesLoaded)
+            assertEquals(2, store.reads)
+            vm.dispose()
+        }
+
+    @Test
+    fun `a direct save cannot overwrite profiles when the first read fails`() =
+        runBlocking {
+            val existing = DatabaseConnectionProfile.create().copy(name = "Existing")
+            val added = DatabaseConnectionProfile.create().copy(name = "New", username = "postgres")
+            val store = InMemoryProfileStore(listOf(existing))
+            store.readFailure = IllegalStateException("Profile file unavailable")
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), FakeExecutionService())
+            val save = DatabaseIntent.SaveProfile(added, credential = null)
+            val failed = vm.perform(save)
+            assertEquals("Profile file unavailable", failed.error)
+            assertFalse(failed.isLoadingProfiles)
+            assertFalse(failed.profilesLoaded)
+            store.readFailure = null
+            val retried = vm.perform(save)
+            assertEquals(listOf(existing, added), retried.profiles)
+            assertNull(retried.error)
+            assertEquals(2, store.reads)
+            vm.dispose()
+        }
+
+    @Test
     fun `preserves cached schemas when switching between PostgreSQL and StarRocks profiles`() =
         runBlocking {
             val pgProfile =
@@ -78,7 +172,6 @@ internal class DatabaseViewModelTest {
                     },
                 )
             val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
 
             vm.dispatch(DatabaseIntent.SelectProfile(pgProfile.id))
             vm.dispatch(DatabaseIntent.RefreshSchema)
@@ -103,7 +196,6 @@ internal class DatabaseViewModelTest {
                     onTest = { _, _ -> DatabaseConnectionInfo("StarRocks", "3.3.0", "StarRocks JDBC") },
                 )
             val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
             val draft = DatabaseConnectionProfile.create(DatabaseDialect.STARROCKS).copy(username = "root")
 
             vm.dispatch(DatabaseIntent.TestProfileDraft(draft, DatabaseCredential.Empty))
@@ -145,7 +237,6 @@ internal class DatabaseViewModelTest {
                 )
             val vm =
                 DatabaseViewModel(InMemoryProfileStore(listOf(pgProfile)), SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
 
             vm.dispatch(DatabaseIntent.TestConnection)
             awaitCondition { vm.state.value.pendingPasswordPrompt != null }
@@ -202,7 +293,6 @@ internal class DatabaseViewModelTest {
                 )
             val vm =
                 DatabaseViewModel(InMemoryProfileStore(listOf(srProfile)), SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
 
             val schema = DatabaseSchema("default_catalog", "sales", emptyList())
             val table = DatabaseTable("orders", "TABLE", listOf(DatabaseColumn("id", "BIGINT", false, 1)))
@@ -263,7 +353,6 @@ internal class DatabaseViewModelTest {
                     SessionDatabaseCredentialStore(),
                     FakeExecutionService(),
                 )
-            awaitCondition { !vm.state.value.isLoadingProfiles }
 
             var consoleEffect: DatabaseEffect.OpenSqlConsole? = null
             val collector =
@@ -368,7 +457,6 @@ internal class DatabaseViewModelTest {
                     DatabaseQueryResult(emptyList(), emptyList(), 1L, 1L, false, emptyList())
                 }
             val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
             vm.perform(DatabaseIntent.UpdateRowLimit(100))
             vm.perform(DatabaseIntent.ExplainQuery)
             awaitCondition { vm.state.value.pendingPasswordPrompt != null }
@@ -405,7 +493,6 @@ internal class DatabaseViewModelTest {
                     DatabaseQueryResult(emptyList(), emptyList(), affected, 1L, false, emptyList())
                 }
             val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
             vm.perform(DatabaseIntent.ExecuteSql("missing", "deleted"))
             assertNotNull(vm.state.value.error)
             assertNull(vm.state.value.queryContext)
@@ -444,7 +531,6 @@ internal class DatabaseViewModelTest {
                 }
             val profiles = InMemoryProfileStore(listOf(first, second))
             val vm = DatabaseViewModel(profiles, SessionDatabaseCredentialStore(), service)
-            awaitCondition { !vm.state.value.isLoadingProfiles }
             vm.perform(DatabaseIntent.ExecuteSql("SELECT 1", first.id))
             vm.perform(DatabaseIntent.SelectProfile(second.id))
             release.complete(Unit)
@@ -479,10 +565,19 @@ internal class DatabaseViewModelTest {
 
 private class InMemoryProfileStore(
     initial: List<DatabaseConnectionProfile>,
+    private val beforeRead: suspend () -> Unit = {},
 ) : DatabaseProfileStore {
     private var profiles = initial
+    var reads = 0
+        private set
+    var readFailure: Throwable? = null
 
-    override suspend fun load(): Result<List<DatabaseConnectionProfile>> = Result.success(profiles)
+    override suspend fun load(): Result<List<DatabaseConnectionProfile>> {
+        reads++
+        beforeRead()
+        readFailure?.let { return Result.failure(it) }
+        return Result.success(profiles)
+    }
 
     override suspend fun save(profiles: List<DatabaseConnectionProfile>): Result<Unit> {
         this.profiles = profiles

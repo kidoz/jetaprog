@@ -4,7 +4,8 @@
 virtual environments.** On macOS, the median heap cost of keeping a C#
 solution open beside 2,048 dependency files fell from 727 to about 272 KiB.
 Project startup also defers the list of closed agent worktrees until the
-Agent window is visible.
+Agent window is visible. The IDE searches for agent executables and reads
+database profiles independently, when each feature is first used.
 
 ## How project watching works
 
@@ -138,24 +139,55 @@ startup calls in one trial per case before and after the change.
 The source edit still triggered a refresh in both locations. These are
 process counts. The probe did not measure a startup time improvement.
 
+## Agent executable discovery
+
+The [agent model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionViewModel.kt)
+reads saved preferences, drafts and the selected transcript during startup.
+It can show the saved agent's name and pass the preference to a linked
+checkout without searching the filesystem.
+
+Opening either [Agent view](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/agent/AgentSurface.kt)
+or requesting a connection triggers the first [executable search](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/AgentDiscovery.kt).
+One scan runs on the I/O dispatcher and supplies both the menu and the list
+of installed agents. Each checkout caches its own result, including an empty
+one. Opening the picker, selecting an agent or explicitly resuming a saved
+chat checks for changes. Displaying a saved chat leaves its connection closed.
+
+[AgentSwitchTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSwitchTest.kt)
+counts calls to a test catalog. A hidden session makes zero calls. A window
+opening at the same time as the first prompt makes one. The C# startup
+benchmark also checks that the agent menu and installed list remain empty.
+
+## Database profiles
+
+Opening a project with the database tools hidden and no active SQL tab
+leaves `database-connections.json` unread. The [Database window, query results panel and SQL editor toolbar](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/MainScreen.kt)
+request profiles when shown. Direct database commands and [SQL completion](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/database/SqlDatabaseCompletionProvider.kt)
+can also request them. The first completion uses the saved dialect even if
+the Database window has never opened. Suggestions use cached schema metadata
+without opening a JDBC connection.
+
+The [database model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/database/DatabaseViewModel.kt)
+serializes the read with profile edits. Concurrent requests share a successful
+read, including an empty result. An explicit reload reads the file again.
+If the initial read fails, a save stops before it can replace existing
+profiles. The next request retries the read.
+
+[DatabaseViewModelTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/database/DatabaseViewModelTest.kt)
+checks read counts, cancellation, recovery and first-use dialect selection.
+The startup benchmark checks that profile loading stays idle across project opens.
+
 ## Other work that starts without an editor tab
 
-1. **Agent discovery and database profiles.** The [agent model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionViewModel.kt)
-   restores preferences and [searches for installed commands](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/AgentDiscovery.kt).
-   [Database initialization](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/database/DatabaseViewModel.kt)
-   loads local connection profiles. These are candidates for shared or deferred
-   reads if larger profiles or slow search paths prove expensive. Preserve saved
-   chat selection and SQL completion. Neither initialization path needs to launch
-   an agent or connect to a database.
-2. **Lightweight objects and observers.** The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
-   constructs terminal and Kotlin analysis objects. The empty-project histogram
-   contained those objects but no Kotlin compiler environment. The
-   [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
-   wakes every ten seconds with default settings and skips heap checks when no
-   index is resident. The command palette's lazy getter is read during shutdown
-   even in a headless session. These are lower priorities than the watcher.
-   The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
-   starts by design so clients can connect before the first edit.
+The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+constructs terminal and Kotlin analysis objects. The empty-project histogram
+contained those objects but no Kotlin compiler environment. The
+[index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
+wakes every ten seconds with default settings and skips heap checks when no
+index is resident. The command palette's lazy getter is read during shutdown
+even in a headless session. These are lower priorities than the watcher.
+The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
+starts by design so clients can connect before the first edit.
 
 ## Baseline measurements on 19 December 2026
 

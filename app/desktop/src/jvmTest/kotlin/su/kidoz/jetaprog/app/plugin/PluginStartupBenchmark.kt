@@ -89,6 +89,10 @@ internal suspend fun JetaProgApplication.measureStartup(
 }
 
 internal suspend fun ProjectSession.assertIdleStartup() {
+    val database = databaseViewModel.state.value
+    assertFalse(database.isLoadingProfiles || database.profilesLoaded, "Unexpected database profile read on startup")
+    val agent = agentSessionViewModel.state.value
+    assertTrue(agent.agentMenu.isEmpty() && agent.availableAgents.isEmpty(), "Unexpected agent discovery on startup")
     assertNull(pythonTools.value)
     assertFalse(languageRegistry.hasLspServer("python"))
     val report = pluginReports.first()

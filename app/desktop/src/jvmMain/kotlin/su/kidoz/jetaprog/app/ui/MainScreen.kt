@@ -1837,6 +1837,7 @@ private fun MainScreenContent(
                                 }
 
                                 ActivityBarItem.DATABASE -> {
+                                    LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
                                     DatabaseToolWindow(
                                         state = databaseState,
                                         dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
@@ -2105,6 +2106,7 @@ private fun MainScreenContent(
                             }
 
                             if (activeUri != null && isSqlDocument(activeUri, workspace.languageId)) {
+                                LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
                                 DatabaseConsoleBar(
                                     databaseState = databaseState,
                                     attachedProfile = attachedSqlProfile,
@@ -2614,6 +2616,7 @@ private fun MainScreenContent(
                             }
 
                             BottomTab.DATABASE -> {
+                                LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
                                 DatabaseQueryResultsPanel(
                                     state = databaseState,
                                     dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
