@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.command
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
@@ -8,6 +9,8 @@ import su.kidoz.jetaprog.plugins.runtime.services.CommandServiceImpl
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -64,10 +67,14 @@ class CommandPaletteIntegrationTest {
                     executeCommand = { id -> commandService.executeCommand(id) },
                 )
 
-            val output = commandService.executeCommand("cpp.build")
+            val opened = viewModel.perform(CommandPaletteIntent.Show)
+            val state = viewModel.perform(CommandPaletteIntent.Execute(opened.results.single()))
+            val effect = assertIs<CommandPaletteEffect.CommandSucceeded>(viewModel.effects.first())
 
+            assertFalse(state.isVisible)
+            assertTrue(state.results.isEmpty())
             assertEquals(emptyList<Any?>(), invokedWith)
-            assertTrue(output.toString().contains("SUCCESS"))
+            assertTrue(effect.output.contains("SUCCESS"))
             viewModel.dispose()
         }
 }

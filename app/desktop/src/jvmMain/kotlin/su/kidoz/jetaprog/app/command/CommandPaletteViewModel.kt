@@ -26,7 +26,7 @@ public class CommandPaletteViewModel(
     override suspend fun handleIntent(intent: CommandPaletteIntent) {
         when (intent) {
             is CommandPaletteIntent.Show -> show()
-            is CommandPaletteIntent.Hide -> updateState { CommandPaletteState() }
+            is CommandPaletteIntent.Hide -> hide()
             is CommandPaletteIntent.QueryChanged -> applyQuery(intent.query)
             is CommandPaletteIntent.Execute -> execute(intent.command)
         }
@@ -40,6 +40,11 @@ public class CommandPaletteViewModel(
         }
     }
 
+    private fun hide(runningCommandId: String? = null) {
+        catalog = emptyList()
+        updateState { CommandPaletteState(runningCommandId = runningCommandId) }
+    }
+
     private fun applyQuery(query: String) {
         updateState {
             copy(query = query, results = CommandCatalog.filter(catalog, query))
@@ -49,7 +54,7 @@ public class CommandPaletteViewModel(
     private suspend fun execute(command: PaletteCommand) {
         // Close immediately: a build command can run for minutes and the palette
         // should not sit on top of the editor while it does.
-        updateState { CommandPaletteState(runningCommandId = command.id) }
+        hide(runningCommandId = command.id)
 
         val result =
             runCatching { executeCommand(command.id) }

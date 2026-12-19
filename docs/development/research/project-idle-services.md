@@ -177,6 +177,23 @@ profiles. The next request retries the read.
 checks read counts, cancellation, recovery and first-use dialect selection.
 The startup benchmark checks that profile loading stays idle across project opens.
 
+## Command palette
+
+The [project session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+creates its command palette when a shortcut, menu or other action opens it.
+The main screen observes whether the model exists. Ordinary keystrokes check
+only an existing model, and closing an unused project skips palette disposal.
+
+The [palette](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/command/CommandPaletteViewModel.kt)
+rebuilds its catalog from registered commands and plugin manifests each time
+it opens. Closing the popup releases the catalog. The model stays available
+until project shutdown so the [host](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/command/CommandPaletteHost.kt)
+can report the result of a command that finishes later.
+
+[SessionFeaturesTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/SessionFeaturesTest.kt)
+covers ordinary keys, shortcut overrides, command removal and project shutdown.
+The startup benchmark checks for an unused palette before and after each close.
+
 ## Other work that starts without an editor tab
 
 The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
@@ -184,8 +201,7 @@ constructs terminal and Kotlin analysis objects. The empty-project histogram
 contained those objects but no Kotlin compiler environment. The
 [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
 wakes every ten seconds with default settings and skips heap checks when no
-index is resident. The command palette's lazy getter is read during shutdown
-even in a headless session. These are lower priorities than the watcher.
+index is resident. These are lower priorities than the watcher.
 The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
 starts by design so clients can connect before the first edit.
 

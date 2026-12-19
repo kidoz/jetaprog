@@ -16,9 +16,12 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlinx.coroutines.CompletableDeferred
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteState
+import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.command.PaletteCommand
+import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import kotlin.test.Test
@@ -37,6 +40,39 @@ class CommandPaletteUiTest {
             onNodeWithText("Build project").assertIsDisplayed().performClick()
             runOnIdle { assertEquals(listOf<CommandPaletteIntent>(CommandPaletteIntent.Execute(build)), intents) }
             onNodeWithTag("palette").saveUiArtifacts("command-palette-dark")
+        }
+
+    @Test
+    fun hiddenPaletteStillReportsTheResultOfARunningCommand() =
+        runComposeUiTest {
+            val result = CompletableDeferred<String>()
+            val notifications = NotificationCenter()
+            val model =
+                CommandPaletteViewModel(
+                    listCommandIds = { listOf("sample.delayedCommand") },
+                    listManifests = { emptyList() },
+                    executeCommand = { result.await() },
+                )
+            try {
+                setContent {
+                    JetaProgTheme(darkTheme = true) {
+                        CommandPaletteHost(model, notifications, emptyMap(), {})
+                    }
+                }
+                model.dispatch(CommandPaletteIntent.Show)
+                model.dispatch(CommandPaletteIntent.QueryChanged("delayedCommand"))
+                waitUntil(timeoutMillis = 5000) { model.state.value.query == "delayedCommand" }
+                onNodeWithText("Delayed Command").assertIsDisplayed().performClick()
+                waitUntil(timeoutMillis = 5000) { model.state.value.runningCommandId != null }
+                onNode(hasSetTextAction()).assertDoesNotExist()
+                result.complete("Build complete")
+                waitUntil(timeoutMillis = 5000) { notifications.notifications.value.isNotEmpty() }
+                val messages = notifications.notifications.value
+                assertEquals("Build complete", messages.single().message)
+            } finally {
+                result.complete("Done")
+                model.dispose()
+            }
         }
 
     @Test

@@ -1,10 +1,17 @@
 package su.kidoz.jetaprog.app
 
+import androidx.compose.ui.input.key.Key
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import su.kidoz.jetaprog.app.command.CommandPaletteIntent
+import su.kidoz.jetaprog.app.keymap.CommandActions
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.keyDown
+import su.kidoz.jetaprog.app.keymap.keyUp
 import su.kidoz.jetaprog.app.plugin.createSolution
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
@@ -45,6 +52,55 @@ class SessionFeaturesTest {
             assertEquals(listOf("Test Explorer (idle, unloads after 2 min)"), session.loadedFeatures())
             assertNull(session.packages.current.value)
             assertSame(assertNotNull(session.packages.activate()), session.packages.current.value)
+        }
+
+    @Test
+    fun ordinaryKeysAndShutdownLeaveThePaletteUninitialized() {
+        lateinit var closed: ProjectSession
+        withProject({ it }) { session, _ ->
+            closed = session
+            assertNull(session.currentCommandPalette.value)
+            session.handleKeyEvent(keyDown(Key.A))
+            session.handleKeyEvent(keyUp(Key.A))
+            assertNull(session.currentCommandPalette.value)
+        }
+        assertNull(closed.currentCommandPalette.value)
+    }
+
+    @Test
+    fun paletteShortcutCreatesOneModelAndReopeningRefreshesCommands() =
+        runBlocking {
+            val root = Files.createTempDirectory("session-palette").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                app.keymapManager.setShortcut(CommandActions.COMMAND_PALETTE, KeyboardShortcut(Key.F7, ctrl = true))
+                val shortcut = keyDown(Key.F7, isCtrlPressed = true)
+                assertFalse(session.handleKeyEvent(shortcut, modalOpen = true))
+                assertNull(session.currentCommandPalette.value)
+
+                val registration = session.commandService.registerCommand("sample.build") { "done" }
+                assertTrue(session.handleKeyEvent(shortcut))
+                val model = assertNotNull(session.currentCommandPalette.value)
+                val opened = withTimeout(5000) { model.state.first { it.isVisible } }
+                assertTrue(opened.results.any { it.id == "sample.build" })
+                assertFalse(session.handleKeyEvent(shortcut))
+                val report = session.pluginReports.first()
+                assertTrue(report.plugins.none { it.active })
+
+                model.perform(CommandPaletteIntent.Hide)
+                registration.dispose()
+                assertTrue(session.handleKeyEvent(shortcut))
+                assertSame(model, session.currentCommandPalette.value)
+                val reopened = withTimeout(5000) { model.state.first { it.isVisible } }
+                assertTrue(reopened.results.none { it.id == "sample.build" })
+                app.closeProject()
+                assertNull(withTimeout(5000) { model.effects.firstOrNull() })
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
         }
 
     @Test

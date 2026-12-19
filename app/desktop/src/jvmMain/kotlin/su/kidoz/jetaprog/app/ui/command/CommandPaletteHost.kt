@@ -64,6 +64,9 @@ public fun CommandPaletteHost(
         }
     }
 
+    // A command can finish after the popup closes. Keep its effects collector above this guard.
+    if (!state.isVisible) return
+
     // Keep plugin commands separate, even when a plugin uses a built-in action ID.
     val actions =
         remember(canToggleBreakpoint) {

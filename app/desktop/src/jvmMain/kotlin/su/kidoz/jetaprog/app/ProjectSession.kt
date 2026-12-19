@@ -527,9 +527,12 @@ public class ProjectSession(
      */
     public val navigationViewModel: NavigationViewModel = NavigationViewModel(navigationService)
 
-    /**
-     * Drives the command palette over the commands registered by the active plugins.
-     */
+    private val palette = MutableStateFlow<CommandPaletteViewModel?>(null)
+
+    /** Observing the palette must not create it on startup or on an unrelated key press. */
+    internal val currentCommandPalette = palette.asStateFlow()
+
+    /** The first request creates the palette. Later requests reuse it and refresh its commands. */
     public val commandPaletteViewModel: CommandPaletteViewModel by lazy {
         CommandPaletteViewModel(
             listCommandIds = { commandService.getCommands() },
@@ -537,7 +540,7 @@ public class ProjectSession(
                 pluginManager.manifests
             },
             executeCommand = { id -> commandService.executeCommand(id) },
-        )
+        ).also { palette.value = it }
     }
 
     // ========================================================================
@@ -1425,7 +1428,10 @@ public class ProjectSession(
                 navState.isUsagesPopupVisible ||
                 navState.hierarchy != null ||
                 navState.isRecentFilesVisible ||
-                commandPaletteViewModel.state.value.isVisible
+                palette.value
+                    ?.state
+                    ?.value
+                    ?.isVisible == true
         if (modalOpen || popupOpen) {
             keymapManager.sequence.reset()
             if (event.type == KeyEventType.KeyUp) ideActions.onKeyEvent(event)
@@ -1887,7 +1893,7 @@ public class ProjectSession(
         kotlinSemanticAnalyzer.dispose()
         languageRegistry.shutdown()
         editorViewModel.dispose()
-        commandPaletteViewModel.dispose()
+        palette.value?.dispose()
         terminalViewModel.dispose()
         textSearchViewModel.dispose()
         gitViewModel.dispose()
@@ -1902,6 +1908,7 @@ public class ProjectSession(
 
     override fun dispose() {
         keymapManager.sequence.reset()
+        palette.value?.dispose()
         tests.dispose()
         packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()

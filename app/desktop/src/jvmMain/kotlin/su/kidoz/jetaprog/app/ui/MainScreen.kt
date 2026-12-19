@@ -2851,14 +2851,18 @@ private fun MainScreenContent(
             projectPath = currentProjectPath,
         )
 
-        // Command palette over everything the active plugins registered.
-        CommandPaletteHost(
-            shortcuts = shortcuts,
-            performIdeAction = performIdeAction,
-            canToggleBreakpoint = lineCommands.toggleBreakpoint != null,
-            viewModel = session.commandPaletteViewModel,
-            notificationCenter = notificationCenter,
-        )
+        key(session) {
+            val palette by session.currentCommandPalette.collectAsState()
+            palette?.let { model ->
+                CommandPaletteHost(
+                    shortcuts = shortcuts,
+                    performIdeAction = performIdeAction,
+                    canToggleBreakpoint = lineCommands.toggleBreakpoint != null,
+                    viewModel = model,
+                    notificationCenter = notificationCenter,
+                )
+            }
+        }
 
         // Plugin modal requests (input box, quick pick) and the toast overlay —
         // last children so they sit above everything except modals.
