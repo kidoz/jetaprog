@@ -278,10 +278,12 @@ to pin or unpin the selected row. Pinned expressions appear first, including
 in search results. Unpinning moves an expression to the top of the recent list.
 Neither action runs the expression.
 
-Use the arrows beside a pin or select it and press **Alt+Up** or **Alt+Down**
-(**⌥↑** or **⌥↓** on macOS) to swap it with the previous or next visible pin.
-When you filter the list, hidden pins keep their positions. The order lasts
-for the current debug session. Moving a pin never evaluates the expression.
+Drag a pin by its left handle and drop it on another pin to move it to that
+position. Hold near the top or bottom edge to scroll. Drop outside the pins
+to cancel. To move one position, use the arrows beside a pin or press
+**Alt+Up** or **Alt+Down** (**⌥↑** or **⌥↓** on macOS). When you filter
+the list, hidden pins keep their positions. The order lasts for the current
+debug session. Moving a pin never evaluates the expression.
 
 History keeps pins and up to 20 recent unpinned expressions, including failed
 attempts, in memory for the current debug session. Click **Remove from history**

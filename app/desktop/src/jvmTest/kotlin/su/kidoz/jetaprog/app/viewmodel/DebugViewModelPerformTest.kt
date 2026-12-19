@@ -483,6 +483,39 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun draggingAPinShiftsOnlyVisiblePinsAndRejectsStaleOrInvalidDrops() =
+        runTest {
+            val model = evaluationModel()
+            coEvery { session.quickEvaluate(any(), 1) } returns Result.success(EvaluateResponseBody("42"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate())
+                val original = listOf("data.First", "hidden", "data.Next", "data.Last")
+                for (expression in original.reversed()) {
+                    model.perform(DebugIntent.EvaluateExpression(expression))
+                    model.perform(DebugIntent.SetEvaluationHistoryPinned(expression, true))
+                }
+                model.perform(DebugIntent.EvaluateExpression("data.Recent"))
+                val saved = model.perform(DebugIntent.AddWatch("data.Recent"))
+                val visible = listOf("data.First", "data.Next", "data.Last")
+                val drop = DebugIntent.MovePinnedEvaluation("data.First", "data.Last", visible)
+                val moved = model.perform(drop)
+                val reordered = listOf("data.Next", "hidden", "data.Last", "data.First")
+                assertEquals(saved.copy(pinnedEvaluationHistory = reordered), moved)
+                assertEquals(moved, model.perform(drop))
+                assertEquals(moved, model.perform(drop.copy(visiblePins = reordered, target = "data.First")))
+                assertEquals(moved, model.perform(drop.copy(visiblePins = reordered, target = "data.Recent")))
+                assertEquals(moved, model.perform(drop.copy(visiblePins = reordered + "data.Recent")))
+                val restore = DebugIntent.MovePinnedEvaluation("data.First", "data.Next", reordered - "hidden")
+                assertEquals(saved, model.perform(restore))
+                coVerify(exactly = 5) { session.quickEvaluate(any(), any()) }
+                coVerify(exactly = 0) { session.evaluateWatch(any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun swappingVisiblePinsKeepsHiddenPositionsAndIgnoresStaleMovesWithoutEvaluating() =
         runTest {
             val model = evaluationModel()

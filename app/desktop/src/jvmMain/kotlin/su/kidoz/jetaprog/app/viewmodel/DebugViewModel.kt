@@ -267,6 +267,10 @@ public class DebugViewModel internal constructor(
                 }
             }
 
+            is DebugIntent.MovePinnedEvaluation -> {
+                _state.update { it.movePinnedEvaluation(intent) }
+            }
+
             is DebugIntent.RemoveEvaluationHistoryEntry -> {
                 _state.update {
                     it.copy(
@@ -664,6 +668,20 @@ public class DebugViewModel internal constructor(
 
     private fun DebugUiState.recentWith(expression: String): List<String> =
         (listOf(expression) + (evaluationHistory - expression)).take(EVALUATION_HISTORY_LIMIT)
+
+    private fun DebugUiState.movePinnedEvaluation(move: DebugIntent.MovePinnedEvaluation): DebugUiState {
+        val visible = move.visiblePins
+        val from = visible.indexOf(move.expression)
+        val to = visible.indexOf(move.target)
+        if (from < 0 || to < 0 || from == to) return this
+
+        // Reject stale drops and rewrite only the slots occupied by the filtered pins.
+        val included = visible.toSet()
+        if (pinnedEvaluationHistory.filter { it in included } != visible) return this
+        val reordered = visible.toMutableList().apply { add(to, removeAt(from)) }.iterator()
+        val pins = pinnedEvaluationHistory.map { if (it in included) reordered.next() else it }
+        return copy(pinnedEvaluationHistory = pins)
+    }
 
     private fun DebugUiState.setHistoryPinned(
         expression: String,

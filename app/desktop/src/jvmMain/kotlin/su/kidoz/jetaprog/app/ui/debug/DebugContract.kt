@@ -313,6 +313,13 @@ public sealed interface DebugIntent {
         val later: String,
     ) : DebugIntent
 
+    /** Move [expression] to the position of [target] within the displayed order of [visiblePins]. */
+    public data class MovePinnedEvaluation(
+        val expression: String,
+        val target: String,
+        val visiblePins: List<String>,
+    ) : DebugIntent
+
     /** Remove one exact expression from session history without changing the open evaluation. */
     public data class RemoveEvaluationHistoryEntry(
         val expression: String,

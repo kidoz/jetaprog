@@ -353,6 +353,8 @@ private fun ExpressionHistoryPopup(
     ) {
         val colors = LocalIntelliJColors.current
         val selected = rows.indexOf(selection)
+        var draggedPin by remember { mutableStateOf<String?>(null) }
+        val highlighted = draggedPin?.let { HistoryRow.Expression(it) } ?: selection
         val list = rememberLazyListState()
         val shortcut = removeHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         val pinShortcut = pinHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
@@ -372,7 +374,20 @@ private fun ExpressionHistoryPopup(
                 inputModifier = Modifier.focusRequester(search).semantics { contentDescription = "Search history" },
                 modifier = Modifier.padding(Spacing.sm.dp),
             )
-            LazyColumn(state = list) {
+            LazyColumn(
+                state = list,
+                modifier =
+                    Modifier.debugListDrag(
+                        list,
+                        visiblePins,
+                        lastDropIndex = visiblePins.lastIndex,
+                        onDragSource = { draggedPin = it },
+                    ) { source, target ->
+                        selection = HistoryRow.Expression(source)
+                        search.requestFocus()
+                        dispatch(DebugIntent.MovePinnedEvaluation(source, target, visiblePins))
+                    },
+            ) {
                 if (matches.isEmpty()) {
                     item {
                         Text(
@@ -382,42 +397,54 @@ private fun ExpressionHistoryPopup(
                         )
                     }
                 }
-                itemsIndexed(matches, key = { _, entry -> entry.text }) { index, entry ->
-                    val expression = entry.text
-                    PopupListRow(selected = selection == entry, onClick = { activate(entry) }) {
-                        Text(
-                            expression,
-                            modifier = Modifier.weight(1f),
-                            color = colors.textPrimary,
-                            fontFamily = JetaProgFonts.codeFont,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val pinned = index in visiblePins.indices
-                        if (pinned && visiblePins.size > 1) {
-                            PinMoveButtons(expression, index, visiblePins.lastIndex, ::movePin)
+                itemsIndexed(
+                    matches,
+                    key = { index, entry ->
+                        if (index in visiblePins.indices) {
+                            DebugDragKey(entry.text)
+                        } else {
+                            entry.text
                         }
-                        val action = if (pinned) "Unpin" else "Pin"
-                        ToolWindowButton(
-                            if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
-                            { togglePin(entry) },
-                            "$action $expression",
-                            tint = if (pinned) colors.accent else colors.iconDefault,
-                            tooltipText = "$action expression ($pinShortcut)",
-                        )
-                        ToolWindowButton(
-                            Icons.Default.Close,
-                            { removeEntry(entry) },
-                            "Remove $expression from history",
-                            tooltipText = "Remove from history ($shortcut)",
-                        )
+                    },
+                ) { index, entry ->
+                    val expression = entry.text
+                    val pinned = index in visiblePins.indices
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (pinned && visiblePins.size > 1) DebugDragHandle("Reorder pin $expression")
+                        PopupListRow(selected = highlighted == entry, onClick = { activate(entry) }) {
+                            Text(
+                                expression,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textPrimary,
+                                fontFamily = JetaProgFonts.codeFont,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (pinned && visiblePins.size > 1) {
+                                PinMoveButtons(expression, index, visiblePins.lastIndex, ::movePin)
+                            }
+                            val action = if (pinned) "Unpin" else "Pin"
+                            ToolWindowButton(
+                                if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                                { togglePin(entry) },
+                                "$action $expression",
+                                tint = if (pinned) colors.accent else colors.iconDefault,
+                                tooltipText = "$action expression ($pinShortcut)",
+                            )
+                            ToolWindowButton(
+                                Icons.Default.Close,
+                                { removeEntry(entry) },
+                                "Remove $expression from history",
+                                tooltipText = "Remove from history ($shortcut)",
+                            )
+                        }
                     }
                 }
                 itemsIndexed(actions) { index, action ->
                     if (index == 0) {
                         HorizontalDivider(Modifier.padding(vertical = Spacing.xs.dp), color = colors.divider)
                     }
-                    PopupListRow(selected = selection == action, onClick = { activate(action) }) {
+                    PopupListRow(selected = highlighted == action, onClick = { activate(action) }) {
                         Text(action.label, color = colors.textPrimary)
                     }
                 }

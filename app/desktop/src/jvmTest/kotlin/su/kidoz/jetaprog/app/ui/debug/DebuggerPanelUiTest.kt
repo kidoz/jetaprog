@@ -19,12 +19,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -448,6 +450,119 @@ class DebuggerPanelUiTest {
             search.performKeyInput { pressKey(Key.Escape) }
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
             assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun draggingFilteredPinsCommitsOnDropAndPreservesSearchSelectionAndDraft() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val pins = mutableStateOf(listOf("data.First", "hidden", "data.Next", "data.Last"))
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.MovePinnedEvaluation) {
+                    pins.value = listOf("data.Next", "hidden", "data.Last", "data.First")
+                }
+            }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        dispatch,
+                        emptySet(),
+                        history = listOf("data.Recent"),
+                        pins = pins.value,
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            onNodeWithContentDescription("Expression history").performClick()
+            val search = onNodeWithContentDescription("Search history")
+            search.performTextReplacement("DATA")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("data.Recent")))
+            val handle = onNodeWithContentDescription("Reorder pin data.First")
+            val source = handle.fetchSemanticsNode().boundsInRoot.center
+            val target = onNodeWithText("data.Last").fetchSemanticsNode().boundsInRoot.center
+            onNodeWithContentDescription("Reorder pin data.Recent").assertDoesNotExist()
+            handle.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center + (target - source))
+            }
+            waitForIdle()
+            assertEquals(emptyList(), commands)
+            onNodeWithText("data.First").assertIsSelected()
+            onNodeWithText("data.Next").assertIsNotSelected()
+            popup.saveUiArtifacts("history-drag-dark")
+            handle.performMouseInput { release() }
+            waitForIdle()
+            val visible = listOf("data.First", "data.Next", "data.Last")
+            assertEquals(DebugIntent.MovePinnedEvaluation("data.First", "data.Last", visible), commands.single())
+            search.assertIsFocused().assertTextEquals("DATA")
+            onNodeWithText("data.First").assertIsSelected()
+            onNodeWithContentDescription("Move pin data.First down").assertIsNotEnabled()
+            dark.value = false
+            popup.saveUiArtifacts("history-drag-light")
+            search.performTextReplacement("First")
+            handle.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
+            assertEquals(1, commands.size)
+        }
+
+    @Test
+    fun pinDragIgnoresClicksAndDropsOutsidePinsAndScrollsToTheLastPin() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val pins = mutableStateOf(listOf("p0", "p1"))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        commands::add,
+                        emptySet(),
+                        history = listOf("recent"),
+                        pins = pins.value,
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            onNodeWithContentDescription("Expression history").performClick()
+            val list = onNode(hasScrollToIndexAction())
+            val grip = onNodeWithContentDescription("Reorder pin p0")
+            onNodeWithContentDescription("Search history").performKeyInput { pressKey(Key.DirectionDown) }
+            for (target in listOf("p0", "recent", "Clear Unpinned History", "Clear All History")) {
+                val origin = grip.fetchSemanticsNode().boundsInRoot.center
+                val end = onNodeWithText(target).fetchSemanticsNode().boundsInRoot.center
+                grip.performMouseInput {
+                    updatePointerTo(center)
+                    press()
+                    moveTo(center + (end - origin))
+                    release()
+                }
+            }
+            grip.performMouseInput {
+                updatePointerTo(center)
+                press()
+                release()
+                press()
+                moveTo(center.copy(x = -center.x))
+                release()
+            }
+            waitForIdle()
+            assertEquals(emptyList(), commands)
+            onNodeWithText("p1").assertIsSelected()
+            pins.value = List(25) { "p$it" }
+            val start = grip.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+            list.performMouseInput {
+                updatePointerTo(start)
+                press()
+                moveTo(bottomCenter)
+            }
+            mainClock.advanceTimeBy(2_000)
+            onNodeWithText("p24").assertIsDisplayed()
+            list.performMouseInput { release() }
+            waitForIdle()
+            assertEquals(DebugIntent.MovePinnedEvaluation("p0", "p24", pins.value), commands.single())
         }
 
     @Test
