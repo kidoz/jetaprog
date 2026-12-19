@@ -78,6 +78,38 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun editorTogglePreservesConditionsUntilExplicitRemoval() =
+        runTest {
+            val service = DebugService(mockk<ProcessExecutor>(relaxed = true), scope)
+            val model = DebugViewModel(service, "/proj", mockk<FileSystem>(relaxed = true))
+            try {
+                val file = "/proj/Checkout.cs"
+                val toggle = DebugIntent.ToggleLineBreakpoint(file, 7)
+                val edit = DebugIntent.SetBreakpointCondition(file, 7, " count > 10 ")
+                val added = model.perform(edit).breakpoints.single()
+                assertEquals("count > 10", added.condition)
+                assertEquals(added.copy(enabled = false), model.perform(toggle).breakpoints.single())
+                assertEquals(added, model.perform(toggle).breakpoints.single())
+                model.perform(DebugIntent.SetBreakpointsMuted(true))
+                model.perform(DebugIntent.SetBreakpointEnabled(added.id, false))
+                assertEquals(added, model.perform(toggle).breakpoints.single())
+                assertTrue(model.state.value.breakpointsMuted)
+                assertTrue(model.perform(DebugIntent.RemoveBreakpoint(added.id)).breakpoints.isEmpty())
+                assertTrue(model.perform(DebugIntent.RemoveBreakpoint(added.id)).breakpoints.isEmpty())
+                model.perform(toggle)
+                model.perform(edit)
+                val cleared = model.perform(edit.copy(condition = " "))
+                assertNull(cleared.breakpoints.single().condition)
+                assertTrue(model.perform(toggle).breakpoints.isEmpty())
+                model.perform(edit)
+                assertTrue(model.perform(DebugIntent.ToggleBreakpoint(file, 7)).breakpoints.isEmpty())
+            } finally {
+                model.dispose()
+                service.dispose()
+            }
+        }
+
+    @Test
     fun expansionIsCycleSafeAndFailuresAreRetryable() {
         val root = DapVariable("node", "Node", variablesReference = 9)
         val tree = DebugVariables(listOf(root))

@@ -173,7 +173,7 @@ public fun DebugSidePanel(
                         CallStack(state, dispatch, onOpenLocation)
                     }
                 }
-                BreakpointsSection(state, dispatch, onShowBreakpoints, Modifier.heightIn(max = cap))
+                BreakpointsSection(state, dispatch, onShowBreakpoints, onOpenLocation, Modifier.heightIn(max = cap))
             }
         }
     }
@@ -407,11 +407,15 @@ private fun CallStack(
     }
 }
 
+private val DebugUiState.canMuteBreakpoints: Boolean
+    get() = breakpointsMuted || breakpoints.isNotEmpty() || dotNetExceptions.isNotEmpty()
+
 @Composable
 private fun BreakpointsSection(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     onShowBreakpoints: (() -> Unit)?,
+    onOpenLocation: ((SourceLocation) -> Unit)?,
     modifier: Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -426,7 +430,7 @@ private fun BreakpointsSection(
                 Icons.Default.DoNotDisturbOn,
                 { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
                 if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
-                enabled = state.breakpoints.isNotEmpty() || state.dotNetExceptions.isNotEmpty(),
+                enabled = state.canMuteBreakpoints,
                 tint =
                     if (state.breakpointsMuted) {
                         LocalIntelliJColors.current.warning
@@ -455,7 +459,10 @@ private fun BreakpointsSection(
                         modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                     )
                 }
-                items(state.breakpoints, key = { it.id }) { bp -> BreakpointRow(bp, dispatch) }
+                items(state.breakpoints, key = { it.id }) { bp ->
+                    val mark = bp.mark(state.status != DebugStatus.TERMINATED, state.breakpointsMuted)
+                    BreakpointRow(bp, mark, dispatch, onOpenLocation)
+                }
             }
         }
     }
@@ -464,42 +471,40 @@ private fun BreakpointsSection(
 @Composable
 private fun BreakpointRow(
     bp: BreakpointView,
+    mark: BreakpointMark,
     dispatch: (DebugIntent) -> Unit,
+    onOpenLocation: ((SourceLocation) -> Unit)?,
 ) {
+    val colors = LocalIntelliJColors.current
+    val action = if (bp.enabled) "Disable" else "Enable"
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = 5.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp + 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(if (bp.enabled) LocalIntelliJColors.current.breakpointRed else Color.Transparent)
-                    .border(
-                        1.5.dp,
-                        if (bp.enabled) {
-                            LocalIntelliJColors.current.breakpointRed
-                        } else {
-                            LocalIntelliJColors.current.textMuted
-                        },
-                        CircleShape,
-                    ).clickable { dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled)) },
-        )
-        Column {
+                    .size(Spacing.xl.dp)
+                    .semantics { contentDescription = "$action breakpoint at ${bp.where}" }
+                    .clickable { dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            BreakpointMarker(mark, bp.condition != null)
+        }
+        val navigate =
+            if (onOpenLocation != null) {
+                Modifier.clickable { onOpenLocation(SourceLocation(bp.file, bp.line)) }
+            } else {
+                Modifier
+            }
+        Column(Modifier.weight(1f).then(navigate)) {
+            Text(bp.where, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1)
             Text(
-                bp.where,
-                color =
-                    if (bp.enabled) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        LocalIntelliJColors.current.activityBarForeground
-                    },
-                fontSize = 12.sp,
-                maxLines = 1,
+                bp.description(mark),
+                color = if (mark == BreakpointMark.UNVERIFIED) colors.warning else colors.textSecondary,
+                fontSize = 11.sp,
             )
-            bp.condition?.let { Text("if $it", color = LocalIntelliJColors.current.debugVarName, fontSize = 11.sp) }
         }
     }
 }
@@ -653,7 +658,7 @@ private fun DebugToolbar(
             ToolbarButton(
                 Icons.Default.DoNotDisturbOn,
                 if (state.breakpointsMuted) "Unmute breakpoints" else "Mute breakpoints",
-                enabled = state.breakpoints.isNotEmpty() || state.dotNetExceptions.isNotEmpty(),
+                enabled = state.canMuteBreakpoints,
                 tint =
                     if (state.breakpointsMuted) {
                         LocalIntelliJColors.current.warning
@@ -1435,6 +1440,8 @@ internal fun BreakpointEditor(
             }
             items(state.breakpoints, key = { it.id }) { current ->
                 val bp = edits[current.id] ?: current
+                val live = state.status != DebugStatus.TERMINATED
+                val mark = current.copy(enabled = bp.enabled).mark(live, state.breakpointsMuted)
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IntelliJCheckbox(
@@ -1443,10 +1450,10 @@ internal fun BreakpointEditor(
                             label = bp.where,
                             modifier = Modifier.weight(1f),
                         )
-                        if (state.hasSession) {
+                        if (live || state.breakpointsMuted) {
                             Text(
-                                if (current.verified) "Verified" else "Unverified",
-                                color = if (current.verified) colors.success else colors.textMuted,
+                                mark.label,
+                                color = if (mark == BreakpointMark.VERIFIED) colors.success else colors.textMuted,
                             )
                         }
                     }
@@ -1460,7 +1467,9 @@ internal fun BreakpointEditor(
                     } else {
                         bp.condition?.let { Text("if $it", color = colors.debugVarName) }
                     }
-                    if (!current.verified) current.message?.let { Text(it, color = colors.textSecondary) }
+                    if (mark == BreakpointMark.UNVERIFIED) {
+                        current.message?.let { Text(it, color = colors.textSecondary) }
+                    }
                 }
             }
         }

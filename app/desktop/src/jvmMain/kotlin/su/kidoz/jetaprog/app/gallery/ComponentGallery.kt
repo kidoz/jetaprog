@@ -67,6 +67,8 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.panels.Avatar
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -394,6 +396,9 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             ToolWindowHeaderSample()
         }
 
+        GallerySection("Editor · Breakpoint markers") {
+            BreakpointMarkerSample()
+        }
         GallerySection("Tool windows · Diagnostics") {
             DiagnosticListSample()
         }
@@ -692,5 +697,17 @@ internal fun ProjectOpeningSample() {
             accentIndex = 0,
             onIntent = {},
         )
+    }
+}
+
+@Composable
+internal fun BreakpointMarkerSample() {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
+        BreakpointMark.entries.forEach { mark ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BreakpointMarker(mark, conditional = mark == BreakpointMark.VERIFIED)
+                Text(if (mark == BreakpointMark.VERIFIED) "Verified with condition" else mark.label)
+            }
+        }
     }
 }

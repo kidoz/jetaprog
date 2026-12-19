@@ -12,6 +12,7 @@ import su.kidoz.jetaprog.app.ui.components.MenuEntry
 
 /** The Code menu uses the active editor's handlers, including its current fold projection. */
 internal class EditorLineCommands {
+    var toggleBreakpoint: (() -> Unit)? by mutableStateOf(null)
     var entries: List<MenuEntry> by mutableStateOf(emptyList())
 }
 
@@ -23,12 +24,15 @@ internal fun BindEditorLineCommands(
     duplicate: () -> Unit,
     comment: (() -> Unit)? = null,
     enabled: Boolean = true,
+    toggleBreakpoint: (() -> Unit)? = null,
 ) {
     val menu = LocalEditorLineCommands.current ?: return
     val currentDelete by rememberUpdatedState(delete)
     val currentDuplicate by rememberUpdatedState(duplicate)
     val currentComment by rememberUpdatedState(comment)
-    DisposableEffect(menu, comment != null, enabled) {
+    val currentToggle by rememberUpdatedState(toggleBreakpoint)
+    DisposableEffect(menu, comment != null, enabled, toggleBreakpoint != null) {
+        if (enabled && toggleBreakpoint != null) menu.toggleBreakpoint = { currentToggle?.invoke() }
         menu.entries =
             buildList {
                 add(MenuEntry("Delete Line", shortcutLabel(Key.Y), enabled) { currentDelete() })
@@ -41,6 +45,9 @@ internal fun BindEditorLineCommands(
                     )
                 }
             }
-        onDispose { menu.entries = emptyList() }
+        onDispose {
+            menu.entries = emptyList()
+            menu.toggleBreakpoint = null
+        }
     }
 }

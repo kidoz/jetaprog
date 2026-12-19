@@ -145,11 +145,20 @@ To run the live integration tests with both SDKs installed, set
 
 #### C# breakpoints
 
-Click the gutter next to a C# statement, then open **View breakpoints** in
-the debugger. Enter a Boolean expression such as `count > 10` in the condition
-field. Clear it to stop on every hit. **Apply** saves changes for this project
-and updates the current session. If netcoredbg pauses on an invalid condition,
-open **View breakpoints** to read the error and correct the expression.
+Click to the left of a line number or use **Run → Toggle Line Breakpoint**
+(**Ctrl+F8**, **⌘F8** on macOS) at the caret. Click again to remove a plain
+breakpoint. The column stays available when line numbers are hidden.
+
+Right-click the gutter and choose **Add Conditional Breakpoint…** or **Edit
+Condition…**. Enter a C# expression such as `count > 10` and choose **Apply**.
+Clear the field to stop on every hit. Clicking a conditional marker disables
+or re-enables it without losing the expression. Right-click and choose
+**Remove Breakpoint** to delete it.
+
+A gray ring means disabled. A slash means muted. During debugging, hover
+over a red ring with a center dot to read why the adapter could not verify
+the breakpoint. Open **View Breakpoints…** to review all project breakpoints
+or correct a condition rejected by netcoredbg.
 
 Under **.NET exceptions**, select **All thrown exceptions** to pause even when
 a catch block handles an exception, or **User-unhandled exceptions** to pause

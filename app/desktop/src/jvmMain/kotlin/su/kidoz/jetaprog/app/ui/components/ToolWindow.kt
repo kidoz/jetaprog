@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupPositionProvider
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -104,6 +105,7 @@ internal fun ToolWindowTooltip(
     text: String,
     beside: Boolean = false,
     enabled: Boolean = true,
+    positionProvider: PopupPositionProvider? = null,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -118,7 +120,7 @@ internal fun ToolWindowTooltip(
     }
     val side = if (beside) TooltipAnchorPosition.End else TooltipAnchorPosition.Above
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(side),
+        positionProvider = positionProvider ?: TooltipDefaults.rememberTooltipPositionProvider(side),
         modifier = Modifier.onFocusChanged { focused = it.hasFocus }.focusGroup(),
         focusable = false,
         enableUserInput = enabled,

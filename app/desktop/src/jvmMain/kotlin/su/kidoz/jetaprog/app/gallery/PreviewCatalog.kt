@@ -408,3 +408,10 @@ private fun DiagnosticListPreview() {
 private fun ProjectOpeningPreview() {
     JetaProgTheme { ProjectOpeningSample() }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun BreakpointMarkerPreview() {
+    JetaProgTheme { BreakpointMarkerSample() }
+}

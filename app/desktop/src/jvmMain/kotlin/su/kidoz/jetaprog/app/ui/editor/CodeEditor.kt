@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
+import su.kidoz.jetaprog.app.ui.components.opensContextMenu
 import su.kidoz.jetaprog.app.ui.debug.debugPreview
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -894,6 +895,18 @@ public fun CodeEditor(
         )
     }
 
+    val controls = debug?.breakpoints?.takeIf { preview == null }
+    var markerMenu by remember(documentKey, preview) { mutableStateOf<Int?>(null) }
+    var editCondition by remember(documentKey) { mutableStateOf(false) }
+    var breakpointHeld by remember(documentKey) { mutableStateOf(false) }
+
+    fun openMarkerMenu(line: Int) {
+        editCondition = false
+        markerMenu = line
+    }
+
+    fun caretLine(): Int = documentLines.lineOfOffset(textFieldValue.selection.end) + 1
+
     // Read by the content area's pointer handling, which outlives recompositions.
     val wordWrapEnabled = settings.wordWrap
     val inspectLocals = debug?.quickEvaluate != null && debug.executionLine != null && preview == null
@@ -960,7 +973,7 @@ public fun CodeEditor(
 
             Row(modifier = Modifier.fillMaxSize()) {
                 // Line numbers gutter
-                if (settings.showLineNumbers) {
+                if (settings.showLineNumbers || debug != null) {
                     LineNumbers(
                         lineCount = documentLines.displayLineCount,
                         currentLine = state.currentLine,
@@ -970,7 +983,10 @@ public fun CodeEditor(
                         testTargets = testTargets,
                         onTest = onTest,
                         executionLine = debug?.executionLine,
-                        onToggleBreakpoint = { line -> debug?.onToggleBreakpoint?.invoke(line) },
+                        onToggleBreakpoint = debug?.onToggleBreakpoint?.takeIf { preview == null },
+                        breakpoints = controls,
+                        showNumbers = settings.showLineNumbers,
+                        onBreakpointMenu = controls?.let { ::openMarkerMenu },
                         lineChangeMarkers = state.lineChangeMarkers,
                         visibleSourceLines =
                             if (wrappedLayout == null) {
@@ -1180,6 +1196,24 @@ public fun CodeEditor(
                         )
                     }
 
+                    val menuLine = markerMenu
+                    if (menuLine != null && controls != null) {
+                        BreakpointMenu(
+                            controls,
+                            menuLine,
+                            offset = IntOffset(0, anchorPopup(TextPosition(menuLine - 1, 0), false).y),
+                            editing = editCondition,
+                            edit = {
+                                markerMenu = menuLine
+                                editCondition = true
+                            },
+                            dismiss = {
+                                markerMenu = null
+                                focusRequester.requestFocus()
+                            },
+                        )
+                    }
+
                     // Current execution line wash (debugger)
                     debug?.executionLine?.let { execLine ->
                         Box(
@@ -1334,6 +1368,7 @@ public fun CodeEditor(
                         duplicateLine,
                         commentPrefix?.let { toggleLineComment },
                         enabled = preview == null && textFieldValue.composition == null,
+                        toggleBreakpoint = controls?.let { { it.toggle(caretLine()) } },
                     )
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
@@ -1596,6 +1631,7 @@ public fun CodeEditor(
                                     .onFocusChanged {
                                         if (textFieldFocused && !it.hasFocus) {
                                             focusGeneration++
+                                            breakpointHeld = false
                                             keys.focusLost()
                                         }
                                         textFieldFocused = it.hasFocus
@@ -1610,6 +1646,23 @@ public fun CodeEditor(
                                     }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
                                     .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
+                                        if (controls != null && textFieldValue.composition == null) {
+                                            val binding = controls.shortcut
+                                            if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key == binding?.key) {
+                                                breakpointHeld = false
+                                            }
+                                            if (keyEvent.type == KeyEventType.KeyDown &&
+                                                binding?.matches(keyEvent) == true
+                                            ) {
+                                                if (!breakpointHeld) controls.toggle(caretLine())
+                                                breakpointHeld = true
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (keyEvent.opensContextMenu()) {
+                                                openMarkerMenu(caretLine())
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
                                         val stale = keys.waiting || processorValue !== textFieldValue
                                         if (stale && textFieldValue.composition == null) {
                                             keyEvent.typedCharacter()?.let { char ->
@@ -2011,7 +2064,7 @@ public fun CodeEditor(
 /**
  * Debugger decorations overlaid on the editor for the active file.
  *
- * @property breakpointLines 1-based lines that have an enabled breakpoint.
+ * @property breakpointLines 1-based lines with markers, including disabled ones when [breakpoints] is present.
  * @property executionLine The 1-based current execution line, or null when not paused here.
  * @property variableValues In-scope locals (name → value) used to render inline hints.
  * @property showInlineValues Whether end-of-line inline value hints are shown.
@@ -2035,6 +2088,8 @@ public data class EditorDebugInfo(
     val addDisabledWatch: ((String) -> Unit)? = null,
     /** Reveals an existing watch for the selected expression without evaluating it. */
     val focusWatch: ((String) -> Unit)? = null,
+    /** File-scoped marker states, actions and effective keyboard binding. */
+    val breakpoints: EditorBreakpoints? = null,
 )
 
 private const val LARGE_DOCUMENT_VERSIONS = 16

@@ -283,6 +283,32 @@ public class DebugViewModel internal constructor(
                 toggleBreakpoint(intent.file, intent.line)
             }
 
+            is DebugIntent.ToggleLineBreakpoint -> {
+                val bp = state.value.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
+                when {
+                    bp == null -> addBreakpoint(intent.file, intent.line)
+                    !bp.enabled || bp.condition != null -> setBreakpointEnabled(bp.id, !bp.enabled)
+                    else -> removeBreakpoint(bp)
+                }
+            }
+
+            is DebugIntent.RemoveBreakpoint -> {
+                val bp = state.value.breakpoints.firstOrNull { it.id == intent.id }
+                if (bp != null) removeBreakpoint(bp)
+            }
+
+            is DebugIntent.SetBreakpointCondition -> {
+                val current = state.value
+                val bp = current.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
+                val condition = intent.condition.trim().ifEmpty { null }
+                if (bp == null) {
+                    addBreakpoint(intent.file, intent.line, condition)
+                } else {
+                    val edit = bp.copy(condition = condition)
+                    applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
+                }
+            }
+
             is DebugIntent.ApplyBreakpoints -> {
                 applyBreakpoints(intent)
             }
@@ -720,20 +746,24 @@ public class DebugViewModel internal constructor(
         file: String,
         line: Int,
     ) {
-        val id = "$file:$line"
-        val existing = _state.value.breakpoints.firstOrNull { it.id == id }
-        if (existing != null) {
-            _state.update { it.copy(breakpoints = it.breakpoints.filterNot { b -> b.id == id }) }
-            active?.breakpointManager?.removeBreakpoint(file, line)
-        } else {
-            _state.update {
-                it.copy(
-                    breakpoints =
-                        it.breakpoints + BreakpointView(file, line, enabled = true, verified = false, condition = null),
-                )
-            }
-            active?.breakpointManager?.addBreakpoint(file, line, enabled = !state.value.breakpointsMuted)
-        }
+        val existing = state.value.breakpoints.firstOrNull { it.file == file && it.line == line }
+        if (existing == null) addBreakpoint(file, line) else removeBreakpoint(existing)
+    }
+
+    private suspend fun addBreakpoint(
+        file: String,
+        line: Int,
+        condition: String? = null,
+    ) {
+        val bp = BreakpointView(file, line, enabled = true, verified = false, condition = condition)
+        _state.update { it.copy(breakpoints = it.breakpoints + bp) }
+        active?.breakpointManager?.addBreakpoint(file, line, condition, enabled = !state.value.breakpointsMuted)
+        persist()
+    }
+
+    private suspend fun removeBreakpoint(bp: BreakpointView) {
+        _state.update { it.copy(breakpoints = it.breakpoints.filterNot { b -> b.id == bp.id }) }
+        active?.breakpointManager?.removeBreakpoint(bp.file, bp.line)
         persist()
     }
 

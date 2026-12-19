@@ -107,6 +107,7 @@ class KeymapManagerTest {
                 RunActions.RUN to KeyboardShortcut(Key.F10, shift = true),
                 RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
                 RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),
+                RunActions.TOGGLE_BREAKPOINT to KeyboardShortcut(Key.F8, ctrl = true),
                 ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
             )
 

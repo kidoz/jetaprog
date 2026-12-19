@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -40,15 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -80,17 +78,26 @@ public fun LineNumbers(
     onToggleFold: (FoldRegion) -> Unit = {},
     breakpointLines: Set<Int> = emptySet(),
     executionLine: Int? = null,
-    onToggleBreakpoint: (Int) -> Unit = {},
+    onToggleBreakpoint: ((Int) -> Unit)? = null,
     lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
     visibleSourceLines: List<Int> = UnfoldedLines(lineCount.coerceAtLeast(0)),
     testTargets: Map<Int, String> = emptyMap(),
     onTest: (String, Boolean) -> Unit = { _, _ -> },
+    showNumbers: Boolean = true,
+    breakpoints: EditorBreakpoints? = null,
+    onBreakpointMenu: ((Int) -> Unit)? = null,
 ) {
     // Calculate width based on number of digits
     val digits = lineCount.toString().length.coerceAtLeast(3)
     val grid = editorTextStyle()
     val digitWidth = with(LocalDensity.current) { (grid.fontSize * 0.65f).toDp() }
-    val gutterWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
+    val numberWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
+    val hasDebugger = onToggleBreakpoint != null || executionLine != null || breakpointLines.isNotEmpty()
+    val baseWidth = if (showNumbers) numberWidth else Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
+    val debugWidth = if (hasDebugger) baseWidth + Spacing.xl.dp + Dimensions.iconMd.dp else baseWidth
+    val gutterWidth = if (testTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
+    val widthPx = with(LocalDensity.current) { gutterWidth.roundToPx() }
+    val tooltipPosition = remember(widthPx) { BreakpointTooltipPosition(widthPx) }
 
     val rowPixels = with(LocalDensity.current) { grid.lineHeight.roundToPx().coerceAtLeast(1) }
     val wraps = (visibleSourceLines as? WrappedGutter)?.grid
@@ -98,7 +105,7 @@ public fun LineNumbers(
     Row(
         modifier =
             modifier
-                .width(if (testTargets.isEmpty()) gutterWidth else gutterWidth + Dimensions.iconMd.dp)
+                .width(gutterWidth)
                 .background(LocalIntelliJColors.current.gutterBackground)
                 .scrollable(scrollState, Orientation.Vertical, reverseDirection = true),
     ) {
@@ -114,73 +121,20 @@ public fun LineNumbers(
             val foldRegion = foldRegions.find { it.startLine == lineNumber }
             val background = if (isCurrentLine) LocalIntelliJColors.current.editorCaretRow else Color.Transparent
             Row(Modifier.fillMaxWidth().height(rowHeight).background(background)) {
-                Box(
-                    modifier =
-                        Modifier
-                            .width(Dimensions.iconMd.dp)
-                            .fillMaxHeight()
-                            .then(
-                                if (foldRegion != null) {
-                                    Modifier.clickable { onToggleFold(foldRegion) }
-                                } else {
-                                    val action = if (lineNumber in breakpointLines) "Remove" else "Set"
-                                    Modifier
-                                        .semantics {
-                                            contentDescription = "$action breakpoint on line $lineNumber"
-                                        }.clickable { onToggleBreakpoint(lineNumber) }
-                                },
-                            ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        foldRegion != null -> {
-                            val interactionSource = remember { MutableInteractionSource() }
-                            val isHovered by interactionSource.collectIsHoveredAsState()
-
-                            Icon(
-                                imageVector =
-                                    if (foldRegion.isFolded) {
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight
-                                    } else {
-                                        Icons.Default.KeyboardArrowDown
-                                    },
-                                contentDescription =
-                                    (if (foldRegion.isFolded) "Expand" else "Collapse") +
-                                        foldRegion.label
-                                            .takeIf { it.isNotEmpty() }
-                                            ?.let { " $it" }
-                                            .orEmpty(),
-                                tint =
-                                    if (isHovered) {
-                                        LocalIntelliJColors.current.textPrimary
-                                    } else {
-                                        LocalIntelliJColors.current.textSecondary
-                                    },
-                                modifier =
-                                    Modifier
-                                        .size(Dimensions.iconXs.dp)
-                                        .hoverable(interactionSource),
-                            )
+                if (hasDebugger) {
+                    if (onToggleBreakpoint == null) {
+                        Box(Modifier.width(Spacing.xl.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            if (lineNumber in breakpointLines) BreakpointMarker(BreakpointMark.ENABLED, false)
                         }
-
-                        lineNumber == executionLine -> {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowRightAlt,
-                                contentDescription = "Execution line",
-                                tint = LocalIntelliJColors.current.warning,
-                                modifier = Modifier.size(Dimensions.iconMd.dp),
-                            )
-                        }
-
-                        lineNumber in breakpointLines -> {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(Dimensions.breakpointDiameter.dp)
-                                        .clip(CircleShape)
-                                        .background(LocalIntelliJColors.current.breakpointRed),
-                            )
-                        }
+                    } else {
+                        BreakpointTarget(
+                            lineNumber,
+                            breakpoints,
+                            lineNumber in breakpointLines,
+                            onToggleBreakpoint,
+                            onBreakpointMenu,
+                            tooltipPosition,
+                        )
                     }
                 }
                 if (testTargets.isNotEmpty()) {
@@ -223,19 +177,34 @@ public fun LineNumbers(
                                     .background(marker.toGutterColor(LocalIntelliJColors.current)),
                         )
                     }
-                    Text(
-                        text = lineNumber.toString(),
-                        style = grid,
-                        color =
-                            if (isCurrentLine) {
-                                LocalIntelliJColors.current.lineNumberForegroundActive
-                            } else {
-                                LocalIntelliJColors.current.lineNumberForeground
-                            },
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
-                    )
+                    if (showNumbers) {
+                        Text(
+                            text = lineNumber.toString(),
+                            style = grid,
+                            color =
+                                if (isCurrentLine) {
+                                    LocalIntelliJColors.current.lineNumberForegroundActive
+                                } else {
+                                    LocalIntelliJColors.current.lineNumberForeground
+                                },
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
+                        )
+                    }
+                }
+                FoldTarget(foldRegion, onToggleFold)
+                if (hasDebugger) {
+                    Box(Modifier.width(Dimensions.iconMd.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        if (lineNumber == executionLine) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowRightAlt,
+                                contentDescription = "Execution line",
+                                tint = LocalIntelliJColors.current.warning,
+                                modifier = Modifier.size(Dimensions.iconMd.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -245,6 +214,36 @@ public fun LineNumbers(
                     .width(Dimensions.dividerThickness.dp)
                     .fillMaxHeight()
                     .background(LocalIntelliJColors.current.divider),
+        )
+    }
+}
+
+@Composable
+private fun FoldTarget(
+    fold: FoldRegion?,
+    toggle: (FoldRegion) -> Unit,
+) {
+    if (fold == null) {
+        Spacer(Modifier.width(Dimensions.iconMd.dp))
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val colors = LocalIntelliJColors.current
+    Box(
+        Modifier
+            .width(Dimensions.iconMd.dp)
+            .fillMaxHeight()
+            .hoverable(interaction)
+            .clickable { toggle(fold) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector =
+                if (fold.isFolded) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+            contentDescription = ((if (fold.isFolded) "Expand " else "Collapse ") + fold.label).trimEnd(),
+            tint = if (hovered) colors.textPrimary else colors.textSecondary,
+            modifier = Modifier.size(Dimensions.iconXs.dp),
         )
     }
 }

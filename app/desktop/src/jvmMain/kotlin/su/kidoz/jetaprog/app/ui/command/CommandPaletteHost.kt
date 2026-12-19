@@ -32,6 +32,7 @@ public fun CommandPaletteHost(
     notificationCenter: NotificationCenter,
     shortcuts: Map<String, KeyboardShortcut>,
     performIdeAction: (String) -> Unit,
+    canToggleBreakpoint: Boolean = false,
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -64,8 +65,9 @@ public fun CommandPaletteHost(
 
     // Keep plugin commands separate, even when a plugin uses a built-in action ID.
     val actions =
-        remember {
-            IdeActions.ALL
+        remember(canToggleBreakpoint) {
+            val editorCommands = if (canToggleBreakpoint) setOf(RunActions.TOGGLE_BREAKPOINT) else emptySet()
+            (IdeActions.ALL + editorCommands)
                 .filter {
                     toolWindowItemFor(it) != null || it in
                         setOf(
@@ -77,11 +79,12 @@ public fun CommandPaletteHost(
                             RunActions.RUN,
                             RunActions.DEBUG,
                             RunActions.STOP,
+                            RunActions.TOGGLE_BREAKPOINT,
                         )
                 }.map { PaletteCommand(it, ACTION_DISPLAY_NAMES.getValue(it), "IDE", ideAction = true) }
         }
     val commands =
-        remember(state.results, state.query) {
+        remember(state.results, state.query, actions) {
             CommandCatalog.filter(actions + state.results, state.query)
         }
     CommandPalette(

@@ -442,8 +442,8 @@ public object Dimensions {
     /** Below this width, align replies and tool results with the edge of the conversation. */
     public const val agentTranscriptCompactWidth: Int = 420
 
-    /** Default three-digit gutter, horizontal text inset and scrollbar, with rounding room. */
-    public const val editorFixedInsets: Int = 90
+    /** Three-digit gutter including breakpoint and execution columns, text insets and scrollbar. */
+    public const val editorFixedInsets: Int = 130
 
     /** Minimum measured gutter digit advance. */
     public const val gutterDigitWidth: Int = 10

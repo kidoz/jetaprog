@@ -1,0 +1,241 @@
+package su.kidoz.jetaprog.app.ui.editor
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.contextMenuOpenDetector
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupPositionProvider
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
+import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
+import su.kidoz.jetaprog.app.ui.debug.BreakpointView
+import su.kidoz.jetaprog.app.ui.debug.DebugIntent
+import su.kidoz.jetaprog.app.ui.debug.description
+import su.kidoz.jetaprog.app.ui.debug.mark
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
+
+/** File-scoped controls shared by the editor's gutter and keyboard commands. */
+public class EditorBreakpoints(
+    internal val file: String,
+    internal val byLine: Map<Int, BreakpointView>,
+    internal val live: Boolean,
+    internal val muted: Boolean,
+    internal val shortcut: KeyboardShortcut?,
+    internal val dispatch: (DebugIntent) -> Unit,
+    internal val showAll: () -> Unit,
+) {
+    internal val shortcutLabel = shortcut?.toDisplayString(DefaultKeymap.isMac)
+
+    internal fun toggle(line: Int) = dispatch(DebugIntent.ToggleLineBreakpoint(file, line))
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun BreakpointTarget(
+    line: Int,
+    controls: EditorBreakpoints?,
+    enabledMarker: Boolean,
+    toggle: (Int) -> Unit,
+    menu: ((Int) -> Unit)?,
+    tooltipPosition: PopupPositionProvider,
+) {
+    val bp = controls?.byLine?.get(line)
+    val mark =
+        when {
+            bp != null -> bp.mark(controls.live, controls.muted)
+            enabledMarker -> BreakpointMark.ENABLED
+            else -> BreakpointMark.PREVIEW
+        }
+    val action =
+        when {
+            mark == BreakpointMark.PREVIEW -> "Set breakpoint"
+            mark == BreakpointMark.DISABLED -> "Enable breakpoint"
+            bp?.condition != null -> "Disable conditional breakpoint"
+            else -> "Remove breakpoint"
+        }
+    val label = "$action on line $line"
+    val status = bp?.description(mark)
+    val hint = listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    ToolWindowTooltip(hint, positionProvider = tooltipPosition) {
+        Box(
+            modifier =
+                Modifier
+                    .width(Spacing.xl.dp)
+                    .fillMaxHeight()
+                    .focusProperties { canFocus = false }
+                    .semantics {
+                        contentDescription = label
+                        if (status != null) stateDescription = status
+                    }.hoverable(interaction)
+                    .then(
+                        if (menu == null) Modifier else Modifier.contextMenuOpenDetector(line) { menu(line) },
+                    ).clickable { toggle(line) },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hovered || mark != BreakpointMark.PREVIEW) BreakpointMarker(mark, bp?.condition != null)
+        }
+    }
+}
+
+/** Keep the hovered line and adjacent gutter controls clear, including near the viewport bottom. */
+internal class BreakpointTooltipPosition(
+    private val gutterWidth: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = minOf(anchorBounds.left + gutterWidth, windowSize.width - popupContentSize.width)
+        val y =
+            if (anchorBounds.bottom + popupContentSize.height <= windowSize.height) {
+                anchorBounds.bottom
+            } else {
+                anchorBounds.top - popupContentSize.height
+            }
+        return IntOffset(x.coerceAtLeast(anchorBounds.right), y.coerceAtLeast(0))
+    }
+}
+
+@Composable
+internal fun BreakpointMenu(
+    controls: EditorBreakpoints,
+    line: Int,
+    offset: IntOffset,
+    editing: Boolean,
+    edit: () -> Unit,
+    dismiss: () -> Unit,
+) {
+    val bp = controls.byLine[line]
+    if (editing) {
+        ConditionEditor(bp, line, offset.y, dismiss) {
+            controls.dispatch(DebugIntent.SetBreakpointCondition(controls.file, line, it))
+            dismiss()
+        }
+        return
+    }
+    IdeContextMenu(
+        offset = offset,
+        entries =
+            buildList {
+                if (bp == null) {
+                    add(
+                        IdeContextMenuItem(
+                            "Set Breakpoint",
+                            { controls.toggle(line) },
+                            shortcut = controls.shortcutLabel,
+                        ),
+                    )
+                } else {
+                    val action = if (bp.enabled) "Disable" else "Enable"
+                    add(
+                        IdeContextMenuItem("$action Breakpoint", {
+                            controls.dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled))
+                        }),
+                    )
+                }
+                if (controls.file.endsWith(".cs", true)) {
+                    val label = if (bp == null) "Add Conditional Breakpoint…" else "Edit Condition…"
+                    add(IdeContextMenuItem(label, edit))
+                }
+                if (bp != null) {
+                    add(
+                        IdeContextMenuItem(
+                            "Remove Breakpoint",
+                            { controls.dispatch(DebugIntent.RemoveBreakpoint(bp.id)) },
+                            isDestructive = true,
+                        ),
+                    )
+                }
+                add(IdeContextMenuItem("View Breakpoints…", controls.showAll, startsGroup = true))
+            },
+        onDismiss = dismiss,
+    )
+}
+
+@Composable
+private fun ConditionEditor(
+    bp: BreakpointView?,
+    line: Int,
+    top: Int,
+    dismiss: () -> Unit,
+    save: (String) -> Unit,
+) {
+    var draft by remember { mutableStateOf(bp?.condition.orEmpty()) }
+    val focus = remember { FocusRequester() }
+    PopupChromeMenu(true, dismiss, offsetY = top) {
+        val colors = LocalIntelliJColors.current
+        IntelliJTextField(
+            draft,
+            { draft = it },
+            label = "C# condition on line $line",
+            placeholder = "Stop on every hit",
+            modifier = Modifier.padding(Spacing.sm.dp),
+            inputModifier =
+                Modifier.focusRequester(focus).onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.Enter, Key.NumPadEnter -> save(draft)
+                        Key.Escape -> dismiss()
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+        )
+        bp?.message?.let { Text(it, Modifier.padding(horizontal = Spacing.sm.dp), color = colors.textSecondary) }
+        Row(
+            Modifier.fillMaxWidth().padding(Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+        ) {
+            IntelliJButton("Cancel", dismiss)
+            IntelliJButton("Apply", { save(draft) }, style = ButtonStyle.PRIMARY)
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}

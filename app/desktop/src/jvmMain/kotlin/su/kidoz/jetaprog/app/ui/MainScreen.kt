@@ -144,6 +144,7 @@ import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugSidePanel
+import su.kidoz.jetaprog.app.ui.debug.DebugStatus
 import su.kidoz.jetaprog.app.ui.debug.QuickEvaluateDialog
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
@@ -168,6 +169,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.JavaSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.javaLabel
 import su.kidoz.jetaprog.app.ui.editor.BindEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.CodeEditor
+import su.kidoz.jetaprog.app.ui.editor.EditorBreakpoints
 import su.kidoz.jetaprog.app.ui.editor.EditorDebugInfo
 import su.kidoz.jetaprog.app.ui.editor.EditorHistory
 import su.kidoz.jetaprog.app.ui.editor.EditorLineCommands
@@ -696,6 +698,32 @@ private fun MainScreenContent(
         )
     }
     var showBreakpointsDialog by remember { mutableStateOf(false) }
+    val breakpointFile =
+        workspace.activeDocumentUri
+            ?.value
+            ?.takeIf { it.startsWith("file:") }
+            ?.filePath()
+    val breakpoints =
+        remember(
+            session,
+            breakpointFile,
+            debugState.breakpoints,
+            debugState.status,
+            debugState.breakpointsMuted,
+            shortcuts,
+        ) {
+            breakpointFile?.let { path ->
+                EditorBreakpoints(
+                    file = path,
+                    byLine = debugState.breakpoints.filter { it.file == path }.associateBy { it.line },
+                    live = debugState.status != DebugStatus.TERMINATED,
+                    muted = debugState.breakpointsMuted,
+                    shortcut = shortcuts[RunActions.TOGGLE_BREAKPOINT],
+                    dispatch = { session.debugViewModel.dispatch(it) },
+                    showAll = { showBreakpointsDialog = true },
+                )
+            }
+        }
     val databaseState by session.databaseViewModel.state.collectAsState()
     // Bumped when `.gitignore` changes outside the Project tree, so the tree reloads its ignore rules.
     var gitignoreVersion by remember(session) { mutableStateOf(0) }
@@ -1208,6 +1236,7 @@ private fun MainScreenContent(
     // ProjectSession.handleKeyEvent) and run through the same callbacks as their
     // menu items. rememberUpdatedState keeps the collector on the latest callbacks,
     // which close over the layout state of the current composition.
+    val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
     val performIdeAction: (String) -> Unit = { action ->
         when (action) {
             FileActions.SAVE -> {
@@ -1236,6 +1265,10 @@ private fun MainScreenContent(
 
             RunActions.DEBUG -> {
                 debugActiveConfiguration()
+            }
+
+            RunActions.TOGGLE_BREAKPOINT -> {
+                lineCommands.toggleBreakpoint?.invoke()
             }
 
             RunActions.STOP -> {
@@ -1284,7 +1317,6 @@ private fun MainScreenContent(
         session.ideActionRequests.collect { action -> currentPerformIdeAction(action) }
     }
 
-    val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
     val modals = LocalModalFocus.current
     var managingRecents by remember(session) { mutableStateOf(false) }
     val recentActions =
@@ -2235,40 +2267,31 @@ private fun MainScreenContent(
                                                 },
                                             settings = editorSettings.editor,
                                             debug =
-                                                editorState.activeDocumentUri
-                                                    ?.value
-                                                    ?.filePath()
-                                                    ?.let { path ->
-                                                        EditorDebugInfo(
-                                                            breakpointLines =
-                                                                debugState.breakpoints
-                                                                    .filter { it.file == path && it.enabled }
-                                                                    .map { it.line }
-                                                                    .toSet(),
-                                                            executionLine =
-                                                                debugState.frames
-                                                                    .firstOrNull { it.isCurrent }
-                                                                    ?.source
-                                                                    ?.takeIf { it.path == path }
-                                                                    ?.line,
-                                                            variableValues = debugState.variableValues,
-                                                            variableTypes = debugState.variableTypes,
-                                                            quickEvaluate =
-                                                                quickEvaluate?.takeIf {
-                                                                    path.endsWith(".cs", true)
-                                                                },
-                                                            addWatch = watchAction(path, enabled = true),
-                                                            addDisabledWatch = watchAction(path, enabled = false),
-                                                            watchedExpressions = watchedExpressions,
-                                                            focusWatch = focusWatch.takeIf { canWatch(path) },
-                                                            showInlineValues = debugState.showInlineValues,
-                                                            onToggleBreakpoint = { line ->
-                                                                session.debugViewModel.dispatch(
-                                                                    DebugIntent.ToggleBreakpoint(path, line),
-                                                                )
+                                                breakpoints?.let { markers ->
+                                                    val path = markers.file
+                                                    EditorDebugInfo(
+                                                        breakpoints = markers,
+                                                        breakpointLines = markers.byLine.keys,
+                                                        executionLine =
+                                                            debugState.frames
+                                                                .firstOrNull { it.isCurrent }
+                                                                ?.source
+                                                                ?.takeIf { it.path == path }
+                                                                ?.line,
+                                                        variableValues = debugState.variableValues,
+                                                        variableTypes = debugState.variableTypes,
+                                                        quickEvaluate =
+                                                            quickEvaluate?.takeIf {
+                                                                path.endsWith(".cs", true)
                                                             },
-                                                        )
-                                                    },
+                                                        addWatch = watchAction(path, enabled = true),
+                                                        addDisabledWatch = watchAction(path, enabled = false),
+                                                        watchedExpressions = watchedExpressions,
+                                                        focusWatch = focusWatch.takeIf { canWatch(path) },
+                                                        showInlineValues = debugState.showInlineValues,
+                                                        onToggleBreakpoint = markers::toggle,
+                                                    )
+                                                },
                                             modifier = menuFocus.editorModifier.fillMaxSize(),
                                             focusRequest = editorFocusRequest,
                                             onFocusRequestHandled = { editorFocusRequest = 0 },
@@ -2739,6 +2762,7 @@ private fun MainScreenContent(
         CommandPaletteHost(
             shortcuts = shortcuts,
             performIdeAction = performIdeAction,
+            canToggleBreakpoint = lineCommands.toggleBreakpoint != null,
             viewModel = session.commandPaletteViewModel,
             notificationCenter = notificationCenter,
         )
@@ -3272,6 +3296,12 @@ private fun IntelliJMenuBar(
                     MenuEntry("Run", keymapShortcut(RunActions.RUN), onClick = onRun),
                     MenuEntry("Start debugging", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
                     MenuEntry("Stop", keymapShortcut(RunActions.STOP), onClick = onStop),
+                    null,
+                    MenuEntry(
+                        "Toggle Line Breakpoint",
+                        keymapShortcut(RunActions.TOGGLE_BREAKPOINT),
+                        enabled = lineCommands.toggleBreakpoint != null,
+                    ) { lineCommands.toggleBreakpoint?.invoke() },
                 ),
         )
         MenuBarItem(

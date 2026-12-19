@@ -325,6 +325,24 @@ public sealed interface DebugIntent {
         val line: Int,
     ) : DebugIntent
 
+    /** Activate the editor marker, preserving disabled breakpoints and saved conditions. */
+    public data class ToggleLineBreakpoint(
+        val file: String,
+        val line: Int,
+    ) : DebugIntent
+
+    /** Remove an existing marker even if it is disabled or conditional. */
+    public data class RemoveBreakpoint(
+        val id: String,
+    ) : DebugIntent
+
+    /** Create or edit a C# line breakpoint without changing other project settings. */
+    public data class SetBreakpointCondition(
+        val file: String,
+        val line: Int,
+        val condition: String,
+    ) : DebugIntent
+
     /** Apply the enabled flags, conditions and exception filters edited in the breakpoint dialog. */
     public data class ApplyBreakpoints(
         val lines: List<BreakpointView>,
