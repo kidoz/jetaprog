@@ -178,8 +178,18 @@ internal fun DiskComparison(
     var folds by remember(result, ranges, collapse) {
         mutableStateOf(if (collapse) ranges.map(::DiskFold) else emptyList())
     }
-    // A temporary search reveal leaves both manually expanded edges intact.
-    val reveal = target?.hit?.let { folds.sectionAt(it.row) }
+    // Reveal on search navigation. An explicit reset must be able to hide the current hit again.
+    val targetSection = target?.hit?.let { folds.sectionAt(it.row) }
+    val reveal = remember(target, collapse, ranges) { targetSection }
+    val foldedLine =
+        if (targetSection != null && reveal == null && result != null) {
+            // Aligned rows can have different gutter numbers after an insertion or deletion.
+            val hit = target.hit
+            val pane = if (hit.disk) result.disk else result.editor
+            pane[hit.row].number
+        } else {
+            null
+        }
     val rows =
         remember(result, folds, reveal) {
             DiskRows(result?.editor?.size ?: 0, if (reveal == null) folds else folds - reveal)
@@ -195,6 +205,7 @@ internal fun DiskComparison(
             list.scrollToItem(visibleBlocks.first())
         }
     }
+    var focusFold by remember(target, rows) { mutableStateOf(false) }
     val navigation = remember(list, blocks, rows) { DiffNavigation(list, visibleBlocks) }
     LaunchedEffect(navigation, restoreDifference, target) {
         val index = restoreDifference ?: return@LaunchedEffect
@@ -202,6 +213,20 @@ internal fun DiskComparison(
         restoreDifference = null
     }
     val scope = rememberCoroutineScope()
+    var previousPosition by remember(list, matches, collapse, wrap, showWhitespace) {
+        mutableStateOf<DiskReviewPosition?>(null)
+    }
+    val returnToPosition: (() -> Unit)? =
+        previousPosition?.let { position ->
+            {
+                focusFold = false
+                previousPosition = null
+                scope.launch {
+                    list.scrollToItem(rows.item(position.row), position.offset)
+                    horizontal?.scrollTo(position.horizontal)
+                }
+            }
+        }
     val move: (Int) -> Unit = { step ->
         scope.launch {
             navigation.move(step)
@@ -221,6 +246,9 @@ internal fun DiskComparison(
             Modifier.fillMaxWidth().padding(Spacing.lg.dp).onPreviewKeyEvent { event ->
                 when {
                     search.handleKey(event, matches, safe) -> {
+                        if (foldedLine != null && event.key == Key.F3 && event.type == KeyEventType.KeyDown) {
+                            search.field.requestFocus()
+                        }
                         true
                     }
 
@@ -250,7 +278,12 @@ internal fun DiskComparison(
                 )
                 if (search.query == null) IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
             }
-            DiskSearchBar(search, matches, safe)
+            DiskSearchBar(search, matches, safe, foldedLine = foldedLine, onReturn = returnToPosition) {
+                if (target != null) {
+                    list.locateFold(rows, target.hit.row, horizontal)?.let { previousPosition = it }
+                    focusFold = true
+                }
+            }
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -305,9 +338,22 @@ internal fun DiskComparison(
                         items(rows.size, key = rows::key) { item ->
                             val section = rows.header(item)
                             if (section != null) {
-                                DiskFoldButton(section) { next ->
+                                val marked = section == targetSection
+                                DiskFoldButton(
+                                    section,
+                                    hasCurrentMatch = marked,
+                                    onArrival = if (marked && focusFold) ({ focusFold = false }) else null,
+                                ) { next ->
+                                    if (section.canReset && next.hidden == section.section) {
+                                        val currentItem = visibleBlocks.getOrNull(navigation.current)
+                                        if (list.layoutInfo.visibleItemsInfo.any { it.index == currentItem }) {
+                                            restoreDifference = navigation.current
+                                        }
+                                    }
                                     list.keepFoldVisible(item, section, next)
                                     folds = folds.map { if (it == section) next else it }
+                                    // An exposed match can still be below the viewport in a long section.
+                                    if (marked && target.hit.row !in next.hidden) matches.reveal()
                                 }
                             } else {
                                 val index = rows.row(item)

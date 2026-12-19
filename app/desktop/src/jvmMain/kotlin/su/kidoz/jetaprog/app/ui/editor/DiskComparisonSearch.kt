@@ -3,13 +3,17 @@ package su.kidoz.jetaprog.app.ui.editor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,14 +35,18 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -212,6 +220,9 @@ internal fun DiskSearchBar(
     search: DiskSearch,
     matches: DiskMatches?,
     safe: FocusRequester,
+    foldedLine: Int? = null,
+    onReturn: (() -> Unit)? = null,
+    onGoToFold: (() -> Unit)? = null,
 ) {
     val request = search.query ?: return
     val query = request.query
@@ -233,8 +244,9 @@ internal fun DiskSearchBar(
             }
 
             else -> {
-                val side = if (matches.target?.hit?.disk == true) "Disk" else "Editor"
-                "${matches.index + 1} of $count · $side"
+                val pane = if (matches.target?.hit?.disk == true) "Disk" else "Editor"
+                val location = if (foldedLine == null) pane else "$pane line\u00A0$foldedLine · Folded"
+                "${matches.index + 1} of $count · $location"
             }
         }
     FlowRow(
@@ -257,16 +269,42 @@ internal fun DiskSearchBar(
                 if (status.isNotEmpty()) {
                     Text(
                         status,
-                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .layout { measurable, constraints ->
+                                // Reserve a third of the input for typing even with large line numbers.
+                                val reserve = if (constraints.hasBoundedWidth) constraints.maxWidth / 3 else 0
+                                val label = measurable.measure(constraints.offset(horizontal = -reserve))
+                                layout(label.width, label.height) { label.placeRelative(0, 0) }
+                            },
                         color = colors.textSecondary,
+                        textAlign = TextAlign.End,
                     )
                 }
             },
         )
+        if (foldedLine != null && matches?.target != null) {
+            IntelliJButton("Reveal match", {
+                matches.reveal()
+                search.field.requestFocus()
+            })
+            if (onGoToFold != null) {
+                ToolWindowButton(Icons.Filled.MyLocation, onGoToFold, "Go to folded section")
+            }
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onReturn != null) {
+                ToolWindowButton(Icons.AutoMirrored.Filled.ArrowBack, {
+                    search.field.requestFocus()
+                    onReturn()
+                }, "Return to previous position")
+            } else if (foldedLine != null && onGoToFold != null) {
+                // Keep Go under the pointer when the return action appears.
+                Spacer(Modifier.width(Dimensions.compactActionSize.dp))
+            }
             SearchOptionToggle(
                 label = "Aa",
                 description = "Match case",

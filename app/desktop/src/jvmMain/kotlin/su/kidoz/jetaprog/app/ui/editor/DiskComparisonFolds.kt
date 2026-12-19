@@ -4,18 +4,32 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 private const val CONTEXT_LINES = 3
@@ -54,6 +68,7 @@ internal data class DiskFold(
 ) {
     val count: Int get() = hidden.last - hidden.first + 1
     val canStep: Boolean get() = count > REVEAL_STEP
+    val canReset: Boolean get() = count > 0 && hidden != section
 
     fun showFirst(): DiskFold = if (canStep) copy(hidden = hidden.first + REVEAL_STEP..hidden.last) else open()
 
@@ -62,7 +77,9 @@ internal data class DiskFold(
     // Keep an empty gap at the original start so the Hide button precedes the reopened lines.
     private fun open(): DiskFold = copy(hidden = section.first until section.first)
 
-    fun toggle(): DiskFold = if (hidden.isEmpty()) DiskFold(section) else open()
+    fun reset(): DiskFold = DiskFold(section)
+
+    fun toggle(): DiskFold = if (hidden.isEmpty()) reset() else open()
 }
 
 /** Search only needs to open a section if the active match is still hidden. */
@@ -152,12 +169,52 @@ internal fun LazyListState.keepFoldVisible(
     }
 }
 
+// Source rows stay stable when opening a fold changes the number of list items above the origin.
+internal data class DiskReviewPosition(
+    val row: Int,
+    val offset: Int,
+    val horizontal: Double,
+)
+
+internal fun LazyListState.locateFold(
+    rows: DiskRows,
+    row: Int,
+    horizontal: DiskComparisonScroll?,
+): DiskReviewPosition? {
+    val item = rows.item(row)
+    val layout = layoutInfo
+    val header = layout.visibleItemsInfo.firstOrNull { it.index == item }
+    if (header != null &&
+        header.offset >= layout.viewportStartOffset &&
+        header.offset + header.size <= layout.viewportEndOffset
+    ) {
+        return null
+    }
+    val origin =
+        DiskReviewPosition(
+            rows.row(firstVisibleItemIndex),
+            firstVisibleItemScrollOffset,
+            horizontal?.scrollOffset ?: 0.0,
+        )
+    requestScrollToItem(item)
+    return origin
+}
+
 @Composable
 internal fun DiskFoldButton(
     fold: DiskFold,
+    hasCurrentMatch: Boolean = false,
+    onArrival: (() -> Unit)? = null,
     update: (DiskFold) -> Unit,
 ) {
     val center = remember { FocusRequester() }
+    if (onArrival != null) {
+        // The lazy list may only compose the destination after the scroll request.
+        LaunchedEffect(Unit) {
+            center.requestFocus()
+            onArrival()
+        }
+    }
     val expanded = fold.hidden.isEmpty()
     val action = if (expanded) "Hide" else "Show"
     val count = if (expanded) fold.section.last - fold.section.first + 1 else fold.count
@@ -168,26 +225,69 @@ internal fun DiskFoldButton(
         update(next)
     }
 
+    fun reset() {
+        center.requestFocus()
+        update(fold.reset())
+    }
+
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = fold.canStep && maxWidth < Dimensions.popupSearchWidth.dp
         val icon =
             when {
                 expanded -> Icons.Filled.ExpandLess
-                fold.canStep && maxWidth < Dimensions.popupSearchWidth.dp -> null
+                compact -> null
                 else -> Icons.Filled.ExpandMore
             }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (fold.canStep) {
                 IntelliJButton("Show first $REVEAL_STEP", { step(fold.showFirst()) })
             }
-            IntelliJButton(
-                "$action $count unchanged $unit",
-                { update(fold.toggle()) },
-                modifier = Modifier.weight(1f).focusRequester(center),
-                icon = icon,
-            )
+            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                val narrowMatch = hasCurrentMatch && maxWidth < Dimensions.popupSearchWidth.dp / 2
+                val shortLabel = (compact && fold.canReset) || narrowMatch
+                IntelliJButton(
+                    if (shortLabel) "$action $count $unit" else "$action $count unchanged $unit",
+                    { update(fold.toggle()) },
+                    modifier =
+                        Modifier.fillMaxWidth().focusRequester(center).semantics {
+                            if (hasCurrentMatch) stateDescription = "Contains current match"
+                        },
+                    icon = if (shortLabel) null else icon,
+                )
+                if (hasCurrentMatch) FoldMatchMarker(showLabel = maxWidth >= Dimensions.dialogMinWidth.dp)
+            }
             if (fold.canStep) {
                 IntelliJButton("Show last $REVEAL_STEP", { step(fold.showLast()) })
             }
+            if (fold.canReset) {
+                if (compact) {
+                    ToolWindowButton(Icons.Filled.RestartAlt, ::reset, "Reset section")
+                } else {
+                    IntelliJButton("Reset section", ::reset, icon = Icons.Filled.RestartAlt)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun FoldMatchMarker(showLabel: Boolean) {
+    val colors = LocalIntelliJColors.current
+    Row(
+        Modifier.clearAndSetSemantics {}.padding(start = Spacing.md.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.Search,
+            contentDescription = null,
+            modifier = Modifier.size(Dimensions.iconMd.dp),
+            tint = colors.findMatchStripe,
+        )
+        if (showLabel) Text("Current match", color = colors.textPrimary, style = MaterialTheme.typography.labelMedium)
     }
 }

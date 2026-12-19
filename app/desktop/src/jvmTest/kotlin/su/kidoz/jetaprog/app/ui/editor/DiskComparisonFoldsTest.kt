@@ -127,4 +127,33 @@ class DiskComparisonFoldsTest {
         assertEquals(listOf(1, 19), indices)
         assertEquals(diff.blocks, indices.map(rows::row))
     }
+
+    @Test
+    fun onlyPartiallyRevealedFoldsCanReset() {
+        val fold = DiskFold(7..22)
+        assertTrue(!fold.canReset)
+        assertTrue(!fold.toggle().canReset)
+        val both = fold.showFirst().showLast()
+        for (partial in listOf(fold.showFirst(), fold.showLast(), both, both.showFirst())) {
+            assertTrue(partial.canReset)
+            assertEquals(fold, partial.reset())
+            assertEquals(fold, partial.reset().reset())
+        }
+    }
+
+    @Test
+    fun resettingOneSectionRestoresItsRowsAndRetainsOtherExpansions() {
+        val diff = changes(10, 25, 26)
+        val first = DiskFold(diff.folds.first()).showFirst()
+        val second = DiskFold(diff.folds[1]).showLast()
+        val last = DiskFold(diff.folds.last()).toggle()
+        val before = DiskRows(source.size, listOf(first, second, last))
+        val after = DiskRows(source.size, listOf(first.reset(), second, last))
+        assertEquals(before.size - 5, after.size)
+        assertEquals(before.key(before.item(5)), after.key(after.item(5)))
+        assertEquals(second, after.header(after.item(14)))
+        assertEquals(19, after.key(after.item(19)))
+        assertEquals(43, after.key(after.item(43)))
+        assertEquals(diff.blocks, after.blockItems(diff.blocks).map(after::row))
+    }
 }
