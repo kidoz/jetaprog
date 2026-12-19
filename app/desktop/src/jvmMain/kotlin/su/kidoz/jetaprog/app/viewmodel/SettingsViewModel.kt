@@ -235,19 +235,26 @@ public class SettingsViewModel(
             }
 
             is SettingsIntent.UndoMcpEdit -> {
-                val edits = activeEdits() ?: return
-                updateState { copy(undoingMcpEdit = true, mcpUndoError = null) }
-                try {
-                    val error = withContext(Dispatchers.IO) { edits.undo(intent.id, intent.selection) }
-                    updateState { copy(mcpUndoError = error?.let { intent.id to it }) }
-                } finally {
-                    updateState { copy(undoingMcpEdit = false) }
-                }
+                applyMcpEdit(intent.id, intent.selection, redo = false)
+            }
+
+            is SettingsIntent.RedoMcpEdit -> {
+                applyMcpEdit(intent.id, intent.selection, redo = true)
+            }
+
+            is SettingsIntent.ApplyMcpMerge -> {
+                val review = activeEdits()?.merge?.value?.takeIf { it.id == intent.id } ?: return
+                applyMcpEdit(review.edit.id, null, review.redo, intent)
+            }
+
+            is SettingsIntent.CancelMcpMerge -> {
+                activeEdits()?.cancelMerge(intent.id)
+                updateState { copy(mcpUndoError = null, mcpRedoError = null) }
             }
 
             SettingsIntent.ClearMcpEdits -> {
                 activeEdits()?.clear()
-                updateState { copy(mcpUndoError = null) }
+                updateState { copy(mcpUndoError = null, mcpRedoError = null) }
             }
 
             SettingsIntent.ClearMcpHistory -> {
@@ -402,13 +409,16 @@ public class SettingsViewModel(
 
     private fun handleHide() {
         probe?.cancel()
+        activeEdits()?.let { history -> history.merge.value?.let { history.cancelMerge(it.id) } }
         updateState {
             copy(
                 isVisible = false,
                 editingMcpServer = null,
                 mcpHistory = null,
                 mcpEdits = null,
+                mcpMerge = null,
                 mcpUndoError = null,
+                mcpRedoError = null,
                 testingMcp = false,
                 mcpCheck = null,
             )
@@ -551,10 +561,50 @@ public class SettingsViewModel(
             }
     }
 
+    private suspend fun applyMcpEdit(
+        id: String,
+        selection: Set<Int>?,
+        redo: Boolean,
+        resolution: SettingsIntent.ApplyMcpMerge? = null,
+    ) {
+        val edits = activeEdits() ?: return
+        updateState { copy(applyingMcpEdit = true, mcpUndoError = null, mcpRedoError = null) }
+        try {
+            val error =
+                withContext(Dispatchers.IO) {
+                    when {
+                        resolution != null -> {
+                            edits.applyMerge(
+                                resolution.id,
+                                resolution.choices,
+                                resolution.customResults,
+                            )
+                        }
+
+                        redo -> {
+                            edits.redo(id, selection)
+                        }
+
+                        else -> {
+                            edits.undo(id, selection)
+                        }
+                    }
+                }
+            if (error != null && edits === activeEdits()) {
+                updateState {
+                    if (redo) copy(mcpRedoError = id to error) else copy(mcpUndoError = id to error)
+                }
+            }
+        } finally {
+            updateState { copy(applyingMcpEdit = false) }
+        }
+    }
+
     private fun activeEdits(): McpEditHistory? = editHistory()?.takeIf { it.history === currentState.mcpEdits }
 
     private fun refreshMcp() {
-        val edits = editHistory()?.history
+        val editLog = editHistory()
+        val edits = editLog?.history
         val history = embeddedServer()?.takeIf { it.running }?.diagnostics?.history
         val active = connections()
         val entries = currentState.tools.mcpServers
@@ -562,7 +612,9 @@ public class SettingsViewModel(
             copy(
                 mcpHistory = history,
                 mcpEdits = edits,
+                mcpMerge = editLog?.merge,
                 mcpUndoError = mcpUndoError.takeIf { mcpEdits === edits },
+                mcpRedoError = mcpRedoError.takeIf { mcpEdits === edits },
                 testingMcp = testingMcp && mcpHistory === history,
                 mcpCheck = mcpCheck.takeIf { mcpHistory === history },
                 mcpEndpoint = endpointStatus(),

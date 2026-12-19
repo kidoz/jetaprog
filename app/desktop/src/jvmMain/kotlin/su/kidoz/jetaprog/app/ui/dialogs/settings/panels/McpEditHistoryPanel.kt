@@ -66,6 +66,12 @@ internal fun McpEditHistoryPanel(
             .padding(Spacing.md.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
+        val review = state.mcpMerge?.collectAsState()?.value
+        if (review != null && edits.any { it === review.edit }) {
+            val error = if (review.redo) state.mcpRedoError else state.mcpUndoError
+            McpMergePanel(review, state.applyingMcpEdit, error?.second, onIntent)
+            return@Column
+        }
         McpNote("Recent changes · Stored in memory until you close the project")
         for (edit in edits) {
             key(edit.id) {
@@ -99,7 +105,7 @@ internal fun McpEditHistoryPanel(
                 if (open) ReviewEdit(edit, state, onIntent)
             }
         }
-        if (clearing) McpNote("Clearing history removes all undo data. Files stay as they are.")
+        if (clearing) McpNote("Clearing history removes all undo and redo data. Files stay as they are.")
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             IntelliJButton(
                 if (clearing) "Confirm clear" else "Clear edit history…",
@@ -108,7 +114,7 @@ internal fun McpEditHistoryPanel(
                     clearing = !clearing
                     selected = null
                 },
-                enabled = !state.undoingMcpEdit,
+                enabled = !state.applyingMcpEdit,
             )
             if (clearing) IntelliJButton("Keep history", { clearing = false })
         }
@@ -121,7 +127,6 @@ private fun ReviewEdit(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
 ) {
-    var confirming by remember(edit) { mutableStateOf(false) }
     val colors = LocalIntelliJColors.current
     val preview =
         remember(edit, colors) {
@@ -152,75 +157,102 @@ private fun ReviewEdit(
                 .horizontalScroll(rememberScrollState())
                 .padding(Spacing.sm.dp),
     )
-    if (edit.undone) return
-    if (!edit.undoable) {
+    if (!edit.undoable && !edit.redoable) {
         McpNote("This edit was too large to keep for undo.")
         return
     }
     val multiple = edit.parts.size > 1
-    val remaining = remember(edit) { edit.parts.indices.toSet() - edit.restored }
-    var selected by remember(edit) {
-        mutableStateOf(if (edit.restored.isEmpty()) remaining else emptySet())
+    val partial = edit.undoable && edit.redoable
+    var preferRedo by remember(edit.id) { mutableStateOf(false) }
+    val redo = edit.undone || (partial && preferRedo)
+    val action = if (redo) "Redo" else "Undo"
+    var confirming by remember(edit, redo) { mutableStateOf(false) }
+    val remaining = remember(edit, redo) { edit.available(redo) }
+    var selected by remember(edit, redo) {
+        mutableStateOf(if (partial) emptySet() else remaining)
+    }
+    if (partial) {
+        IntelliJButton(
+            if (redo) "Switch to undo" else "Switch to redo",
+            { preferRedo = !redo },
+            enabled = !state.applyingMcpEdit,
+        )
     }
     if (multiple) {
-        EditSelection(edit, remaining, selected, !state.undoingMcpEdit) {
+        EditSelection(edit, redo, remaining, selected, !state.applyingMcpEdit) {
             confirming = false
             selected = it
         }
     }
-    state.mcpUndoError?.takeIf { it.first == edit.id }?.let { McpNote(it.second) }
+    val error = if (redo) state.mcpRedoError else state.mcpUndoError
+    error?.takeIf { it.first == edit.id }?.let { McpNote(it.second) }
     if (confirming) {
         McpNote(
             when {
+                edit.created && redo -> "Recreate this file with the contents shown above?"
                 edit.created -> "Delete the file created by this edit? Close its editor first."
-                multiple -> selectionPrompt(edit, selected)
+                multiple -> selectionPrompt(edit, selected, redo)
+                redo -> "Reapply this edit to the file now?"
                 else -> "Restore this file to its previous contents now?"
             },
         )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         IntelliJButton(
-            if (confirming) "Confirm undo" else "Undo…",
+            if (confirming) "Confirm ${action.lowercase()}" else "$action…",
             {
-                if (confirming) onIntent(SettingsIntent.UndoMcpEdit(edit.id, selected.takeIf { multiple }))
+                if (confirming) {
+                    preferRedo = redo
+                    val selection = selected.takeIf { multiple }
+                    if (redo) {
+                        onIntent(SettingsIntent.RedoMcpEdit(edit.id, selection))
+                    } else {
+                        onIntent(SettingsIntent.UndoMcpEdit(edit.id, selection))
+                    }
+                }
                 confirming = !confirming
             },
-            enabled = !state.undoingMcpEdit && (!multiple || selected.isNotEmpty()),
+            enabled = !state.applyingMcpEdit && selected.isNotEmpty(),
         )
-        if (confirming) IntelliJButton("Keep changes", { confirming = false })
+        if (confirming) IntelliJButton(if (redo) "Cancel redo" else "Keep changes", { confirming = false })
     }
 }
 
 private fun selectionPrompt(
     edit: McpEdit,
     selected: Set<Int>,
+    redo: Boolean,
 ): String {
+    val action = if (redo) "Redo" else "Undo"
     val count = selected.map { edit.parts[it].file }.distinct().size
     val changes = if (selected.size == 1) "1 selected change" else "${selected.size} selected changes"
     val files = if (count == 1) "1 file" else "$count files"
     val warning =
-        if (edit.tool == "rename_symbol" && selected.size + edit.restored.size < edit.parts.size) {
+        if (edit.tool == "rename_symbol" && selected.size < edit.available(redo).size) {
             " A partial rename can leave unresolved references."
         } else {
             ""
         }
-    return "Undo $changes in $files now?$warning"
+    return "$action $changes in $files now?$warning"
 }
 
 @Composable
 private fun EditSelection(
     edit: McpEdit,
+    redo: Boolean,
     remaining: Set<Int>,
     selected: Set<Int>,
     enabled: Boolean,
     select: (Set<Int>) -> Unit,
 ) {
+    val action = if (redo) "redo" else "undo"
+    val unavailable = if (redo) "Applied" else "Undone"
     val groups = remember(edit) { edit.parts.indices.groupBy { edit.parts[it].file } }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        McpNote("Selected for undo · ${selected.size} of ${remaining.size}")
+        McpNote("Selected for $action · ${selected.size} of ${remaining.size}")
         IntelliJButton(
             if (selected == remaining) "Deselect all" else "Select all",
             { select(if (selected == remaining) emptySet() else remaining) },
@@ -233,7 +265,7 @@ private fun EditSelection(
             val count = available.count { it in selected }
             val suffix =
                 when {
-                    available.isEmpty() -> " · Undone"
+                    available.isEmpty() -> " · $unavailable"
                     indices.size > 1 -> " · $count of ${available.size} selected"
                     else -> ""
                 }
@@ -253,7 +285,7 @@ private fun EditSelection(
                         checked = index in selected,
                         onCheckedChange = { select(if (it) selected + index else selected - index) },
                         enabled = enabled && index in remaining,
-                        label = if (index in remaining) label else "$label · Undone",
+                        label = if (index in remaining) label else "$label · $unavailable",
                         modifier = Modifier.padding(start = Spacing.lg.dp),
                     )
                 }

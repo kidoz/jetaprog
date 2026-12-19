@@ -108,7 +108,7 @@ health checks. It does not submit model prompts. The regular desktop test
 suite exercises the generated configuration and file reads in a temporary
 project without requiring either CLI.
 
-## Review and undo MCP edits
+## Review, undo and redo MCP edits
 
 Open **Settings → Tools → Embedded MCP server → Edit history**. Choose
 **Review** to see the paths and the changes made by a successful
@@ -132,20 +132,105 @@ takes effect immediately, independently of **Apply**. The history marks
 restored changes as **Undone**. Select any remaining changes to undo them
 later, or use **Select all** to finish the edit.
 
-Undo checks all selected files together. A disk change anywhere in a
-selected file, unsaved edits or a pending replacement can block the operation.
-Changes in unselected files do not block it. You can undo a newer edit to
-the same file before an older one. A write failure during restoration
-triggers the same guarded rollback as a multi-file edit. Check any files
-flagged for manual recovery.
+To reapply an undone edit, open **Review** again. A fully undone edit
+opens in redo mode with all changes selected. For a partially undone edit,
+click **Switch to redo** and select the changes to reapply. Changes still
+present are marked **Applied** and cannot be selected. Choose **Redo…**
+and **Confirm redo**. Switching modes resets the selection and cancels any
+pending confirmation.
+
+Redo uses the original text saved by the IDE. It does not call the agent
+or repeat a language server request. To recreate a file, its parent folder
+must still exist, the path must be free and the editor must be closed.
+
+Undo and redo check all selected files together. Changes in unselected
+files do not block the operation. For overlapping edits to the same file,
+undo the newest first and redo the oldest first.
+
+### Resolve saved changes
+
+If a selected file has changed on disk, the IDE pauses the entire operation
+and opens a three-way comparison. **Expected** shows the text from edit
+history, **Current** shows the saved file, and **Proposed undo** or
+**Proposed redo** shows what the selected operation would do to the expected
+text. Line numbers refer to the expected version. Escaped line endings make
+changes to whitespace visible.
+
+- Independent saved changes stay in place. The IDE highlights the text it
+  will keep in each region.
+- When changes overlap, choose **Keep current**, **Use proposed** or
+  **Edit result** for each conflicting region. Each choice affects only
+  that region. You can mix the three choices across files.
+- **Edit result** starts with the saved text, or the proposal if you
+  selected **Use proposed** first. Type directly in the multiline field.
+  **Insert current** and **Insert proposed** insert the respective text at
+  the cursor or replace your selection. These buttons use the actual text,
+  including its line endings. Switching choices and returning to **Edit
+  result** brings back your draft within the open review.
+- Check the trailing line break before confirming. The IDE writes the
+  result exactly as entered. Clearing the field deletes the region.
+  A result identical to the saved text counts as **Keep current** and leaves
+  the history selection available. A changed result counts as applying the
+  selected undo or redo for that region.
+- Click **Preview merge** to compare every selected file with the version
+  saved when the review opened. The preview combines automatic changes,
+  your choices and edited results. Lines marked `-` show saved text and
+  lines marked `+` show the merged result. Quoted text preserves line
+  endings. A `↳` continues a long fragment. For large comparisons the IDE
+  shows exact replacements at zero-based UTF-16 offsets in the saved file.
+- Open **All files** to focus on one file. **Previous file** and **Next
+  file** cycle through matching files. Choose **All files** again to see
+  them together.
+- Open **Full diff** to show only changed files, unchanged files, additions
+  or removals. Changing the filter shows all matching files and resets
+  change navigation. **Confirm merge** still applies the entire reviewed
+  result, including hidden changes. Use **Back to review** to change what
+  gets applied.
+- While the preview has focus, press **F7** or **Shift+F7** to highlight
+  the next or previous visible change. Use **Alt+Right** or **Alt+Left**
+  (**Option+Right** or **Option+Left** on macOS) to cycle through files.
+  Both shortcuts wrap at the ends.
+- Click **Find** or press **Ctrl+F** (**Command+F** on macOS) with the
+  preview focused. Find searches file paths and the displayed text of
+  added and removed lines across all files in the current view, including
+  rows off screen. It treats the query literally and ignores case unless
+  you select **Aa**. Type escaped line endings as shown in the preview.
+- Press **F3** or **Shift+F3** to move to the next or previous match.
+  In the search field, **Enter** and **Shift+Enter** do the same.
+  The underlined match is current. Changing the file or filter updates
+  the matches and keeps the query. While typing, **Alt+Left** and
+  **Alt+Right** stay available for moving the cursor. **Escape** closes
+  Find and clears the query. Searching leaves the merge choices intact.
+- Files marked **Unchanged** need no write. If the saved files already
+  match the requested result, confirming updates only edit history.
+  If you decline every change, **Keep current files** closes the review
+  without a preview or a write.
+- Choose **Back to review** to revise your choices and drafts, then preview
+  again. **Confirm merge** applies the previewed result. **Cancel merge**
+  leaves files and history unchanged.
+
+The IDE checks the saved versions again before writing. If a file changed
+during review, start a fresh review. After a failed submission with edited
+results, copy any draft text you need from the read-only fields before
+closing the review. Drafts are temporary. A write failure triggers the same
+guarded rollback as a multi-file edit. Check any files flagged for manual
+recovery. Later undo or redo operations can prompt for another comparison
+because the original history snapshots stay intact.
+
+Save or reload unsaved or stale editor buffers before merging. Creation,
+deletion, missing or redirected targets and comparisons over the review
+limits cannot be merged. Try selecting fewer changes for large batches.
+
+### History retention
 
 Edit history contains source text and stays in IDE memory for this project
-session. MCP clients cannot query or undo it. JetaProg keeps up to 20 entries,
-with a shared limit of 12,582,912 characters for file contents and diffs.
+session. Only the local IDE can review, undo or redo edits. JetaProg keeps
+up to 20 entries, with a shared limit of 12,582,912 characters for file
+contents and diffs.
 Older entries expire as space fills. A single oversized edit is marked as
 unavailable for undo. Restarting the server preserves edits. Closing the
-project or confirming **Clear edit history…** discards the history and undo
-data without changing any files.
+project or confirming **Clear edit history…** discards the history and both
+undo and redo data without changing any files.
 
 ## Send an external server to the agent
 

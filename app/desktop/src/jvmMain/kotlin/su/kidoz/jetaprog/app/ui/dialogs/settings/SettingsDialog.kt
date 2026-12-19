@@ -27,11 +27,13 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +82,9 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
 
+// A focused panel with its own Find command takes precedence over Settings search.
+internal val LocalPanelFindFocus = staticCompositionLocalOf<MutableState<Boolean>?> { null }
+
 /**
  * Main Settings dialog composable.
  */
@@ -109,11 +114,12 @@ public fun SettingsDialog(
         modifier = modifier,
     ) {
         val search = remember { FocusRequester() }
+        val panelFindFocus = remember { mutableStateOf(false) }
         BoxWithConstraints(
             modifier =
                 Modifier
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.F &&
+                        if (!panelFindFocus.value && event.type == KeyEventType.KeyDown && event.key == Key.F &&
                             (event.isCtrlPressed || event.isMetaPressed)
                         ) {
                             search.requestFocus()
@@ -194,6 +200,7 @@ public fun SettingsDialog(
                     // Right: Settings panel
                     if (!narrow || !showCategories) {
                         CompositionLocalProvider(
+                            LocalPanelFindFocus provides panelFindFocus,
                             LocalSettingTarget provides state.selectedSubItem,
                             LocalSettingLayers provides SettingLayers(state, onIntent),
                         ) {

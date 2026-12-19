@@ -55,7 +55,7 @@ private fun ReviewedFileChange.replacementRanges(): List<McpEditRange> {
     val new = after.terminatedLines() ?: return whole
     if (old.size.toLong() * new.size > MAX_REVIEW_CELLS) return whole
     val hunks = computeReviewHunks(old, new)
-    if (hunks.size <= 1) return whole
+    if (hunks.isEmpty()) return whole
     val oldOffsets = old.runningFold(0) { start, text -> start + text.length }
     val newOffsets = new.runningFold(0) { start, text -> start + text.length }
     return hunks.map { hunk ->
@@ -77,14 +77,13 @@ internal fun List<ReviewedFileChange>.editParts(): List<McpEditPart> =
     }
 
 /** Rebuild from the original snapshots every time so earlier selections cannot shift later offsets. */
-internal fun McpEdit.inverse(
+internal fun McpEdit.transition(
     changes: List<ReviewedFileChange>,
-    selected: Set<Int>,
+    next: Set<Int>,
 ): List<ReviewedFileChange> {
     val groups = parts.indices.groupBy { parts[it].file }
-    val next = restored + selected
     return groups.mapNotNull { (file, indices) ->
-        if (indices.none { it in selected }) return@mapNotNull null
+        if (indices.all { (it in restored) == (it in next) }) return@mapNotNull null
         val change = changes[file]
 
         fun content(restored: Set<Int>): String {

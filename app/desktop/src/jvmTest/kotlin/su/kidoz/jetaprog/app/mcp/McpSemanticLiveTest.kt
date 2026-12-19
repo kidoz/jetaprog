@@ -104,6 +104,11 @@ class McpSemanticLiveTest {
                 assertEquals(null, settings.perform(SettingsIntent.UndoMcpEdit(edit.id)).mcpUndoError)
                 assertEquals(original, source.readText())
                 assertEquals(original, session.editorViewModel.state.value.content)
+                assertEquals(null, settings.perform(SettingsIntent.RedoMcpEdit(edit.id, setOf(0))).mcpRedoError)
+                assertEquals(original.replace("int twice", "int doubleValue"), source.readText())
+                assertEquals(null, settings.perform(SettingsIntent.RedoMcpEdit(edit.id)).mcpRedoError)
+                assertContains(source.readText(), "return doubleValue(21)")
+                assertEquals(source.readText(), session.editorViewModel.state.value.content)
                 settings.perform(SettingsIntent.ClearMcpEdits)
                 assertTrue(edits.value.isEmpty())
             } finally {

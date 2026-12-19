@@ -6,6 +6,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -180,6 +181,195 @@ class McpBatchEditsTest {
                     .single()
                     .undone,
             )
+        }
+
+    @Test
+    fun redoPreflightsOnlyTheSelectedFilesAndRetainsHistoryOnConflict() =
+        workspace {
+            val (a, b, c) = targets
+            val before = contents()
+            apply(preview().data().id()).data()
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            assertEquals(null, edits.undo(id))
+            indexed.clear()
+            editor.value = EditorState(tabs = listOf(EditorTab(DocumentUri.file(b.path), b.name, isDirty = true)))
+            assertNotNull(edits.redo(id))
+            assertEquals(before, contents())
+            editor.value = EditorState()
+            b.writeText("external")
+            assertNotNull(edits.redo(id))
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+            assertTrue(indexed.isEmpty())
+            assertEquals(null, edits.redo(id, setOf(0, 2)))
+            assertEquals(listOf("new\nkeep", "external", "new\nkeep"), contents())
+            assertEquals(setOf(a.path, c.path), indexed)
+            assertEquals(
+                setOf(1),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            b.writeText(before[1])
+            current = null
+            assertNotNull(edits.redo(id))
+            assertEquals(before[1], b.readText())
+        }
+
+    @Test
+    fun finalPreviewMatchesTheSavedBatchAndDoesNotConsumeTheReview() =
+        workspace {
+            apply(preview().data().id()).data()
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            val (a, b, c) = targets
+            a.writeText("local\nkeep")
+            b.writeText("private\nkeep")
+            c.writeText("new\nmanual")
+            val before = contents()
+            assertNotNull(edits.undo(id))
+            val review = assertNotNull(edits.merge.value)
+            val choices = mapOf(1 to false)
+            val custom = mapOf(0 to "joined ")
+            assertFailsWith<IllegalArgumentException> { review.preview(McpMergeResults(choices)) }
+            val diffs = review.preview(McpMergeResults(choices, custom))
+            assertEquals(listOf("A.kt", "B.kt", "C.kt"), diffs.map { it.relative })
+            assertEquals(listOf("@@ -1,2 +1 @@", "- \"local\\n\"", "- \"keep\"", "+ \"joined keep\""), diffs[0].lines)
+            assertTrue(diffs[1].lines.isEmpty())
+            assertEquals(listOf("@@ -1 +1 @@", "- \"new\\n\"", "+ \"old\\r\\n\""), diffs[2].lines)
+            assertEquals(before, contents())
+            assertEquals(review, edits.merge.value)
+            assertEquals(null, edits.applyMerge(review.id, choices, custom))
+            assertEquals(listOf("joined keep", "private\nkeep", "old\r\nmanual"), contents())
+            assertNotNull(edits.redo(id))
+            val redo = assertNotNull(edits.merge.value)
+            val again = redo.preview(McpMergeResults(redo.conflicts.associateWith { true }))
+            assertEquals(listOf("A.kt", "C.kt"), again.map { it.relative })
+            assertEquals(listOf("@@ -1 +1 @@", "- \"old\\r\\n\"", "+ \"new\\n\""), again.last().lines)
+        }
+
+    @Test
+    fun largePreviewFallsBackToExactReplacementsWithoutSplittingUnicodeOrCrLf() {
+        val old = "x".repeat(511) + "🌊" + "\n".repeat(1500)
+        val new = "y".repeat(511) + "\r\n".repeat(1500)
+        val block = McpMergeBlock(2, "expected", old, "proposal", listOf(0), 5)
+        val file = McpMergeFile("A.kt", "A.kt", "head\n$old", listOf(block))
+        val review = McpMergeReview(McpEdit("write_file", listOf("A.kt"), ""), false, listOf(file))
+        val diff = review.preview(McpMergeResults(emptyMap(), mapOf(0 to new))).single()
+        assertEquals("@@ Saved offset 5 · UTF-16 @@", diff.lines.first())
+
+        fun fragments(sign: String) =
+            diff.lines
+                .filter { it.startsWith(sign) }
+                .map { Json.decodeFromString<String>(it.substring(it.indexOf('"'))) }
+        val removed = fragments("- ")
+        val added = fragments("+ ")
+        assertTrue(removed[1].startsWith("🌊"))
+        assertTrue(added[1].startsWith("\r\n"))
+        assertEquals(old, removed.joinToString(""))
+        assertEquals(new, added.joinToString(""))
+    }
+
+    @Test
+    fun matchingPreviewAdvancesHistoryWithoutWritingFiles() =
+        workspace {
+            apply(preview().data().id()).data()
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            targets.forEach { it.writeText("old\r\nkeep") }
+            indexed.clear()
+            assertNotNull(edits.undo(id))
+            val review = assertNotNull(edits.merge.value)
+            val diffs = review.preview(McpMergeResults(emptyMap()))
+            assertEquals(3, diffs.size)
+            assertTrue(diffs.all { it.lines.isEmpty() })
+            assertFalse(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+            assertEquals(null, edits.applyMerge(review.id, emptyMap()))
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+            assertTrue(indexed.isEmpty())
+            assertEquals(List(3) { "old\r\nkeep" }, contents())
+        }
+
+    @Test
+    fun mergeRechecksTheEntireBatchAndExpiresWithHistory() =
+        workspace {
+            apply(preview().data().id()).data()
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            val (a, b, c) = targets
+            a.writeText("new\nmanual")
+            assertNotNull(edits.undo(id))
+            val review = assertNotNull(edits.merge.value)
+            assertTrue(review.conflicts.isEmpty())
+            c.writeText("raced")
+            assertNotNull(edits.applyMerge(review.id, emptyMap()))
+            assertEquals(listOf("new\nmanual", "new\nkeep", "raced"), contents())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .restored
+                    .isEmpty(),
+            )
+            assertNotNull(edits.undo(id, setOf(0, 1)))
+            val retry = assertNotNull(edits.merge.value)
+            assertEquals(null, edits.applyMerge(retry.id, emptyMap()))
+            assertEquals(listOf("old\r\nmanual", "old\r\nkeep", "raced"), contents())
+            assertNotNull(edits.redo(id))
+            val redo = assertNotNull(edits.merge.value)
+            edits.clear()
+            assertEquals(null, edits.merge.value)
+            assertNotNull(edits.applyMerge(redo.id, emptyMap()))
+            assertEquals("old\r\nkeep", b.readText())
+        }
+
+    @Test
+    fun failedCustomMergeLeavesTheDraftReviewOpenButCannotBeReplayed() =
+        workspace {
+            apply(preview().data().id()).data()
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            val (a, b, c) = targets
+            a.writeText("manual\nkeep")
+            assertNotNull(edits.undo(id))
+            val review = assertNotNull(edits.merge.value)
+            val results = mapOf(review.conflicts.single() to "manual + old\n")
+            c.writeText("raced")
+            assertNotNull(edits.applyMerge(review.id, emptyMap(), results))
+            assertEquals(listOf("manual\nkeep", "new\nkeep", "raced"), contents())
+            assertTrue(assertNotNull(edits.merge.value).submitted)
+            c.writeText("new\nkeep")
+            assertNotNull(edits.applyMerge(review.id, emptyMap(), results))
+            assertEquals("new\nkeep", b.readText())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .restored
+                    .isEmpty(),
+            )
+            edits.cancelMerge(review.id)
+            assertEquals(null, edits.merge.value)
         }
 
     @Test

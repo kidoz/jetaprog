@@ -531,7 +531,7 @@ public class JetaProgApplication(
     ) {
         val edits =
             McpEditHistory(fileSystem, currentSession) { message ->
-                notificationCenter.warning(title = "MCP undo", message = message)
+                notificationCenter.warning(title = "MCP edit history", message = message)
             }
         mcpEdits = edits
         registerIdeTools(

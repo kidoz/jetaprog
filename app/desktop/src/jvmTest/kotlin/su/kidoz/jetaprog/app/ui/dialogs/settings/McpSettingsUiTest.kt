@@ -1,22 +1,44 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.flow.MutableStateFlow
 import su.kidoz.jetaprog.app.mcp.McpEdit
 import su.kidoz.jetaprog.app.mcp.McpEditPart
 import su.kidoz.jetaprog.app.mcp.McpEditRange
+import su.kidoz.jetaprog.app.mcp.McpMergeBlock
+import su.kidoz.jetaprog.app.mcp.McpMergeDiff
+import su.kidoz.jetaprog.app.mcp.McpMergeFile
+import su.kidoz.jetaprog.app.mcp.McpMergeReview
 import su.kidoz.jetaprog.app.mcp.mcpActions
 import su.kidoz.jetaprog.app.mcp.mcpResources
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergeBrowser
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.findMergeMatches
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.mcp.server.McpRequest
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.model.McpServerConfig
@@ -31,6 +53,114 @@ class McpSettingsUiTest {
 
     @Test
     fun lightServerPanel() = checkPanel(false, "light")
+
+    @Test
+    fun largePreviewNavigatesOnlyMatchingChanges() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("same.kt", emptyList()),
+                    McpMergeDiff("start.kt", listOf("@@ first @@", "- old") + List(32) { "+ line $it" }),
+                    McpMergeDiff("end.kt", listOf("@@ middle @@", "- removed", "@@ last @@", "+ inserted")),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            val next = onNodeWithText("Next file")
+            next.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F7) } }
+            onNodeWithText("@@ last @@").assertIsSelected().assertIsDisplayed()
+            next.performKeyInput { pressKey(Key.F7) }
+            onNodeWithText("@@ first @@").assertIsSelected().assertIsDisplayed()
+            onNodeWithText("Full diff").performClick()
+            onNodeWithText("Changed files").performClick()
+            onNodeWithText("All files (2)").assertExists()
+            onNodeWithText("same.kt · Unchanged").assertDoesNotExist()
+            onNodeWithText("Changed files").performClick()
+            onNodeWithText("Additions only").performClick()
+            next.performKeyInput { pressKey(Key.F7) }
+            onNodeWithText("@@ first @@").assertIsSelected()
+            next.performKeyInput { pressKey(Key.F7) }
+            onNodeWithText("@@ last @@").assertIsSelected().assertIsDisplayed()
+            onNodeWithText("@@ middle @@").assertDoesNotExist()
+            onNodeWithText("Change 2 of 2", substring = true).assertExists()
+            onNodeWithText("Additions only").performClick()
+            onNodeWithText("Unchanged files").performClick()
+            onNodeWithText("same.kt · Unchanged").assertIsDisplayed()
+            next.assertIsNotEnabled()
+            next.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionLeft) } }
+            onNodeWithText("All files (1)").assertExists()
+            onNodeWithText("Unchanged files").performClick()
+            onNodeWithText("Full diff").performClick()
+            onNodeWithText("All files (3)").assertExists()
+            onNodeWithText("- old").assertIsDisplayed()
+        }
+
+    @Test
+    fun searchJoinsContinuedFragmentsAndSkipsDiffMetadata() {
+        val lines = listOf("@@ saved @@", "- \"abcA\"", "- ↳ \"bcAb\"", "- ↳ \"c\"", "+ \"ab\"", "+ \"c\"")
+        val files = listOf(McpMergeDiff("ABC.kt", lines))
+        val hits = findMergeMatches(files, TextSearchQuery("abc"))
+        assertEquals(4, hits.count)
+        assertEquals(0, hits.target())
+        hits.move(-1)
+        assertEquals(3, hits.target())
+        assertEquals(3, hits.row(4)?.first)
+        assertEquals(listOf(3, 6), hits.row(2)?.starts?.toList())
+        assertEquals(listOf(4, 7), hits.row(3)?.starts?.toList())
+        assertEquals(1, findMergeMatches(files, TextSearchQuery("abc", caseSensitive = true)).count)
+        assertEquals(0, findMergeMatches(files, TextSearchQuery("@@")).count)
+        assertEquals(0, findMergeMatches(files, TextSearchQuery(".*")).count)
+    }
+
+    @Test
+    fun searchTracksVisibleFilesAndScrollsToTheActiveOccurrence() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("first.kt", listOf("- port PORT") + List(32) { "+ line $it" }),
+                    McpMergeDiff("last.kt", listOf("+ port")),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+
+            fun status(value: String) {
+                waitUntil(timeoutMillis = 5000) { onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+            }
+            onNodeWithText("Find").performClick()
+            val field = onNodeWithContentDescription("Find in preview")
+            field.assertIsFocused().performTextReplacement("port")
+            status("1 of 3")
+            field.performKeyInput { pressKey(Key.Enter) }
+            status("2 of 3")
+            val spans =
+                onNodeWithText(
+                    "- port PORT",
+                ).fetchSemanticsNode().config[SemanticsProperties.Text].single().spanStyles
+            assertEquals(2, spans.size)
+            assertEquals(7, spans.single { it.item.textDecoration == TextDecoration.Underline }.start)
+            field.performKeyInput { pressKey(Key.F3) }
+            status("3 of 3")
+            onNodeWithText("+ port").assertIsDisplayed()
+            onNodeWithContentDescription("Next match (F3)").performClick()
+            status("1 of 3")
+            onNodeWithText("- port PORT").assertIsDisplayed()
+            onNodeWithContentDescription("Previous match (Shift+F3)").performClick()
+            status("3 of 3")
+            onNodeWithContentDescription("Match case").performClick()
+            status("1 of 2")
+            onNodeWithText("Next file").performClick()
+            status("1 of 1")
+            field.assertTextEquals("port")
+            onNodeWithText("Full diff").performClick()
+            onNodeWithText("Additions only").performClick()
+            status("1 of 1")
+            onNodeWithText("+ port").assertIsDisplayed()
+            field.performTextReplacement("unmatched")
+            status("No matches")
+            onNodeWithContentDescription("Next match (F3)").assertIsNotEnabled()
+            field.performTextReplacement("last.")
+            status("1 of 1")
+            onNodeWithText("last.kt").assertIsDisplayed()
+            onNodeWithContentDescription("Close find (Esc)").performClick()
+            field.assertDoesNotExist()
+        }
 
     private fun checkPanel(
         dark: Boolean,
@@ -52,11 +182,13 @@ class McpSettingsUiTest {
                     ),
             )
         val edits = MutableStateFlow(listOf(edit))
+        val pending = MutableStateFlow<McpMergeReview?>(null)
         val state =
             SettingsState(
                 isVisible = true,
                 mcpHistory = history,
                 mcpEdits = edits,
+                mcpMerge = pending,
                 selectedCategory = SettingsCategory.TOOLS,
                 mcpEndpoint = "Listening at http://127.0.0.1:3000/mcp",
                 tools = ToolsSettings(mcpServers = mapOf("local" to server)),
@@ -121,6 +253,175 @@ class McpSettingsUiTest {
         onNodeWithText("src/Config.kt · Undone").assertIsNotEnabled()
         onNodeWithText("Select all").performScrollTo().performClick()
         onNodeWithText("Selected for undo · 1 of 1").assertExists()
+        onNodeWithText("Undo…").performScrollTo().performClick()
+        onNodeWithText("Switch to redo").performScrollTo().performClick()
+        onNodeWithText("Confirm undo").assertDoesNotExist()
+        onNodeWithText("Redo…").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Line 1 · Applied").assertIsNotEnabled()
+        onNodeWithText("Line 5").performScrollTo().performClick()
+        onNodeWithText("Selected for redo · 1 of 2").assertExists()
+        onNodeWithText("Redo…").performScrollTo().performClick()
+        onNodeWithText("Confirm redo").performScrollTo()
+        onNodeWithText("Redo 1 selected change in 1 file now?").assertExists()
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm redo"))).saveUiArtifacts("mcp-redo-$theme")
+        onNodeWithText("Cancel redo").performScrollTo().performClick()
+        onNodeWithText("Confirm redo").assertDoesNotExist()
+        onNodeWithText("Redo…").performScrollTo().performClick()
+        onNodeWithText("Confirm redo").performScrollTo().performClick()
+        runOnIdle {
+            assertEquals(SettingsIntent.RedoMcpEdit(edit.id, setOf(1)), intent)
+            edits.value =
+                listOf(
+                    McpEdit(
+                        edit.tool,
+                        edit.paths,
+                        edit.diff,
+                        id = edit.id,
+                        parts = edit.parts,
+                        restored = setOf(0, 1, 2),
+                    ),
+                )
+        }
+        onNodeWithText("Switch to redo").assertDoesNotExist()
+        onNodeWithText("Selected for redo · 3 of 3").assertExists()
+        onNodeWithText("Redo…").performScrollTo().performClick()
+        onNodeWithText("Confirm redo").performScrollTo().performClick()
+        runOnIdle { assertEquals(SettingsIntent.RedoMcpEdit(edit.id, setOf(0, 1, 2)), intent) }
+        val disk = "val port = 9200\n"
+        val block = McpMergeBlock(1, "val port = 9000\n", disk, "val port = 9100\n", listOf(0), 0)
+        val file = McpMergeFile("src/Main.kt", "src/Main.kt", disk, listOf(block))
+        val merge = McpMergeReview(edits.value.single(), true, listOf(file))
+        runOnIdle { pending.value = merge }
+
+        fun previewMerge() {
+            onNodeWithText("Confirm merge").assertDoesNotExist()
+            onNodeWithText("Preview merge").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("Confirm merge").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Confirm merge").performScrollTo()
+        }
+        onNodeWithText("Preview merge").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Expected").assertExists()
+        onNodeWithText("Current").assertExists()
+        onNodeWithText("Proposed redo").assertExists()
+        onNodeWithText("Keep current").performScrollTo().performClick()
+        onNodeWithText("Keep current files").assertExists()
+        onNodeWithText("Use proposed").performScrollTo().performClick()
+        onNodeWithText("Preview merge").performScrollTo()
+        onNode(isRoot() and hasAnyDescendant(hasText("Preview merge"))).saveUiArtifacts("mcp-merge-$theme")
+        previewMerge()
+        onNodeWithText("- \"val port = 9200\\n\"").assertExists()
+        onNodeWithText("+ \"val port = 9100\\n\"").assertExists()
+        runOnIdle { assertEquals(SettingsIntent.RedoMcpEdit(edit.id, setOf(0, 1, 2)), intent) }
+        onNodeWithText("Confirm merge").performClick()
+        val config = McpMergeBlock(1, "debug = true", "debug = true", "debug = false", listOf(2), 0)
+        val second = McpMergeFile("src/Config.kt", "src/Config.kt", config.current, listOf(config))
+        val manual = McpMergeReview(merge.edit, true, listOf(file, second))
+        runOnIdle {
+            assertEquals(SettingsIntent.ApplyMcpMerge(merge.id, mapOf(0 to true)), intent)
+            pending.value = manual
+        }
+        onNodeWithText("Edit result").performScrollTo().performClick()
+        val field = onNodeWithContentDescription("Merge result at line 1")
+        field.assertTextEquals(disk)
+        onNodeWithText("Insert proposed").performScrollTo().performClick()
+        field.assertTextEquals(disk + block.proposed)
+        val selected = TextRange(disk.length, disk.length + block.proposed.length)
+        field.performTextInputSelection(selected)
+        assertEquals(selected, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        onNodeWithText("Insert current").performScrollTo().performClick()
+        field.assertTextEquals(disk + disk)
+        field.performKeyInput { withKeyDown(if (dark) Key.CtrlLeft else Key.MetaLeft) { pressKey(Key.F) } }
+        onNodeWithContentDescription("Search settings").assertIsFocused()
+        field.performScrollTo()
+        val combined = "val port = 9200\nval fallbackPort = 9100\n"
+        field.performTextReplacement(combined)
+        onNodeWithText("Keep current").performScrollTo().performClick()
+        onNodeWithText("Selected for redo · 1").assertExists()
+        onNodeWithText("Edit result").performScrollTo().performClick()
+        field.assertTextEquals(combined)
+        onNodeWithText("Preview merge").performScrollTo()
+        onNode(isRoot() and hasAnyDescendant(hasText("Preview merge"))).saveUiArtifacts("mcp-custom-$theme")
+        previewMerge()
+        onNodeWithText("+ \"val fallbackPort = 9100\\n\"").assertExists()
+        onNodeWithText("src/Config.kt").assertExists()
+        onNodeWithText("+ \"debug = false\"").assertExists()
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-preview-$theme")
+        val next = onNodeWithText("Next file")
+        next.performKeyInput { withKeyDown(if (dark) Key.CtrlLeft else Key.MetaLeft) { pressKey(Key.F) } }
+        val find = onNodeWithContentDescription("Find in preview")
+        find.assertIsFocused().performTextReplacement("debug")
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        find.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        onNodeWithText("2 of 2").assertExists()
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-find-$theme")
+        find.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
+        onNodeWithText("1 of 2").assertExists()
+        find.performKeyInput { pressKey(Key.Escape) }
+        find.assertDoesNotExist()
+        next.performKeyInput { pressKey(Key.F7) }
+        onNodeWithText("@@ -2,0 +2 @@").assertIsSelected()
+        next.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F7) } }
+        onNodeWithText("@@ -1 +1 @@").assertIsSelected()
+        next.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionRight) } }
+        onNodeWithText("1 · src/Main.kt").assertExists()
+        onNodeWithText("src/Config.kt").assertDoesNotExist()
+        next.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionLeft) } }
+        onNodeWithText("2 · src/Config.kt").assertExists()
+        next.performClick()
+        onNodeWithText("1 · src/Main.kt").assertExists()
+        onNodeWithText("Previous file").performClick()
+        onNodeWithText("2 · src/Config.kt").performClick()
+        onNodeWithText("All files (2)").performClick()
+        onNodeWithText("src/Main.kt").assertExists()
+        onNodeWithText("Full diff").performClick()
+        onNodeWithText("Removals only").performClick()
+        onNodeWithText("- \"debug = true\"").assertExists()
+        onNodeWithText("+ \"debug = false\"").assertDoesNotExist()
+        onNodeWithText("src/Main.kt").assertDoesNotExist()
+        next.assertIsNotEnabled()
+        onNodeWithText("Removals only").performClick()
+        onNodeWithText("Unchanged files").performClick()
+        onNodeWithText("No files match this filter.").assertExists()
+        onNodeWithText("Back to review").performClick()
+        field.assertTextEquals(combined)
+        val revised = "val port = 9300"
+        field.performTextReplacement(revised)
+        previewMerge()
+        onNodeWithText("+ \"val fallbackPort = 9100\\n\"").assertDoesNotExist()
+        onNodeWithText("+ \"val port = 9300\"").assertExists()
+        onNodeWithText("Full diff").performClick()
+        onNodeWithText("Additions only").performClick()
+        onNodeWithText("- \"val port = 9200\\n\"").assertDoesNotExist()
+        onNodeWithText("All files (2)").performClick()
+        onNodeWithText("2 · src/Config.kt").performClick()
+        onNodeWithText("+ \"val port = 9300\"").assertDoesNotExist()
+        onNodeWithText("+ \"debug = false\"").assertExists()
+        onNodeWithText("Confirm merge includes all files", substring = true).assertExists()
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-filtered-$theme")
+        onNodeWithText("Confirm merge").performClick()
+        runOnIdle {
+            assertEquals(SettingsIntent.ApplyMcpMerge(manual.id, emptyMap(), mapOf(0 to revised)), intent)
+            pending.value = manual.submittedCopy()
+        }
+        field.assertTextEquals(revised)
+        onNodeWithText("Confirm merge").assertDoesNotExist()
+        onNodeWithText("Close review").performScrollTo().performClick()
+        val matching = McpMergeBlock(1, block.expected, disk, disk, listOf(0), 0)
+        val unchanged = McpMergeFile(file.path, file.relative, disk, listOf(matching))
+        val noWrite = McpMergeReview(merge.edit, false, listOf(unchanged))
+        runOnIdle {
+            assertEquals(SettingsIntent.CancelMcpMerge(manual.id), intent)
+            pending.value = noWrite
+        }
+        previewMerge()
+        onNodeWithText("Preview undo · Final changes").assertExists()
+        onNodeWithText("src/Main.kt · Unchanged").assertExists()
+        onNodeWithText("The saved files already match. Only edit history will change.").assertExists()
+        onNodeWithText("Cancel merge").performClick()
+        runOnIdle {
+            assertEquals(SettingsIntent.CancelMcpMerge(noWrite.id), intent)
+            pending.value = null
+        }
         onNodeWithText("Clear edit history…").performScrollTo().performClick()
         onNodeWithText("Confirm clear").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.ClearMcpEdits, intent) }

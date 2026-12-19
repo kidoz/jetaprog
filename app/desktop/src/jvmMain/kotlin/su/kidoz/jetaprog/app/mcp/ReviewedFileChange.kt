@@ -16,6 +16,10 @@ internal data class ReviewedFileChange(
     val ranges: List<McpEditRange> = emptyList(),
 )
 
+internal class ReviewedTargetChanged(
+    path: String,
+) : IllegalStateException("Target changed before writing $path. Preview again.")
+
 internal fun ProjectSession.matchesEditor(
     path: String,
     content: String,
@@ -27,12 +31,20 @@ internal suspend fun ProjectSession.commitReviewedChanges(
     notify: (String) -> Unit,
     allowed: (ReviewedFileChange) -> Boolean,
 ) {
-    editorViewModel.commitReviewedFiles(changes.map { it.path }.toSet()) {
+    val modified = changes.filter { it.before != it.after }
+    editorViewModel.commitReviewedFiles(modified.map { it.path }.toSet()) {
         writeReviewedFiles(files, changes, notify) { change ->
             allowed(change) && matchesEditor(change.path, change.before)
         }
     }
-    changes.forEach { reindexFile(it.path) }
+    modified.forEach { reindexFile(it.path) }
+}
+
+private suspend fun ReviewedFileChange.checkBase(
+    files: FileSystem,
+    allowed: (ReviewedFileChange) -> Boolean,
+) {
+    if (!allowed(this) || files.readText(path).getOrThrow() != before) throw ReviewedTargetChanged(path)
 }
 
 /** Check the whole batch first, then compare each base again inside the filesystem's write lock. */
@@ -46,14 +58,13 @@ internal suspend fun writeReviewedFiles(
     val written = mutableListOf<ReviewedFileChange>()
     for (change in changes) {
         context.ensureActive()
-        check(allowed(change) && files.readText(change.path).getOrThrow() == change.before) {
-            "Target changed before writing ${change.path}. Preview again."
-        }
+        change.checkBase(files, allowed)
     }
     try {
         for (change in changes) {
             context.ensureActive()
             check(allowed(change)) { "Target or permission changed for ${change.path}. Preview again." }
+            if (change.before == change.after) continue
             // Record the write before cancellation can interrupt the handoff back to this coroutine.
             withContext(NonCancellable) {
                 val saved =
@@ -66,7 +77,7 @@ internal suspend fun writeReviewedFiles(
                 written.add(change)
             }
         }
-        for (change in written) {
+        for (change in changes) {
             context.ensureActive()
             check(allowed(change) && files.readText(change.path).getOrThrow() == change.after) {
                 "Target changed during the batch for ${change.path}."

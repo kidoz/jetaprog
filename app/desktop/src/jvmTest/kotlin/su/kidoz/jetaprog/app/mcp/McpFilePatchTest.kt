@@ -149,6 +149,12 @@ class McpFilePatchTest {
             editor.value = EditorState()
             assertEquals(null, edits.undo(first.id))
             assertEquals(original, file.readText())
+            assertTrue(edits.redo(second.id) != null)
+            assertEquals(original, file.readText())
+            assertEquals(null, edits.redo(first.id))
+            assertEquals("line\r\nchanged", file.readText())
+            assertEquals(null, edits.redo(second.id))
+            assertEquals("line\r\nlater", file.readText())
         }
 
     @Test
@@ -195,6 +201,55 @@ class McpFilePatchTest {
         }
 
     @Test
+    fun redoUsesTheExactOriginalRangesAcrossRepeatedPartialRestores() =
+        workspace {
+            val original = "one\r\ntwo\nthree\rfour"
+            file.writeText(original)
+            val args =
+                patch(
+                    FileEdit(1, 1, ""),
+                    FileEdit(2, 1, ""),
+                    FileEdit(3, 0, "added🌳\r"),
+                    FileEdit(4, 1, "longer value"),
+                )
+            assertIs<ToolResult.Success>(write(args))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            val applied = file.readText()
+            assertTrue(edits.redo(id) != null)
+            assertEquals(null, edits.undo(id))
+            assertTrue(edits.redo(id, emptySet()) != null)
+            assertTrue(edits.redo(id, setOf(0, 4)) != null)
+            assertEquals(original, file.readText())
+            assertEquals(null, edits.redo(id, setOf(1, 3)))
+            assertEquals("one\r\nthree\rlonger value", file.readText())
+            assertEquals(
+                setOf(0, 2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertTrue(edits.redo(id, setOf(1, 2)) != null)
+            assertEquals(null, edits.undo(id, setOf(3)))
+            assertEquals(null, edits.redo(id, setOf(2)))
+            assertEquals("one\r\nadded🌳\rthree\rfour", file.readText())
+            assertEquals(null, edits.redo(id))
+            assertEquals(applied, file.readText())
+            assertFalse(
+                edits.history.value
+                    .single()
+                    .redoable,
+            )
+            assertEquals(null, edits.undo(id))
+            assertEquals(original, file.readText())
+            edits.clear()
+            assertTrue(edits.redo(id) != null)
+            assertEquals(1, decisions.size)
+        }
+
+    @Test
     fun wholeFileUndoGroupsSeparatedLinesAndPreservesFinalTerminators() =
         workspace {
             val original = "one\r\nkeep\nlast"
@@ -211,6 +266,10 @@ class McpFilePatchTest {
             assertEquals("one\r\nkeep\nlast\r\n", file.readText())
             assertEquals(null, edits.undo(edit.id))
             assertEquals(original, file.readText())
+            assertEquals(null, edits.redo(edit.id, setOf(1)))
+            assertEquals("one\r\nkeep\nlast\r\n", file.readText())
+            assertEquals(null, edits.redo(edit.id))
+            assertEquals("longer\nkeep\nlast\r\n", file.readText())
         }
 
     @Test
@@ -239,6 +298,256 @@ class McpFilePatchTest {
                     .single()
                     .undone,
             )
+        }
+
+    @Test
+    fun redoCreationRequiresAFreePathAndNeverReplacesAnOpenDocumentOrLink() =
+        workspace {
+            val content = "created\r\n🌳"
+            assertIs<ToolResult.Success>(
+                write(
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("content", content)
+                    },
+                ),
+            )
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            assertEquals(null, edits.undo(id))
+            every { session.editorViewModel.openDocumentContent(file.path) } returns "open"
+            assertTrue(edits.redo(id) != null)
+            assertFalse(file.exists())
+            every { session.editorViewModel.openDocumentContent(file.path) } returns null
+            file.writeText("somebody else's file")
+            assertTrue(edits.redo(id) != null)
+            assertEquals("somebody else's file", file.readText())
+            assertTrue(file.delete())
+            val target = file.resolveSibling("other.txt")
+            if (runCatching { Files.createSymbolicLink(file.toPath(), target.toPath()) }.isSuccess) {
+                assertTrue(edits.redo(id) != null)
+                assertFalse(target.exists())
+                assertTrue(Files.isSymbolicLink(file.toPath()))
+                Files.delete(file.toPath())
+            }
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+            assertEquals(null, edits.redo(id))
+            assertEquals(content, file.readText())
+            assertTrue(edits.redo(id) != null)
+            assertEquals(null, edits.undo(id))
+            assertFalse(file.exists())
+        }
+
+    @Test
+    fun mergeCarriesIndependentSavedLinesThroughUndoAndRedo() =
+        workspace {
+            file.writeText("one\r\nkeep\nend")
+            assertIs<ToolResult.Success>(
+                write(
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("content", "longer🌳\r\nkeep\nend")
+                    },
+                ),
+            )
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            val disk = "header\nlonger🌳\r\nkeep\nmanual"
+            file.writeText(disk)
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            assertFalse(review.toString().contains("manual"))
+            assertTrue(review.conflicts.isEmpty())
+            assertEquals(disk, file.readText())
+            assertEquals(null, edits.applyMerge(review.id, emptyMap()))
+            assertEquals("header\none\r\nkeep\nmanual", file.readText())
+            assertTrue(edits.applyMerge(review.id, emptyMap()) != null)
+            assertTrue(edits.redo(id) != null)
+            val redo = requireNotNull(edits.merge.value)
+            assertTrue(redo.redo)
+            assertEquals(null, edits.applyMerge(redo.id, emptyMap()))
+            assertEquals(disk, file.readText())
+            assertEquals(1, decisions.size)
+        }
+
+    @Test
+    fun identicalSavedResultCannotDeleteASecondOccurrence() =
+        workspace {
+            val original = "same\nend"
+            file.writeText(original)
+            assertIs<ToolResult.Success>(write(patch(FileEdit(1, 0, "same\n"))))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            file.writeText(original)
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            assertEquals(1, review.blocks.size)
+            assertEquals(review.blocks.single().current, review.blocks.single().proposed)
+            assertEquals(null, edits.applyMerge(review.id, emptyMap()))
+            assertEquals(original, file.readText())
+            assertEquals(null, edits.redo(id))
+            assertEquals("same\nsame\nend", file.readText())
+        }
+
+    @Test
+    fun explicitConflictChoicesAdvanceOnlyTheAcceptedParts() =
+        workspace {
+            file.writeText("a\nb\nc")
+            val args = patch(FileEdit(1, 1, "longer\n"), FileEdit(2, 1, "B\n"), FileEdit(3, 1, "C"))
+            assertIs<ToolResult.Success>(write(args))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            file.writeText("mine\nyours\nC")
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            assertEquals(setOf(0, 1), review.conflicts)
+            assertTrue(edits.applyMerge(review.id, mapOf(0 to true)) != null)
+            assertEquals("mine\nyours\nC", file.readText())
+            assertEquals(null, edits.applyMerge(review.id, mapOf(0 to true, 1 to false)))
+            assertEquals("a\nyours\nc", file.readText())
+            assertEquals(
+                setOf(0, 2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertTrue(edits.redo(id, setOf(0)) != null)
+            val redo = requireNotNull(edits.merge.value)
+            assertEquals(null, edits.applyMerge(redo.id, emptyMap()))
+            assertEquals("longer\nyours\nc", file.readText())
+            assertEquals(
+                setOf(2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertTrue(edits.undo(id, setOf(1)) != null)
+            val keep = requireNotNull(edits.merge.value)
+            assertEquals(null, edits.applyMerge(keep.id, mapOf(1 to false)))
+            assertEquals(
+                setOf(2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertEquals("longer\nyours\nc", file.readText())
+        }
+
+    @Test
+    fun customResultsMixWithKeptAndProposedRegionsAndOnlyAdvanceChangedParts() =
+        workspace {
+            file.writeText("a\nb\nc\ntail")
+            val args = patch(FileEdit(1, 1, "A\n"), FileEdit(2, 1, "B\n"), FileEdit(3, 1, "C\n"))
+            assertIs<ToolResult.Success>(write(args))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            file.writeText("local1\nlocal2\nlocal3\nmanual")
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            val custom = "a + local1 🌳\r\nnext\n"
+            assertEquals(null, edits.applyMerge(review.id, mapOf(1 to false, 2 to true), mapOf(0 to custom)))
+            assertEquals(custom + "local2\nc\nmanual", file.readText())
+            assertEquals(
+                setOf(0, 2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertEquals(null, edits.merge.value)
+            assertTrue(edits.redo(id, setOf(0)) != null)
+            val redo = requireNotNull(edits.merge.value)
+            val block = redo.blocks.single { it.conflict == 0 }
+            assertEquals(null, edits.applyMerge(redo.id, emptyMap(), mapOf(0 to block.current)))
+            assertEquals(
+                setOf(0, 2),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            assertEquals(custom + "local2\nc\nmanual", file.readText())
+        }
+
+    @Test
+    fun editedRegionsRequireUniqueValidDecisionsAndAllowExplicitDeletion() =
+        workspace {
+            file.writeText("old\nrest")
+            assertIs<ToolResult.Success>(write(patch(FileEdit(1, 1, "new\n"))))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            file.writeText("local\nrest")
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            assertTrue(edits.applyMerge(review.id, emptyMap(), mapOf(123 to "unknown")) != null)
+            assertTrue(edits.applyMerge(review.id, mapOf(0 to true), mapOf(0 to "ambiguous")) != null)
+            assertTrue(edits.applyMerge(review.id, emptyMap(), mapOf(0 to "\uD800")) != null)
+            val oversized = "x".repeat(3 * MAX_WRITE_PREVIEW + 1)
+            assertTrue(edits.applyMerge(review.id, emptyMap(), mapOf(0 to oversized)) != null)
+            assertEquals("local\nrest", file.readText())
+            assertEquals(null, edits.applyMerge(review.id, emptyMap(), mapOf(0 to "")))
+            assertEquals("rest", file.readText())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+            assertTrue(edits.redo(id) != null)
+            val redo = requireNotNull(edits.merge.value)
+            assertEquals(null, edits.applyMerge(redo.id, emptyMap(), mapOf(0 to "new + manual\n")))
+            assertEquals("new + manual\nrest", file.readText())
+            assertFalse(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+        }
+
+    @Test
+    fun samePositionInsertionsRequireAChoiceAndDirtyEditorsCannotMerge() =
+        workspace {
+            file.writeText("a\nb\nc")
+            assertIs<ToolResult.Success>(write(patch(FileEdit(1, 1, ""), FileEdit(2, 1, ""))))
+            val id =
+                edits.history.value
+                    .single()
+                    .id
+            file.writeText("manual\nc")
+            assertTrue(edits.undo(id) != null)
+            val review = requireNotNull(edits.merge.value)
+            assertEquals(1, review.conflicts.size)
+            assertEquals("a\nb\n", review.blocks.single().proposed)
+            val choices = mapOf(review.conflicts.single() to true)
+            val tab = EditorTab(DocumentUri.file(file.path), file.name, isDirty = true)
+            editor.value = EditorState(tabs = listOf(tab))
+            assertTrue(edits.applyMerge(review.id, choices) != null)
+            assertTrue(edits.undo(id) != null)
+            assertEquals(null, edits.merge.value)
+            assertEquals("manual\nc", file.readText())
+            editor.value = EditorState()
+            assertTrue(edits.undo(id) != null)
+            val retry = requireNotNull(edits.merge.value)
+            edits.cancelMerge(retry.id)
+            assertTrue(edits.applyMerge(retry.id, choices) != null)
+            assertEquals("manual\nc", file.readText())
+            assertTrue(edits.undo(id) != null)
+            val fresh = requireNotNull(edits.merge.value)
+            assertEquals(null, edits.applyMerge(fresh.id, choices))
+            assertEquals("a\nb\nc", file.readText())
         }
 
     @Test

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import su.kidoz.jetaprog.app.mcp.McpEdit
+import su.kidoz.jetaprog.app.mcp.McpMergeReview
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.State
@@ -111,10 +112,14 @@ public data class SettingsState(
     @Transient val mcpHistory: StateFlow<List<McpRequest>>? = null,
     /** Reviews for this project opening only. */
     @Transient val mcpEdits: StateFlow<List<McpEdit>>? = null,
-    /** Local undo in progress. */
-    @Transient val undoingMcpEdit: Boolean = false,
+    /** Local comparison for an undo or redo that encountered newer saved text. */
+    @Transient val mcpMerge: StateFlow<McpMergeReview?>? = null,
+    /** A local undo or redo is in progress. */
+    @Transient val applyingMcpEdit: Boolean = false,
     /** Failure associated with the selected edit. */
     @Transient val mcpUndoError: Pair<String, String>? = null,
+    /** Failed attempt to reapply an edit. */
+    @Transient val mcpRedoError: Pair<String, String>? = null,
     /** Local connection check in progress. */
     @Transient val testingMcp: Boolean = false,
     /** Last check for this dialog and project. */
@@ -318,7 +323,28 @@ public sealed interface SettingsIntent : Intent {
         val selection: Set<Int>? = null,
     ) : SettingsIntent
 
-    /** Discard local reviews and their undo data. */
+    /** Reapply previously undone changes from the reviewed local snapshots. */
+    public data class RedoMcpEdit(
+        val id: String,
+        val selection: Set<Int>? = null,
+    ) : SettingsIntent
+
+    /** Resolve each overlap once, using a current/proposed choice or an exact edited replacement. */
+    public data class ApplyMcpMerge(
+        val id: String,
+        val choices: Map<Int, Boolean>,
+        val customResults: Map<Int, String> = emptyMap(),
+    ) : SettingsIntent {
+        /** Exclude local source text from intent diagnostics. */
+        override fun toString(): String = "ApplyMcpMerge(choices=${choices.size}, edited=${customResults.size})"
+    }
+
+    /** Discard the pending comparison without changing files. */
+    public data class CancelMcpMerge(
+        val id: String,
+    ) : SettingsIntent
+
+    /** Discard local reviews and their undo and redo data. */
     public data object ClearMcpEdits : SettingsIntent
 
     /** Cancel outstanding requests and bind the project server again. */
