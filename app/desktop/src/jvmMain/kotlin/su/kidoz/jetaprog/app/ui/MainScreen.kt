@@ -720,6 +720,11 @@ private fun MainScreenContent(
                 EditorBreakpoints(
                     file = path,
                     byLine = debugState.breakpoints.filter { it.file == path }.associateBy { it.line },
+                    groups =
+                        debugState.breakpoints
+                            .mapNotNull { it.group }
+                            .distinct()
+                            .sorted(),
                     live = debugState.status != DebugStatus.TERMINATED,
                     muted = debugState.breakpointsMuted,
                     shortcut = shortcuts[RunActions.TOGGLE_BREAKPOINT],

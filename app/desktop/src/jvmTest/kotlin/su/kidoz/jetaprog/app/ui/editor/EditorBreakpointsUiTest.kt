@@ -154,7 +154,7 @@ class EditorBreakpointsUiTest {
             val dark = mutableStateOf(true)
             setContent {
                 JetaProgTheme(darkTheme = dark.value) {
-                    Box(Modifier.size(580.dp, 380.dp).testTag("properties-editor")) {
+                    Box(Modifier.size(580.dp, 445.dp).testTag("properties-editor")) {
                         CodeEditor(
                             EditorState(
                                 content = "var total = price;\nif (count > 10)\n    total *= 0.9m;\nreturn total;",
@@ -176,6 +176,7 @@ class EditorBreakpointsUiTest {
             onNodeWithText("Remove after first pause").performClick()
             condition.performTextReplacement("total > 250")
             count.performTextReplacement("3")
+            onNodeWithContentDescription("Group").performTextReplacement("Checkout")
             popup.saveUiArtifacts("breakpoint-properties-dark")
             runOnIdle { dark.value = false }
             popup.saveUiArtifacts("breakpoint-properties-light")
@@ -197,6 +198,51 @@ class EditorBreakpointsUiTest {
             onNode(hasSetTextAction()).assertIsFocused()
             val expected = DebugIntent.SetBreakpointProperties(file, 3, true, true, "total > 250", 3, false)
             runOnIdle { assertEquals(expected, intents.single()) }
+        }
+
+    @Test
+    fun breakpointGroupPickerOffersOtherFilesAndClearsMembership() =
+        runComposeUiTest {
+            val bp = BreakpointView(file, 1, true, true, null, group = "Checkout")
+            val controls =
+                EditorBreakpoints(
+                    file,
+                    mapOf(1 to bp),
+                    true,
+                    false,
+                    null,
+                    intents::add,
+                    groups = listOf("Checkout", "IO"),
+                ) {}
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        EditorState(content = "Tick(i);"),
+                        onContentChange = { error("Unexpected edit") },
+                        debug = debug.copy(setOf(1), executionLine = null, breakpoints = controls),
+                    )
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable breakpoint on line 1")
+            assertEquals(
+                "Verified · Group Checkout",
+                marker.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            val field = onNodeWithContentDescription("Group")
+            field.assertTextEquals("Checkout")
+            onNodeWithContentDescription("Choose breakpoint group").performClick()
+            onNodeWithText("IO").performClick()
+            field.assertTextEquals("IO")
+            onNodeWithText("Apply").performClick()
+            val expected = DebugIntent.SetBreakpointProperties(file, 1, true, false, null, null, false, "IO")
+            runOnIdle { assertEquals(expected, intents.single()) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            field.performTextReplacement("  ")
+            field.requestFocus().performKeyInput { pressKey(Key.Enter) }
+            runOnIdle { assertEquals(expected.copy(group = null), intents.last()) }
         }
 
     @Test

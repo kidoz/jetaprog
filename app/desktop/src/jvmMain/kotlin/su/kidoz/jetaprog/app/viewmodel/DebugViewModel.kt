@@ -423,6 +423,14 @@ public class DebugViewModel internal constructor(
                 applyBreakpoints(intent)
             }
 
+            is DebugIntent.SetBreakpointGroupEnabled -> {
+                val current = state.value
+                val members = current.breakpoints.filter { it.group == intent.group && it.enabled != intent.enabled }
+                if (members.isEmpty()) return
+                val changes = members.map { it.copy(enabled = intent.enabled) }
+                applyBreakpoints(DebugIntent.ApplyBreakpoints(changes, current.dotNetExceptions))
+            }
+
             is DebugIntent.SetBreakpointEnabled -> {
                 setBreakpointEnabled(intent.id, intent.enabled)
             }
@@ -936,6 +944,7 @@ public class DebugViewModel internal constructor(
             } else {
                 bp?.condition
             }
+        val group = intent.group?.trim()?.ifEmpty { null }
         val token = if (intent.temporary) bp?.temporaryId ?: UUID.randomUUID().toString() else null
         if (bp == null) {
             addBreakpoint(
@@ -945,6 +954,7 @@ public class DebugViewModel internal constructor(
                 temporaryId = token,
                 hitCount = intent.hitCount,
                 enabled = intent.enabled,
+                group = group,
             )
         } else {
             val edit =
@@ -953,6 +963,7 @@ public class DebugViewModel internal constructor(
                     condition = condition,
                     hitCount = intent.hitCount,
                     temporaryId = token,
+                    group = group,
                 )
             if (edit != bp) applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
         }
@@ -961,10 +972,15 @@ public class DebugViewModel internal constructor(
     private suspend fun applyBreakpoints(intent: DebugIntent.ApplyBreakpoints) {
         if (intent.lines.any { it.hitCount != null && (it.hitCount <= 0 || it.logMessage != null) }) return
         val edits = intent.lines.associateBy { it.id }
+        val removedFiles =
+            state.value.breakpoints
+                .filter { it.id in intent.removedIds }
+                .mapTo(mutableSetOf()) { it.file }
         _state.update { current ->
             val lines =
-                current.breakpoints.map { bp ->
-                    val edit = edits[bp.id] ?: return@map bp
+                current.breakpoints.mapNotNull { bp ->
+                    if (bp.id in intent.removedIds) return@mapNotNull null
+                    val edit = edits[bp.id] ?: return@mapNotNull bp
                     val condition = edit.condition?.trim()?.takeIf { it.isNotEmpty() }
                     val message = edit.logMessage?.takeIf { it.isNotBlank() } ?: bp.logMessage
                     bp.copy(
@@ -973,18 +989,28 @@ public class DebugViewModel internal constructor(
                         logMessage = message,
                         temporaryId = edit.temporaryId,
                         hitCount = edit.hitCount,
+                        group = edit.group?.trim()?.ifEmpty { null },
                     )
                 }
             current.copy(breakpoints = lines, dotNetExceptions = intent.exceptions)
         }
-        syncBreakpoints()
+        syncBreakpoints(removedFiles)
         persist()
     }
 
-    private suspend fun syncBreakpoints() {
+    private suspend fun syncBreakpoints(removedFiles: Set<String> = emptySet()) {
         val session = active ?: return
+        // DAP replaces a whole file. Send its remaining markers once, even when the last one was removed.
+        for (file in removedFiles) {
+            val remaining =
+                state.value
+                    .breakpointSettings()
+                    .lines
+                    .filter { it.filePath == file }
+            session.breakpointManager.replaceFileBreakpoints(file, remaining)
+        }
         val settings = state.value.breakpointSettings()
-        session.breakpointManager.editBreakpoints(settings.lines)
+        session.breakpointManager.editBreakpoints(settings.lines.filterNot { it.filePath in removedFiles })
         session.setDotNetExceptions(settings.exceptions)
     }
 
@@ -1004,6 +1030,7 @@ public class DebugViewModel internal constructor(
         temporaryId: String? = null,
         hitCount: Int? = null,
         enabled: Boolean = true,
+        group: String? = null,
     ) {
         val bp =
             BreakpointView(
@@ -1015,6 +1042,7 @@ public class DebugViewModel internal constructor(
                 logMessage = logMessage,
                 temporaryId = temporaryId,
                 hitCount = hitCount,
+                group = group,
             )
         _state.update { it.copy(breakpoints = it.breakpoints + bp) }
         active?.breakpointManager?.addBreakpoint(

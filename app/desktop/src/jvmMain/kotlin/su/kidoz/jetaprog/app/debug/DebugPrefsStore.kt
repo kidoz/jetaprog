@@ -31,6 +31,7 @@ private data class BreakpointDto(
     val condition: String? = null,
     val logMessage: String? = null,
     val hitCount: Int? = null,
+    val group: String? = null,
 )
 
 @Serializable
@@ -79,6 +80,7 @@ public class DebugPrefsStore(
                         condition = it.condition,
                         logMessage = it.logMessage,
                         hitCount = it.hitCount?.takeIf { count -> count > 0 },
+                        group = it.group?.trim()?.ifEmpty { null },
                     )
                 },
             watches = dto.watches,
@@ -96,7 +98,15 @@ public class DebugPrefsStore(
                 DebugPrefsDto(
                     breakpoints =
                         prefs.breakpoints.filterNot { it.temporary }.map {
-                            BreakpointDto(it.file, it.line, it.enabled, it.condition, it.logMessage, it.hitCount)
+                            BreakpointDto(
+                                it.file,
+                                it.line,
+                                it.enabled,
+                                it.condition,
+                                it.logMessage,
+                                it.hitCount,
+                                it.group,
+                            )
                         },
                     watches = prefs.watches,
                     disabledWatches = prefs.disabledWatches,

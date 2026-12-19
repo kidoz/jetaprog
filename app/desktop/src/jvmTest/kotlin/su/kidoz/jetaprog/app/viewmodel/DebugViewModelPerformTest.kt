@@ -190,6 +190,31 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun breakpointGroupRemovalSynchronizesEachSourceIncludingAnEmptyFile() =
+        runTest {
+            val model = pausedModel()
+            try {
+                runCurrent()
+                val add = DebugIntent.SetBreakpointProperties("/src/A.kt", 2, true, false, null, 3, true, "Checkout")
+                model.perform(add)
+                model.perform(add.copy(line = 3))
+                model.perform(add.copy(file = "/src/B.kt"))
+                val all = model.perform(add.copy(line = 7, group = "Other")).breakpoints
+                val keep = all.last().copy(enabled = false)
+                val remove = all.dropLast(1).map { it.id }.toSet()
+                val apply = DebugIntent.ApplyBreakpoints(listOf(keep), emptySet(), removedIds = remove)
+                assertEquals(listOf(keep), model.perform(apply).breakpoints)
+                val manager = session.breakpointManager
+                val remaining = UserBreakpoint("/src/A.kt", 7, hitCondition = "3", enabled = false)
+                coVerify(exactly = 1) { manager.replaceFileBreakpoints("/src/A.kt", listOf(remaining)) }
+                coVerify(exactly = 1) { manager.replaceFileBreakpoints("/src/B.kt", emptyList()) }
+                coVerify(exactly = 0) { manager.removeBreakpoint(any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun gutterPropertiesReachTheAdapterTogetherWithoutAnIntermediatePlainStop() =
         runTest {
             val model = pausedModel()

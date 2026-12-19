@@ -75,6 +75,24 @@ pause on every matching hit. The marker beside the filename previews your
 changes. Choose **Apply** or press **Enter** in a field to save them.
 **Cancel** or **Escape** discards the draft.
 
+#### Breakpoint groups
+
+In **Breakpoint Properties…**, type a **Group** name or pick an existing one.
+Groups can span files in the same project. Clear the name to ungroup a
+breakpoint. In **View Breakpoints…**, use the folder button beside a
+breakpoint or logpoint to move it to another group.
+
+In the debugger sidebar, expand a group to see its members. The count shows
+how many are enabled. The checked and empty boxes enable or disable all
+members immediately. In **View Breakpoints…**, choose **Enable all** or
+**Disable all**, then **Apply**. **Mute breakpoints** still takes precedence.
+Clicking a grouped marker in the gutter toggles it without losing its group.
+
+In **View Breakpoints…**, the trash button marks every breakpoint in a group
+for removal. **Undo** restores pending removals. **Apply** saves all changes,
+and **Cancel** discards them. Temporary breakpoints belong to a group only
+until they fire or the project closes.
+
 #### Run to Cursor
 
 While paused, right-click an executable line in the editor or its gutter and

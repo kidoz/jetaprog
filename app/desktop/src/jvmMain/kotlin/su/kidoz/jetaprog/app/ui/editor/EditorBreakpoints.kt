@@ -59,6 +59,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.debug.BreakpointGroupField
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
@@ -80,6 +81,7 @@ public class EditorBreakpoints(
     internal val dispatch: (DebugIntent) -> Unit,
     internal val canRunToCursor: Boolean = false,
     internal val cursorLine: Int? = null,
+    internal val groups: List<String> = emptyList(),
     internal val showAll: () -> Unit,
 ) {
     internal val shortcutLabel = shortcut?.toDisplayString(DefaultKeymap.isMac)
@@ -116,16 +118,17 @@ internal fun BreakpointTarget(
             bp?.hitCount != null -> if (bp.enabled) "Disable hit count breakpoint" else "Enable hit count breakpoint"
             mark == BreakpointMark.DISABLED -> "Enable breakpoint"
             bp?.condition != null -> "Disable conditional breakpoint"
+            bp?.group != null -> "Disable breakpoint"
             else -> "Remove breakpoint"
         }
     val label = "$action on line $line"
     val destination = controls?.cursorLine == line
     val status =
-        if (destination) {
-            listOfNotNull("Run to Cursor target", bp?.description(mark)).joinToString(" · ")
-        } else {
-            bp?.description(mark)
-        }
+        listOfNotNull(
+            "Run to Cursor target".takeIf { destination },
+            bp?.description(mark),
+            bp?.group?.let { "Group $it" },
+        ).joinToString(" · ").ifEmpty { null }
     val hint = listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -299,6 +302,7 @@ private fun BreakpointProperties(
     val marker = initial ?: BreakpointView(file, line, enabled = true, verified = false, condition = null)
     var enabled by remember(marker) { mutableStateOf(marker.enabled) }
     var temporary by remember(marker) { mutableStateOf(marker.temporary) }
+    var group by remember(marker) { mutableStateOf(marker.group.orEmpty()) }
     var condition by remember(marker) { mutableStateOf(marker.condition.orEmpty()) }
     var count by remember(marker) { mutableStateOf(marker.hitCount?.toString().orEmpty()) }
     val error = count.hitCountError()
@@ -319,6 +323,7 @@ private fun BreakpointProperties(
                 condition = condition.trim().ifEmpty { null },
                 hitCount = count.trim().toIntOrNull(),
                 create = initial == null,
+                group = group.trim().ifEmpty { null },
             ),
         )
         dismiss()
@@ -381,6 +386,7 @@ private fun BreakpointProperties(
                         .semantics { contentDescription = "Hit count on line $line" }
                         .then(if (focusCount) Modifier.focusRequester(focus) else Modifier),
             )
+            BreakpointGroupField(group, { group = it }, controls.groups, input)
             IntelliJCheckbox(
                 checked = temporary,
                 onCheckedChange = { temporary = it },

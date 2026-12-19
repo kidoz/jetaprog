@@ -110,6 +110,40 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun breakpointGroupsPersistAcrossLineEditsAndRespectMuteAndTemporaryLifetime() =
+        withEditor { editor, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 2, true, false, null, null, true, "  Checkout ")
+            val first = debug.perform(add).breakpoints.single()
+            assertEquals("Checkout", first.group)
+            val toggle = DebugIntent.ToggleLineBreakpoint(source.path, 2)
+            assertEquals(first.copy(enabled = false), debug.perform(toggle).breakpoints.single())
+            debug.perform(add.copy(line = 1, group = "  "))
+            debug.perform(add.copy(file = "Other.cs", temporary = true, condition = "n > 1", hitCount = 3))
+            val disable = DebugIntent.SetBreakpointGroupEnabled("Checkout", false)
+            val disabled = debug.perform(disable).breakpoints
+            assertEquals(listOf(false, true, false), disabled.map { it.enabled })
+            val temporary = disabled.last()
+            assertNotNull(temporary.temporaryId)
+            debug.perform(DebugIntent.SetBreakpointsMuted(true))
+            val enabled = debug.perform(disable.copy(enabled = true))
+            assertEquals(true, enabled.breakpointsMuted)
+            assertEquals(temporary.copy(enabled = true), enabled.breakpoints.last())
+            val settings = debug.dotNetBreakpoints()
+            assertEquals(true, settings.lines.none { it.enabled })
+            debug.perform(DebugIntent.SetBreakpointsMuted(false))
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val stored = DebugPrefsStore(JvmFileSystem(), source.parent).load()
+            assertEquals(listOf(first.copy(line = 3), first.copy(line = 2, group = null)), stored.breakpoints)
+            editor.perform(EditorIntent.Undo)
+            assertEquals(
+                first,
+                debug.state.value.breakpoints
+                    .first(),
+            )
+        }
+
+    @Test
     fun gutterPropertiesKeepLifetimeAndNeverRecreateARemovedMarker() =
         withEditor { _, debug, source ->
             val file = source.parentFile.resolve("Main.cs").path

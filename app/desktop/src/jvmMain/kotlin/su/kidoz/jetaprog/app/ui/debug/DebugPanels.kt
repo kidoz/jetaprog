@@ -456,6 +456,8 @@ private fun BreakpointsSection(
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             )
         } else {
+            var collapsed by remember { mutableStateOf(emptySet<String>()) }
+            val groups = remember(state.breakpoints) { state.breakpoints.groupBy { it.group } }
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(state.dotNetExceptions.toList()) { filter ->
                     Text(
@@ -464,7 +466,12 @@ private fun BreakpointsSection(
                         modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                     )
                 }
-                items(state.breakpoints, key = { it.id }) { bp ->
+                breakpointGroups(
+                    groups,
+                    collapsed,
+                    toggle = { collapsed = if (it in collapsed) collapsed - it else collapsed + it },
+                    enable = { name, _, enabled -> dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled)) },
+                ) { bp ->
                     val mark = bp.mark(state.status != DebugStatus.TERMINATED, state.breakpointsMuted)
                     BreakpointRow(bp, mark, dispatch, onOpenLocation)
                 }
@@ -1572,6 +1579,17 @@ internal fun BreakpointEditor(
     val colors = LocalIntelliJColors.current
     var edits by remember { mutableStateOf(emptyMap<String, BreakpointView>()) }
     var hitCounts by remember { mutableStateOf(emptyMap<String, String>()) }
+    var collapsed by remember { mutableStateOf(emptySet<String>()) }
+    var removed by remember { mutableStateOf(emptySet<String>()) }
+    val visible =
+        state.breakpoints.mapNotNull { current ->
+            if (current.id in removed) return@mapNotNull null
+            val draft = edits[current.id] ?: return@mapNotNull current
+            draft.copy(verified = current.verified, message = current.message)
+        }
+    val groups = visible.groupBy { it.group }
+    val names = groups.keys.filterNotNull().sorted()
+    val invalid = visible.firstOrNull { it.logMessage?.isBlank() == true || hitCounts[it.id]?.hitCountError() != null }
     var filters by remember(state.dotNetExceptions) { mutableStateOf(state.dotNetExceptions) }
     val dotNet =
         dotNetWorkspace || state.dotNetSession || state.dotNetExceptions.isNotEmpty() ||
@@ -1602,10 +1620,17 @@ internal fun BreakpointEditor(
             if (state.breakpoints.isEmpty()) {
                 item { Text("Click the editor gutter to add a line breakpoint.", color = colors.textMuted) }
             }
-            items(state.breakpoints, key = { it.id }) { current ->
-                val bp = edits[current.id] ?: current
+            breakpointGroups(
+                groups,
+                collapsed,
+                toggle = { collapsed = if (it in collapsed) collapsed - it else collapsed + it },
+                enable = { _, members, enabled ->
+                    edits = edits + members.associate { it.id to it.copy(enabled = enabled) }
+                },
+                remove = { members -> removed = removed + members.map { it.id } },
+            ) { bp ->
                 val live = state.status != DebugStatus.TERMINATED
-                val mark = current.copy(enabled = bp.enabled).mark(live, state.breakpointsMuted)
+                val mark = bp.mark(live, state.breakpointsMuted)
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IntelliJCheckbox(
@@ -1619,6 +1644,10 @@ internal fun BreakpointEditor(
                                 mark.label,
                                 color = if (mark == BreakpointMark.VERIFIED) colors.success else colors.textMuted,
                             )
+                        }
+                        MoveBreakpointButton(bp, names) { name ->
+                            edits = edits + (bp.id to bp.copy(group = name))
+                            if (name != null) collapsed = collapsed - name
                         }
                     }
                     if (bp.temporary) {
@@ -1663,24 +1692,33 @@ internal fun BreakpointEditor(
                         }
                     }
                     if (mark == BreakpointMark.UNVERIFIED) {
-                        current.message?.let { Text(it, color = colors.textSecondary) }
+                        bp.message?.let { Text(it, color = colors.textSecondary) }
                     }
                 }
             }
         }
         HorizontalDivider(color = colors.border)
+        if (invalid != null && invalid.group in collapsed) {
+            Text("Check ${invalid.where} in ${invalid.group}", color = colors.error)
+        }
+        if (removed.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val noun = if (removed.size == 1) "breakpoint" else "breakpoints"
+                Text("${removed.size} $noun marked for removal", Modifier.weight(1f), color = colors.warning)
+                IntelliJButton("Undo", { removed = emptySet() })
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
             IntelliJButton("Cancel", onDismiss)
             IntelliJButton(
                 "Apply",
                 {
-                    dispatch(DebugIntent.ApplyBreakpoints(edits.values.toList(), filters))
+                    val changes = edits.values.filterNot { it.id in removed }
+                    dispatch(DebugIntent.ApplyBreakpoints(changes, filters, removed))
                     onDismiss()
                 },
                 style = ButtonStyle.PRIMARY,
-                enabled =
-                    edits.values.none { it.logMessage?.isBlank() == true } &&
-                        hitCounts.values.none { it.hitCountError() != null },
+                enabled = invalid == null,
             )
         }
     }

@@ -936,6 +936,98 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun breakpointGroupsSupportBulkEditingUndoAndStagedRemovalInBothThemes() =
+        runComposeUiTest {
+            val first = BreakpointView("/src/Cart.kt", 8, true, true, null, hitCount = 3, group = "Checkout")
+            val log = BreakpointView("/src/Tax.kt", 4, false, false, null, logMessage = "tax={tax}", group = "Checkout")
+            val other = BreakpointView("/src/Cache.kt", 11, true, true, null, group = "Storage")
+            val state = DebugUiState(breakpoints = listOf(first, other, log))
+            val commands = mutableListOf<DebugIntent>()
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .width(Dimensions.dialogMinWidth.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("groups"),
+                    ) {
+                        BreakpointEditor(state, commands::add, {}, dotNetWorkspace = false)
+                    }
+                }
+            }
+            onNodeWithText("1/2").assertIsDisplayed()
+            onNodeWithContentDescription("Collapse group Storage").performClick()
+            onNodeWithTag("groups").saveUiArtifacts("breakpoint-groups-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("groups").saveUiArtifacts("breakpoint-groups-light")
+            onNodeWithContentDescription("Hit count for Cart.kt:8").performTextReplacement("0")
+            onNodeWithContentDescription("Collapse group Checkout").performClick()
+            onNodeWithText("Check Cart.kt:8 in Checkout").assertIsDisplayed()
+            onNodeWithText("Apply").assertIsNotEnabled()
+            onNodeWithContentDescription("Expand group Checkout").performClick()
+            onNodeWithContentDescription("Hit count for Cart.kt:8").performTextReplacement("3")
+            onNodeWithContentDescription("Disable all in Checkout").performClick()
+            onNodeWithText("Cart.kt:8").assertIsOff()
+            onNodeWithText("Tax.kt:4").assertIsOff()
+            onNodeWithContentDescription("Enable all in Checkout").performClick()
+            onNodeWithText("Cart.kt:8").assertIsOn()
+            onNodeWithText("Tax.kt:4").assertIsOn()
+            onNodeWithContentDescription("Remove all breakpoints in Checkout").performClick()
+            onNodeWithText("2 breakpoints marked for removal").assertIsDisplayed()
+            onNodeWithText("Undo").performClick()
+            onNodeWithText("Tax.kt:4").assertIsOn()
+            onNodeWithContentDescription("Remove all breakpoints in Storage").performClick()
+            assertEquals(emptyList(), commands)
+            onNodeWithText("Apply").performClick()
+            val changes = listOf(first, log.copy(enabled = true))
+            assertEquals(DebugIntent.ApplyBreakpoints(changes, emptySet(), setOf(other.id)), commands.single())
+        }
+
+    @Test
+    fun breakpointGroupsMoveLogpointsAndCreateGroupsOnlyOnApply() =
+        runComposeUiTest {
+            val log = BreakpointView("/src/Tax.kt", 4, true, false, null, logMessage = "tax={tax}")
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme {
+                    BreakpointEditor(DebugUiState(breakpoints = listOf(log)), commands::add, {}, false)
+                }
+            }
+            onNodeWithContentDescription("Move Tax.kt:4 to group").performClick()
+            onNodeWithContentDescription("Group").assertIsFocused().performTextReplacement("  Checkout  ")
+            onNodeWithText("Move").performClick()
+            onNodeWithContentDescription("Collapse group Checkout").performClick()
+            onNodeWithText("Tax.kt:4").assertDoesNotExist()
+            onNodeWithContentDescription("Expand group Checkout").performClick()
+            onNodeWithText("Tax.kt:4").assertIsOn()
+            assertEquals(emptyList(), commands)
+            onNodeWithText("Apply").performClick()
+            val expected = DebugIntent.ApplyBreakpoints(listOf(log.copy(group = "Checkout")), emptySet())
+            assertEquals(expected, commands.single())
+        }
+
+    @Test
+    fun breakpointGroupsToggleFromTheSidePanelAndKeepUngroupedMarkersVisible() =
+        runComposeUiTest {
+            val bp = BreakpointView("/src/Cart.kt", 8, true, true, null, group = "Checkout")
+            val other = bp.copy(line = 12, group = null)
+            val state = DebugUiState(breakpoints = listOf(bp, other))
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme {
+                    DebugSidePanel(state, commands::add, Modifier.size(300.dp, 600.dp).testTag("group-panel"))
+                }
+            }
+            onNodeWithTag("group-panel").saveUiArtifacts("breakpoint-group-panel")
+            onNodeWithContentDescription("Collapse group Checkout").performClick()
+            onNodeWithText("Cart.kt:8").assertDoesNotExist()
+            onNodeWithText("Cart.kt:12").assertIsDisplayed()
+            onNodeWithContentDescription("Disable all in Checkout").performClick()
+            assertEquals(DebugIntent.SetBreakpointGroupEnabled("Checkout", false), commands.single())
+        }
+
+    @Test
     fun breakpointDialogLabelsTemporaryStopsAndPreservesTheirLifetime() =
         runComposeUiTest {
             val marker = BreakpointView("/demo/Main.kt", 4, true, false, null, temporaryId = "once")

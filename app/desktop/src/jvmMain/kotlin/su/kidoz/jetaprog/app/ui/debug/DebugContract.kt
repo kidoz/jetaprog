@@ -135,11 +135,15 @@ public data class BreakpointView(
     val temporaryId: String? = null,
     /** Positive visit number to stop on. Null allows every hit. */
     val hitCount: Int? = null,
+    /** Project-local group name. Null means this marker is ungrouped. */
+    val group: String? = null,
 ) {
     /** Whether a breakpoint hit will remove this marker. */
     val temporary: Boolean get() = temporaryId != null
 
-    internal val isPlain: Boolean get() = condition == null && logMessage == null && !temporary && hitCount == null
+    internal val isPlain: Boolean get() =
+        condition == null && logMessage == null && !temporary && hitCount == null &&
+            group == null
 
     /** Stable id. */
     val id: String get() = "$file:$line"
@@ -395,6 +399,8 @@ public sealed interface DebugIntent {
         val condition: String?,
         val hitCount: Int?,
         val create: Boolean,
+        /** A blank or absent name leaves the marker ungrouped. */
+        val group: String? = null,
     ) : DebugIntent
 
     /** Set the visit number on a line breakpoint. Null clears an existing count. */
@@ -425,10 +431,18 @@ public sealed interface DebugIntent {
         val condition: String,
     ) : DebugIntent
 
-    /** Apply the enabled flags, conditions and exception filters edited in the breakpoint dialog. */
+    /** Enable or disable all current members of a named group without changing the global mute setting. */
+    public data class SetBreakpointGroupEnabled(
+        val group: String,
+        val enabled: Boolean,
+    ) : DebugIntent
+
+    /** Apply the edited markers, group removals and exception filters together. */
     public data class ApplyBreakpoints(
         val lines: List<BreakpointView>,
         val exceptions: Set<DotNetExceptionFilter>,
+        /** Only the members selected for removal when the user edited the dialog. */
+        val removedIds: Set<String> = emptySet(),
     ) : DebugIntent
 
     /** Enable/disable a breakpoint. */
