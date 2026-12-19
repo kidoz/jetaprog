@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,10 +29,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -60,7 +64,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
@@ -137,6 +143,35 @@ internal fun DiskFoldPicker(
     }
 }
 
+// Positions in the filtered list are local to the popup. Only original fold indices reach navigation.
+private class FoldChoices(
+    private val groups: DiskFoldNavigation,
+    diff: DiskDiff,
+) {
+    // Opening the picker still formats only visible rows. Cache the bounded excerpts on first input.
+    private val previews by lazy(LazyThreadSafetyMode.NONE) {
+        val plain = SpanStyle()
+        List(groups.total) { groups.firstHit(it).foldPreview(diff, plain).text }
+    }
+    private var filtered by mutableStateOf<List<Int>?>(null)
+    var query by mutableStateOf("")
+        private set
+    var cursor by mutableIntStateOf(groups.position?.minus(1) ?: 0)
+    val size: Int get() = filtered?.size ?: groups.total
+
+    operator fun get(position: Int): Int = filtered?.get(position) ?: position
+
+    fun filter(value: String) {
+        if (value == query) return
+        query = value
+        val rows =
+            if (value.isEmpty()) null else previews.indices.filter { previews[it].contains(value, ignoreCase = true) }
+        filtered = rows
+        val current = groups.position?.minus(1) ?: 0
+        cursor = rows?.indexOf(current)?.coerceAtLeast(0) ?: current
+    }
+}
+
 @Composable
 private fun FoldMenu(
     groups: DiskFoldNavigation,
@@ -146,7 +181,7 @@ private fun FoldMenu(
     choose: (Int) -> Unit,
 ) {
     val current = groups.position?.minus(1)
-    var cursor by remember { mutableIntStateOf(current ?: 0) }
+    val choices = remember(groups, diff) { FoldChoices(groups, diff) }
     Popup(
         alignment = Alignment.TopEnd,
         offset = IntOffset(0, height),
@@ -154,39 +189,93 @@ private fun FoldMenu(
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
+            if (event.key == Key.Spacebar && choices.query.isNotEmpty()) return@Popup false
+            val count = choices.size
             when (event.key) {
-                Key.DirectionDown -> cursor = (cursor + 1).mod(groups.total)
-                Key.DirectionUp -> cursor = (cursor - 1).mod(groups.total)
-                Key.MoveHome -> cursor = 0
-                Key.MoveEnd -> cursor = groups.total - 1
                 Key.Tab, Key.Escape -> dismiss()
-                Key.Spacebar, Key.Enter, Key.NumPadEnter -> choose(cursor)
+                Key.DirectionDown -> if (count > 0) choices.cursor = (choices.cursor + 1).mod(count)
+                Key.DirectionUp -> if (count > 0) choices.cursor = (choices.cursor - 1).mod(count)
+                Key.MoveHome -> choices.cursor = 0
+                Key.MoveEnd -> if (count > 0) choices.cursor = count - 1
+                Key.Spacebar, Key.Enter, Key.NumPadEnter -> if (count > 0) choose(choices[choices.cursor])
                 else -> return@Popup false
             }
             true
         },
     ) {
-        val list = rememberLazyListState(initialFirstVisibleItemIndex = cursor)
-        LaunchedEffect(cursor) { list.revealSelection(cursor) }
-        Box(
+        Column(
             Modifier
                 .width(Dimensions.popupCompletionWidth.dp)
                 .popupChrome(Dimensions.cornerRadius.dp)
                 .heightIn(max = Dimensions.popupListMaxHeight.dp)
                 .padding(vertical = Spacing.xs.dp),
         ) {
-            LazyColumn(state = list) {
-                items(groups.total) { index ->
-                    FoldChoice(index, groups, diff, current == index, cursor == index) {
-                        choose(index)
+            FoldFilterField(choices, groups.total)
+            if (choices.size == 0) {
+                Text(
+                    "No matching previews",
+                    Modifier.padding(Spacing.md.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = LocalIntelliJColors.current.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                val list = rememberLazyListState(initialFirstVisibleItemIndex = choices.cursor)
+                LaunchedEffect(choices.query, choices.cursor) { list.revealSelection(choices.cursor) }
+                Box {
+                    LazyColumn(state = list) {
+                        items(choices.size) { position ->
+                            val index = choices[position]
+                            FoldChoice(index, groups, diff, current == index, choices.cursor == position) {
+                                choose(index)
+                            }
+                        }
+                    }
+                    Box(Modifier.matchParentSize()) {
+                        VerticalScrollbar(
+                            rememberScrollbarAdapter(list),
+                            Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
                     }
                 }
             }
-            Box(Modifier.matchParentSize()) {
-                VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
-            }
         }
     }
+}
+
+@Composable
+private fun FoldFilterField(
+    choices: FoldChoices,
+    total: Int,
+) {
+    val focus = remember { FocusRequester() }
+    val label = "Filter fold previews"
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    IntelliJTextField(
+        value = choices.query,
+        onValueChange = choices::filter,
+        modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = label },
+        placeholder = label,
+        trailingContent = {
+            if (choices.query.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                ) {
+                    Text(
+                        if (total == 1) "${choices.size} of 1 fold" else "${choices.size} of $total folds",
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = LocalIntelliJColors.current.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    ToolWindowButton(Icons.Filled.Close, {
+                        choices.filter("")
+                        focus.requestFocus()
+                    }, "Clear fold filter")
+                }
+            }
+        },
+    )
 }
 
 @Composable

@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
@@ -46,9 +50,11 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import java.awt.Canvas
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import java.awt.event.KeyEvent as AwtKeyEvent
 
 @OptIn(ExperimentalTestApi::class)
 class DiskFoldMarkerUiTest {
@@ -681,21 +687,25 @@ class DiskFoldMarkerUiTest {
             capture("picker-inserted")
         }
 
+    private fun ComposeUiTest.openLongPicker() {
+        val lines = List(281) { if (it % 14 == 2) "cache.$it = 30" else "retry.ms.$it = 100" }
+        val disk = lines.mapIndexed { i, line -> if (i % 14 == 10) "retry.ms.$i = 200" else line }
+        setContent {
+            JetaProgTheme(darkTheme = true) {
+                DiskComparison("Retry.properties", lines.joinToString("\n"), disk.joinToString("\n"), false, {}, {})
+            }
+        }
+        onNodeWithText("Collapse unchanged lines").performClick()
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+        nextFold().performClick()
+        openPicker()
+    }
+
     @Test
     fun longPickerScrollsToTheKeyboardCursorAndWraps() =
         runComposeUiTest {
-            val lines = List(281) { if (it % 14 == 2) "cache.$it = 30" else "retry.ms.$it = 100" }
-            val disk = lines.mapIndexed { i, line -> if (i % 14 == 10) "retry.ms.$i = 200" else line }
-            setContent {
-                JetaProgTheme(darkTheme = true) {
-                    DiskComparison("Retry.properties", lines.joinToString("\n"), disk.joinToString("\n"), false, {}, {})
-                }
-            }
-            onNodeWithText("Collapse unchanged lines").performClick()
-            onNodeWithText("Find").performClick()
-            onNodeWithContentDescription("Find in both panes").performTextInput("cache")
-            nextFold().performClick()
-            openPicker()
+            openLongPicker()
             onNode(isPopup()).performKeyInput { pressKey(Key.MoveEnd) }
             onNodeWithText("Fold 20").assertIsSelected().assertIsDisplayed()
             onNode(isPopup()).saveUiArtifacts("marker-picker-long")
@@ -811,6 +821,131 @@ class DiskFoldMarkerUiTest {
             assertTrue(source.text.substring(highlight.start, highlight.end) == "Cache")
             assertTrue(highlight.end <= layout.getLineEnd(0, visibleEnd = true))
             onNode(isPopup()).performKeyInput { pressKey(Key.Escape) }
+            onNode(current).assertIsFocused()
+        }
+
+    private fun ComposeUiTest.filterPopup() =
+        onNode(isPopup() and hasAnyDescendant(hasContentDescription("Filter fold previews")))
+
+    private fun ComposeUiTest.previewFilter() = onNodeWithContentDescription("Filter fold previews")
+
+    @Test
+    fun filteringKeepsOriginalFoldNumbersAndChoosesOnlyFromVisibleRows() =
+        runComposeUiTest {
+            showFive()
+            openPicker()
+            filterPopup().saveUiArtifacts("marker-filter-open")
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("Cache.t")
+            onNodeWithText("2 of 5 folds").assertIsDisplayed()
+            onNodeWithText("Fold 2").assertDoesNotExist()
+            onNodeWithText("Fold 1").assertIsSelected()
+            filterPopup().saveUiArtifacts("marker-filter-two")
+            field.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Fold 5").assertIsSelected()
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-filter-wrap")
+            field.performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.MoveEnd)
+                pressKey(Key.Enter)
+            }
+            field.assertDoesNotExist()
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
+            onNodeWithText("9 of 10 · Editor line\u00A061 · Folded").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            onNode(current).assertIsFocused()
+            capture("filter-chosen")
+        }
+
+    @Test
+    fun emptyFilterResultsIgnoreNavigationAndClearRestoresTheCurrentFold() =
+        runComposeUiTest {
+            showFive()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("timeoutz")
+            onNodeWithText("No matching previews").assertIsDisplayed()
+            onNodeWithText("0 of 5 folds").assertIsDisplayed()
+            onNodeWithText("Fold 2").assertDoesNotExist()
+            field.performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.DirectionUp)
+                pressKey(Key.Enter)
+            }
+            field.assertIsFocused()
+            filterPopup().saveUiArtifacts("marker-filter-empty")
+            field.performKeyInput { pressKey(Key.Backspace) }
+            onNodeWithText("Fold 5").assertIsSelected()
+            filterPopup().saveUiArtifacts("marker-filter-recovered")
+            onNodeWithContentDescription("Clear fold filter").performMouseInput { click() }
+            field.assertIsFocused()
+            onNodeWithText("Fold 2").assertIsSelected()
+            onNodeWithText("Fold 5").assertIsDisplayed()
+            onNodeWithContentDescription("Clear fold filter").assertDoesNotExist()
+            field.performTextInput("refresh")
+            onNodeWithText("Fold 3").assertIsSelected()
+            field.performKeyInput { pressKey(Key.Escape) }
+            field.assertDoesNotExist()
+            onNode(current).assertIsFocused()
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            openPicker()
+            onNodeWithText("Fold 2").assertIsSelected()
+            onNodeWithText("Fold 5").assertIsDisplayed()
+            onNodeWithContentDescription("Clear fold filter").assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-filter-reopened")
+        }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun filterUsesOnlyTheRemainingPreviewAndClickPreservesTheCurrentDiskHit() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("Limit")
+            onNodeWithText("No matching previews").assertIsDisplayed()
+            onNodeWithContentDescription("Clear fold filter").performClick()
+            field.performTextInput("Expiry")
+            // Desktop inserts text on KEY_TYPED, separately from the spacebar shortcut.
+            val root = checkNotNull(field.fetchSemanticsNode().root)
+            runOnIdle {
+                val space = AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_TYPED, 0, 0, AwtKeyEvent.VK_UNDEFINED, ' ')
+                root.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyDown))
+                val typed = KeyEvent(Key.Unknown, KeyEventType.Unknown, codePoint = ' '.code, nativeEvent = space)
+                root.sendKeyEvent(typed)
+                root.sendKeyEvent(KeyEvent(Key.Spacebar, KeyEventType.KeyUp))
+            }
+            field.performTextInput("= 60")
+            field.assert(hasText("Expiry = 60"))
+            onNodeWithText("1 of 2 folds").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-filter-light")
+            onNodeWithText("const val cacheExpiry = 60", useUnmergedTree = true).performMouseInput { click() }
+            field.assertDoesNotExist()
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            onNodeWithText("Reset section").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("filter-retained")
+        }
+
+    @Test
+    fun filteringAScrolledListRevealsTheRemainingRowAndClearingRestoresTheOriginalPosition() =
+        runComposeUiTest {
+            openLongPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Fold 20").assertIsSelected().assertIsDisplayed()
+            field.performTextInput(".26")
+            onNodeWithText("1 of 20 folds").assertIsDisplayed()
+            onNodeWithText("Fold 20").assertIsSelected().assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-filter-long")
+            onNodeWithContentDescription("Clear fold filter").performClick()
+            onNodeWithText("Fold 2").assertIsSelected().assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-filter-cleared")
+            field.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
             onNode(current).assertIsFocused()
         }
 }
