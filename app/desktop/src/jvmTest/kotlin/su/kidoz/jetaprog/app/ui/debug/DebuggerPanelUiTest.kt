@@ -336,6 +336,131 @@ class DebuggerPanelUiTest {
             assertEquals(DebugIntent.OpenQuickEvaluate("values[17]"), commands.single())
         }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun historyCopiesFullExpressionsAndRetriesWithoutRecallingOrEvaluating() =
+        runComposeUiTest {
+            val clipboard = DebugClipboard(busy = true)
+            val dark = mutableStateOf(true)
+            val recent = "data." + "Parent.".repeat(15) + "Lookup(\"東京\", 2)"
+            val pinned = "data.Values[1]"
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    CompositionLocalProvider(LocalClipboard provides clipboard) {
+                        Box(Modifier.width(Dimensions.dialogNewProjectWidth.dp)) {
+                            QuickEvaluateContent(
+                                QuickEvaluation("count", result = "42"),
+                                dispatch = { error("Unexpected command $it") },
+                                watchedExpressions = setOf(pinned),
+                                history = listOf("other", recent),
+                                pins = listOf("data.First", pinned),
+                            ) { error("Unexpected navigation") }
+                        }
+                    }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText(pinned)))
+
+            fun copySelected(modifier: Key) {
+                search.performKeyInput {
+                    withKeyDown(modifier) { withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } }
+                }
+            }
+
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("DATA")
+            val copy = onNodeWithContentDescription("Copy expression $recent (", substring = true)
+            copy.performClick()
+            val retry = onNodeWithContentDescription("Clipboard busy. Retry copying expression $recent")
+            retry.assertIsDisplayed()
+            onNodeWithText(recent).assertIsSelected()
+            search.assertIsFocused().assertTextEquals("DATA")
+            assertEquals(emptyList(), clipboard.writes)
+            popup.saveUiArtifacts("history-copy-dark")
+            clipboard.busy = false
+            retry.performClick()
+            copy.assertIsDisplayed()
+            val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+            search.performKeyInput { withKeyDown(primary) { pressKey(Key.C) } }
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            copySelected(Key.CtrlLeft)
+            onNodeWithText(pinned).assertIsSelected()
+            dark.value = false
+            popup.saveUiArtifacts("history-copy-light")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            copySelected(Key.MetaLeft)
+            search.assertIsFocused().assertTextEquals("DATA")
+            search.performTextReplacement("missing")
+            copySelected(Key.CtrlLeft)
+            search.performTextReplacement("")
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            copySelected(Key.MetaLeft)
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
+            onNodeWithText("42").assertIsDisplayed()
+            assertEquals(listOf(recent, pinned, recent), clipboard.writes)
+        }
+
+    @Test
+    fun historyAddsDisabledWatchesWithoutRecallingOrRunningExpressions() =
+        runComposeUiTest {
+            val watched = mutableStateOf(setOf("data.next"))
+            val dark = mutableStateOf(true)
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.AddWatch) watched.value += intent.expr
+            }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("count", result = "42"),
+                        dispatch,
+                        watched.value,
+                        history = listOf("other", "data.Next", "data.next"),
+                        pins = listOf("data.Total", "data.First"),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("data.Next")))
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("DATA")
+            onNodeWithContentDescription("data.next already in Watches").assertIsNotEnabled()
+            onNodeWithContentDescription("Add data.Next as disabled watch").performClick()
+            search.assertIsFocused().assertTextEquals("DATA")
+            onNodeWithText("data.Next").assertIsSelected()
+            onNodeWithContentDescription("data.Next already in Watches").assertIsNotEnabled()
+            popup.saveUiArtifacts("history-watch-dark")
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.NumPadEnter) } }
+            search.assertIsFocused().assertTextEquals("DATA")
+            onNodeWithText("data.First").assertIsSelected()
+            onNodeWithContentDescription("data.First already in Watches").assertIsNotEnabled()
+            dark.value = false
+            popup.saveUiArtifacts("history-watch-light")
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            search.performTextReplacement("missing")
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            search.performTextReplacement("")
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
+            onNodeWithText("42").assertIsDisplayed()
+            assertEquals(
+                listOf<DebugIntent>(
+                    DebugIntent.AddWatch("data.Next", enabled = false),
+                    DebugIntent.AddWatch("data.First", enabled = false),
+                    DebugIntent.AddWatch("data.Total", enabled = false),
+                ),
+                commands,
+            )
+        }
+
     @Test
     fun pinningFilteredHistoryKeepsTheSelectionAndSearchWithoutChangingTheDraft() =
         runComposeUiTest {

@@ -297,6 +297,16 @@ to put it back in the field for editing. Recalling an expression does not
 run it. Press **Escape** to keep your draft. Each time you open history,
 the search starts empty.
 
+Choose **Copy Expression** (`<>`) beside a pinned or recent expression or press
+**Ctrl+Shift+C** (**⌘⇧C** on macOS) to copy the full selected expression.
+History stays open, and copying never runs the expression. If the clipboard
+is busy, click the error icon to retry.
+
+Click **+** beside a pinned or recent expression or press **Shift+Enter**
+to add it to Watches without running it. The watch starts disabled. A check
+mark means the expression is already in Watches. You can add several watches
+without closing history or changing your search, draft, or current result.
+
 Click the pin beside an expression or press **Ctrl+P** (**⌘P** on macOS)
 to pin or unpin the selected row. Pinned expressions appear first, including
 in search results. Unpinning moves an expression to the top of the recent list.

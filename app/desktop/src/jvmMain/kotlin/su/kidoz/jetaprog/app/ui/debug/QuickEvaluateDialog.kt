@@ -17,8 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PushPin
@@ -30,8 +32,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -42,6 +46,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +58,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
@@ -125,7 +131,7 @@ internal fun QuickEvaluateContent(
             loading = evaluation.loading,
             evaluate = evaluate,
             recall = prefill,
-            dispatch = dispatch,
+            rowActions = actions,
         )
         if (evaluation.loading) {
             Text("Evaluating…", color = colors.textSecondary)
@@ -168,6 +174,8 @@ internal fun QuickEvaluateContent(
 private val historyUpShortcut = KeyboardShortcut(Key.DirectionUp, alt = true)
 private val historyDownShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
+private val watchShortcut = KeyboardShortcut(Key.Enter, shift = true)
+private val watchNumPadShortcut = watchShortcut.copy(key = Key.NumPadEnter)
 private val pinHistoryShortcut = KeyboardShortcut(Key.P, ctrl = !DefaultKeymap.isMac, meta = DefaultKeymap.isMac)
 
 @Composable
@@ -180,7 +188,7 @@ private fun QuickEvaluateInput(
     loading: Boolean,
     evaluate: () -> Unit,
     recall: (String) -> Unit,
-    dispatch: (DebugIntent) -> Unit,
+    rowActions: DebugRowActions,
 ) {
     val available = (pins.isNotEmpty() || history.isNotEmpty()) && !loading
     var expanded by remember(available) { mutableStateOf(false) }
@@ -223,7 +231,7 @@ private fun QuickEvaluateInput(
                 history = history,
                 pins = pins,
                 recall = recall,
-                dispatch = dispatch,
+                rowActions = rowActions,
                 onDismiss = {
                     expanded = false
                     focus.requestFocus()
@@ -266,13 +274,14 @@ private fun historyActions(
         }
     }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ExpressionHistoryPopup(
     size: IntSize,
     history: List<String>,
     pins: List<String>,
     recall: (String) -> Unit,
-    dispatch: (DebugIntent) -> Unit,
+    rowActions: DebugRowActions,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -287,6 +296,25 @@ private fun ExpressionHistoryPopup(
     // Keep the same expression selected when pinning moves it. Commands have their own identities.
     var selection by remember(query) { mutableStateOf<HistoryRow?>(matches.firstOrNull()) }
     val search = remember { FocusRequester() }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var failedCopy by remember(query) { mutableStateOf<String?>(null) }
+    val dispatch = rowActions.dispatch
+
+    fun copyExpression(entry: HistoryRow.Expression) {
+        selection = entry
+        search.requestFocus()
+        scope.launch {
+            failedCopy = if (clipboard.copyDebugText(entry.text)) null else entry.text
+        }
+    }
+
+    fun addDisabledWatch(entry: HistoryRow.Expression) {
+        if (entry.text in rowActions.watched) return
+        selection = entry
+        search.requestFocus()
+        dispatch(DebugIntent.AddWatch(entry.text, enabled = false))
+    }
 
     fun togglePin(entry: HistoryRow.Expression) {
         selection = entry
@@ -338,6 +366,8 @@ private fun ExpressionHistoryPopup(
             when {
                 historyUpShortcut.matches(event) -> movePin(selected, selected - 1)
                 historyDownShortcut.matches(event) -> movePin(selected, selected + 1)
+                watchShortcut.matches(event) || watchNumPadShortcut.matches(event) -> entry?.let(::addDisabledWatch)
+                event.isCopyExpressionShortcut() -> entry?.let(::copyExpression)
                 pinHistoryShortcut.matches(event) -> entry?.let(::togglePin)
                 removeHistoryShortcut.matches(event) -> entry?.let(::removeEntry)
                 event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
@@ -357,6 +387,7 @@ private fun ExpressionHistoryPopup(
         val highlighted = draggedPin?.let { HistoryRow.Expression(it) } ?: selection
         val list = rememberLazyListState()
         val shortcut = removeHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
+        val watchTooltip = "Add as Disabled Watch (${watchShortcut.toDisplayString(DefaultKeymap.isMac)})"
         val pinShortcut = pinHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         LaunchedEffect(search) { search.requestFocus() }
         LaunchedEffect(rows, selected) { if (selected >= 0) list.revealSelection(selected) }
@@ -423,6 +454,17 @@ private fun ExpressionHistoryPopup(
                             if (pinned && visiblePins.size > 1) {
                                 PinMoveButtons(expression, index, visiblePins.lastIndex, ::movePin)
                             }
+                            CopyExpressionButton(expression, retry = failedCopy == expression) {
+                                copyExpression(entry)
+                            }
+                            val watched = expression in rowActions.watched
+                            ToolWindowButton(
+                                if (watched) Icons.Default.Check else Icons.Default.Add,
+                                { addDisabledWatch(entry) },
+                                if (watched) "$expression already in Watches" else "Add $expression as disabled watch",
+                                enabled = !watched,
+                                tooltipText = if (watched) "Already in Watches" else watchTooltip,
+                            )
                             val action = if (pinned) "Unpin" else "Pin"
                             ToolWindowButton(
                                 if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,

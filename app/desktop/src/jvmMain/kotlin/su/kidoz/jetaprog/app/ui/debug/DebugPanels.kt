@@ -91,6 +91,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
@@ -947,6 +949,39 @@ private val copyExpressionShortcut = primaryShortcut(Key.C, shift = true)
 private val copyValueKeys = copyValueShortcut.toDisplayString(DefaultKeymap.isMac)
 private val copyExpressionKeys = copyExpressionShortcut.toDisplayString(DefaultKeymap.isMac)
 
+internal fun KeyEvent.isCopyExpressionShortcut(): Boolean = copyExpressionShortcut.matchesCopy(this)
+
+/** Return false when the system clipboard is busy so the same action can be retried. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun Clipboard.copyDebugText(text: String): Boolean =
+    try {
+        setClipEntry(ClipEntry(StringSelection(text)))
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: IllegalStateException) {
+        false
+    }
+
+@Composable
+internal fun CopyExpressionButton(
+    expression: String,
+    retry: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    ToolWindowButton(
+        if (retry) Icons.Default.Error else Icons.Default.Code,
+        onClick,
+        if (retry) {
+            "Clipboard busy. Retry copying expression $expression"
+        } else {
+            "Copy expression $expression ($copyExpressionKeys)"
+        },
+        tint = if (retry) colors.error else colors.iconDefault,
+    )
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun DebugValueRow(
@@ -971,13 +1006,7 @@ private fun DebugValueRow(
                 CopyTarget.EXPRESSION -> expression
             } ?: return
         scope.launch {
-            failed =
-                try {
-                    clipboard.setClipEntry(ClipEntry(StringSelection(text)))
-                    null
-                } catch (_: IllegalStateException) {
-                    target
-                }
+            failed = if (clipboard.copyDebugText(text)) null else target
         }
     }
 
@@ -997,7 +1026,7 @@ private fun DebugValueRow(
                             copy(CopyTarget.VALUE)
                         }
 
-                        expression != null && copyExpressionShortcut.matchesCopy(event) -> {
+                        expression != null && event.isCopyExpressionShortcut() -> {
                             copy(CopyTarget.EXPRESSION)
                         }
 
@@ -1023,17 +1052,9 @@ private fun DebugValueRow(
             tint = if (copyFailed) colors.error else colors.iconDefault,
         )
         if (expression != null) {
-            val retry = failed == CopyTarget.EXPRESSION
-            ToolWindowButton(
-                if (retry) Icons.Default.Error else Icons.Default.Code,
-                { copy(CopyTarget.EXPRESSION) },
-                if (retry) {
-                    "Clipboard busy. Retry copying expression $expression"
-                } else {
-                    "Copy expression $expression ($copyExpressionKeys)"
-                },
-                tint = if (retry) colors.error else colors.iconDefault,
-            )
+            CopyExpressionButton(expression, retry = failed == CopyTarget.EXPRESSION) {
+                copy(CopyTarget.EXPRESSION)
+            }
             if (openQuickEvaluate != null) {
                 ToolWindowButton(
                     Icons.Default.Functions,

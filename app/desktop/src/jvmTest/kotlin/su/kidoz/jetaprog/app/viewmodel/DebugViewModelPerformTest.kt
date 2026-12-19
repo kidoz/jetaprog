@@ -1069,7 +1069,12 @@ class DebugViewModelPerformTest {
                 model.perform(DebugIntent.OpenQuickEvaluate("data"))
                 val quick = model.perform(DebugIntent.EvaluateExpression("data")).quickEvaluation
                 assertEquals("{Sample}", quick?.result)
-                model.perform(DebugIntent.AddWatch("data", enabled = false))
+                val pinned = model.perform(DebugIntent.SetEvaluationHistoryPinned("data", true))
+                val add = DebugIntent.AddWatch(pinned.pinnedEvaluationHistory.single(), enabled = false)
+                val added = model.perform(add)
+                assertEquals(pinned.copy(watches = added.watches), added)
+                assertEquals(added, model.perform(add))
+                coVerify(exactly = 1) { session.quickEvaluate(any(), any()) }
                 val saved = model.perform(DebugIntent.AddWatch("  expensive()  ", enabled = false))
                 assertEquals(listOf("data", "expensive()"), saved.watches.map { it.expr })
                 assertTrue(saved.watches.all { !it.enabled && it.evaluation == WatchEvaluation.IDLE })
