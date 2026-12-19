@@ -1,0 +1,190 @@
+# What still runs in an idle project?
+
+**The project watcher now skips installed packages inside nested Python
+virtual environments.** On macOS, the median heap cost of keeping a C#
+solution open beside 2,048 dependency files fell from 727 to about 272 KiB.
+The next candidate for investigation is duplicate Git detection.
+
+## How project watching works
+
+The [project file observer](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectFileObserver.kt)
+watches the project directory even when the user selects a specific solution.
+The [JVM project watcher](../../../core/platform/src/jvmMain/kotlin/su/kidoz/jetaprog/platform/filesystem/DirectoryWatcher.kt)
+recognizes a nested `.venv` by name and other environments by `pyvenv.cfg`.
+An ordinary source folder named `venv` retains full coverage. Adding or removing
+the marker changes the coverage while the project stays open.
+
+The watcher tracks the environment directory, `pyvenv.cfg`, `bin/python` and
+`Scripts/python.exe`. The session can refresh existing Python tools or open
+Python documents when these change. Opening a file under the environment adds
+watches along its path, so edits to neighboring packages stay quiet. Closing
+the last tab using that path releases the extra watches. Selecting an
+environment as the project root keeps ordinary project coverage.
+
+This filter applies to project sessions and agent worktrees. It leaves
+[shared exclusions](../../../core/platform/src/commonMain/kotlin/su/kidoz/jetaprog/platform/filesystem/ScanExclusions.kt),
+file search, direct directory watches and plugin subscriptions unchanged.
+[Plugin discovery](../../../plugins/runtime/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/runtime/services/WorkspaceServiceImpl.kt)
+has its own filters for `.venv`, `venv`, `.tox`, `.nox` and `__pycache__`.
+
+## Results with the project watcher
+
+Both platforms ran the same six fixtures, with one warmup and six measured
+rounds per fixture. The table shows median open-minus-closed heap in KiB.
+The last column compares the two fixtures within each run.
+
+| Platform and watcher | C# solution alone | Beside `.venv` | Difference |
+| --- | ---: | ---: | ---: |
+| macOS, original | 269 | 727 | +458 |
+| macOS, project watcher | 269 | 271.5 | +2.5 |
+| Ubuntu 24.04 ARM64, project watcher | 264 | 266 | +2 |
+
+On macOS, median idle CPU beside `.venv` fell from 1.30% to 0.24% of one
+core. Opening times overlapped (26–46 ms originally and 17–89 ms with the
+project watcher). Other builds were running. The Ubuntu run used local
+Docker and Temurin 26.0.2.1. Linux CPU samples often rounded to zero.
+The container was removed during a separate baseline build, so the Linux
+comparison uses only the single-solution control. Windows remains unmeasured.
+
+Across the 84 cycles with the project watcher, both startup checks found no
+active plugins, optional features or external servers. All 84 weak references
+cleared by the post-close sample.
+
+## Why package writes triggered Git
+
+In a separate profiling run, HotSpot class histograms showed **129 polling
+watch keys and 2,182 cached directory entries** while the mixed folder was
+open. The empty folder had one of each. The watcher was waiting for events
+in a thread dump. The polling implementation and its resource costs depend
+on the OS and JDK.
+
+The watcher also triggers Git work. With a C# solution open and no editor
+tabs, a separate local probe wrote one file under `node_modules`, one under
+`.venv/lib/site-packages`, then edited `Program.cs`, waiting 3.4 seconds
+after each write. Java Flight Recorder (JFR) recorded these child processes
+with the original watcher.
+
+| Change | Outside a repository | In a newly initialized repository |
+| --- | --- | --- |
+| New file in `node_modules` | None | None |
+| New file in `.venv` | `git rev-parse --is-inside-work-tree` | `git status` |
+| Edit to `Program.cs` | `git rev-parse --is-inside-work-tree` | `git status` |
+
+Repeating the probe with the project watcher on macOS recorded **no child
+processes for either dependency write**. The edit to `Program.cs` still
+triggered the same Git command in each case. Each probe ran once per project
+type. The observer debounces changes, so a burst can share one refresh.
+
+### Isolated experiment
+
+The experimental build changed only `JvmFileSystem.watch` in a disposable copy.
+In `registerTree`, immediately after the traversal root check in `preVisitDirectory`,
+it returned `FileVisitResult.SKIP_SUBTREE` for directories named `.venv`.
+A fresh worker repeated the same 42 opens. This experiment preceded the project-specific implementation.
+
+| Median for the C# solution beside `.venv` | Baseline | Experimental filter |
+| --- | ---: | ---: |
+| Open minus closed heap | 727 KiB | 269 KiB (269–270) |
+| Idle CPU, one core | 1.30% | 0.16% (0.13–0.20%) |
+| Opening time | 29.23 ms | 25.35 ms (21.54–45.20) |
+
+Heap differences for the mixed folder and the `node_modules` control remained
+within 1 KiB of their original medians. Opening times overlapped substantially.
+The experiment supports a change to idle file watching. It gives little
+evidence of an improvement in opening time.
+
+### Verifying project coverage
+
+The [watcher tests](../../../core/platform/src/jvmTest/kotlin/su/kidoz/jetaprog/platform/filesystem/ProjectWatchTest.kt)
+use real filesystem events to check environment replacement, interpreter
+paths, marker changes, sibling sources, explicit tabs and project roots.
+
+```sh
+./gradlew :core:platform:jvmTest --tests '*ProjectWatchTest' --tests '*JvmFileSystemWatchTest'
+```
+
+## Other work that starts without an editor tab
+
+1. **Git and agent worktrees.** In a separate JFR trace, 16
+   consecutive project opens outside Git repositories each started both
+   `git rev-parse --is-inside-work-tree` and `git rev-parse --show-toplevel`.
+   [Git status](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/GitViewModel.kt)
+   needs repository state for the editor. [Agent session restoration](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionHost.kt)
+   also calls `refreshKept` from its `finally` block, even with no saved tabs.
+   [Listing worktrees](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/GitAgentWorktreeLauncher.kt)
+   probes the root before it can list them. Project opening waits for restoration.
+   In the newly initialized repository, opening launched five Git commands
+   covering status, branches, history, root detection and worktree listing.
+   Consider reusing repository detection or deferring the kept-worktree list
+   until it is visible. Preserve saved checkout restoration, nested repositories,
+   linked worktrees and repositories created after opening.
+2. **Agent discovery and database profiles.** The [agent model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionViewModel.kt)
+   restores preferences and [searches for installed commands](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/AgentDiscovery.kt).
+   [Database initialization](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/database/DatabaseViewModel.kt)
+   loads local connection profiles. These are candidates for shared or deferred
+   reads if larger profiles or slow search paths prove expensive. Preserve saved
+   chat selection and SQL completion. Neither initialization path needs to launch
+   an agent or connect to a database.
+3. **Lightweight objects and observers.** The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+   constructs terminal and Kotlin analysis objects. The empty-project histogram
+   contained those objects but no Kotlin compiler environment. The
+   [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
+   wakes every ten seconds with default settings and skips heap checks when no
+   index is resident. The command palette's lazy getter is read during shutdown
+   even in a headless session. These are lower priorities than the watcher.
+   The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
+   starts by design so clients can connect before the first edit.
+
+## Baseline measurements on 19 December 2026
+
+The [opt-in benchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/ProjectIdleBenchmark.kt)
+runs in a headless desktop worker with real project sessions, MCP on an
+ephemeral port, synthetic local files and no restored documents. Run it
+from the repository root.
+
+```sh
+./gradlew :app:desktop:projectIdleBenchmark --console=plain
+```
+
+The table uses six measured rounds after one warmup per case. Each round
+rotates the first project in the sequence. Values are medians, with observed
+ranges for heap and CPU. The mixed tree has 128 directories containing 1,024
+Python and 1,024 TypeScript files alongside the C# solution and two manifests.
+The last two fixtures instead put the same files under a dependency directory.
+They use a synthetic directory layout without installing any packages.
+
+| Project opened | Open (ms) | Open minus closed heap (KiB) | Idle CPU (% of one core) |
+| --- | ---: | ---: | ---: |
+| Empty folder | 26.08 | 266.5 (263–267) | 0.13 (0.11–0.15) |
+| Single C# solution | 28.19 | 269 (264–270) | 0.15 (0.13–0.40) |
+| Mixed tree as folder | 74.61 | 720 (719–721) | 1.24 (0.96–4.17) |
+| Same tree as solution | 70.52 | 720 (718–720) | 1.12 (0.96–1.34) |
+| C# solution beside `.venv/lib/site-packages` | 29.23 | 727 (717–727) | 1.30 (1.02–1.55) |
+| C# solution beside `node_modules` | 35.17 | 269 (264–269) | 0.16 (0.10–0.25) |
+
+All 84 cycles across the two builds had zero active plugins, reported external
+servers and loaded optional features at both checks. Each sample showed 233
+file descriptors with the project open and 229 after close. The JVM cleared all
+84 weak session references by the post-close sample. A short run cannot rule out
+leaks in other objects or after prolonged use.
+
+### Reading the results
+
+Each `PROJECT_IDLE` line reports the time spent in `openProject` in microseconds.
+After opening and again after closing, the test waits 500 ms, requests garbage
+collection and waits 200 ms before sampling used heap and file descriptors.
+For each pair, subtract `heap_closed_kib` from `heap_open_kib` before taking the
+median. This estimates the change in whole-process JVM heap, including shared
+caches. Native allocations and child process memory are outside the measurement.
+The CPU sample covers the 1.5 seconds after the open heap reading. The interval
+is too short to capture every periodic task. CPU time and Unix descriptor
+counts may be unavailable on other platforms. GC and weak reference clearance
+are observations, never release deadlines.
+
+The isolated build used revision `6b85b0f3` with local benchmark changes on an
+Apple M4 Max running macOS 27.3, Temurin 26.0.2 and Gradle 9.8.0. Other builds
+were running. Timing variations warrant a quieter run before setting budgets.
+The profiling run used `jcmd GC.class_histogram`, `Thread.print` and the JFR
+`jdk.ProcessStart` event separately from the table. The headless benchmark
+excludes window rendering, user profiles, language server workloads, trusted
+builds and long-lived editing sessions.

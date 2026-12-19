@@ -30,6 +30,20 @@ internal const val PYTHON_ID = "su.kidoz.jetaprog.python"
 internal const val METADATA_ID = "su.kidoz.jetaprog.pyproject"
 
 internal val pythonInputs = setOf("pyproject.toml", "uv.lock", "poetry.lock", ".python-version", "uv.toml", "setup.py")
+
+/** Interpreter changes refresh existing Python consumers without triggering plugin activation. */
+internal fun File.affectsPythonEnvironment(): Boolean {
+    if (name in pythonInputs || name == "pyvenv.cfg" || name == ".venv" || name == "venv") return true
+    val environment =
+        when {
+            name == "bin" || name == "Scripts" -> parentFile
+            name == "python" && parentFile?.name == "bin" -> parentFile.parentFile
+            name == "python.exe" && parentFile?.name == "Scripts" -> parentFile.parentFile
+            else -> null
+        } ?: return false
+    return environment.name == ".venv" || environment.name == "venv" || environment.resolve("pyvenv.cfg").isFile
+}
+
 private val pythonRoots =
     setOf(
         "pyproject.toml",

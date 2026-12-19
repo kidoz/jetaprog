@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.app.plugin.ProjectLanguageServers
 import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
 import su.kidoz.jetaprog.app.plugin.ProjectPlugins
 import su.kidoz.jetaprog.app.plugin.RustRoot
+import su.kidoz.jetaprog.app.plugin.affectsPythonEnvironment
 import su.kidoz.jetaprog.app.plugin.goServers
 import su.kidoz.jetaprog.app.plugin.hasSpringConfiguration
 import su.kidoz.jetaprog.app.plugin.javaScriptServers
@@ -102,7 +103,6 @@ import su.kidoz.jetaprog.app.plugin.jvmProjectMarkers
 import su.kidoz.jetaprog.app.plugin.kotlinServers
 import su.kidoz.jetaprog.app.plugin.observeRoslynDocuments
 import su.kidoz.jetaprog.app.plugin.pluginReports
-import su.kidoz.jetaprog.app.plugin.pythonInputs
 import su.kidoz.jetaprog.app.plugin.rustServers
 import su.kidoz.jetaprog.app.plugin.valaServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
@@ -188,6 +188,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
+import su.kidoz.jetaprog.platform.filesystem.watchProject
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
@@ -1570,7 +1571,7 @@ public class ProjectSession(
             ) {
                 frontendServers.refresh()
             }
-            if (pythonEnabled.value && changed.name in pythonInputs) {
+            if (pythonEnabled.value && changed.affectsPythonEnvironment()) {
                 val model = tools.value
                 if (model != null) {
                     model.dispatch(PythonIntent.Refresh)
@@ -1832,7 +1833,7 @@ public class ProjectSession(
                         levels.levels.collect { agent.refreshJavaReview() }
                     }
                     levels.refresh()
-                    fileSystem.watch(tree.path, recursive = true).collect { event ->
+                    fileSystem.watchProject(tree.path).collect { event ->
                         if (!event.isDirectory && isJavaBuildFile(event.path)) levels.refresh()
                         if (!event.isDirectory && isCheckInput(tree.path, event.path)) {
                             agent.invalidateCheckEvidence()

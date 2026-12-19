@@ -3,12 +3,16 @@ package su.kidoz.jetaprog.app
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.viewmodel.EditorViewModel
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
+import su.kidoz.jetaprog.platform.filesystem.watchProject
 
 /** Keeps project editor buffers, indexes and Git in sync with the same filesystem event stream. */
 internal suspend fun observeProjectFiles(
@@ -21,7 +25,12 @@ internal suspend fun observeProjectFiles(
 ): Unit =
     coroutineScope {
         var gitRefresh: Job? = null
-        fileSystem.watch(projectPath, recursive = true).collect { event ->
+        val openFiles =
+            editor.state
+                .map { state -> state.tabs.map { it.uri } }
+                .distinctUntilChanged()
+                .map { tabs -> tabs.mapTo(mutableSetOf()) { it.value.filePath() } }
+        fileSystem.watchProject(projectPath, openFiles).collect { event ->
             if (event.type == FileSystemEventType.DELETED ||
                 (event.isDirectory && event.type == FileSystemEventType.CREATED)
             ) {

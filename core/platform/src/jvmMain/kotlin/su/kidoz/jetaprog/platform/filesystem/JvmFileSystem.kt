@@ -1,18 +1,15 @@
 package su.kidoz.jetaprog.platform.filesystem
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
@@ -23,9 +20,6 @@ import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.StandardWatchEventKinds
-import java.nio.file.WatchEvent
-import java.nio.file.WatchKey
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.exists
@@ -355,131 +349,7 @@ public class JvmFileSystem(
     override fun watch(
         path: String,
         recursive: Boolean,
-    ): Flow<FileSystemEvent> =
-        callbackFlow {
-            val watchService = FileSystems.getDefault().newWatchService()
-            val watchedPath = Paths.get(path)
-            // A directory can keep the same watch key across a rename. Its original watchable
-            // then points at the old location, even after registration at the new path.
-            val directories = mutableMapOf<WatchKey, Path>()
-            val registrations = mutableMapOf<Path, WatchKey>()
-
-            fun forgetTree(removed: Path) {
-                if (removed !in registrations) return
-                for (dir in registrations.keys.filter { it.startsWith(removed) }) {
-                    val key = registrations.remove(dir) ?: continue
-                    directories.remove(key)
-                    key.cancel()
-                }
-            }
-
-            fun registerPath(p: Path) {
-                runCatching {
-                    p.register(
-                        watchService,
-                        StandardWatchEventKinds.ENTRY_CREATE,
-                        StandardWatchEventKinds.ENTRY_MODIFY,
-                        StandardWatchEventKinds.ENTRY_DELETE,
-                    )
-                }.onSuccess { key ->
-                    directories.put(key, p)?.let { registrations.remove(it) }
-                    registrations.put(p, key)?.let { previous ->
-                        directories.remove(previous)
-                        previous.cancel()
-                    }
-                }
-            }
-
-            fun registerTree(root: Path) {
-                registerPath(root)
-                if (recursive && Files.isDirectory(root)) {
-                    runCatching {
-                        // Build output and tool state are never watched: they dwarf the sources and
-                        // would use up the process's supply of watch descriptors.
-                        Files.walkFileTree(
-                            root,
-                            object : SimpleFileVisitor<Path>() {
-                                override fun preVisitDirectory(
-                                    dir: Path,
-                                    attrs: BasicFileAttributes,
-                                ): FileVisitResult {
-                                    if (dir == root) return FileVisitResult.CONTINUE
-                                    if (ScanExclusions.isExcludedDirectoryName(dir.fileName.toString())) {
-                                        return FileVisitResult.SKIP_SUBTREE
-                                    }
-                                    registerPath(dir)
-                                    return FileVisitResult.CONTINUE
-                                }
-                            },
-                        )
-                    }.onFailure {
-                        // Best effort: stop descending when the tree cannot be read.
-                    }
-                }
-            }
-
-            registerTree(watchedPath)
-
-            val thread =
-                Thread {
-                    try {
-                        while (!Thread.currentThread().isInterrupted) {
-                            val key: WatchKey = watchService.take()
-                            val watchablePath = directories[key] ?: continue
-
-                            for (event in key.pollEvents()) {
-                                @Suppress("UNCHECKED_CAST")
-                                val ev = event as WatchEvent<Path>
-                                val eventPath = watchablePath.resolve(ev.context())
-                                // An excluded directory is reported by its parent when it appears or
-                                // disappears; what happens inside it never is, and that one event is
-                                // of no interest to the workspace either.
-                                if (ScanExclusions.isExcludedRelativePath(
-                                        watchedPath.relativize(eventPath).toString(),
-                                    )
-                                ) {
-                                    continue
-                                }
-                                val eventType =
-                                    when (event.kind()) {
-                                        StandardWatchEventKinds.ENTRY_CREATE -> FileSystemEventType.CREATED
-                                        StandardWatchEventKinds.ENTRY_MODIFY -> FileSystemEventType.MODIFIED
-                                        StandardWatchEventKinds.ENTRY_DELETE -> FileSystemEventType.DELETED
-                                        else -> continue
-                                    }
-                                if (eventType == FileSystemEventType.DELETED) forgetTree(eventPath)
-                                val isDirectory = Files.isDirectory(eventPath)
-                                // Watch keys were registered once at start-up, so files inside
-                                // directories created later never produced events.
-                                if (recursive && isDirectory && eventType == FileSystemEventType.CREATED) {
-                                    registerTree(eventPath)
-                                }
-                                trySend(
-                                    FileSystemEvent(
-                                        type = eventType,
-                                        path = eventPath.toString(),
-                                        isDirectory = isDirectory,
-                                    ),
-                                )
-                            }
-                            if (!key.reset()) {
-                                directories.remove(key)?.let { registrations.remove(it) }
-                            }
-                        }
-                    } catch (_: InterruptedException) {
-                        // The collector interrupted the watcher during shutdown.
-                    } catch (_: ClosedWatchServiceException) {
-                        // Closing the service can wake take() before it observes the interrupt.
-                    }
-                }
-            thread.isDaemon = true
-            thread.start()
-
-            awaitClose {
-                thread.interrupt()
-                watchService.close()
-            }
-        }
+    ): Flow<FileSystemEvent> = watchDirectories(Paths.get(path), recursive)
 
     override fun resolve(
         base: String,

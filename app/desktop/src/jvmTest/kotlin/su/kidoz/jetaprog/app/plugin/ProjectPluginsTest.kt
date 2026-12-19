@@ -55,6 +55,24 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectPluginsTest {
     @Test
+    fun pythonRefreshIncludesEnvironmentChangesAndIgnoresUnrelatedPaths() {
+        for (path in listOf(
+            ".venv",
+            "venv",
+            "custom/pyvenv.cfg",
+            ".venv/bin",
+            ".venv/bin/python",
+            "venv/Scripts/python.exe",
+            "uv.lock",
+        )) {
+            assertTrue(File(path).affectsPythonEnvironment(), path)
+        }
+        for (path in listOf(".venv/lib/package.py", "docs/python", "src/Scripts/python.exe", ".venv/bin/pip")) {
+            assertFalse(File(path).affectsPythonEnvironment(), path)
+        }
+    }
+
+    @Test
     fun pythonIsDemandDrivenAndCanReturnAfterReleaseOrDisable() =
         runTest {
             val services = mockk<ServiceContainer>(relaxed = true)
