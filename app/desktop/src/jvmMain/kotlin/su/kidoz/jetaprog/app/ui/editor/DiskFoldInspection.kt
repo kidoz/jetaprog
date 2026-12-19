@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -140,21 +142,26 @@ internal class FoldInspection {
             }
         }
 
+    // A null stop is the filter. Hints and keyboard traversal share the same order.
+    private val sharedStops = listOf(null, FoldCopy.EDITOR, FoldCopy.LINE)
+    private val splitStops = listOf(null, FoldCopy.EDITOR, FoldCopy.DISK, FoldCopy.LINE)
+
+    fun focusTarget(
+        split: Boolean,
+        reverse: Boolean,
+    ): FoldCopy? {
+        val stops = if (split) splitStops else sharedStops
+        val step = if (reverse) -1 else 1
+        return stops[(stops.indexOf(focused) + step).mod(stops.size)]
+    }
+
     fun moveFocus(
         split: Boolean,
         reverse: Boolean,
     ) {
-        // Skip the separate disk action when the two gutter numbers agree.
-        val stops =
-            buildList {
-                add(filterFocus)
-                add(buttons.getValue(FoldCopy.EDITOR))
-                if (split) add(buttons.getValue(FoldCopy.DISK))
-                add(buttons.getValue(FoldCopy.LINE))
-            }
-        val current = focused?.let(buttons::getValue) ?: filterFocus
-        val step = if (reverse) -1 else 1
-        stops[(stops.indexOf(current) + step).mod(stops.size)].requestFocus()
+        val target = focusTarget(split, reverse)
+        val requester = target?.let(buttons::getValue) ?: filterFocus
+        requester.requestFocus()
     }
 
     fun closePreview() {
@@ -339,9 +346,9 @@ private fun FoldCopyButton(
     val result = feedback?.takeIf { it.action == action }
     val label =
         when {
-            result?.success == false -> "Retry copy"
             split && action == FoldCopy.EDITOR -> "Editor ${source.editor}"
             split && action == FoldCopy.DISK -> "Disk ${source.disk}"
+            result?.success == false -> "Retry copy"
             result != null -> "Copied"
             else -> name
         }
@@ -394,6 +401,104 @@ private fun FoldCopyButton(
 }
 
 @Composable
+internal fun CopyRetryHint(
+    source: FoldSource,
+    action: FoldCopy,
+    focused: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    val editor = source.editor
+    val (target, description) =
+        when {
+            action == FoldCopy.LINE -> "Line text" to "the full line"
+            editor == source.disk -> "Location at line $editor" to "the location at line $editor"
+            action == FoldCopy.EDITOR -> "Editor $editor" to "the editor location at line $editor"
+            else -> "Disk ${source.disk}" to "the disk location at line ${source.disk}"
+        }
+    // Enter still opens the fold from the filter and activates other buttons when they have focus.
+    val key = if (focused) "Enter" else action.keys
+    val spoken = key.replace("⌥", "Option ").replace("⇧", "Shift ").replace("⌘", "Command ")
+    val style = MaterialTheme.typography.labelMedium
+    FlowRow(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.warningMuted)
+            .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp)
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = "Clipboard busy. Press $spoken to retry copying $description."
+            },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Clipboard busy · $target", color = colors.textPrimary, style = style)
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(key) }
+                append(" to retry")
+            },
+            color = colors.textPrimary,
+            style = style,
+        )
+    }
+}
+
+@Composable
+private fun PreviewHints(
+    inspection: FoldInspection,
+    split: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    val key = SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+
+    fun destination(reverse: Boolean) =
+        when (inspection.focusTarget(split, reverse)) {
+            FoldCopy.EDITOR -> if (split) "Editor" else "Location"
+            FoldCopy.DISK -> "Disk"
+            FoldCopy.LINE -> "Copy line"
+            null -> "Filter"
+        }
+
+    fun hint(
+        shortcut: String,
+        action: String,
+    ) = buildAnnotatedString {
+        withStyle(key) { append(shortcut) }
+        append(action)
+    }
+
+    val next = destination(reverse = false)
+    val previous = destination(reverse = true)
+    HorizontalDivider(thickness = Dimensions.dividerThickness.dp, color = colors.divider)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.popupBackground)
+            .padding(start = Spacing.md.dp, end = Spacing.md.dp, top = Spacing.xs.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Text(
+            hint("Tab", " → $next"),
+            Modifier.weight(1f).semantics { contentDescription = "Tab focuses $next" },
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(
+            hint("Shift+Tab", " → $previous"),
+            Modifier.weight(1.3f).semantics { contentDescription = "Shift+Tab focuses $previous" },
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(
+            hint("Esc", " Hide preview"),
+            Modifier.semantics { contentDescription = "Escape hides the preview" },
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
 internal fun FoldFullLine(
     index: Int,
     source: FoldSource,
@@ -424,12 +529,12 @@ internal fun FoldFullLine(
             },
     ) {
         HorizontalDivider(thickness = Dimensions.dividerThickness.dp, color = colors.divider)
-        Row(
-            Modifier.padding(start = Spacing.md.dp, end = Spacing.sm.dp, top = Spacing.xs.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            Modifier.fillMaxWidth().padding(start = Spacing.md.dp, end = Spacing.sm.dp, top = Spacing.xs.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                 Text(
                     if (split) fold else "$fold · Line ${source.editor}",
                     color = colors.textSecondary,
@@ -439,9 +544,11 @@ internal fun FoldFullLine(
                     Text("PgUp / PgDn", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            FoldCopyButton(FoldCopy.EDITOR, inspection, source, feedback, copy)
-            if (split) FoldCopyButton(FoldCopy.DISK, inspection, source, feedback, copy)
-            FoldCopyButton(FoldCopy.LINE, inspection, source, feedback, copy)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                FoldCopyButton(FoldCopy.EDITOR, inspection, source, feedback, copy)
+                if (split) FoldCopyButton(FoldCopy.DISK, inspection, source, feedback, copy)
+                FoldCopyButton(FoldCopy.LINE, inspection, source, feedback, copy)
+            }
         }
         Box(Modifier.heightIn(max = Dimensions.popupCompletionDocHeightMax.dp)) {
             LazyColumn(
@@ -461,5 +568,9 @@ internal fun FoldFullLine(
                 VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
             }
         }
+        if (feedback != null && !feedback.success) {
+            CopyRetryHint(source, feedback.action, inspection.focused == feedback.action)
+        }
+        PreviewHints(inspection, split)
     }
 }

@@ -89,7 +89,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-private const val COPY_FEEDBACK_MS = 2000L
+private const val COPY_SUCCESS_MS = 2000L
 
 internal val foldPickerKey = KeyboardShortcut(Key.DirectionDown, alt = true)
 
@@ -230,9 +230,12 @@ private fun FoldMenu(
             scope.launch {
                 val copied = copyText(source.value(target))
                 feedback = CopyFeedback(target, copied)
-                if (copied) filterFocus.requestFocus()
-                delay(COPY_FEEDBACK_MS)
-                feedback = null
+                // Keep failures until another copy or a change of preview, selection or filter.
+                if (copied) {
+                    filterFocus.requestFocus()
+                    delay(COPY_SUCCESS_MS)
+                    feedback = null
+                }
             }
     }
 
@@ -293,6 +296,8 @@ private fun FoldMenu(
             true
         },
     ) {
+        val retry = feedback?.takeUnless { it.success }?.action
+        val confirmation = feedback?.takeIf { it.success }
         Column(
             Modifier
                 .width(Dimensions.popupCompletionWidth.dp)
@@ -322,7 +327,7 @@ private fun FoldMenu(
                                 current == index,
                                 choices.cursor == position,
                                 choices,
-                                if (showing == null && choices.cursor == position) feedback else null,
+                                if (showing == null && choices.cursor == position) confirmation else null,
                             ) {
                                 choose(index)
                             }
@@ -338,6 +343,8 @@ private fun FoldMenu(
             }
             if (showing != null && source != null && line != null) {
                 FoldFullLine(showing, source, choices.query, line, scroll, inspection, feedback) { copy(it) }
+            } else if (source != null && retry != null) {
+                CopyRetryHint(source, retry, focused = false)
             }
         }
     }
