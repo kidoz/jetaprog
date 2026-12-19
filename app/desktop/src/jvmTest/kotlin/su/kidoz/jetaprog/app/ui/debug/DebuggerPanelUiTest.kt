@@ -4,9 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.asAwtTransferable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +24,9 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -38,6 +47,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
+import java.awt.datatransfer.DataFlavor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -98,6 +108,7 @@ class DebuggerPanelUiTest {
                                 state.value.watches
                                     .map { it.expr }
                                     .toSet(),
+                                onFocusWatch = { error("Unexpected navigation") },
                             )
                         }
                     }
@@ -121,8 +132,10 @@ class DebuggerPanelUiTest {
             assertEquals(DebugIntent.AddWatch("count + 1"), commands.last())
             val watch = WatchView("count + 1", "count + 1", "42", false)
             state.value = state.value.copy(watches = listOf(watch))
-            onNodeWithText("In Watches").assertIsNotEnabled()
-            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
+            onNodeWithText("Focus Existing Watch").assertIsEnabled()
+            onNodeWithText("Add to Watches").assertDoesNotExist()
+            onNodeWithText("Add as Disabled Watch").assertDoesNotExist()
+            onNodeWithTag("evaluation").saveUiArtifacts("focus-watch-dark")
             onNodeWithText("42").assertIsDisplayed()
             dark.value = false
             val field = onNodeWithContentDescription("C# expression")
@@ -157,7 +170,7 @@ class DebuggerPanelUiTest {
                             .background(LocalIntelliJColors.current.toolWindowBackground)
                             .testTag("saveDisabled"),
                     ) {
-                        QuickEvaluateContent(result, commands::add, watched.value)
+                        QuickEvaluateContent(result, commands::add, watched.value) { error("Unexpected navigation") }
                     }
                 }
             }
@@ -166,8 +179,8 @@ class DebuggerPanelUiTest {
             save.assertIsDisplayed().performClick()
             assertEquals(DebugIntent.AddWatch("data.Next", enabled = false), commands.single())
             watched.value = setOf("data.Next")
-            save.assertIsNotEnabled()
-            onNodeWithText("In Watches").assertIsNotEnabled()
+            save.assertDoesNotExist()
+            onNodeWithText("Focus Existing Watch").assertIsEnabled()
             onNodeWithText("1").assertIsDisplayed()
             onNodeWithText("Evaluate").assertIsEnabled()
             onNodeWithContentDescription("C# expression").performTextReplacement("  expensive()  ")
@@ -178,8 +191,59 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun quickEvaluateClosesBeforeFocusingExistingWatchWithoutEvaluatingIt() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val manual =
+                WatchView("manual", "data.Next", "42", false, enabled = false, evaluation = WatchEvaluation.COMPLETE)
+            val state =
+                mutableStateOf(
+                    paused.copy(watches = listOf(manual), quickEvaluation = QuickEvaluation("  data.Next  ")),
+                )
+            val pending = mutableStateOf<String?>(null)
+            val panelOpen = mutableStateOf(false)
+            var handled = 0
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    if (panelOpen.value) {
+                        DebugBottomContent(
+                            state.value,
+                            commands::add,
+                            {},
+                            {},
+                            watchFocusId = pending.value,
+                            onWatchFocusHandled = {
+                                pending.value = null
+                                handled++
+                            },
+                        )
+                    }
+                    state.value.quickEvaluation?.let { evaluation ->
+                        QuickEvaluateDialog(evaluation, commands::add, setOf(manual.expr)) { expression ->
+                            assertEquals(manual.expr, expression)
+                            pending.value = manual.id
+                            panelOpen.value = true
+                        }
+                    }
+                }
+            }
+            onNodeWithText("Focus Existing Watch").requestFocus().performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            assertEquals(DebugIntent.CloseQuickEvaluate, commands.single())
+            assertEquals(manual.id, pending.value)
+            state.value = state.value.copy(quickEvaluation = null)
+            onNodeWithText("data.Next").assertIsDisplayed().assertIsFocused()
+            onNodeWithText("42").assertIsDisplayed()
+            onNodeWithContentDescription("Evaluate watch data.Next automatically").assertIsOff()
+            assertEquals(1, handled)
+            assertEquals(1, commands.size)
+        }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
     fun quickEvaluateNavigatesObjectAndArrayRows() =
         runComposeUiTest {
+            val clipboard = DebugClipboard()
             val commands = mutableListOf<DebugIntent>()
             val root = VarView(10, "data", "{Sample}", 0, true, false, VarKind.OBJECT)
             val array = VarView(11, "Values", "{int[2]}", 1, true, false, VarKind.ARRAY)
@@ -194,7 +258,12 @@ class DebuggerPanelUiTest {
                             .background(LocalIntelliJColors.current.toolWindowBackground)
                             .testTag("tree"),
                     ) {
-                        QuickEvaluateContent(result.copy(variables = rows.value), commands::add)
+                        CompositionLocalProvider(LocalClipboard provides clipboard) {
+                            QuickEvaluateContent(
+                                result.copy(variables = rows.value),
+                                commands::add,
+                            ) { error("Unexpected navigation") }
+                        }
                     }
                 }
             }
@@ -216,6 +285,14 @@ class DebuggerPanelUiTest {
             onNodeWithTag("tree").saveUiArtifacts("quick-tree-dark")
             dark.value = false
             onNodeWithTag("tree").saveUiArtifacts("quick-tree-light")
+            onNodeWithContentDescription("Copy value of Values", substring = true).performClick()
+            onNodeWithText("[0]").performClick().assertIsFocused().performKeyInput {
+                withKeyDown(Key.MetaLeft) { pressKey(Key.C) }
+            }
+            onNodeWithContentDescription("Copy value of [1]", substring = true).performClick()
+            onNodeWithText("22").assertIsDisplayed()
+            assertEquals(listOf(array.value, "20", "22"), clipboard.writes)
+            assertEquals(2, commands.size)
             onNodeWithText("Values").requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
             assertEquals(3, commands.size)
             assertEquals(DebugIntent.ToggleEvaluationVariable(11), commands.last())
@@ -257,6 +334,181 @@ class DebuggerPanelUiTest {
                 )
             assertEquals(expected, commands.single())
             assertEquals(1, dismissals)
+        }
+
+    @Test
+    fun duplicateFeedbackTracksTheTrimmedInputAndTheCurrentSavedExpressions() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val watches = mutableStateOf(paused.watches)
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogNewProjectWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("duplicates"),
+                    ) {
+                        DebugBottomContent(paused.copy(watches = watches.value), commands::add, {}, {})
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("Watch expression")
+            val add = onNodeWithContentDescription("Add watch")
+            val options = onNodeWithContentDescription("Add watch options")
+            val notice = onNodeWithText("Already in Watches")
+            field.requestFocus().performTextReplacement("  batch.size  ")
+            field.assertIsFocused().assertTextEquals("  batch.size  ")
+            notice.assertIsDisplayed()
+            add.assertIsNotEnabled()
+            options.assertIsNotEnabled()
+            onNodeWithTag("duplicates").saveUiArtifacts("duplicate-watch-dark")
+            dark.value = false
+            onNodeWithTag("duplicates").saveUiArtifacts("duplicate-watch-light")
+            field.performTextReplacement("batch.Size")
+            notice.assertDoesNotExist()
+            options.assertIsEnabled()
+            field.performTextReplacement("batch.size")
+            notice.assertIsDisplayed()
+            watches.value = emptyList()
+            notice.assertDoesNotExist()
+            add.assertIsEnabled()
+            watches.value = paused.watches
+            notice.assertIsDisplayed()
+            field.performKeyInput { pressKey(Key.Escape) }
+            notice.assertDoesNotExist()
+            add.assertIsNotEnabled()
+            assertEquals(emptyList<DebugIntent>(), commands)
+        }
+
+    @Test
+    fun duplicateNavigationFocusesOffscreenRootsAndLeavesExpandedChildrenAndDisabledResultsIntact() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(10, "data", "{Sample}", 0, true, true, VarKind.OBJECT)
+            val children = List(25) { VarView(0, "item$it", "$it", 1, false, false, VarKind.NUMBER) }
+            val tree = WatchView("object", "data", root.value, false, listOf(root) + children)
+            val manual =
+                WatchView("manual", "data.Next", "42", false, enabled = false, evaluation = WatchEvaluation.COMPLETE)
+            val state = paused.copy(watches = listOf(tree, manual))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)) {
+                        DebugBottomContent(state, commands::add, {}, {})
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("Watch expression")
+            onNodeWithText("data.Next").assertDoesNotExist()
+            field.requestFocus().performTextReplacement(" data.Next ")
+            onNodeWithText("Focus watch").performClick()
+            onNodeWithText("Already in Watches").assertDoesNotExist()
+            onNodeWithText("data.Next").assertIsDisplayed().assertIsFocused()
+            onNodeWithContentDescription("Evaluate watch data.Next automatically").assertIsOff()
+            onNodeWithText("42").assertIsDisplayed()
+            field.requestFocus().performTextReplacement("data")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("data").assertIsDisplayed().assertIsFocused()
+            onNodeWithText("item0").assertIsDisplayed()
+            field.requestFocus().performTextReplacement("data.Next")
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.NumPadEnter) } }
+            onNodeWithText("data.Next").assertIsFocused()
+            assertEquals(emptyList<DebugIntent>(), commands)
+        }
+
+    @Test
+    fun watchMenuAddsOnlyTheChosenModeAndEscapeKeepsTheDraft() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground),
+                    ) {
+                        DebugBottomContent(paused, commands::add, {}, {})
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("Watch expression")
+            val options = onNodeWithContentDescription("Add watch options")
+            val enabled = onNodeWithText("Add Enabled Watch")
+            val disabled = onNodeWithText("Add Disabled Watch")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("Add Disabled Watch")))
+            options.assertIsNotEnabled()
+            field.requestFocus().performTextReplacement("   ")
+            options.assertIsNotEnabled()
+            field.performTextReplacement("  data.Next  ")
+            options.assertIsEnabled().performClick()
+            enabled.assertIsDisplayed()
+            disabled.assertIsDisplayed()
+            popup.saveUiArtifacts("watch-menu-dark")
+            disabled.performClick()
+            assertEquals(DebugIntent.AddWatch("data.Next", enabled = false), commands.single())
+            disabled.assertDoesNotExist()
+            field.assertIsFocused()
+            options.assertIsNotEnabled()
+
+            dark.value = false
+            field.performTextReplacement("count")
+            // Move the pointer off the last clicked row before testing keyboard navigation.
+            field.performMouseInput { moveTo(center) }
+            options.requestFocus().performKeyInput { pressKey(Key.DirectionUp) }
+            disabled.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+            disabled.assertDoesNotExist()
+            field.assertTextEquals("count")
+            assertEquals(1, commands.size)
+            options.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            enabled.assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            disabled.assertIsFocused()
+            onNodeWithText("Add watch options").assertDoesNotExist()
+            popup.saveUiArtifacts("watch-menu-light")
+            disabled.performKeyInput { pressKey(Key.DirectionUp) }
+            enabled.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            enabled.assertDoesNotExist()
+            assertEquals(DebugIntent.AddWatch("count"), commands.last())
+            assertEquals(2, commands.size)
+            field.assertIsFocused()
+            options.assertIsNotEnabled()
+        }
+
+    @Test
+    fun shiftEnterAddsDisabledWatchesAndKeepsTheInputReadyForAnotherExpression() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DebugBottomContent(paused, commands::add, {}, {})
+                }
+            }
+            val field = onNodeWithContentDescription("Watch expression")
+            val add = onNodeWithContentDescription("Add watch")
+            field.requestFocus().performTextReplacement("  ")
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            add.assertIsNotEnabled()
+            field.performTextReplacement("  report.Total()  ")
+            field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            assertEquals(DebugIntent.AddWatch("report.Total()", enabled = false), commands.single())
+            field.assertIsFocused()
+            add.assertIsNotEnabled()
+            onNodeWithText("Shift+Enter", substring = true).assertIsDisplayed()
+
+            field.performTextReplacement("data.Next")
+            field.performKeyInput { withKeyDown(Key.ShiftRight) { pressKey(Key.NumPadEnter) } }
+            assertEquals(DebugIntent.AddWatch("data.Next", enabled = false), commands.last())
+            field.performTextReplacement("count")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.AddWatch("count"), commands.last())
+            field.performTextReplacement("index")
+            field.performKeyInput { pressKey(Key.NumPadEnter) }
+            assertEquals(DebugIntent.AddWatch("index"), commands.last())
+            field.performTextReplacement("size")
+            add.performClick()
+            assertEquals(DebugIntent.AddWatch("size"), commands.last())
+            assertEquals(5, commands.size)
         }
 
     @Test
@@ -458,6 +710,153 @@ class DebuggerPanelUiTest {
             onNodeWithText("data").requestFocus().performKeyInput { pressKey(Key.F2) }
             onNodeWithContentDescription("Cancel watch edit").requestFocus().performKeyInput { pressKey(Key.Enter) }
             onNodeWithText("Count").assertIsDisplayed()
+            assertEquals(emptyList(), commands)
+        }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private class DebugClipboard(
+        var busy: Boolean = false,
+    ) : Clipboard {
+        val writes = mutableListOf<String>()
+
+        @Deprecated("Use awtClipboard")
+        override val nativeClipboard: Any = java.awt.datatransfer.Clipboard("debugger")
+
+        override suspend fun getClipEntry(): ClipEntry? = null
+
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+            check(!busy)
+            val data = checkNotNull(clipEntry?.asAwtTransferable)
+            writes += data.getTransferData(DataFlavor.stringFlavor) as String
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun copyUsesTheFocusedVariableOrWatchChildAndLeavesTheTreeIntact() =
+        runComposeUiTest {
+            val clipboard = DebugClipboard()
+            val commands = mutableListOf<DebugIntent>()
+            val text = "  λ\r\n$long\n東京  "
+            val root = VarView(10, "data", "{Sample}", 0, true, true, VarKind.OBJECT)
+            val child = VarView(0, "size", "17", 1, false, false, VarKind.NUMBER)
+            val watch =
+                WatchView(
+                    "object",
+                    "data",
+                    root.value,
+                    false,
+                    listOf(root, child),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            val variables = paused.variables.map { if (it.name == "message") it.copy(value = text) else it }
+            val state = mutableStateOf(paused.copy(variables = variables, watches = listOf(watch)))
+            val dark = mutableStateOf(true)
+            setContent {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    JetaProgTheme(darkTheme = dark.value) {
+                        Box(
+                            Modifier
+                                .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                                .background(LocalIntelliJColors.current.toolWindowBackground)
+                                .testTag("variables"),
+                        ) {
+                            DebugBottomContent(state.value, commands::add, {}, {})
+                        }
+                    }
+                }
+            }
+            onNodeWithContentDescription("Copy value of data", substring = true).assertDoesNotExist()
+            onNodeWithContentDescription("Copy value of message", substring = true).performClick()
+            onNode(hasText("size") and hasText("128")).performClick().assertIsFocused().performKeyInput {
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.C) }
+            }
+            onNodeWithTag("variables").saveUiArtifacts("copy-variable-dark")
+            dark.value = false
+            val property = onNode(hasText("size") and hasText("17"))
+            property.requestFocus().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.C) } }
+            property.assertIsFocused()
+            onNodeWithTag("variables").saveUiArtifacts("copy-variable-light")
+            assertEquals(listOf(text, "128", "17"), clipboard.writes)
+            val batch = variables.first()
+            for (row in listOf(batch.copy(loading = true), batch.copy(failure = "Unavailable"))) {
+                state.value = state.value.copy(variables = listOf(row))
+                onNodeWithContentDescription("Copy value of batch", substring = true).performClick()
+            }
+            waitForIdle()
+            assertEquals(listOf(text, "128", "17", batch.value, batch.value), clipboard.writes)
+            assertEquals(emptyList(), commands)
+        }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun copyUsesTheFullCachedValueWithoutRunningOrExpandingTheWatch() =
+        runComposeUiTest {
+            val clipboard = DebugClipboard(busy = true)
+            val writes = clipboard.writes
+            val commands = mutableListOf<DebugIntent>()
+            val text = "  λ\r\n$long\n東京  "
+            val manual =
+                WatchView("manual", "note", text, false, enabled = false, evaluation = WatchEvaluation.COMPLETE)
+            val root = VarView(10, "data", "{Sample}", 0, true, true, VarKind.OBJECT)
+            val child = VarView(0, "Count", "17", 1, false, false, VarKind.NUMBER)
+            val tree =
+                WatchView(
+                    "object",
+                    "data",
+                    root.value,
+                    false,
+                    listOf(root, child),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            val state = mutableStateOf(paused.copy(watches = listOf(manual, tree)))
+            val dark = mutableStateOf(true)
+            setContent {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    JetaProgTheme(darkTheme = dark.value) {
+                        Box(
+                            Modifier
+                                .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                                .background(LocalIntelliJColors.current.toolWindowBackground)
+                                .testTag("copy"),
+                        ) {
+                            DebugBottomContent(state.value, commands::add, {}, {})
+                        }
+                    }
+                }
+            }
+            val button = onNodeWithContentDescription("Copy watch value note", substring = true)
+            button.assertIsEnabled().performClick()
+            val retry = onNodeWithContentDescription("Clipboard busy. Retry copying note")
+            retry.assertIsDisplayed()
+            assertEquals(emptyList(), writes)
+            clipboard.busy = false
+            retry.performClick()
+            button.assertIsDisplayed()
+            onNodeWithTag("copy").saveUiArtifacts("copy-watch-dark")
+            assertEquals(listOf(text), writes)
+            onNodeWithContentDescription("Evaluate watch note automatically").assertIsOff()
+            val row = onNodeWithText("data")
+            row.requestFocus().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.C) } }
+            row.assertIsFocused()
+            onNodeWithText("Count").assertIsDisplayed()
+            assertEquals(listOf(text, root.value), writes)
+            dark.value = false
+            state.value = paused.copy(watches = listOf(manual.copy(value = "new"), tree))
+            onNodeWithText("note").requestFocus().performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.C) } }
+            onNodeWithTag("copy").saveUiArtifacts("copy-watch-light")
+            assertEquals(listOf(text, root.value, "new"), writes)
+            for (unavailable in listOf(
+                manual.copy(error = true, value = "Unknown name"),
+                manual.copy(evaluation = WatchEvaluation.PENDING, value = "Evaluating…"),
+                manual.copy(evaluation = WatchEvaluation.IDLE, value = "—", enabled = true),
+            )) {
+                state.value = paused.copy(watches = listOf(unavailable))
+                button.assertIsNotEnabled()
+                onNodeWithText("note").requestFocus().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.C) } }
+            }
+            waitForIdle()
+            assertEquals(3, writes.size)
             assertEquals(emptyList(), commands)
         }
 

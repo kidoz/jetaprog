@@ -164,6 +164,7 @@ internal fun CommandPopup(
     initialIndex: Int = NO_SELECTION,
     checkedIndex: Int? = null,
     submenus: Map<Int, MenuContent> = emptyMap(),
+    alignment: Alignment = Alignment.TopStart,
 ) {
     val palette = LocalIntelliJColors.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -198,7 +199,7 @@ internal fun CommandPopup(
     }
 
     Popup(
-        alignment = Alignment.TopStart,
+        alignment = alignment,
         offset = offset,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),

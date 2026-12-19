@@ -2033,6 +2033,8 @@ public data class EditorDebugInfo(
     val watchedExpressions: Set<String> = emptySet(),
     /** Saves an expression for manual refresh without evaluating it on creation. */
     val addDisabledWatch: ((String) -> Unit)? = null,
+    /** Reveals an existing watch for the selected expression without evaluating it. */
+    val focusWatch: ((String) -> Unit)? = null,
 )
 
 private const val LARGE_DOCUMENT_VERSIONS = 16
@@ -2102,8 +2104,11 @@ private class EditorMenuActions(
 ) {
     /** The menu rows: the text field's own actions, then the editor's. */
     fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> {
-        val expression = if (debug?.addWatch != null || debug?.addDisabledWatch != null) selectedText().trim() else ""
-        val canAdd = expression.isNotEmpty() && expression !in debug?.watchedExpressions.orEmpty()
+        val hasWatchActions = debug?.addWatch != null || debug?.addDisabledWatch != null || debug?.focusWatch != null
+        val expression = if (hasWatchActions) selectedText().trim() else ""
+        val watched = expression.isNotEmpty() && expression in debug?.watchedExpressions.orEmpty()
+        val focusWatch = debug?.focusWatch?.takeIf { watched }
+        val canAdd = expression.isNotEmpty() && !watched
         return listOfNotNull(
             textManager.cut?.let { textItem("Cut", Key.X, it) { clipboardCommand(Key.X) } },
             textManager.copy?.let { textItem("Copy", Key.C, it) { clipboardCommand(Key.C) } },
@@ -2116,7 +2121,15 @@ private class EditorMenuActions(
             debug?.quickEvaluate?.let { open ->
                 actionItem("Quick Evaluate…", null, { open(selectedText()) }, startsGroup = true)
             },
-            debug?.addWatch?.let { add ->
+            focusWatch?.let { focus ->
+                actionItem(
+                    "Focus Existing Watch",
+                    null,
+                    { focus(expression) },
+                    startsGroup = debug.quickEvaluate == null,
+                )
+            },
+            debug?.addWatch?.takeIf { focusWatch == null }?.let { add ->
                 IdeContextMenuItem(
                     "Add to Watches",
                     onClick = { add(expression) },
@@ -2124,7 +2137,7 @@ private class EditorMenuActions(
                     startsGroup = debug.quickEvaluate == null,
                 )
             },
-            debug?.addDisabledWatch?.let { add ->
+            debug?.addDisabledWatch?.takeIf { focusWatch == null }?.let { add ->
                 IdeContextMenuItem(
                     "Add as Disabled Watch",
                     onClick = { add(expression) },

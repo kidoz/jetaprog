@@ -144,6 +144,7 @@ class CodeEditorContextMenuUiTest {
             val requests = mutableListOf<String>()
             val watches = mutableListOf<String>()
             val disabled = mutableListOf<String>()
+            val focused = mutableListOf<String>()
             val hovered = mutableListOf<TextPosition>()
             val debug =
                 EditorDebugInfo(
@@ -155,6 +156,7 @@ class CodeEditorContextMenuUiTest {
                     quickEvaluate = requests::add,
                     addWatch = watches::add,
                     addDisabledWatch = disabled::add,
+                    focusWatch = focused::add,
                     variableTypes = mapOf("count" to "int"),
                 )
             val active = mutableStateOf<EditorDebugInfo?>(debug)
@@ -195,14 +197,20 @@ class CodeEditorContextMenuUiTest {
             active.value = debug.copy(watchedExpressions = watches.toSet())
             waitForIdle()
             rightClick(x = 60f, line = 0)
-            onNodeWithText("Add to Watches").assertIsNotEnabled()
-            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
-            escapeMenu()
+            onAllNodesWithText("Add to Watches").assertCountEquals(0)
+            onAllNodesWithText("Add as Disabled Watch").assertCountEquals(0)
+            menu().saveUiArtifacts("focus-existing-dark")
+            onNodeWithText("Focus Existing Watch").performClick()
+            assertEquals(listOf("count"), focused)
+            assertEquals(listOf("count"), watches)
+            assertEquals(listOf("count"), disabled)
+            assertEquals(listOf("count"), requests)
             active.value = null
             waitForIdle()
             onAllNodesWithText("int count = 41").assertCountEquals(0)
             rightClick(x = 60f, line = 0)
             onAllNodesWithText("Quick Evaluate…").assertCountEquals(0)
+            onAllNodesWithText("Focus Existing Watch").assertCountEquals(0)
             onAllNodesWithText("Add to Watches").assertCountEquals(0)
             onAllNodesWithText("Add as Disabled Watch").assertCountEquals(0)
         }
@@ -212,6 +220,8 @@ class CodeEditorContextMenuUiTest {
         runComposeUiTest {
             val watches = mutableListOf<String>()
             val disabled = mutableListOf<String>()
+            val focused = mutableListOf<String>()
+            val existing = mutableStateOf(emptySet<String>())
             val content = "  count + 1  "
             setContent {
                 JetaProgTheme(darkTheme = false) {
@@ -227,6 +237,8 @@ class CodeEditorContextMenuUiTest {
                                 {},
                                 addWatch = watches::add,
                                 addDisabledWatch = disabled::add,
+                                watchedExpressions = existing.value,
+                                focusWatch = focused::add,
                             ),
                     )
                 }
@@ -245,6 +257,12 @@ class CodeEditorContextMenuUiTest {
             rightClick(x = 30f, line = 0)
             onNodeWithText("Add to Watches").performClick()
             assertEquals(listOf(content.trim()), watches)
+            existing.value = watches.toSet()
+            waitForIdle()
+            rightClick(x = 30f, line = 0)
+            menu().saveUiArtifacts("focus-existing-light")
+            onNodeWithText("Focus Existing Watch").performClick()
+            assertEquals(listOf(content.trim()), focused)
             field().assertTextEquals(content)
         }
 

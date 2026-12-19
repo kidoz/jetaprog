@@ -103,19 +103,25 @@ public fun ToolWindow(
 internal fun ToolWindowTooltip(
     text: String,
     beside: Boolean = false,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val tooltip = rememberTooltipState()
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused) {
-        if (focused) tooltip.show()
+    LaunchedEffect(focused, enabled) {
+        if (!enabled) {
+            tooltip.dismiss()
+        } else if (focused) {
+            tooltip.show()
+        }
     }
     val side = if (beside) TooltipAnchorPosition.End else TooltipAnchorPosition.Above
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(side),
         modifier = Modifier.onFocusChanged { focused = it.hasFocus }.focusGroup(),
         focusable = false,
+        enableUserInput = enabled,
         tooltip = {
             PlainTooltip(
                 shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
@@ -171,7 +177,10 @@ private fun ToolWindowHeaderContent(
     }
 }
 
-/** Compact, keyboard-focusable action with a descriptive tooltip. */
+/**
+ * Compact, keyboard-focusable action with a descriptive tooltip.
+ * Set [showTooltip] to false while an attached menu is open.
+ */
 @Composable
 public fun ToolWindowButton(
     icon: ImageVector,
@@ -180,11 +189,12 @@ public fun ToolWindowButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     tint: Color = LocalIntelliJColors.current.iconDefault,
+    showTooltip: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val colors = LocalIntelliJColors.current
-    ToolWindowTooltip(contentDescription) {
+    ToolWindowTooltip(contentDescription, enabled = showTooltip) {
         Box(
             modifier =
                 modifier

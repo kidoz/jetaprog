@@ -44,13 +44,14 @@ internal fun QuickEvaluateDialog(
     evaluation: QuickEvaluation,
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String>,
+    onFocusWatch: (String) -> Unit,
 ) {
     IntelliJDialog(
         onDismissRequest = { dispatch(DebugIntent.CloseQuickEvaluate) },
         minWidth = Dimensions.dialogMinWidth.dp,
         maxWidth = Dimensions.dialogNewProjectWidth.dp,
     ) {
-        QuickEvaluateContent(evaluation, dispatch, watchedExpressions)
+        QuickEvaluateContent(evaluation, dispatch, watchedExpressions, onFocusWatch)
     }
 }
 
@@ -59,6 +60,7 @@ internal fun QuickEvaluateContent(
     evaluation: QuickEvaluation,
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String> = emptySet(),
+    onFocusWatch: (String) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val focus = remember { FocusRequester() }
@@ -97,18 +99,27 @@ internal fun QuickEvaluateContent(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            val watched = expression in watchedExpressions
-            val canAdd = ready && !watched
-            IntelliJButton(
-                if (watched) "In Watches" else "Add to Watches",
-                { dispatch(DebugIntent.AddWatch(expression)) },
-                enabled = canAdd,
-            )
-            IntelliJButton(
-                "Add as Disabled Watch",
-                { dispatch(DebugIntent.AddWatch(expression, enabled = false)) },
-                enabled = canAdd,
-            )
+            if (expression in watchedExpressions) {
+                IntelliJButton(
+                    "Focus Existing Watch",
+                    {
+                        dispatch(DebugIntent.CloseQuickEvaluate)
+                        onFocusWatch(expression)
+                    },
+                    enabled = ready,
+                )
+            } else {
+                IntelliJButton(
+                    "Add to Watches",
+                    { dispatch(DebugIntent.AddWatch(expression)) },
+                    enabled = ready,
+                )
+                IntelliJButton(
+                    "Add as Disabled Watch",
+                    { dispatch(DebugIntent.AddWatch(expression, enabled = false)) },
+                    enabled = ready,
+                )
+            }
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                 IntelliJButton("Close", { dispatch(DebugIntent.CloseQuickEvaluate) })

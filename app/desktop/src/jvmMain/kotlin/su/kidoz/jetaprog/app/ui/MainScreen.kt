@@ -891,11 +891,22 @@ private fun MainScreenContent(
         if (intent is DebugIntent.AddWatch) openDebuggerTab()
     }
 
+    var watchFocusId by remember(session) { mutableStateOf<String?>(null) }
+    val focusWatch: (String) -> Unit = { expression ->
+        debugState.watches.firstOrNull { it.expr == expression }?.let { watch ->
+            watchFocusId = watch.id
+            openDebuggerTab()
+        }
+    }
+
+    fun canWatch(path: String): Boolean =
+        path.endsWith(".cs", true) && (!debugState.hasSession || debugState.dotNetSession)
+
     fun watchAction(
         path: String,
         enabled: Boolean,
     ): ((String) -> Unit)? {
-        if (!path.endsWith(".cs", true) || (debugState.hasSession && !debugState.dotNetSession)) return null
+        if (!canWatch(path)) return null
         return { expression -> dispatchDebug(DebugIntent.AddWatch(expression, enabled = enabled)) }
     }
 
@@ -2249,6 +2260,7 @@ private fun MainScreenContent(
                                                             addWatch = watchAction(path, enabled = true),
                                                             addDisabledWatch = watchAction(path, enabled = false),
                                                             watchedExpressions = watchedExpressions,
+                                                            focusWatch = focusWatch.takeIf { canWatch(path) },
                                                             showInlineValues = debugState.showInlineValues,
                                                             onToggleBreakpoint = { line ->
                                                                 session.debugViewModel.dispatch(
@@ -2460,6 +2472,8 @@ private fun MainScreenContent(
                             BottomTab.DEBUGGER -> {
                                 DebugBottomContent(
                                     state = debugState,
+                                    watchFocusId = watchFocusId,
+                                    onWatchFocusHandled = { watchFocusId = null },
                                     evaluationSeed = {
                                         val current = editor.value
                                         if (current.activeDocumentUri?.value?.endsWith(".cs", true) == true) {
@@ -2626,7 +2640,7 @@ private fun MainScreenContent(
         )
 
         debugState.quickEvaluation?.let { evaluation ->
-            QuickEvaluateDialog(evaluation, dispatchDebug, watchedExpressions)
+            QuickEvaluateDialog(evaluation, dispatchDebug, watchedExpressions, focusWatch)
         }
 
         if (showBreakpointsDialog) {

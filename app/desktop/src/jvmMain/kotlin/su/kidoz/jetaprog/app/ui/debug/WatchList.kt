@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -77,6 +79,8 @@ internal fun WatchList(
     dispatch: (DebugIntent) -> Unit,
     modifier: Modifier,
     canRefresh: Boolean,
+    focusId: String? = null,
+    onFocusHandled: () -> Unit = {},
 ) {
     val list = rememberLazyListState()
     val ids = watches.map { it.id }
@@ -89,12 +93,19 @@ internal fun WatchList(
             dispatch(DebugIntent.MoveWatch(id, target))
         }
     }
+
+    fun rootIndex(id: String): Int =
+        watches.takeWhile { it.id != id }.sumOf { if (it.id == editingId) 1 else it.variables.size.coerceAtLeast(1) }
+
     LaunchedEffect(ids) {
         val moved = reveal ?: return@LaunchedEffect
         reveal = null
-        if (moved in ids) {
-            val index = watches.takeWhile { it.id != moved }.sumOf { it.variables.size.coerceAtLeast(1) }
-            list.revealSelection(index)
+        if (moved in ids) list.revealSelection(rootIndex(moved))
+    }
+    if (focusId != null) {
+        val index = if (focusId in ids) rootIndex(focusId) else -1
+        LaunchedEffect(focusId, index) {
+            if (index < 0) onFocusHandled() else list.revealSelection(index)
         }
     }
     val grip = Dimensions.compactActionSize.dp
@@ -143,7 +154,15 @@ internal fun WatchList(
                                 modifier = if (ids.size > 1) Modifier else Modifier.padding(start = inset),
                             )
                         }
-                        WatchRow(watch, dispatch, canRefresh) { editingId = watch.id }
+                        // Off-screen roots can only receive focus once the lazy list composes them.
+                        val focus = remember { FocusRequester() }
+                        if (focusId == watch.id) {
+                            LaunchedEffect(Unit) {
+                                focus.requestFocus()
+                                onFocusHandled()
+                            }
+                        }
+                        WatchRow(watch, dispatch, canRefresh, Modifier.focusRequester(focus)) { editingId = watch.id }
                     }
                 }
             }

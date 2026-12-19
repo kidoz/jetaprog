@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,10 +40,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataArray
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.HourglassEmpty
@@ -66,29 +69,45 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -104,6 +123,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
+import java.awt.datatransfer.StringSelection
 
 /** The left debug tool window: Frames (thread + call stack) over Breakpoints. */
 @Composable
@@ -484,7 +504,10 @@ private fun BreakpointRow(
     }
 }
 
-/** The bottom debug panel body: step toolbar over Variables + Watches. */
+/**
+ * The bottom debug panel with stepping controls, variables and watches.
+ * [watchFocusId] requests navigation to a saved row. [onWatchFocusHandled] consumes that request.
+ */
 @Composable
 public fun DebugBottomContent(
     state: DebugUiState,
@@ -494,6 +517,8 @@ public fun DebugBottomContent(
     modifier: Modifier = Modifier,
     onOpenLocation: ((SourceLocation) -> Unit)? = null,
     onStart: (() -> Unit)? = null,
+    watchFocusId: String? = null,
+    onWatchFocusHandled: () -> Unit = {},
     evaluationSeed: () -> String = { "" },
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -508,7 +533,11 @@ public fun DebugBottomContent(
                         .fillMaxHeight()
                         .background(LocalIntelliJColors.current.divider),
                 )
-                Box(Modifier.weight(1f).fillMaxHeight()) { WatchesPanel(state, dispatch, compact) }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    // Wait for the Quick Evaluate dialog to release keyboard focus.
+                    val target = watchFocusId.takeIf { state.quickEvaluation == null }
+                    WatchesPanel(state, dispatch, compact, target, onWatchFocusHandled)
+                }
             }
         }
     }
@@ -755,9 +784,81 @@ internal fun VariableList(
     }
 }
 
+private val copyValueShortcut = KeyboardShortcut(Key.C, ctrl = true)
+private val copyValueKeys = copyValueShortcut.toDisplayString(DefaultKeymap.isMac)
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CopyableValueRow(
+    name: String,
+    value: String?,
+    modifier: Modifier = Modifier,
+    isWatch: Boolean = false,
+    trailingActions: @Composable () -> Unit = {},
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copyFailed by remember(name, value) { mutableStateOf(false) }
+
+    fun copyValue() {
+        if (value == null) return
+        scope.launch {
+            copyFailed =
+                try {
+                    clipboard.setClipEntry(ClipEntry(StringSelection(value)))
+                    false
+                } catch (_: IllegalStateException) {
+                    true
+                }
+        }
+    }
+
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(end = Spacing.sm.dp)
+                .onPreviewKeyEvent { event ->
+                    if (value == null || event.type != KeyEventType.KeyDown || !copyValueShortcut.matches(event)) {
+                        return@onPreviewKeyEvent false
+                    }
+                    copyValue()
+                    true
+                },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+        ToolWindowButton(
+            if (copyFailed) Icons.Default.Error else Icons.Default.ContentCopy,
+            ::copyValue,
+            when {
+                copyFailed -> "Clipboard busy. Retry copying $name"
+                isWatch -> "Copy watch value $name ($copyValueKeys)"
+                else -> "Copy value of $name ($copyValueKeys)"
+            },
+            enabled = value != null,
+            tint = if (copyFailed) colors.error else colors.iconDefault,
+        )
+        trailingActions()
+    }
+}
+
 @Composable
 internal fun VariableRow(
     v: VarView,
+    onToggle: (Int) -> Unit,
+) {
+    CopyableValueRow(name = v.name, value = v.value) {
+        VariableContent(v, Modifier.weight(1f), onToggle = onToggle)
+    }
+}
+
+@Composable
+private fun VariableContent(
+    v: VarView,
+    modifier: Modifier = Modifier,
     onEdit: (() -> Unit)? = null,
     onToggle: (Int) -> Unit,
 ) {
@@ -765,13 +866,15 @@ internal fun VariableRow(
         if (onEdit != null) {
             Modifier.watchActions(onEdit) { onToggle(v.reference) }
         } else {
-            Modifier.clickable(enabled = v.expandable, indication = null, interactionSource = null) {
-                onToggle(v.reference)
+            val focus = remember { FocusRequester() }
+            Modifier.focusRequester(focus).clickable(indication = null, interactionSource = null) {
+                focus.requestFocus()
+                if (v.expandable) onToggle(v.reference)
             }
         }
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .height(Dimensions.toolWindowHeaderHeight.dp)
                 .focusOutline()
@@ -911,18 +1014,44 @@ private fun WatchesPanel(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     compact: Boolean,
+    requestedFocusId: String?,
+    onFocusHandled: () -> Unit,
 ) {
     var input by remember { mutableStateOf("") }
-    val submit = {
-        val expression = input.trim()
-        if (expression.isNotEmpty()) {
-            dispatch(DebugIntent.AddWatch(expression))
+    val inputFocus = remember { FocusRequester() }
+    var focusId by remember { mutableStateOf<String?>(null) }
+    val expression = input.trim()
+    val duplicate = state.watches.firstOrNull { it.expr == expression }
+
+    fun focusExisting() {
+        focusId = duplicate?.id ?: return
+        input = ""
+    }
+
+    fun submit(enabled: Boolean) {
+        if (duplicate != null) {
+            focusExisting()
+        } else if (expression.isNotEmpty()) {
+            dispatch(DebugIntent.AddWatch(expression, enabled = enabled))
             input = ""
+            inputFocus.requestFocus()
         }
     }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("WATCHES")
-        WatchList(state.watches, dispatch, Modifier.weight(1f), canRefresh = state.canRefreshWatches)
+        WatchList(
+            state.watches,
+            dispatch,
+            Modifier.weight(1f),
+            canRefresh = state.canRefreshWatches,
+            focusId = requestedFocusId ?: focusId,
+            onFocusHandled = {
+                focusId = null
+                if (requestedFocusId != null) onFocusHandled()
+            },
+        )
+        if (duplicate != null) DuplicateWatchNotice(::focusExisting)
         Row(
             modifier =
                 Modifier
@@ -947,13 +1076,14 @@ private fun WatchesPanel(
                 modifier =
                     Modifier
                         .weight(1f)
+                        .focusRequester(inputFocus)
                         .focusOutline()
                         .semantics { contentDescription = "Watch expression" }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter -> {
-                                    submit()
+                                    submit(enabled = !event.isShiftPressed)
                                     true
                                 }
 
@@ -972,17 +1102,88 @@ private fun WatchesPanel(
                     Box {
                         if (input.isEmpty()) {
                             Text(
-                                "Add watch…",
+                                "Watch…  Shift+Enter → disabled",
                                 color = LocalIntelliJColors.current.textMuted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         field()
                     }
                 },
             )
-            ToolWindowButton(Icons.Default.Add, submit, "Add watch", enabled = input.isNotBlank())
+            WatchAddActions(enabled = expression.isNotEmpty() && duplicate == null, submit = ::submit)
+        }
+    }
+}
+
+@Composable
+private fun DuplicateWatchNotice(onFocus: () -> Unit) {
+    val colors = LocalIntelliJColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Text(
+            "Already in Watches",
+            color = colors.textSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Text(
+            "Focus watch",
+            color = colors.textLink,
+            fontSize = 12.sp,
+            modifier = Modifier.focusOutline().clickable(role = Role.Button, onClick = onFocus).padding(Spacing.xs.dp),
+        )
+    }
+}
+
+@Composable
+private fun WatchAddActions(
+    enabled: Boolean,
+    submit: (Boolean) -> Unit,
+) {
+    var initialIndex by remember(enabled) { mutableStateOf<Int?>(null) }
+    var anchorHeight by remember { mutableStateOf(0) }
+    Row {
+        ToolWindowButton(Icons.Default.Add, { submit(true) }, "Add watch", enabled = enabled)
+        Box(Modifier.onSizeChanged { anchorHeight = it.height }) {
+            ToolWindowButton(
+                Icons.Default.ExpandMore,
+                { initialIndex = 0 },
+                "Add watch options",
+                enabled = enabled,
+                showTooltip = initialIndex == null,
+                modifier =
+                    Modifier
+                        .semantics { stateDescription = if (initialIndex == null) "Collapsed" else "Expanded" }
+                        .onPreviewKeyEvent { event ->
+                            if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            initialIndex =
+                                when (event.key) {
+                                    Key.DirectionDown -> 0
+                                    Key.DirectionUp -> 1
+                                    else -> return@onPreviewKeyEvent false
+                                }
+                            true
+                        },
+            )
+            initialIndex?.let { index ->
+                CommandPopup(
+                    alignment = Alignment.BottomEnd,
+                    offset = IntOffset(0, -anchorHeight),
+                    entries =
+                        listOf(
+                            IdeContextMenuItem("Add Enabled Watch", { submit(true) }),
+                            IdeContextMenuItem("Add Disabled Watch", { submit(false) }),
+                        ),
+                    initialIndex = index,
+                    onDismiss = { initialIndex = null },
+                )
+            }
         }
     }
 }
@@ -996,13 +1197,26 @@ internal fun WatchRow(
     w: WatchView,
     dispatch: (DebugIntent) -> Unit,
     canRefresh: Boolean,
+    modifier: Modifier,
     onEdit: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val root = w.variables.firstOrNull()
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    CopyableValueRow(
+        name = w.expr,
+        value = w.value.takeIf { w.evaluation == WatchEvaluation.COMPLETE && !w.error },
+        modifier = modifier,
+        isWatch = true,
+        trailingActions = {
+            ToolWindowButton(
+                Icons.Default.Refresh,
+                { dispatch(DebugIntent.RefreshWatch(w.id)) },
+                "Refresh watch ${w.expr}",
+                enabled = canRefresh && w.evaluation != WatchEvaluation.PENDING,
+            )
+            ToolWindowButton(Icons.Default.Edit, onEdit, "Edit watch ${w.expr} (F2)")
+            ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
+        },
     ) {
         TooltipArea(
             modifier = Modifier.weight(1f),
@@ -1016,20 +1230,12 @@ internal fun WatchRow(
             },
         ) {
             if (root != null) {
-                VariableRow(root, onEdit) { dispatch(DebugIntent.ToggleWatchVariable(w.id, it)) }
+                VariableContent(root, onEdit = onEdit) { dispatch(DebugIntent.ToggleWatchVariable(w.id, it)) }
             } else {
                 WatchValue(w, onEdit)
             }
         }
         if (w.showValue && root == null) InspectValue(w.expr, w.value)
-        ToolWindowButton(
-            Icons.Default.Refresh,
-            { dispatch(DebugIntent.RefreshWatch(w.id)) },
-            "Refresh watch ${w.expr}",
-            enabled = canRefresh && w.evaluation != WatchEvaluation.PENDING,
-        )
-        ToolWindowButton(Icons.Default.Edit, onEdit, "Edit watch ${w.expr} (F2)")
-        ToolWindowButton(Icons.Default.Close, { dispatch(DebugIntent.RemoveWatch(w.id)) }, "Remove watch ${w.expr}")
     }
 }
 

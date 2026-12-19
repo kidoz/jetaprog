@@ -172,6 +172,12 @@ use the right and left arrow keys to expand and collapse it. The debugger
 adapter determines which members appear. For example, netcoredbg can show a
 `List<T>` with `Count` and an expandable backing array named `_items`.
 
+Use **Copy Value** beside a variable, parameter, property or array element
+in Variables, Watches or Quick Evaluate. You can also focus the row and
+press **Ctrl+C** (**⌘C** on macOS). This copies the full value the debugger
+already returned, including line breaks, without expanding the row or
+running the expression again.
+
 Expanding a row requests its children without evaluating the original
 expression again. Explicit evaluations and property getters can run code.
 Evaluate again to refresh the result. Changing frames, resuming or closing
@@ -184,11 +190,26 @@ or enabling automatic evaluation. You can do this before you press **Evaluate**
 or after inspecting a result. The dialog keeps the current result visible.
 Use **Refresh** in Watches to evaluate the saved expression on demand.
 
+When the expression is already saved, choose **Focus Existing Watch** in the
+C# editor menu or Quick Evaluate to open the Debugger panel and jump to that
+watch. This closes Quick Evaluate and leaves the watch’s value, expanded
+children and automatic evaluation setting unchanged.
+
 #### Inspect saved watches
 
 In a C# file, select an expression or right-click a word and choose **Add to
 Watches**. This opens the Debugger panel. You can prepare watches before
-launching a session or enter them directly in **Add watch** and press **Enter**.
+launching a session or type them directly in the **Watches** panel.
+
+Click **+** or press **Enter** to add a watch that evaluates automatically.
+The arrow beside **+** offers **Add Enabled Watch** and **Add Disabled Watch**.
+Choose **Add Disabled Watch** or press **Shift+Enter** to save an expression
+without running it. Both shortcuts also work with the numeric keypad.
+
+If the expression is already saved, the panel shows **Already in Watches**.
+Choose **Focus watch** or press **Enter** to jump to the existing watch
+without evaluating it or changing its settings. Press **Escape** to clear the
+input instead. Matching is case-sensitive and ignores surrounding whitespace.
 
 For an expensive expression or a getter that can run code, choose **Add as
 Disabled Watch** in the C# editor menu. This saves the expression without
@@ -212,6 +233,11 @@ While paused, click **Refresh** beside a watch to evaluate just that expression
 once. This also works when its checkbox is clear. You can inspect the result
 and expand its children until you resume or switch frames. Refresh leaves
 the checkbox unchanged and starts a fresh, collapsed tree.
+
+Click **Copy Watch Value** or focus the watch and press **Ctrl+C** (**⌘C** on
+macOS) to copy the full result returned by the debugger, including line breaks.
+This works for manually refreshed disabled watches too. Copying never runs
+the expression again. Only successful results can be copied.
 
 Double-click a watch, click its pencil icon or focus the row and press **F2**
 to edit it. Press **Enter** to save or **Escape** to cancel. A saved edit
