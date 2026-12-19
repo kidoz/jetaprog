@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.ClipEntry
@@ -216,9 +217,11 @@ internal fun DiskComparison(
     var previousPosition by remember(list, matches, collapse, wrap, showWhitespace) {
         mutableStateOf<DiskReviewPosition?>(null)
     }
+    val backShortcut = diskBackShortcut(multipleChanges = blocks.size > 1)
     val returnToPosition: (() -> Unit)? =
         previousPosition?.let { position ->
             {
+                search.field.requestFocus()
                 focusFold = false
                 previousPosition = null
                 scope.launch {
@@ -243,29 +246,42 @@ internal fun DiskComparison(
         val safe = remember { FocusRequester() }
         LaunchedEffect(Unit) { safe.requestFocus() }
         Column(
-            Modifier.fillMaxWidth().padding(Spacing.lg.dp).onPreviewKeyEvent { event ->
-                when {
-                    search.handleKey(event, matches, safe) -> {
-                        if (foldedLine != null && event.key == Key.F3 && event.type == KeyEventType.KeyDown) {
-                            search.field.requestFocus()
-                        }
+            Modifier
+                .fillMaxWidth()
+                .padding(Spacing.lg.dp)
+                .onKeyEvent { event ->
+                    // Let the focused control handle its own editing keys first.
+                    if (returnToPosition != null && event.type == KeyEventType.KeyDown &&
+                        backShortcut?.matches(event) == true
+                    ) {
+                        returnToPosition()
                         true
-                    }
-
-                    event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> {
+                    } else {
                         false
                     }
+                }.onPreviewKeyEvent { event ->
+                    when {
+                        search.handleKey(event, matches, safe) -> {
+                            if (foldedLine != null && event.key == Key.F3 && event.type == KeyEventType.KeyDown) {
+                                search.field.requestFocus()
+                            }
+                            true
+                        }
 
-                    event.key == Key.F7 && blocks.size > 1 -> {
-                        if (event.type == KeyEventType.KeyDown) move(if (event.isShiftPressed) -1 else 1)
-                        true
-                    }
+                        event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> {
+                            false
+                        }
 
-                    else -> {
-                        !search.focused && horizontal?.handleKey(event) == true
+                        event.key == Key.F7 && blocks.size > 1 -> {
+                            if (event.type == KeyEventType.KeyDown) move(if (event.isShiftPressed) -1 else 1)
+                            true
+                        }
+
+                        else -> {
+                            !search.focused && horizontal?.handleKey(event) == true
+                        }
                     }
-                }
-            },
+                },
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +294,14 @@ internal fun DiskComparison(
                 )
                 if (search.query == null) IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
             }
-            DiskSearchBar(search, matches, safe, foldedLine = foldedLine, onReturn = returnToPosition) {
+            DiskSearchBar(
+                search,
+                matches,
+                safe,
+                foldedLine = foldedLine,
+                onReturn = returnToPosition,
+                backShortcut = backShortcut,
+            ) {
                 if (target != null) {
                     list.locateFold(rows, target.hit.row, horizontal)?.let { previousPosition = it }
                     focusFold = true

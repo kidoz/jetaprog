@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.keymap
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
+
+// Dialogs share their host window's bindings without dispatching actions to the workspace.
+internal val LocalKeymapManager = staticCompositionLocalOf<KeymapManager?> { null }
 
 /**
  * Keyboard shortcut definition.

@@ -1,16 +1,22 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -29,7 +35,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.KeymapManager
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -41,6 +53,8 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DiskReturnPositionUiTest {
+    private val keymap = KeymapManager()
+    private var workspaceBackEvents = 0
     private val current = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains current match")
 
     private fun ComposeUiTest.capture(name: String) {
@@ -66,7 +80,27 @@ class DiskReturnPositionUiTest {
         val disk = lines.mapIndexed { i, line -> if (i in 15..79) "retry.delay.$i = 200" else line }
         setContent {
             JetaProgTheme(darkTheme = !lower) {
-                DiskComparison("Retry.properties", lines.joinToString("\n"), disk.joinToString("\n"), false, {}, {})
+                CompositionLocalProvider(LocalKeymapManager provides keymap) {
+                    Box(
+                        Modifier.onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                keymap.findAction(event) == NavigationActions.BACK
+                            ) {
+                                workspaceBackEvents++
+                            }
+                            false
+                        },
+                    ) {
+                        DiskComparison(
+                            "Retry.properties",
+                            lines.joinToString("\n"),
+                            disk.joinToString("\n"),
+                            false,
+                            {},
+                            {},
+                        )
+                    }
+                }
             }
         }
         if (wide) onNodeWithText("Wrap lines").performClick()
@@ -265,5 +299,155 @@ class DiskReturnPositionUiTest {
                 assertTrue(returned)
                 assertEquals(original, matches.target)
             }
+        }
+
+    private fun ComposeUiTest.jump() {
+        go().performClick()
+        onNode(current).assertIsFocused()
+        back().assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.pressBack(modifier: Key = Key.CtrlLeft) {
+        onNodeWithContentDescription("Find in both panes").performKeyInput {
+            withKeyDown(modifier) {
+                withKeyDown(Key.AltLeft) { pressKey(Key.DirectionLeft) }
+            }
+        }
+    }
+
+    @Test
+    fun backFromFocusedFoldRestoresTheEditorReview() =
+        runComposeUiTest {
+            show()
+            capture("start")
+            jump()
+            capture("focus")
+            pressBack()
+            capture("editor")
+            back().assertDoesNotExist()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            onNodeWithText("1 of 2 · Editor line\u00A03 · Folded").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assertIsFocused()
+        }
+
+    @Test
+    fun commandBackFromFindKeepsDiskSelection() =
+        runComposeUiTest {
+            show(lower = true)
+            jump()
+            val field = onNodeWithContentDescription("Find in both panes").performClick()
+            pressBack(Key.MetaLeft)
+            back().assertDoesNotExist()
+            field.assertIsFocused()
+            onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()
+            onNodeWithText("2 of 2 · Disk line\u00A098 · Folded").assertIsDisplayed()
+            capture("disk")
+        }
+
+    @Test
+    fun backWorksAfterRevealingTheMatch() =
+        runComposeUiTest {
+            show()
+            jump()
+            onNodeWithText("Reveal match").performClick()
+            go().assertDoesNotExist()
+            capture("reveal")
+            pressBack()
+            back().assertDoesNotExist()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            onNodeWithText("1 of 2 · Editor").assertIsDisplayed()
+            capture("revealed")
+        }
+
+    private fun ComposeUiTest.focusBack(shortcut: KeyboardShortcut) {
+        val field = onNodeWithContentDescription("Find in both panes")
+        field.performClick().performKeyInput { repeat(3) { pressKey(Key.Tab) } }
+        val display = shortcut.toDisplayString(DefaultKeymap.isMac)
+        back().assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, display))
+        onNodeWithText("Return to position ($display)").assertIsDisplayed()
+    }
+
+    @Test
+    fun changingBackWhileOpenUpdatesTheHintAndReplacesTheOldChord() =
+        runComposeUiTest {
+            show(lower = true)
+            jump()
+            focusBack(DefaultKeymap.shortcuts.getValue(NavigationActions.BACK))
+            capture("hint")
+            val custom = KeyboardShortcut(Key.F8, shift = true)
+            runOnIdle { keymap.setShortcut(NavigationActions.BACK, custom) }
+            pressBack()
+            back().assertIsDisplayed()
+            focusBack(custom)
+            capture("custom")
+            back().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F8) } }
+            back().assertDoesNotExist()
+            onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()
+            onNodeWithContentDescription("Find in both panes").assertIsFocused()
+            capture("custom-back")
+        }
+
+    @Test
+    fun resetRestoresDefaultAndExtraModifiersDoNotReturn() =
+        runComposeUiTest {
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F8))
+            show()
+            jump()
+            runOnIdle { keymap.removeCustomShortcut(NavigationActions.BACK) }
+            onNode(current).performKeyInput {
+                pressKey(Key.F8)
+                withKeyDown(Key.CtrlLeft) {
+                    withKeyDown(Key.AltLeft) {
+                        withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionLeft) }
+                    }
+                }
+            }
+            back().assertIsDisplayed()
+            pressBack()
+            back().assertDoesNotExist()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+        }
+
+    @Test
+    fun findKeepsItsOwnKeysAndEscapeClosesOnlySearch() =
+        runComposeUiTest {
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.F3))
+            show()
+            jump()
+            back().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+            onNode(current).performKeyInput { pressKey(Key.F3) }
+            onNodeWithText("2 of 2 · Disk").assertIsDisplayed()
+            back().assertIsDisplayed()
+            capture("next")
+            onNodeWithContentDescription("Find in both panes").performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Keep editing").assertIsFocused()
+            back().assertDoesNotExist()
+        }
+
+    @Test
+    fun backDoesNotTriggerWorkspaceNavigationOrRepeatAfterReturn() =
+        runComposeUiTest {
+            show()
+            pressBack()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            jump()
+            pressBack()
+            back().assertDoesNotExist()
+            pressBack()
+            onNodeWithText("Show 17 unchanged lines").assertIsDisplayed()
+            onNodeWithText("Keep editing").assertIsDisplayed()
+            runOnIdle { assertEquals(0, workspaceBackEvents) }
+        }
+
+    @Test
+    fun unmodifiedLetterCannotStealTypingFromFind() =
+        runComposeUiTest {
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.K))
+            show()
+            jump()
+            back().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+            onNodeWithContentDescription("Find in both panes").performClick().performTextInput("k")
+            onNodeWithText("No matches").assertIsDisplayed()
+            onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()
         }
 }

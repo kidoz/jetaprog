@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.OpenProjectDialog
@@ -188,7 +189,10 @@ private fun IdeWindow(
         PersistWindowState(windowState, restoredBounds, app.windowStateStore)
 
         val displayDensity = LocalDensity.current
-        CompositionLocalProvider(LocalModalFocus provides modals) {
+        CompositionLocalProvider(
+            LocalModalFocus provides modals,
+            LocalKeymapManager provides app.keymapManager,
+        ) {
             JetaProgTheme(darkTheme = darkTheme, uiScale = appearance.uiScale) {
                 CompositionLocalProvider(LocalAppearance provides appearance) {
                     Surface(

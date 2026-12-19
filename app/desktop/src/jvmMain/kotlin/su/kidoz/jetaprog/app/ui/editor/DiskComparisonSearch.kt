@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,12 +41,17 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -215,6 +221,25 @@ internal fun rememberDiskMatches(
     return matches
 }
 
+// Do not advertise a binding owned by Find, difference navigation or normal typing.
+@Composable
+internal fun diskBackShortcut(multipleChanges: Boolean): KeyboardShortcut? {
+    val overrides =
+        LocalKeymapManager.current
+            ?.customShortcuts
+            ?.collectAsState()
+            ?.value
+    val back = overrides?.get(NavigationActions.BACK) ?: DefaultKeymap.shortcuts.getValue(NavigationActions.BACK)
+    return back.takeIf {
+        when {
+            it.alt -> true
+            it.ctrl || it.meta -> it.key != Key.F || it.shift
+            it.key == Key.F3 || (multipleChanges && it.key == Key.F7) -> false
+            else -> it.key.keyCode in Key.F1.keyCode..Key.F12.keyCode
+        }
+    }
+}
+
 @Composable
 internal fun DiskSearchBar(
     search: DiskSearch,
@@ -222,6 +247,7 @@ internal fun DiskSearchBar(
     safe: FocusRequester,
     foldedLine: Int? = null,
     onReturn: (() -> Unit)? = null,
+    backShortcut: KeyboardShortcut? = null,
     onGoToFold: (() -> Unit)? = null,
 ) {
     val request = search.query ?: return
@@ -297,10 +323,15 @@ internal fun DiskSearchBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onReturn != null) {
-                ToolWindowButton(Icons.AutoMirrored.Filled.ArrowBack, {
-                    search.field.requestFocus()
-                    onReturn()
-                }, "Return to previous position")
+                val label = "Return to previous position"
+                val shortcut = backShortcut?.toDisplayString(DefaultKeymap.isMac)
+                ToolWindowButton(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    onReturn,
+                    label,
+                    modifier = Modifier.semantics { if (shortcut != null) stateDescription = shortcut },
+                    tooltipText = if (shortcut == null) label else "Return to position ($shortcut)",
+                )
             } else if (foldedLine != null && onGoToFold != null) {
                 // Keep Go under the pointer when the return action appears.
                 Spacer(Modifier.width(Dimensions.compactActionSize.dp))

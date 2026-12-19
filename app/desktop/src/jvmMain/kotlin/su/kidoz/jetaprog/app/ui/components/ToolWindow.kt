@@ -179,6 +179,7 @@ private fun ToolWindowHeaderContent(
 
 /**
  * Compact, keyboard-focusable action with a descriptive tooltip.
+ * [tooltipText] can include a shortcut while keeping the accessible name stable.
  * Set [showTooltip] to false while an attached menu is open.
  */
 @Composable
@@ -190,11 +191,12 @@ public fun ToolWindowButton(
     enabled: Boolean = true,
     tint: Color = LocalIntelliJColors.current.iconDefault,
     showTooltip: Boolean = true,
+    tooltipText: String = contentDescription,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val colors = LocalIntelliJColors.current
-    ToolWindowTooltip(contentDescription, enabled = showTooltip) {
+    ToolWindowTooltip(tooltipText, enabled = showTooltip) {
         Box(
             modifier =
                 modifier
