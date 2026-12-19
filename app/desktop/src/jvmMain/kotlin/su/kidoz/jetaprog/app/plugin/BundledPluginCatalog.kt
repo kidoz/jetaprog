@@ -12,6 +12,7 @@ import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
 import su.kidoz.jetaprog.plugins.just.JustPlugin
 import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
 import su.kidoz.jetaprog.plugins.kotlin.mpp.KotlinMultiplatformPlugin
+import su.kidoz.jetaprog.plugins.meson.MesonPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.rust.RustPlugin
 import su.kidoz.jetaprog.plugins.vala.ValaPlugin
@@ -52,6 +53,7 @@ public object BundledPluginCatalog {
             PythonPlugin.descriptor(),
             RustPlugin.descriptor(),
             ValaPlugin.descriptor(),
+            MesonPlugin.descriptor(),
             JustPlugin.descriptor(),
         ).map { BundledPluginInfo(it.id, it.name, it.description, it.version) }
 }

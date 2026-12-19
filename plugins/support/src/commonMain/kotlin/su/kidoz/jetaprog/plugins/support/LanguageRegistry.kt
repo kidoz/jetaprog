@@ -132,8 +132,20 @@ public class LanguageRegistry(
         return Disposable { documentSyncListeners.remove(listener) }
     }
 
-    private suspend fun forEachSyncListener(action: suspend (DocumentSyncListener) -> Unit) {
-        documentSyncListeners.toList().forEach { listener ->
+    /** Subscribe a newly activated server and deliver the latest text of its open documents. */
+    public suspend fun attachDocumentSyncListener(
+        languageId: String,
+        listener: DocumentSyncListener,
+    ): Disposable =
+        sync.withLock {
+            for ((uri, language) in languages.value) {
+                if (language == languageId) listener.documentOpened(uri, language, contents.getValue(uri))
+            }
+            addDocumentSyncListener(listener)
+        }
+
+    private suspend fun List<DocumentSyncListener>.forEachSyncListener(action: suspend (DocumentSyncListener) -> Unit) {
+        forEach { listener ->
             try {
                 action(listener)
             } catch (e: CancellationException) {
@@ -547,15 +559,17 @@ public class LanguageRegistry(
         languageId: String,
         content: String,
     ) {
-        sync.withLock {
-            if (uri in contents) return
-            contents[uri] = content
-            languages.value = languages.value + (uri to languageId)
-            lspServers.values
-                .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
-                .forEach { it.openDocument(uri, languageId, content) }
-        }
-        forEachSyncListener { it.documentOpened(uri, languageId, content) }
+        val listeners =
+            sync.withLock {
+                if (uri in contents) return
+                contents[uri] = content
+                languages.value = languages.value + (uri to languageId)
+                lspServers.values
+                    .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
+                    .forEach { it.openDocument(uri, languageId, content) }
+                documentSyncListeners.toList()
+            }
+        listeners.forEachSyncListener { it.documentOpened(uri, languageId, content) }
     }
 
     /**
@@ -566,14 +580,16 @@ public class LanguageRegistry(
         languageId: String,
         content: String,
     ) {
-        sync.withLock {
-            if (uri !in contents) return
-            contents[uri] = content
-            lspServers.values
-                .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
-                .forEach { it.changeDocument(uri, content) }
-        }
-        forEachSyncListener { it.documentChanged(uri, languageId, content) }
+        val listeners =
+            sync.withLock {
+                if (uri !in contents) return
+                contents[uri] = content
+                lspServers.values
+                    .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
+                    .forEach { it.changeDocument(uri, content) }
+                documentSyncListeners.toList()
+            }
+        listeners.forEachSyncListener { it.documentChanged(uri, languageId, content) }
     }
 
     /**
@@ -584,12 +600,14 @@ public class LanguageRegistry(
         languageId: String,
         content: String? = null,
     ) {
-        sync.withLock {
-            lspServers.values
-                .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
-                .forEach { it.saveDocument(uri, content) }
-        }
-        forEachSyncListener { it.documentSaved(uri, languageId, content) }
+        val listeners =
+            sync.withLock {
+                lspServers.values
+                    .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
+                    .forEach { it.saveDocument(uri, content) }
+                documentSyncListeners.toList()
+            }
+        listeners.forEachSyncListener { it.documentSaved(uri, languageId, content) }
     }
 
     /**
@@ -599,19 +617,21 @@ public class LanguageRegistry(
         uri: String,
         languageId: String,
     ) {
-        sync.withLock {
-            contents.remove(uri)
-            languages.value = languages.value - uri
-            lspServers.values
-                .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
-                .forEach { server ->
-                    server.closeDocument(uri)
-                    if (server.config.documentScope != null) {
-                        diagnosticsListeners.forEach { it(server.config.name, uri, emptyList()) }
+        val listeners =
+            sync.withLock {
+                contents.remove(uri)
+                languages.value = languages.value - uri
+                lspServers.values
+                    .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
+                    .forEach { server ->
+                        server.closeDocument(uri)
+                        if (server.config.documentScope != null) {
+                            diagnosticsListeners.forEach { it(server.config.name, uri, emptyList()) }
+                        }
                     }
-                }
-        }
-        forEachSyncListener { it.documentClosed(uri, languageId) }
+                documentSyncListeners.toList()
+            }
+        listeners.forEachSyncListener { it.documentClosed(uri, languageId) }
     }
 
     // ========================================================================

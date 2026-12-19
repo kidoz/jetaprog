@@ -63,6 +63,7 @@ include(":plugins:bundled:kotlin")
 include(":plugins:bundled:python")
 include(":plugins:bundled:rust")
 include(":plugins:bundled:vala")
+include(":plugins:bundled:meson")
 
 // MCP
 include(":mcp:server")

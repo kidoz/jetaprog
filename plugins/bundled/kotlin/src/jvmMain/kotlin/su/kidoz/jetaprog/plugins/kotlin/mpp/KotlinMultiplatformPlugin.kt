@@ -7,50 +7,27 @@ import su.kidoz.jetaprog.build.gradle.GradleTaskRunner
 import su.kidoz.jetaprog.build.gradle.JvmGradleTaskRunner
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
+import su.kidoz.jetaprog.plugins.api.CommandContribution
+import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.PluginManifest
-import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
 import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
-/**
- * Kotlin Multiplatform framework support, layered on top of the Kotlin plugin.
- *
- * Detection is build-based: the plugin activates on any Gradle workspace but stays dormant
- * unless a build script applies the `org.jetbrains.kotlin.multiplatform` plugin (directly
- * or via the `kotlin("multiplatform")` shorthand), a module has a `src/commonMain` source
- * set, or the build files mention the plugin id. When detected it indexes the declared
- * targets per module and registers Gradle-backed commands for listing targets and for
- * compiling or testing a single target or the whole build.
- */
+/** Discover targets on command without requiring Kotlin editor services. */
 public class KotlinMultiplatformPlugin :
     BasePlugin(
         manifest = descriptor(),
     ) {
     private var runner: GradleTaskRunner? = null
-    private var project: GradleProject? = null
-    private var modules: List<KmpModule> = emptyList()
 
     override suspend fun onActivate() {
-        val workspacePath = context.workspace.rootPath ?: return
-        val detected = detectModules(workspacePath)
-        if (detected.isEmpty() && !context.build.hasDependency(MULTIPLATFORM_PLUGIN_ID)) {
-            logger.debug { "No Kotlin Multiplatform build detected; multiplatform support stays dormant" }
-            return
-        }
-        logger.info { "Kotlin Multiplatform detected (${detected.size} module(s)); registering Gradle commands" }
-
-        modules = detected
-        runner = JvmGradleTaskRunner(JvmProcessExecutor())
-        project = GradleProject(rootPath = workspacePath)
         registerCommands()
     }
 
     override suspend fun onDeactivate() {
         runner?.cancelTask()
         runner = null
-        project = null
-        modules = emptyList()
         logger.info { "Deactivating Kotlin Multiplatform support" }
     }
 
@@ -92,8 +69,10 @@ public class KotlinMultiplatformPlugin :
 
     private fun registerCommands() {
         context.commands
-            .registerCommand(LIST_TARGETS_COMMAND) { formatTargets() }
-            .also { context.subscriptions.add(it) }
+            .registerCommand(LIST_TARGETS_COMMAND) {
+                val root = context.workspace.rootPath ?: return@registerCommand NO_MODULES
+                formatTargets(detectModules(root))
+            }.also { context.subscriptions.add(it) }
         registerGradleCommand(COMPILE_COMMAND) { args ->
             targetArgument(args)?.let { KotlinMultiplatformBuildScript.compileTaskFor(it) } ?: ASSEMBLE_TASK
         }
@@ -104,9 +83,9 @@ public class KotlinMultiplatformPlugin :
 
     private fun targetArgument(args: List<Any?>): String? = args.filterIsInstance<String>().firstOrNull()
 
-    private fun formatTargets(): String =
+    private fun formatTargets(modules: List<KmpModule>): String =
         if (modules.isEmpty()) {
-            "No Kotlin Multiplatform modules detected"
+            NO_MODULES
         } else {
             modules.joinToString("\n") { module ->
                 val targets =
@@ -125,8 +104,10 @@ public class KotlinMultiplatformPlugin :
     }
 
     private suspend fun runGradleTask(taskPath: String): String {
-        val taskRunner = runner ?: return "Kotlin Multiplatform support is not active"
-        val gradleProject = project ?: return "No Gradle project found"
+        val root = context.workspace.rootPath ?: return NO_MODULES
+        if (detectModules(root).isEmpty() && !context.build.hasDependency(MULTIPLATFORM_PLUGIN_ID)) return NO_MODULES
+        val gradleProject = GradleProject(rootPath = root)
+        val taskRunner = runner ?: JvmGradleTaskRunner(JvmProcessExecutor()).also { runner = it }
         return taskRunner
             .runTask(gradleProject, taskPath)
             .fold(
@@ -147,12 +128,8 @@ public class KotlinMultiplatformPlugin :
                 name = "Kotlin Multiplatform Support",
                 version = "1.0.0",
                 description = "Kotlin Multiplatform detection, target discovery, and Gradle task commands",
-                activationEvents =
-                    listOf(
-                        "workspaceContains:build.gradle",
-                        "workspaceContains:build.gradle.kts",
-                    ),
-                dependencies = mapOf(KotlinPlugin.PLUGIN_ID to "*"),
+                activationEvents = commands.map { "onCommand:${it.command}" },
+                contributes = Contributions(commands = commands),
             )
 
         /** Plugin identifier used by the bundled plugin manager. */
@@ -161,6 +138,14 @@ public class KotlinMultiplatformPlugin :
         internal const val LIST_TARGETS_COMMAND = "kotlin.mpp.targets.list"
         internal const val COMPILE_COMMAND = "kotlin.mpp.compile"
         internal const val TEST_COMMAND = "kotlin.mpp.test"
+
+        private const val NO_MODULES = "No Kotlin Multiplatform modules detected"
+        private val commands =
+            listOf(
+                CommandContribution(LIST_TARGETS_COMMAND, "Kotlin Multiplatform: List Targets"),
+                CommandContribution(COMPILE_COMMAND, "Kotlin Multiplatform: Compile"),
+                CommandContribution(TEST_COMMAND, "Kotlin Multiplatform: Test"),
+            )
 
         private const val MULTIPLATFORM_PLUGIN_ID = "org.jetbrains.kotlin.multiplatform"
         private const val COMMON_MAIN_SOURCE_SET = "commonMain"

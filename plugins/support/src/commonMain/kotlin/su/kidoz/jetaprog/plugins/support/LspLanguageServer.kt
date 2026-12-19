@@ -74,6 +74,8 @@ public data class LspServerConfig(
     val settings: Map<String, Any?>? = null,
     /** File extension to protocol language ID, for dialects sharing an editor language. */
     val languageIdOverrides: Map<String, String> = emptyMap(),
+    /** Send an empty object to servers that reject missing shutdown and exit parameters. */
+    val requiresShutdownParams: Boolean = false,
 )
 
 /**

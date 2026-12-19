@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.lsp.protocol.ClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.InitializeParams
+import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -18,8 +19,8 @@ public class DefaultServerRegistry(
     private val config: EmbeddedServerConfig,
 ) : EmbeddedServerRegistry {
     private val mutex = Mutex()
-    private val factories = mutableMapOf<String, EmbeddedServerFactory>()
-    private val servers = mutableMapOf<String, EmbeddedLspServer>()
+    private val factories = ConcurrentHashMap<String, EmbeddedServerFactory>()
+    private val servers = ConcurrentHashMap<String, EmbeddedLspServer>()
 
     override fun registerServerFactory(
         languageId: String,
@@ -28,7 +29,7 @@ public class DefaultServerRegistry(
         factories[languageId] = factory
         logger.info { "Registered server factory for language: $languageId" }
         return Disposable {
-            factories.remove(languageId)
+            factories.remove(languageId, factory)
             logger.info { "Unregistered server factory for language: $languageId" }
         }
     }
@@ -76,9 +77,9 @@ public class DefaultServerRegistry(
 
     override fun getRegisteredLanguages(): Set<String> = factories.keys.toSet()
 
-    override fun hasFactory(languageId: String): Boolean = languageId in factories
+    override fun hasFactory(languageId: String): Boolean = factories.containsKey(languageId)
 
-    override fun hasActiveServer(languageId: String): Boolean = languageId in servers
+    override fun hasActiveServer(languageId: String): Boolean = servers.containsKey(languageId)
 
     override suspend fun shutdownServer(languageId: String): Unit =
         mutex.withLock {

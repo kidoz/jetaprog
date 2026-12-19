@@ -11,13 +11,11 @@ kotlin {
                 api(projects.editor.syntax)
                 api(projects.plugins.api)
                 api(projects.plugins.support)
-                api(projects.buildSystem.meson)
                 implementation(libs.coroutines.core)
             }
         }
         jvmMain {
             dependencies {
-                implementation(projects.core.platform)
                 implementation(libs.kotlin.logging)
             }
         }

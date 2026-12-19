@@ -15,9 +15,8 @@ class JustPluginTest {
         assertEquals("just", language.id)
         assertEquals(listOf(".just"), language.extensions)
         assertEquals(listOf("justfile", ".justfile"), language.filenames)
-        assertTrue("onLanguage:just" in manifest.activationEvents)
-        assertTrue("workspaceContains:justfile" in manifest.activationEvents)
-        assertTrue("workspaceContains:*.just" in manifest.activationEvents)
+        val commands = JustPlugin.COMMANDS.map { (id, _) -> "onCommand:$id" }
+        assertEquals(listOf("onLanguage:just") + commands, manifest.activationEvents)
         assertEquals(JustPlugin.COMMANDS.map { it.first }, manifest.contributes.commands.map { it.command })
     }
 

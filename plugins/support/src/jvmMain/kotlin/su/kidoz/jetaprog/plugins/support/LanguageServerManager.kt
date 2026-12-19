@@ -59,7 +59,12 @@ public actual class LanguageServerManager {
                 )
             val transport = StdioTransport(transportConfig)
 
-            val client = LspClient(transport, clientConfig)
+            val localConfig =
+                clientConfig.copy(
+                    processId = ProcessHandle.current().pid().toInt(),
+                    requiresShutdownParams = config.requiresShutdownParams,
+                )
+            val client = LspClient(transport, localConfig)
             try {
                 transport.start()
                 client.start()

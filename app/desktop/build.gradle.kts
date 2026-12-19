@@ -32,6 +32,7 @@ kotlin {
                 implementation(projects.plugins.bundled.python)
                 implementation(projects.plugins.bundled.rust)
                 implementation(projects.plugins.bundled.vala)
+                implementation(projects.plugins.bundled.meson)
                 implementation(projects.core.vcs)
                 implementation(projects.mcp.server)
                 implementation(project(":acp:client"))
@@ -110,6 +111,11 @@ tasks.named<Test>("jvmTest") {
         "**/RustServerLiveTest*",
         "**/GoServerLiveTest*",
         "**/ClangdLiveTest*",
+        "**/ValaServerLiveTest*",
+        "**/JvmServerLiveTest*",
+        "**/JustLiveTest*",
+        "**/EntityFrameworkLiveTest*",
+        "**/DotPrologLiveTest*",
     )
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
@@ -125,6 +131,11 @@ val externalChecks =
         "rustServerTest" to "RustServerLiveTest",
         "goServerTest" to "GoServerLiveTest",
         "clangdTest" to "ClangdLiveTest",
+        "valaServerTest" to "ValaServerLiveTest",
+        "jvmServerTest" to "JvmServerLiveTest",
+        "justTest" to "JustLiveTest",
+        "entityFrameworkTest" to "EntityFrameworkLiveTest",
+        "dotPrologTest" to "DotPrologLiveTest",
     )
 externalChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
@@ -134,6 +145,11 @@ externalChecks.forEach { (task, suite) ->
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "dotPrologTest" -> "Builds and runs a temporary DotProlog project on demand."
+                "entityFrameworkTest" -> "Lists EF Core contexts on demand in a temporary solution."
+                "justTest" -> "Exercises Just recipe commands and formatting on demand."
+                "jvmServerTest" -> "Exercises Java and Kotlin language servers across separate projects."
+                "valaServerTest" -> "Exercises Meson commands and separate Vala language servers."
                 "clangdTest" -> "Exercises C and C++ projects with CMake, Meson, clangd and clang-format."
                 "goServerTest" -> "Exercises Go commands and gopls in modules and workspaces."
                 "rustServerTest" -> "Exercises Cargo commands and rust-analyzer in separate workspaces."

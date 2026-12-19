@@ -1,154 +1,146 @@
 package su.kidoz.jetaprog.plugins.dotnet.prolog
 
-import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
+import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
-import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.build.dotnet.ProjectFileParser
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
+import su.kidoz.jetaprog.plugins.api.CommandContribution
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
-import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.executeDotNetCommand
 import java.io.File
 
-private val logger = KotlinLogging.logger {}
-
 /**
- * DotProlog framework support, layered on top of the .NET plugin.
- *
- * DotProlog (https://github.com/kidoz/dotprolog) brings Prolog to .NET as an SDK-style
- * project language: `.dplproj` MSBuild projects reference `DotProlog.Sdk`, sources live
- * in `.pl` files, and `.dpli` contracts declare the generated .NET facades. Detection is
- * project-based: the plugin activates on any workspace with a `.dplproj` file but stays
- * dormant unless one references the DotProlog SDK or a project depends on a `DotProlog`
- * package. When detected it registers the Prolog language for `.pl`/`.dpli` documents and
- * dotnet-CLI-backed commands for listing, building, running, and testing the projects.
+ * Project commands for DotProlog. File recognition, highlighting and symbol extraction
+ * are built into the editor and remain available while this plugin is idle.
  */
-public class DotPrologPlugin :
-    BasePlugin(
-        manifest = descriptor(),
-    ) {
+public class DotPrologPlugin internal constructor(
+    private val createRunner: () -> DotNetRunner,
+    private val workspace: StateFlow<DotNetWorkspace>?,
+) : BasePlugin(manifest = descriptor()) {
+    /** Use the desktop's current .NET model and toolchain, or discover projects on demand in a standalone host. */
+    public constructor(
+        workspace: StateFlow<DotNetWorkspace>? = null,
+        tools: () -> DotNetToolchain = { DotNetToolchain() },
+    ) : this({ JvmDotNetRunner(JvmProcessExecutor(), tools = tools) }, workspace)
+
+    private val execution = Mutex()
     private var runner: DotNetRunner? = null
-    private var project: DotNetProject? = null
-    private var projects: List<DotPrologProject> = emptyList()
 
     override suspend fun onActivate() {
-        val workspacePath = context.workspace.rootPath ?: return
-        val detected = detectProjects(workspacePath)
-        if (detected.isEmpty() && !context.build.hasDependency(DOTPROLOG_PACKAGE_PREFIX)) {
-            logger.debug { "No DotProlog project detected; DotProlog support stays dormant" }
-            return
+        for (command in COMMANDS) {
+            val registration =
+                context.commands.registerCommand(command.command) { args ->
+                    execution.withLock { execute(command.command, args) }
+                }
+            context.subscriptions.add(registration)
         }
-        logger.info { "DotProlog detected (${detected.size} project(s)); registering dotnet commands" }
-
-        projects = detected
-        runner = JvmDotNetRunner(JvmProcessExecutor())
-        project = detectWorkspaceProject(workspacePath)
-        registerLanguage()
-        registerCommands()
     }
 
     override suspend fun onDeactivate() {
         runner?.cancel()
         runner = null
-        project = null
-        projects = emptyList()
-        logger.info { "Deactivating DotProlog support" }
     }
 
-    private suspend fun detectProjects(workspacePath: String): List<DotPrologProject> =
-        context.workspace
-            .findFiles("*.dplproj", maxResults = MAX_PROJECT_FILES)
-            .mapNotNull { path -> detectProject(workspacePath, path) }
-            .sortedBy { it.path }
-
-    private suspend fun detectProject(
-        workspacePath: String,
-        projectFilePath: String,
-    ): DotPrologProject? {
-        val content = context.workspace.readFile(projectFilePath).getOrDefault("")
-        if (content.isNotEmpty() && !DotPrologProjectFile.isDotPrologProject(content)) return null
-        return DotPrologProject(
-            path = File(projectFilePath).relativeToOrSelf(File(workspacePath)).path,
-            absolutePath = projectFilePath,
-            sdkVersion = DotPrologProjectFile.sdkVersion(content),
-        )
-    }
-
-    private suspend fun detectWorkspaceProject(workspacePath: String): DotNetProject {
-        val solutionPath =
-            context.workspace.findFiles("*.sln", maxResults = 1).firstOrNull()
-                ?: context.workspace.findFiles("*.slnx", maxResults = 1).firstOrNull()
-        return DotNetProject(
-            rootPath = workspacePath,
-            solutionPath = solutionPath,
-            projectPath = projects.firstOrNull()?.absolutePath,
-        )
-    }
-
-    private fun registerLanguage() {
-        context.languages
-            .registerLanguage(
-                LanguageConfiguration(
-                    id = LanguageId.DOTPROLOG,
-                    extensions = listOf(".pl", ".dpli"),
-                    aliases = listOf("DotProlog", "Prolog"),
-                ),
-            ).also { context.subscriptions.add(it) }
-    }
-
-    private fun registerCommands() {
-        context.commands
-            .registerCommand(LIST_PROJECTS_COMMAND) { formatProjects() }
-            .also { context.subscriptions.add(it) }
-
-        context.commands
-            .registerCommand(BUILD_COMMAND) {
-                val target = project ?: return@registerCommand NO_PROJECT_MESSAGE
-                val dotNetRunner = runner ?: return@registerCommand NOT_ACTIVE_MESSAGE
-                executeDotNetCommand { dotNetRunner.build(target) }
-            }.also { context.subscriptions.add(it) }
-
-        context.commands
-            .registerCommand(RUN_COMMAND) { args ->
-                val target = project ?: return@registerCommand NO_PROJECT_MESSAGE
-                val dotNetRunner = runner ?: return@registerCommand NOT_ACTIVE_MESSAGE
-                val projectPath = projectArgument(args) ?: target.projectPath
-                executeDotNetCommand { dotNetRunner.run(target, projectPath = projectPath) }
-            }.also { context.subscriptions.add(it) }
-
-        context.commands
-            .registerCommand(TEST_COMMAND) {
-                val target = project ?: return@registerCommand NO_PROJECT_MESSAGE
-                val dotNetRunner = runner ?: return@registerCommand NOT_ACTIVE_MESSAGE
-                executeDotNetCommand { dotNetRunner.test(target) }
-            }.also { context.subscriptions.add(it) }
-    }
-
-    /**
-     * Resolves an optional command argument naming a project (relative or absolute
-     * `.dplproj` path) to the matching detected project's absolute path.
-     */
-    private fun projectArgument(args: List<Any?>): String? {
-        val requested = args.filterIsInstance<String>().firstOrNull() ?: return null
-        return projects
-            .firstOrNull { it.path == requested || it.absolutePath == requested }
-            ?.absolutePath
-    }
-
-    private fun formatProjects(): String =
-        if (projects.isEmpty()) {
-            "No DotProlog projects detected"
-        } else {
-            projects.joinToString("\n") { detected ->
-                val sdk = detected.sdkVersion?.let { "DotProlog.Sdk $it" } ?: "DotProlog.Sdk"
-                "${detected.path}: $sdk"
-            }
+    private suspend fun execute(
+        id: String,
+        args: List<Any?>,
+    ): String {
+        val current = workspace?.value
+        if (current != null && (current.loading || current.problem != null)) return REFRESH_PROJECT
+        val projects = detectProjects(current)
+        if (workspace?.value != current) return REFRESH_PROJECT
+        if (id == LIST_PROJECTS_COMMAND) {
+            if (projects.isEmpty()) return "No DotProlog projects detected"
+            return projects.joinToString("\n") { "${it.path}: ${it.description}" }
         }
+        if (projects.isEmpty()) return NO_PROJECT_MESSAGE
+        val requested = args.filterIsInstance<String>().firstOrNull()
+        val selected =
+            if (requested != null) {
+                projects.singleOrNull { it.path == requested || it.absolutePath == requested }
+                    ?: return "Unknown DotProlog project: $requested"
+            } else {
+                projects.singleOrNull { it.absolutePath == current?.startup?.path }
+                    ?: projects.singleOrNull() ?: return "Select a DotProlog startup project or specify a project path"
+            }
+        val framework = current?.startup?.takeIf { it.path == selected.absolutePath }?.framework
+        val target =
+            DotNetProject(
+                rootPath = File(selected.absolutePath).parent ?: return NO_PROJECT_MESSAGE,
+                projectPath = selected.absolutePath,
+                targetFramework = framework,
+            )
+        return launch(id, target)
+    }
+
+    private suspend fun launch(
+        id: String,
+        target: DotNetProject,
+    ): String {
+        val cli = runner ?: createRunner().also { runner = it }
+        return try {
+            executeDotNetCommand {
+                when (id) {
+                    BUILD_COMMAND -> cli.build(target)
+                    RUN_COMMAND -> cli.run(target)
+                    TEST_COMMAND -> cli.test(target)
+                    else -> error("Unknown DotProlog command $id")
+                }
+            }
+        } finally {
+            if (cli.isRunning) cli.cancel()
+        }
+    }
+
+    private suspend fun detectProjects(current: DotNetWorkspace?): List<DotPrologProject> {
+        val root = context.workspace.rootPath ?: return emptyList()
+        val paths =
+            when {
+                current == null -> context.workspace.findFiles("*.dplproj", maxResults = MAX_PROJECT_FILES)
+                current.entry != null -> current.targets.map { it.path }.distinct()
+                else -> current.entries
+            }
+        val packages =
+            current
+                ?.targets
+                .orEmpty()
+                .filter { target ->
+                    target.packages.any { isDotPrologPackage(it.id) }
+                }.mapTo(mutableSetOf()) { it.path }
+        return paths
+            .mapNotNull { path ->
+                if (!path.endsWith(".dplproj", ignoreCase = true) && path !in packages) return@mapNotNull null
+                val content = context.workspace.readFile(path).getOrNull() ?: return@mapNotNull null
+                val description = describeProject(content, path in packages) ?: return@mapNotNull null
+                DotPrologProject(File(path).relativeToOrSelf(File(root)).path, path, description)
+            }.sortedBy { it.path }
+    }
+
+    private fun describeProject(
+        content: String,
+        hasPackage: Boolean,
+    ): String? {
+        if (content.isBlank()) return null
+        if (DotPrologProjectFile.isDotPrologProject(content)) {
+            return DotPrologProjectFile.sdkVersion(content)?.let { "DotProlog.Sdk $it" } ?: "DotProlog.Sdk"
+        }
+        val referenced =
+            hasPackage || ProjectFileParser.parsePackageReferences(content).any { isDotPrologPackage(it.id) }
+        return if (referenced) "DotProlog package" else null
+    }
+
+    private fun isDotPrologPackage(id: String): Boolean =
+        id.equals("DotProlog", ignoreCase = true) || id.startsWith("DotProlog.", ignoreCase = true)
 
     public companion object {
         /** Metadata available before a project creates this plugin. */
@@ -157,14 +149,11 @@ public class DotPrologPlugin :
                 id = PLUGIN_ID,
                 name = "DotProlog Support",
                 version = "1.0.0",
-                description = "DotProlog project detection, Prolog language registration, and dotnet CLI commands",
-                activationEvents =
-                    listOf(
-                        "onLanguage:dotprolog",
-                        "workspaceContains:*.dplproj",
-                    ),
+                description = "List, build, run and test DotProlog projects",
+                activationEvents = COMMANDS.map { "onCommand:${it.command}" },
                 contributes =
                     Contributions(
+                        commands = COMMANDS,
                         languages =
                             listOf(
                                 LanguageContribution(
@@ -185,21 +174,21 @@ public class DotPrologPlugin :
         internal const val RUN_COMMAND = "dotprolog.run"
         internal const val TEST_COMMAND = "dotprolog.test"
 
-        private const val DOTPROLOG_PACKAGE_PREFIX = "DotProlog"
+        private val COMMANDS =
+            listOf(
+                CommandContribution(LIST_PROJECTS_COMMAND, "List Projects", "DotProlog"),
+                CommandContribution(BUILD_COMMAND, "Build Project", "DotProlog"),
+                CommandContribution(RUN_COMMAND, "Run Project", "DotProlog"),
+                CommandContribution(TEST_COMMAND, "Test Project", "DotProlog"),
+            )
         private const val MAX_PROJECT_FILES = 64
         private const val NO_PROJECT_MESSAGE = "No DotProlog project found"
-        private const val NOT_ACTIVE_MESSAGE = "DotProlog support is not active"
+        private const val REFRESH_PROJECT = "Refresh the .NET project before running DotProlog commands"
     }
 }
 
-/**
- * A detected DotProlog project in the workspace.
- */
-internal data class DotPrologProject(
-    /** Project file path relative to the workspace root. */
+private data class DotPrologProject(
     val path: String,
-    /** Absolute project file path, used as the dotnet CLI target. */
     val absolutePath: String,
-    /** Requested `DotProlog.Sdk` version, when declared. */
-    val sdkVersion: String?,
+    val description: String,
 )

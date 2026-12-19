@@ -6,19 +6,10 @@ import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
-import su.kidoz.jetaprog.plugins.java.JavaPlugin
 
 private val logger = KotlinLogging.logger {}
 
-/**
- * Spring Boot framework support, layered on top of the Java plugin.
- *
- * Detection is dependency-based: the plugin activates on any JVM build file but stays
- * dormant unless the workspace depends on `org.springframework.boot`. When detected it
- * provides configuration-key completion and hover for `application.properties` and
- * `application.yml`, sourced from the `spring-configuration-metadata.json` files inside
- * the dependency jars — no language server required.
- */
+/** Spring configuration completion and hover use build metadata independently of Java editing. */
 public class SpringPlugin :
     BasePlugin(
         manifest = descriptor(),
@@ -83,7 +74,6 @@ public class SpringPlugin :
                         "workspaceContains:build.gradle.kts",
                         "workspaceContains:pom.xml",
                     ),
-                dependencies = mapOf(JavaPlugin.PLUGIN_ID to "*"),
             )
 
         /** Plugin identifier used by the bundled plugin manager. */

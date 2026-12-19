@@ -13,9 +13,8 @@ internal class JustCommands(
     private val context: PluginContext,
     private val fileSystem: FileSystem,
     private val justCommand: String,
+    private val loader: JustProjectLoader,
 ) {
-    private val loader = JustProjectLoader(fileSystem)
-
     /** Registers the commands; returns what unregisters each of them. */
     fun register(): List<Disposable> =
         listOf(
@@ -36,21 +35,28 @@ internal class JustCommands(
      * project are offered, and the arguments of the one picked are asked for.
      */
     private suspend fun run(args: List<Any?>) {
-        val project = currentProject() ?: return missingJustfile()
-        var words = arguments(args)
-        if (words.isEmpty()) {
-            val offer = pickRecipe(project) ?: return
-            val arguments = argumentsFor(offer) ?: return
-            words = listOf(offer.invocation) + arguments
-        }
-        execute(project, words)
+        val words = arguments(args)
+        if (words.isNotEmpty()) return executeInProject(words)
+
+        // Only the interactive picker needs the recipe graph and the current buffer.
+        val document = context.editor.activeEditor?.document
+        val path = document?.let { pathOf(it.uri.value) }
+        val project =
+            if (path == null) {
+                loader.load(workspaceJustfile() ?: return missingJustfile())
+            } else {
+                loader.load(path, document.getText())
+            } ?: return missingJustfile()
+        val offer = pickRecipe(project) ?: return
+        val arguments = argumentsFor(offer) ?: return
+        execute(project.root.main.path ?: return, listOf(offer.invocation) + arguments)
     }
 
     private suspend fun list() = executeInProject(listOf("--list"))
 
     /** Evaluates a variable and prints its value, as `just --evaluate` does. */
     private suspend fun evaluate(args: List<Any?>) {
-        val project = currentProject() ?: return missingJustfile()
+        val justfile = currentJustfile() ?: return missingJustfile()
         val named = arguments(args).firstOrNull()
         val name =
             named
@@ -59,12 +65,12 @@ internal class JustCommands(
                     ?.trim()
                     ?.takeUnless { it.isEmpty() }
                 ?: return
-        execute(project, listOf("--evaluate", name))
+        execute(justfile, listOf("--evaluate", name))
     }
 
     private suspend fun executeInProject(flags: List<String>) {
-        val project = currentProject() ?: return missingJustfile()
-        execute(project, flags)
+        val justfile = currentJustfile() ?: return missingJustfile()
+        execute(justfile, flags)
     }
 
     /** Creates a justfile at the root of the workspace, or opens the one that is there. */
@@ -74,12 +80,17 @@ internal class JustCommands(
             context.notifications.showWarningMessage("Open a folder to create a justfile in it.")
             return
         }
-        val path = fileSystem.resolve(root, "justfile")
-        if (fileSystem.isFile(path)) {
+        val existing =
+            loader.rootIn(root).getOrElse { error ->
+                context.notifications.showErrorMessage("Could not check for an existing justfile: ${error.message}")
+                return
+            }
+        if (existing != null) {
             context.notifications.showInformationMessage("The workspace already has a justfile.")
-            context.editor.openFile(path)
+            context.editor.openFile(existing)
             return
         }
+        val path = fileSystem.resolve(root, "justfile")
         context.workspace.writeFile(path, DEFAULT_JUSTFILE).exceptionOrNull()?.let { error ->
             context.notifications.showErrorMessage("The justfile could not be written: ${error.message}")
             return
@@ -87,17 +98,12 @@ internal class JustCommands(
         context.editor.openFile(path)
     }
 
-    /**
-     * The project the commands run in: the one of the open document, or the one at the root of
-     * the workspace. The open document stands in for its file, so that a recipe just typed can
-     * be run before it is saved.
-     */
-    private suspend fun currentProject(): JustProject? {
+    private suspend fun workspaceJustfile(): String? = context.workspace.rootPath?.let { loader.rootIn(it).getOrNull() }
+
+    private suspend fun currentJustfile(): String? {
         val document = context.editor.activeEditor?.document
-        val open = document?.let { pathOf(it.uri.value) }
-        val root = context.workspace.rootPath?.let { fileSystem.resolve(it, "justfile") }
-        val candidate = open ?: root ?: return null
-        return loader.load(candidate, document?.getText())
+        val path = document?.let { pathOf(it.uri.value) } ?: return workspaceJustfile()
+        return loader.rootFor(path)
     }
 
     private suspend fun pickRecipe(project: JustProject): JustRecipeOffer? {
@@ -137,10 +143,10 @@ internal class JustCommands(
 
     /** Runs `just` with [words] in the directory of the project's justfile, which is how `just` finds it. */
     private suspend fun execute(
-        project: JustProject,
+        justfile: String,
         words: List<String>,
     ) {
-        val justfile = project.root.main.path ?: return
+        if (!fileSystem.isFile(justfile)) return missingJustfile()
         val directory = fileSystem.parent(justfile) ?: return
         val command = (listOf(justCommand) + words).joinToString(" ") { shellQuote(it) }
         context.terminal.executeCommand(command, ExecuteInTerminalOptions(name = TERMINAL_NAME, cwd = directory))

@@ -56,6 +56,8 @@ import su.kidoz.jetaprog.plugins.api.services.TextEditorEdit
 import su.kidoz.jetaprog.plugins.api.services.ViewColumn
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceFolder
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceService
+import su.kidoz.jetaprog.plugins.support.formatters.FormatterHost
+import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import kotlin.reflect.KClass
 
 /**
@@ -69,12 +71,14 @@ internal class FakePluginContext(
     WorkspaceService,
     EditorService,
     LanguageService,
+    FormatterHost,
     CommandService,
     NotificationService,
     TerminalService,
     LintService {
     override val extensionPath: String = "/plugins/just"
     override val subscriptions = DisposableCollection()
+    override val formatters = FormatterRegistry()
     override val workspace: WorkspaceService get() = this
     override val editor: EditorService get() = this
     override val languages: LanguageService get() = this

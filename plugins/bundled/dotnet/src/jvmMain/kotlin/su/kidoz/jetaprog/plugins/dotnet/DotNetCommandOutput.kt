@@ -2,24 +2,21 @@ package su.kidoz.jetaprog.plugins.dotnet
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.build.dotnet.DotNetOutput
 
 /**
  * Runs a dotnet CLI command and renders its streamed output as one text block for
  * command results.
  */
-internal fun executeDotNetCommand(command: suspend () -> Result<Flow<DotNetOutput>>): String =
-    runBlocking {
-        command().fold(
-            onSuccess = { flow ->
-                flow.toList().joinToString("\n") { output -> formatDotNetOutput(output) }
-            },
-            onFailure = { error ->
-                "Command failed: ${error.message}"
-            },
-        )
-    }
+internal suspend fun executeDotNetCommand(command: suspend () -> Result<Flow<DotNetOutput>>): String =
+    command().fold(
+        onSuccess = { flow ->
+            flow.toList().joinToString("\n") { output -> formatDotNetOutput(output) }
+        },
+        onFailure = { error ->
+            "Command failed: ${error.message}"
+        },
+    )
 
 /**
  * Renders one dotnet CLI output event as a display line.

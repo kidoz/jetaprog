@@ -125,6 +125,10 @@ public data class LspClientConfig(
     val settings: JsonObject? = null,
     /** Request document diagnostics for servers that do not push them. */
     val pullDiagnostics: Boolean = false,
+    /** Local process hosting this client, when known. */
+    val processId: Int? = null,
+    /** Some JSON-RPC implementations reject shutdown and exit without a params object. */
+    val requiresShutdownParams: Boolean = false,
 ) {
     public companion object {
         /** Default request timeout; generous enough for a cold index on a large workspace. */
@@ -221,13 +225,13 @@ public class LspClient(
         _isInitialized = true
 
         // Send initialized notification
-        sendNotification<Unit>(LspMethod.INITIALIZED, null, null)
+        send(JsonRpcNotification(LspMethod.INITIALIZED, JsonObject(emptyMap())))
     }
 
     private suspend fun initialize(): InitializeResult {
         val params =
             InitializeParams(
-                processId = null, // Let the server determine
+                processId = config.processId,
                 rootUri = config.rootUri,
                 capabilities = createClientCapabilities(),
                 workspaceFolders = config.workspaceFolders.ifEmpty { null },
@@ -918,23 +922,27 @@ public class LspClient(
     // Lifecycle
     // ========================================================================
 
-    /**
-     * Shutdown the server.
-     */
+    private val shutdownParams: JsonObject? = if (config.requiresShutdownParams) JsonObject(emptyMap()) else null
+
+    /** Give a server a bounded grace period before closing its transport. */
     public suspend fun shutdown() {
-        sendRequest<Unit, JsonElement>(
-            LspMethod.SHUTDOWN,
-            null,
-            null,
-            JsonElement.serializer(),
-        )
+        // Some servers cancel their own reply during shutdown. Do not hold the project
+        // server manager for the full indexing timeout while other roots wait to stop.
+        withTimeoutOrNull(SHUTDOWN_TIMEOUT_MS) {
+            sendRequest(
+                LspMethod.SHUTDOWN,
+                shutdownParams,
+                JsonObject.serializer(),
+                JsonElement.serializer(),
+            )
+        }
     }
 
     /**
      * Exit the server.
      */
     public suspend fun exit() {
-        sendNotification<Unit>(LspMethod.EXIT, null, null)
+        send(JsonRpcNotification(LspMethod.EXIT, shutdownParams))
     }
 
     /**
@@ -978,4 +986,5 @@ internal fun configurationSections(
         },
     )
 
+private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 private const val DIAGNOSTIC_DELAY_MS = 350L

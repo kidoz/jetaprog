@@ -7,6 +7,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -25,8 +26,11 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
+import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
+import su.kidoz.jetaprog.plugins.meson.MesonPlugin
 import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
@@ -39,6 +43,7 @@ import su.kidoz.jetaprog.plugins.runtime.manager.JvmPluginManager
 import su.kidoz.jetaprog.plugins.runtime.services.CommandServiceImpl
 import su.kidoz.jetaprog.plugins.runtime.services.WorkspaceServiceImpl
 import su.kidoz.jetaprog.plugins.rust.RustPlugin
+import su.kidoz.jetaprog.plugins.vala.ValaPlugin
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -181,26 +186,132 @@ class ProjectPluginsTest {
         }
     }
 
+    private data class CommandFixture(
+        val manager: JvmPluginManager,
+        val commands: CommandServiceImpl,
+        val languages: LanguageService,
+    )
+
+    private fun TestScope.commandFixture(root: File): CommandFixture {
+        val services = mockk<ServiceContainer>(relaxed = true)
+        every { services.workspace } returns WorkspaceServiceImpl(JvmFileSystem(), root.path, mockk())
+        every { services.editor.activeEditor } returns null
+        val languages = services.languages
+        val events = ActivationEventServiceImpl(services.workspace)
+        val commands = CommandServiceImpl(events)
+        every { services.commands } returns commands
+        lateinit var manager: JvmPluginManager
+        val activator =
+            LazyPluginActivator(
+                events,
+                ContributionRegistryImpl(commands),
+                PluginActivator { manager.activatePlugin(it) },
+                backgroundScope,
+            )
+        manager = JvmPluginManager(services, activator)
+        return CommandFixture(manager, commands, languages)
+    }
+
+    @Test
+    fun efCommandsSurviveIdleReleaseAndRespectTheDotNetDependency() =
+        runTest {
+            val root = Files.createTempDirectory("EF commands").toFile()
+            val (manager, commands, _) = commandFixture(root)
+            val workspace = MutableStateFlow(DotNetWorkspace(entry = root.resolve("App.slnx").path))
+            val dotNet = BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(selection = { workspace.value }) }
+            val ef =
+                BundledPlugin(EntityFrameworkPlugin.descriptor()) {
+                    EntityFrameworkPlugin(workspace) { error("No EF tool should be resolved") }
+                }
+            val host = ProjectPlugins(manager, listOf(dotNet, ef), idleMillis = 100)
+            val disabled = MutableStateFlow(emptySet<String>())
+            val ids =
+                ef.manifest.contributes.commands
+                    .map { it.command }
+            host.features.value = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
+            try {
+                host.start(
+                    backgroundScope,
+                    MutableStateFlow(emptyMap()),
+                    disabled,
+                    commands.runningCommands,
+                    emptySet(),
+                )
+                runCurrent()
+                repeat(2) {
+                    assertTrue(manager.isPluginActive(DotNetPlugin.PLUGIN_ID))
+                    assertNull(manager.getPlugin(EntityFrameworkPlugin.PLUGIN_ID))
+                    assertTrue(commands.getCommands().containsAll(ids))
+                    for (id in ids) {
+                        assertTrue(
+                            commands.executeCommand(id).toString().startsWith("No Entity Framework Core reference"),
+                        )
+                    }
+                    assertTrue(manager.isPluginActive(EntityFrameworkPlugin.PLUGIN_ID))
+                    advanceTimeBy(150)
+                }
+                for (id in listOf(EntityFrameworkPlugin.PLUGIN_ID, DotNetPlugin.PLUGIN_ID)) {
+                    disabled.value = setOf(id)
+                    runCurrent()
+                    assertTrue(commands.getCommands().none { it in ids })
+                    disabled.value = emptySet()
+                    runCurrent()
+                    assertTrue(commands.getCommands().containsAll(ids))
+                }
+            } finally {
+                host.stop()
+                manager.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun prologDocumentsRemainUsableWithoutLoadingEitherPlugin() =
+        runTest {
+            val root = Files.createTempDirectory("Prolog documents").toFile()
+            val (manager, commands, _) = commandFixture(root)
+            val workspace = MutableStateFlow(DotNetWorkspace())
+            val dotNet = BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(selection = { workspace.value }) }
+            val prolog =
+                BundledPlugin(DotPrologPlugin.descriptor()) {
+                    DotPrologPlugin(workspace) { error("Listing projects must not launch dotnet") }
+                }
+            val host = ProjectPlugins(manager, listOf(dotNet, prolog), idleMillis = 100)
+            val disabled = MutableStateFlow(emptySet<String>())
+            val documents = MutableStateFlow(mapOf("file:///main.pl" to "dotprolog", "file:///api.dpli" to "dotprolog"))
+            val ids =
+                prolog.manifest.contributes.commands
+                    .map { it.command }
+            try {
+                host.start(backgroundScope, documents, disabled, commands.runningCommands, emptySet())
+                runCurrent()
+                assertNull(manager.getPlugin(DotNetPlugin.PLUGIN_ID))
+                assertNull(manager.getPlugin(DotPrologPlugin.PLUGIN_ID))
+                assertTrue(commands.getCommands().containsAll(ids))
+                assertEquals("No DotProlog projects detected", commands.executeCommand("dotprolog.projects.list"))
+                assertTrue(manager.isPluginActive(DotPrologPlugin.PLUGIN_ID))
+                advanceTimeBy(350)
+                assertNull(manager.getPlugin(DotPrologPlugin.PLUGIN_ID))
+                assertNull(manager.getPlugin(DotNetPlugin.PLUGIN_ID))
+                assertTrue(commands.getCommands().containsAll(ids))
+                disabled.value = setOf(DotNetPlugin.PLUGIN_ID)
+                runCurrent()
+                assertTrue(commands.getCommands().none { it in ids })
+                disabled.value = emptySet()
+                runCurrent()
+                assertTrue(commands.getCommands().containsAll(ids))
+            } finally {
+                host.stop()
+                manager.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun goCommandsActivateWithoutGoplsAndSurviveIdleRelease() =
         runTest {
             val root = Files.createTempDirectory("go commands").toFile()
-            val services = mockk<ServiceContainer>(relaxed = true)
-            every { services.workspace } returns WorkspaceServiceImpl(JvmFileSystem(), root.path, mockk())
-            every { services.editor.activeEditor } returns null
-            val languages = services.languages
-            val events = ActivationEventServiceImpl(services.workspace)
-            val commands = CommandServiceImpl(events)
-            every { services.commands } returns commands
-            lateinit var manager: JvmPluginManager
-            val activator =
-                LazyPluginActivator(
-                    events,
-                    ContributionRegistryImpl(commands),
-                    PluginActivator { manager.activatePlugin(it) },
-                    backgroundScope,
-                )
-            manager = JvmPluginManager(services, activator)
+            val (manager, commands, languages) = commandFixture(root)
             val bundle = BundledPlugin(GoPlugin.descriptor()) { GoPlugin() }
             val host = ProjectPlugins(manager, listOf(bundle), idleMillis = 100)
             val metadata = listOf("go.mod", "go.sum", "go.work").associateBy { "file:///demo/$it" }
@@ -222,6 +333,58 @@ class ProjectPluginsTest {
                 disabled.value = setOf(GoPlugin.PLUGIN_ID)
                 runCurrent()
                 assertTrue(commands.getCommands().none { it in ids })
+            } finally {
+                host.stop()
+                manager.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun mesonCommandsSurviveReleaseIndependentlyOfVala() =
+        runTest {
+            val root = Files.createTempDirectory("meson commands").toFile()
+            val (manager, commands, languages) = commandFixture(root)
+            val bundles =
+                listOf(
+                    BundledPlugin(ValaPlugin.descriptor()) { ValaPlugin() },
+                    BundledPlugin(MesonPlugin.descriptor()) { MesonPlugin() },
+                )
+            val host = ProjectPlugins(manager, bundles, idleMillis = 100)
+            val documents = MutableStateFlow(mapOf("file:///demo/meson.build" to "meson"))
+            val disabled = MutableStateFlow(emptySet<String>())
+            val ids =
+                setOf(
+                    "meson.setup",
+                    "meson.compile",
+                    "meson.test",
+                    "meson.clean",
+                    "meson.install",
+                    "vala.build",
+                    "vala.test",
+                )
+            try {
+                host.start(backgroundScope, documents, disabled, commands.runningCommands, emptySet())
+                runCurrent()
+                repeat(2) {
+                    assertNull(manager.getPlugin(MesonPlugin.PLUGIN_ID))
+                    assertTrue(commands.getCommands().containsAll(ids))
+                    for (id in ids) {
+                        assertEquals("No Meson project found", commands.executeCommand(id))
+                    }
+                    assertTrue(manager.isPluginActive(MesonPlugin.PLUGIN_ID))
+                    assertNull(manager.getPlugin(ValaPlugin.PLUGIN_ID))
+                    disabled.value = setOf(ValaPlugin.PLUGIN_ID)
+                    advanceTimeBy(150)
+                }
+                coVerify(exactly = 0) { languages.startLanguageServer(any()) }
+                disabled.value = setOf(MesonPlugin.PLUGIN_ID)
+                runCurrent()
+                assertTrue(commands.getCommands().none { it in ids })
+                documents.value += "file:///demo/example.vapi" to "vapi"
+                runCurrent()
+                assertTrue(manager.isPluginActive(ValaPlugin.PLUGIN_ID))
+                assertNull(manager.getPlugin(MesonPlugin.PLUGIN_ID))
             } finally {
                 host.stop()
                 manager.shutdown()
@@ -300,6 +463,11 @@ class ProjectPluginsTest {
                     "lib.c",
                     "app.cpp",
                     "lib.h",
+                    "main.vala",
+                    "bindings.vapi",
+                    "Demo.dplproj",
+                    "demo.pl",
+                    "demo.dpli",
                 )) {
                     root.resolve("tools/$name").createNewFile()
                 }
@@ -313,14 +481,21 @@ class ProjectPluginsTest {
                         mockk(),
                         listOf(
                             DotNetPlugin.descriptor(),
+                            EntityFrameworkPlugin.descriptor(),
+                            DotPrologPlugin.descriptor(),
                             RustPlugin.descriptor(),
                             GoPlugin.descriptor(),
                             CPlugin.descriptor(),
                             CppPlugin.descriptor(),
+                            ValaPlugin.descriptor(),
+                            MesonPlugin.descriptor(),
                             PythonPlugin.descriptor(),
                             JavaScriptTypeScriptPlugin.descriptor(),
                         ),
                     )
+                val project = root.resolve("App.csproj")
+                assertTrue(scan.relevant(project, contentOnly = false))
+                assertFalse(scan.relevant(project, contentOnly = true))
                 val onlyDotNet = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
                 assertEquals(onlyDotNet, scan.detect(null))
                 root.resolve("pyproject.toml").createNewFile()

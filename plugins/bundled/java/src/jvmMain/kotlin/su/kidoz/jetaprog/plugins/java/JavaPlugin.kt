@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.plugins.java
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
@@ -22,14 +24,17 @@ private val logger = KotlinLogging.logger {}
  * google-java-format when those tools are installed.
  *
  * @property languageServerCommand Eclipse JDT LS launcher command.
+ * @property startProjectServers Desktop lifecycle for independently owned Java projects.
  * @property formatterCommand google-java-format command.
  */
 public class JavaPlugin(
     private val languageServerCommand: String = DEFAULT_LANGUAGE_SERVER_COMMAND,
     private val formatterCommand: String = DEFAULT_FORMATTER_COMMAND,
+    private val startProjectServers: (() -> Job)? = null,
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
+    private var projectServers: Job? = null
     private var languageClient: LanguageClient? = null
 
     override suspend fun onActivate() {
@@ -67,6 +72,9 @@ public class JavaPlugin(
                 }
             }.also { context.subscriptions.add(it) }
 
+        projectServers = startProjectServers?.invoke()
+        if (projectServers != null) return
+
         try {
             languageClient =
                 context.languages.startLanguageServer(
@@ -87,6 +95,8 @@ public class JavaPlugin(
     }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         languageClient?.stop()
         languageClient = null
         logger.info { "Deactivating Java plugin" }
@@ -100,12 +110,7 @@ public class JavaPlugin(
                 name = "Java Language Support",
                 version = "1.0.0",
                 description = "Java support with Eclipse JDT LS, navigation, diagnostics, and formatting",
-                activationEvents =
-                    listOf(
-                        "onLanguage:java",
-                        "workspaceContains:*.java",
-                        "workspaceContains:pom.xml",
-                    ),
+                activationEvents = listOf("onLanguage:java"),
                 contributes =
                     Contributions(
                         languages =
@@ -125,8 +130,11 @@ public class JavaPlugin(
         /** File extensions handled by the Java plugin. */
         public val JAVA_EXTENSIONS: List<String> = listOf(".java")
 
-        private const val LANGUAGE_SERVER_NAME = "eclipse-jdt-language-server"
-        private const val DEFAULT_LANGUAGE_SERVER_COMMAND = "jdtls"
+        /** Server name used in project diagnostics. */
+        public const val LANGUAGE_SERVER_NAME: String = "eclipse-jdt-language-server"
+
+        /** Default Eclipse JDT LS executable. */
+        public const val DEFAULT_LANGUAGE_SERVER_COMMAND: String = "jdtls"
         private const val DEFAULT_FORMATTER_COMMAND = "google-java-format"
     }
 }

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.kotlin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.text.MarkedString
@@ -194,6 +195,6 @@ public class KotlinLanguageService(
     }
 
     override fun dispose() {
-        // Clean up
+        scope.cancel()
     }
 }

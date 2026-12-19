@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.plugins.just
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.completion.CompletionContext
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
@@ -11,9 +12,10 @@ import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.lint.config.LintConfiguration
 import su.kidoz.jetaprog.lint.engine.DefaultLintContext
 import su.kidoz.jetaprog.lint.model.LintSeverity
+import su.kidoz.jetaprog.platform.filesystem.FileEntry
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.language.Location
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
-import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -82,7 +84,7 @@ class JustPluginActivationTest {
         runTest {
             val (context, _) = activated("/p", "/p/justfile" to justfile)
             // The formatter is the one Format Document uses for the language.
-            assertTrue(FormatterRegistry.getFormatter(LanguageId.JUST) != null)
+            assertTrue(context.formatters.getFormatter(LanguageId.JUST) != null)
             val document = FakeDocument(DocumentUri.file("/p/justfile"), justfile)
             assertEquals(
                 emptyList(),
@@ -90,7 +92,7 @@ class JustPluginActivationTest {
             )
             // Disposing the plugin's registrations takes the formatter with them.
             context.subscriptions.dispose()
-            assertNull(FormatterRegistry.getFormatter(LanguageId.JUST))
+            assertNull(context.formatters.getFormatter(LanguageId.JUST))
         }
 
     @Test
@@ -134,6 +136,35 @@ class JustPluginActivationTest {
         }
 
     @Test
+    fun commandsFindExistingJustfilesWithoutAnEditor() =
+        runTest {
+            for (name in listOf("Justfile", ".justfile")) {
+                val path = "/p/$name"
+                val (context, disk) = activated("/p", path to justfile)
+                context.execute(JustPlugin.COMMAND_LIST)
+                context.pick = 1
+                context.execute(JustPlugin.COMMAND_RUN)
+                context.execute(JustPlugin.COMMAND_INIT)
+                assertEquals(listOf("--list" to "/p", "test" to "/p"), context.commands())
+                assertEquals(listOf(path), context.opened)
+                assertEquals(mapOf(path to justfile), disk)
+            }
+        }
+
+    @Test
+    fun commandsStopAtWorkspaceRootAndIgnoreMissingFiles() =
+        runTest {
+            val (context, _) = activated("/repo/sub", "/repo/justfile" to justfile)
+            context.show("/repo/sub/notes.txt", "hello")
+            context.execute(JustPlugin.COMMAND_LIST)
+            context.execute(JustPlugin.COMMAND_RUN)
+            context.show("/repo/sub/justfile", justfile)
+            context.execute(JustPlugin.COMMAND_RUN, "test")
+            assertEquals(emptyList(), context.executed)
+            assertEquals(3, context.messages.size)
+        }
+
+    @Test
     fun saysSoWhenThereIsNoJustfileToRunIn() =
         runTest {
             val (context, _) = activated("/empty")
@@ -142,6 +173,41 @@ class JustPluginActivationTest {
             assertEquals(emptyList(), context.executed)
             assertEquals(2, context.messages.size)
             assertTrue(context.messages.all { "No justfile was found" in it })
+        }
+
+    @Test
+    fun failedDirectoryLookupDoesNotOverwriteAJustfile() =
+        runTest {
+            val disk = mutableMapOf("/p/justfile" to justfile)
+            val context = FakePluginContext(disk, "/p")
+            val unreadable =
+                object : FileSystem by InMemoryFileSystem(disk) {
+                    override suspend fun listDirectory(path: String): Result<List<FileEntry>> =
+                        Result.failure(IllegalStateException("Cannot list directory"))
+                }
+            JustPlugin(unreadable, justCommand = NO_JUST).activate(context)
+            context.execute(JustPlugin.COMMAND_INIT)
+            assertEquals(justfile, disk["/p/justfile"])
+            assertTrue(context.opened.isEmpty())
+            assertTrue("Cannot list directory" in context.messages.single())
+        }
+
+    @Test
+    fun commandOnlyActivationCancelsPendingEditingOnUnload() =
+        runTest {
+            val disk = mutableMapOf("/p/justfile" to justfile)
+            val context = FakePluginContext(disk, "/p")
+            val waiting = Job()
+            val plugin = JustPlugin(InMemoryFileSystem(disk), justCommand = NO_JUST) { waiting }
+            plugin.activate(context)
+            context.execute(JustPlugin.COMMAND_LIST)
+            assertEquals(listOf("--list" to "/p"), context.commands())
+            assertTrue(context.registeredLanguages.isEmpty())
+            assertTrue(context.lintProviders.isEmpty())
+            assertNull(context.completion)
+            assertNull(context.formatters.getFormatter(LanguageId.JUST))
+            plugin.deactivate()
+            assertTrue(waiting.isCancelled)
         }
 
     @Test

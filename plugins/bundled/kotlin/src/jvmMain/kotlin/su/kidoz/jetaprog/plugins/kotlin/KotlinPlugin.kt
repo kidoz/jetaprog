@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.plugins.kotlin
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -42,9 +44,11 @@ public class KotlinPlugin(
     private val classpathProvider: () -> List<String> = { emptyList() },
     private val sharedSemanticAnalyzer: KotlinSemanticAnalyzer? = null,
     private val sharedSymbolIndex: KotlinSymbolIndex? = null,
+    private val startProjectServers: (() -> Job)? = null,
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
+    private var projectServers: Job? = null
     private var kotlinLanguageService: KotlinLanguageService? = null
     private var kotlinFormatter: KotlinFormatter? = null
     private var kotlinLanguageClient: LanguageClient? = null
@@ -87,7 +91,8 @@ public class KotlinPlugin(
         // and applies the user's native/LSP preference, so no wrapper is needed here.
         val selector = DocumentSelector(languages = listOf(LanguageId.KOTLIN))
 
-        startKotlinLanguageServerIfAvailable(workspacePath, selector)
+        projectServers = startProjectServers?.invoke()
+        if (projectServers == null) startKotlinLanguageServerIfAvailable(workspacePath, selector)
 
         listOf(KotlinCompletionProvider(service), KotlinPsiCompletionProvider(analyzer)).forEach { provider ->
             context.languages
@@ -177,6 +182,8 @@ public class KotlinPlugin(
     }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         logger.info { "Deactivating Kotlin plugin" }
 
         kotlinLanguageService?.dispose()
@@ -197,12 +204,7 @@ public class KotlinPlugin(
         workspacePath: String,
         selector: DocumentSelector,
     ) {
-        val configuredCommand = System.getenv(KOTLIN_LSP_ENV)?.takeIf { it.isNotBlank() }
-        val command = configuredCommand ?: DEFAULT_KOTLIN_LSP_COMMAND
-        if (!isCommandAvailable(command)) {
-            logger.info { "Kotlin LSP command '$command' is not available; using native Kotlin providers only" }
-            return
-        }
+        val command = languageServerCommand() ?: return
 
         runCatching {
             context.languages.startLanguageServer(
@@ -222,34 +224,40 @@ public class KotlinPlugin(
         }
     }
 
-    private fun isCommandAvailable(command: String): Boolean {
-        val file = File(command)
-        if (file.isAbsolute || command.contains(File.separatorChar)) {
-            return file.canExecute()
+    public companion object {
+        /** Resolve the configured server only when Kotlin editing is requested. */
+        public fun languageServerCommand(): String? {
+            val configured = System.getenv(KOTLIN_LSP_ENV)?.takeIf { it.isNotBlank() }
+            return (configured ?: DEFAULT_KOTLIN_LSP_COMMAND).takeIf(::isCommandAvailable)
         }
 
-        val path = System.getenv("PATH").orEmpty()
-        if (path.isBlank()) return false
-
-        val executableNames =
-            if (System.getProperty("os.name").contains("Windows", ignoreCase = true)) {
-                val extensions = System.getenv("PATHEXT")?.split(File.pathSeparator).orEmpty()
-                listOf(command) + extensions.map { extension -> "$command$extension" }
-            } else {
-                listOf(command)
+        private fun isCommandAvailable(command: String): Boolean {
+            val file = File(command)
+            if (file.isAbsolute || command.contains(File.separatorChar)) {
+                return file.canExecute()
             }
 
-        return path
-            .split(File.pathSeparator)
-            .filter { it.isNotBlank() }
-            .any { directory ->
-                executableNames.any { executableName ->
-                    File(directory, executableName).canExecute()
+            val path = System.getenv("PATH").orEmpty()
+            if (path.isBlank()) return false
+
+            val executableNames =
+                if (System.getProperty("os.name").contains("Windows", ignoreCase = true)) {
+                    val extensions = System.getenv("PATHEXT")?.split(File.pathSeparator).orEmpty()
+                    listOf(command) + extensions.map { extension -> "$command$extension" }
+                } else {
+                    listOf(command)
                 }
-            }
-    }
 
-    public companion object {
+            return path
+                .split(File.pathSeparator)
+                .filter { it.isNotBlank() }
+                .any { directory ->
+                    executableNames.any { executableName ->
+                        File(directory, executableName).canExecute()
+                    }
+                }
+        }
+
         /** Metadata available before a project creates this plugin. */
         public fun descriptor(): PluginManifest =
             PluginManifest(
@@ -274,7 +282,8 @@ public class KotlinPlugin(
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.kotlin"
 
-        private const val DEFAULT_KOTLIN_LSP_COMMAND = "kotlin-language-server"
+        /** Name of the optional external Kotlin server. */
+        public const val DEFAULT_KOTLIN_LSP_COMMAND: String = "kotlin-language-server"
         private const val KOTLIN_LSP_ENV = "JETAPROG_KOTLIN_LSP"
     }
 }

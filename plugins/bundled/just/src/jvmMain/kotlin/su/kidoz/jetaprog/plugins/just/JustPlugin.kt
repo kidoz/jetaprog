@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.plugins.just
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionList
 import su.kidoz.jetaprog.common.fileUri
@@ -29,44 +31,55 @@ import su.kidoz.jetaprog.plugins.support.formatters.formatters
 private val logger = KotlinLogging.logger {}
 
 /**
- * Support for `just`, the command runner: the justfile language, with completion, hover, and
- * navigation over a project's justfiles; the problems `just` reports before a run, found without
- * running it; formatting with `just --fmt`; and commands that run recipes in a terminal.
- *
- * The plugin reads justfiles itself, so all of that but formatting works without `just` installed.
+ * Justfile editing and recipe commands. Editing works without the just executable except for formatting.
  *
  * @property fileSystem The file system justfiles are read from.
- * @property justCommand The `just` executable, which formats and runs recipes.
- * @property platform The system `just` runs on, which decides what a conditional attribute enables.
+ * @property justCommand The executable used for formatting and recipe commands.
+ * @property platform The system used to evaluate conditional attributes.
+ * @property onFirstDocument Desktop host callback that defers providers until a Just document is open.
  */
 public class JustPlugin(
     private val fileSystem: FileSystem,
     private val justCommand: String = DEFAULT_JUST_COMMAND,
     private val platform: JustPlatform = currentPlatform(),
+    private val onFirstDocument: ((() -> Unit) -> Job)? = null,
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
-    /** Reads the justfiles of a project, for its features, its checks, and its commands. */
-    private val loader = JustProjectLoader(fileSystem)
-
-    /** The documents of the language every provider is registered for. */
-    private val selector = DocumentSelector(languages = listOf(LanguageId.JUST))
+    private var waitingForDocument: Job? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating just plugin" }
-        keep(context.languages.registerLanguage(languageConfiguration()))
-        registerFeatures()
-        registerFormatter(context.workspace.rootPath)
-        keep(context.lint.registerProvider(JustLintProvider(loader, platform)))
-        JustCommands(context, fileSystem, justCommand).register().forEach(::keep)
+        val root = context.workspace.rootPath
+        val loader = JustProjectLoader(fileSystem, root)
+        JustCommands(context, fileSystem, justCommand, loader).register().forEach(::keep)
+
+        fun registerEditing() {
+            val selector = DocumentSelector(languages = listOf(LanguageId.JUST))
+            keep(context.languages.registerLanguage(languageConfiguration()))
+            registerFeatures(selector, loader)
+            registerFormatter(selector, root)
+            keep(context.lint.registerProvider(JustLintProvider(loader, platform)))
+        }
+
+        if (onFirstDocument == null) {
+            registerEditing()
+        } else {
+            waitingForDocument = onFirstDocument.invoke(::registerEditing)
+        }
     }
 
     override suspend fun onDeactivate() {
+        waitingForDocument?.cancelAndJoin()
+        waitingForDocument = null
         logger.info { "Deactivating just plugin" }
     }
 
     /** Completion, hover, and navigation, which read the project of the document asked about. */
-    private suspend fun registerFeatures() {
+    private fun registerFeatures(
+        selector: DocumentSelector,
+        loader: JustProjectLoader,
+    ) {
         val features = JustFeatures(loader)
         keep(
             context.languages.registerCompletionProvider(
@@ -135,7 +148,10 @@ public class JustPlugin(
      * Formats with `just --fmt`, which writes the formatted justfile to standard output when it
      * reads the justfile from there.
      */
-    private fun registerFormatter(workspacePath: String?) {
+    private fun registerFormatter(
+        selector: DocumentSelector,
+        workspacePath: String?,
+    ) {
         val formatter =
             ExternalStdioFormatter(
                 languageId = LanguageId.JUST,
@@ -176,19 +192,17 @@ public class JustPlugin(
                 name = "just",
                 version = "1.0.0",
                 description = PLUGIN_DESCRIPTION,
-                activationEvents =
-                    listOf(
-                        "onLanguage:just",
-                        "workspaceContains:justfile",
-                        "workspaceContains:.justfile",
-                        "workspaceContains:*.just",
-                    ),
+                activationEvents = listOf("onLanguage:just") + COMMANDS.map { (id, _) -> "onCommand:$id" },
                 contributes =
                     Contributions(
                         languages = listOf(languageContribution()),
                         commands =
                             COMMANDS.map { (id, title) ->
-                                CommandContribution(command = id, title = title, category = "just")
+                                CommandContribution(
+                                    command = id,
+                                    title = title.removePrefix("just: "),
+                                    category = "just",
+                                )
                             },
                     ),
             )

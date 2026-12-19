@@ -12,7 +12,7 @@ immediately. Closing the solution should release everything it started.
 
 [ProjectPlugins](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectPlugins.kt)
 tracks workspace markers, open documents, settings and running commands. The
-desktop registers manifests and factories for the 16 bundles. An explicit .NET
+desktop registers manifests and factories for the 17 bundles. An explicit .NET
 selection limits automatic activation to its model. Opening a folder uses a
 shared scan with exclusions. Relevant file and selection changes refresh the
 decision. Opening a file can always establish demand outside the selected model.
@@ -63,7 +63,8 @@ Opening or restoring a JavaScript or TypeScript source tab activates the
 plugin. This includes JSX, TSX, CommonJS and ECMAScript modules.
 
 [ProjectLanguageServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectLanguageServers.kt)
-manages Python, frontend, Rust, Go and clangd servers. It tracks open files by project,
+manages Python, frontend, Rust, Go, clangd, Vala, Java and Kotlin servers.
+It tracks open files by project,
 routes unsaved buffers and starts an independent idle timer when the last
 source tab for a root closes. The **Plugins and Python tools** timeout in
 **Settings → Performance** applies to all of them. **Settings → Plugins** shows the
@@ -156,6 +157,124 @@ IDE build commands recheck the database location, including generated folders
 excluded from file watching. A changed location restarts the affected server.
 For a database generated externally in an unwatched build folder, reopen the
 source or run an IDE build command to refresh discovery.
+
+### Vala and Meson projects
+
+Opening a folder or a `meson.build` file leaves both **Vala Language Support**
+and **Meson Build Support** idle. Their switches in **Settings → Plugins** work
+independently. Meson activates when you run setup, compile, test, clean or
+install. The existing `vala.build` and `vala.test` commands are Meson aliases.
+All seven commands work with Vala language support disabled. Integrations
+that used the former `ValaPlugin.mesonRunner` or `ValaPlugin.mesonProject`
+properties can dispatch commands through the command service or resolve
+the build with `MesonProjects.resolve(workspace, path)`.
+
+[MesonProjects](../../../plugins/bundled/meson/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/meson/MesonProjects.kt)
+walks from the active file toward the open folder. A nested `project()`
+declaration owns its sources, while `subdir()` build scripts share their
+parent project. With no active file, commands check the workspace root.
+New builds use `builddir`. A project already configured in `build` keeps
+that directory unless both directories are configured.
+
+Opening or restoring a `.vala` or `.vapi` tab starts one `vala-language-server`
+per project, with `vls` as a fallback. Files without a Meson project use the
+open folder, and external files use their containing directory. Changing a
+`meson.build` file refreshes ownership. Each server can exit after its last
+source or binding closes, even with a build script still open.
+
+Once idle release starts, the LSP client waits up to two seconds for a
+shutdown reply before sending exit and closing the transport. This limit
+applies to all managed language servers. Editor requests retain their
+normal timeout. Vala Language Server 0.48.7 cancels its own shutdown reply,
+so it can use the full two seconds.
+
+### Java and Kotlin in mixed workspaces
+
+Java and Kotlin editor plugins activate on open or restored documents.
+Finding Java sources, Kotlin scripts, Maven or Gradle files on disk leaves
+both plugins idle. Java language levels remain available to build tools,
+ACP and MCP. A workspace symbol search can still request the Kotlin index
+before the first Kotlin document opens. Editing a Kotlin script, including
+`build.gradle.kts`, counts as Kotlin editing.
+
+[JvmServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/JvmServers.kt)
+walks up from a source to the nearest Maven project or Gradle settings
+directory. Gradle modules under the same settings share a root. Without
+settings, the nearest Gradle build script supplies the root. Standalone
+sources use the open workspace, or their containing directory outside it.
+
+Each root gets a separate Eclipse JDT LS process for Java and an optional
+`kotlin-language-server` process for Kotlin. Set `JETAPROG_KOTLIN_LSP` to
+choose a Kotlin executable. Closing the last tab for a language in a root
+starts that process’s idle timer. Kotlin’s embedded server is shared across
+the session. Kotlin plugin unloading removes the factory, shuts down the
+embedded server and clears compiler caches. Re-enabling Kotlin sends the
+current text of open buffers to the new servers.
+
+Spring Boot configuration completion and hover require both a matching
+dependency and an open `application*.properties`, `application*.yml` or
+`application*.yaml` file. They work with Java editing disabled. Kotlin
+Multiplatform discovers targets when a command runs. Its
+`kotlin.mpp.targets.list`, `kotlin.mpp.compile` and `kotlin.mpp.test` commands
+work with Kotlin editing disabled. Listing targets reads the build scripts
+and source directories without running Gradle.
+
+### Justfiles and recipe commands
+
+A workspace can contain `Justfile`, `.justfile` and `*.just` files without
+activating the Just plugin. All five commands appear in the command palette.
+Running a command activates its handlers. Completion, hover, navigation,
+linting and formatting register when the first Just document opens. The
+plugin follows the workspace idle timeout once no Just tabs or commands
+need it.
+
+Recipe commands look for the nearest Justfile starting in the active file’s
+directory and stop at the workspace root. With no file open, they check the
+workspace root directly. **Create Justfile** opens an existing root file,
+including a hidden or capitalized one. Only the interactive recipe picker
+needs to parse the recipe graph before running a command. Editing works
+without `just` installed, except for formatting.
+
+### Entity Framework Core commands
+
+Opening a solution that references EF Core loads the .NET plugin and leaves
+Entity Framework inactive. The command palette offers six EF commands for
+migrations, database updates and DbContext inspection. Running one activates
+the plugin. Each invocation checks the current .NET model before creating a
+CLI runner or starting `dotnet ef`. No separate EF package search runs during
+project discovery.
+
+The startup project and framework take priority. Without a startup selection,
+the command requires a single EF target in the selected solution or project.
+The target must reference `Microsoft.EntityFrameworkCore` or one of its
+subpackages. An ambiguous selection, missing reference or stale model stops
+the command before it runs. Select the intended project and framework or
+refresh the .NET model, then retry.
+
+After the last command completes, the plugin follows the workspace idle
+timeout. Its commands remain available after release. Disabling either
+Entity Framework Core Support or .NET Language Support hides them.
+
+### DotProlog project commands
+
+Opening a `.pl` source or `.dpli` contract uses the editor’s built-in language
+recognition, syntax highlighting and symbol extraction. A `.dplproj` file can
+activate the base .NET plugin for MSBuild support. DotProlog itself stays
+idle until you choose **List Projects**, **Build Project**, **Run Project**
+or **Test Project** in the command palette.
+
+**List Projects** uses the current .NET model and reads candidate project
+files without launching the CLI. A selected solution limits the search to
+its members. If a folder has no selected entry, the command checks its
+discovered `.dplproj` files. Build, run and test use the configured .NET
+toolchain and target a single project. They prefer a matching startup project
+and otherwise require a single candidate. A command can also supply the
+project’s workspace-relative or absolute path. An unknown path or a changing
+selection stops execution.
+
+An open Prolog tab does not keep the commands loaded. After idle release,
+all four commands can activate the plugin again. Disabling DotProlog or its
+.NET dependency removes the commands and leaves basic editing available.
 
 ## Configure automatic unloading
 
@@ -314,6 +433,11 @@ Run these optional tasks separately from other builds for less timing noise.
 ./gradlew :app:desktop:rustServerTest --console=plain
 ./gradlew :app:desktop:goServerTest --console=plain
 ./gradlew :app:desktop:clangdTest --console=plain
+./gradlew :app:desktop:valaServerTest --console=plain
+./gradlew :app:desktop:jvmServerTest --console=plain
+./gradlew :app:desktop:justTest --console=plain
+./gradlew :app:desktop:entityFrameworkTest --console=plain
+./gradlew :app:desktop:dotPrologTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -373,8 +497,39 @@ It configures a CMake project before any source opens, then configures a
 second project with Meson while its source is open. Symbols guarded by
 project-specific compiler definitions verify database selection. The test
 also checks formatting, disabling and re-enabling C, and independent process
-lifetimes using the `CLANGD_SERVER` log. All six tasks run separately from
-routine JVM tests.
+lifetimes using the `CLANGD_SERVER` log.
+
+[ValaServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/ValaServerLiveTest.kt)
+requires Meson, Ninja, a C compiler, `valac`, GLib and GObject development
+files, pkg-config and `vala-language-server`. It builds C and Vala projects
+before opening source files. The `VALA_SERVER` log shows process sharing
+between source and binding files, independent release and restart.
+
+[JvmServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/JvmServerLiveTest.kt)
+requires `jdtls` on PATH and `kotlin-language-server` on PATH or configured
+through `JETAPROG_KOTLIN_LSP`. It checks actual symbol responses, Java process
+sharing and isolation, Kotlin disable and re-enable with an open tab, idle
+release and project shutdown. The `JVM_SERVER` log records process IDs.
+
+[JustLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/JustLiveTest.kt)
+requires `just` on PATH. It runs temporary recipes in the workspace root and
+a subdirectory before opening a Just document, then verifies formatting.
+
+[EntityFrameworkLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/EntityFrameworkLiveTest.kt)
+requires a .NET SDK that can build `net10.0`, `dotnet-ef` on PATH and access
+to `Microsoft.EntityFrameworkCore.Design` 10.0.16 through NuGet or its cache.
+The test lists contexts in a temporary solution before and after idle release.
+It checks that a sibling project stays outside the selection. It performs
+no migrations or database updates.
+
+[DotPrologLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/DotPrologLiveTest.kt)
+requires .NET 10 and access to version 0.16.1 of `DotProlog.Sdk`,
+`DotProlog.Compiler` and `DotProlog.Runtime` through NuGet or its cache.
+It opens a Prolog source, lists and builds the selected solution’s project,
+waits for idle release and runs the program while the source stays open.
+It also verifies that a sibling project outside the solution remains untouched.
+
+All eleven checks run separately from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 

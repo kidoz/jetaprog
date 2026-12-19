@@ -6,14 +6,13 @@ import kotlin.test.assertEquals
 
 class JavaPluginTest {
     @Test
-    fun `manifest contributes Java and activates for Java workspaces`() {
+    fun `manifest contributes Java and activates only for Java documents`() {
         val manifest = JavaPlugin().manifest
         val language = manifest.contributes.languages.single()
 
         assertEquals(JavaPlugin.PLUGIN_ID, manifest.id)
         assertEquals("java", language.id)
         assertContains(language.extensions, ".java")
-        assertContains(manifest.activationEvents, "onLanguage:java")
-        assertContains(manifest.activationEvents, "workspaceContains:*.java")
+        assertEquals(listOf("onLanguage:java"), manifest.activationEvents)
     }
 }

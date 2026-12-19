@@ -39,7 +39,9 @@ import kotlin.test.assertTrue
  */
 class LspClientTransportFailureTest {
     /** Answers the handshake; its input ends for good once the channel is closed with a cause. */
-    private class DroppingTransport : LspTransport {
+    private class DroppingTransport(
+        private val answerShutdown: Boolean = true,
+    ) : LspTransport {
         val incomingChannel = Channel<JsonRpcMessage>(Channel.UNLIMITED)
         val sent = mutableListOf<JsonRpcMessage>()
         val diagnosticRequests = Channel<JsonRpcRequest>(Channel.UNLIMITED)
@@ -57,7 +59,7 @@ class LspClientTransportFailureTest {
                 incomingChannel.send(JsonRpcResponse(message.id, capabilities, null))
             } else if (message is JsonRpcRequest && message.method == "textDocument/diagnostic") {
                 diagnosticRequests.send(message)
-            } else if (message is JsonRpcRequest && message.method == LspMethod.SHUTDOWN) {
+            } else if (answerShutdown && message is JsonRpcRequest && message.method == LspMethod.SHUTDOWN) {
                 incomingChannel.send(JsonRpcResponse(message.id, JsonObject(emptyMap()), null))
             }
         }
@@ -68,6 +70,24 @@ class LspClientTransportFailureTest {
     }
 
     private val params = CompletionParams(TextDocumentIdentifier("file:///tmp/a.cpp"), LspPosition(0, 0))
+
+    @Test
+    fun unansweredShutdownStillSendsExitAndClosesTheTransport() =
+        runBlocking {
+            val transport = DroppingTransport(answerShutdown = false)
+            val config = LspClientConfig("fake", "file:///tmp", processId = 42, requiresShutdownParams = true)
+            val client = LspClient(transport, config)
+            client.start()
+            withTimeout(5_000) { client.stop() }
+            val initialize = transport.sent.first() as JsonRpcRequest
+            assertEquals(JsonPrimitive(42), (initialize.params as JsonObject)["processId"])
+            val shutdown = transport.sent.filterIsInstance<JsonRpcRequest>().single { it.method == LspMethod.SHUTDOWN }
+            assertEquals(JsonObject(emptyMap()), shutdown.params)
+            val exit = transport.sent.last() as JsonRpcNotification
+            assertEquals(LspMethod.EXIT, exit.method)
+            assertEquals(JsonObject(emptyMap()), exit.params)
+            assertTrue(transport.closed)
+        }
 
     @Test
     fun sendsSolutionSelectionAsAnExtensionNotificationAfterInitialization() =

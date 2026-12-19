@@ -20,9 +20,7 @@ import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
-import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
-import su.kidoz.jetaprog.plugins.kotlin.mpp.KotlinMultiplatformPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEvent
 import su.kidoz.jetaprog.plugins.runtime.manager.BundledPlugin
 import su.kidoz.jetaprog.plugins.runtime.manager.JvmPluginManager
@@ -46,7 +44,14 @@ private val pythonRoots =
         "src/__main__.py",
     )
 private val jvmBuilds = setOf("build.gradle", "build.gradle.kts", "pom.xml")
-private val sourcePatterns = setOf("*.java", "*.kt", "*.kts", "*.vala", "*.vapi")
+private val sourcePatterns = setOf("*.java", "*.kt", "*.kts")
+private val springExtensions = setOf("properties", "yml", "yaml")
+
+internal fun hasSpringConfiguration(documents: Map<String, String>): Boolean =
+    documents.keys.any { uri ->
+        val name = File(uri.filePath()).name
+        name.startsWith("application") && name.substringAfterLast('.') in springExtensions
+    }
 
 internal data class ProjectFeatures(
     val plugins: Set<String> = emptySet(),
@@ -76,16 +81,16 @@ internal class ProjectPluginScan(
         file: File,
         contentOnly: Boolean,
     ): Boolean {
-        if (file.name in pythonInputs || file.name in jvmBuilds || file.extension == "csproj") return true
+        if (file.name in pythonInputs || file.name in jvmBuilds) return true
         return !contentOnly && (file.name in patterns || file.extension in extensions || file.name in pythonRoots)
     }
 
     suspend fun detect(
         selection: DotNetWorkspace?,
+        springConfigurationOpen: Boolean = false,
         onDotNetEntry: suspend () -> Unit = {},
     ): ProjectFeatures {
         var hasDotNet = false
-        var multiplatform = false
         val matches =
             if (selection?.entry != null) {
                 // The folder may contain several unrelated solutions. Trust the selected
@@ -105,34 +110,17 @@ internal class ProjectPluginScan(
             } else {
                 workspace.matchingFilePatterns(patterns, pythonRoots) { entry ->
                     if (!hasDotNet && entry.name.isDotNetEntry()) hasDotNet = true
-                    if (!multiplatform && entry.name in jvmBuilds && entry.name != "pom.xml") {
-                        val script = File(entry.path)
-                        multiplatform = script.parentFile.resolve("src/commonMain").isDirectory ||
-                            (
-                                entry.size <= 1_000_000 &&
-                                    KotlinMultiplatformPlugin.appliesTo(
-                                        runCatching { script.readText() }.getOrDefault(""),
-                                    )
-                            )
-                    }
                 }
             }
-        // Resolve the passive solution model before framework checks need its references.
+        // Populate the passive solution model without running framework-specific checks.
         if (hasDotNet) onDotNetEntry()
         val wanted = markers.filterValues { globs -> globs.any { it in matches } }.keys.toMutableSet()
 
-        suspend fun requireEvidence(
-            id: String,
-            evidence: suspend () -> Boolean,
+        if (SpringPlugin.PLUGIN_ID in wanted &&
+            (!springConfigurationOpen || !build.hasDependency("org.springframework.boot"))
         ) {
-            if (id in wanted && !evidence()) wanted.remove(id)
+            wanted.remove(SpringPlugin.PLUGIN_ID)
         }
-        requireEvidence(SpringPlugin.PLUGIN_ID) { build.hasDependency("org.springframework.boot") }
-        requireEvidence(EntityFrameworkPlugin.PLUGIN_ID) { build.hasDependency("Microsoft.EntityFrameworkCore") }
-        requireEvidence(KotlinMultiplatformPlugin.PLUGIN_ID) {
-            multiplatform || build.hasDependency("org.jetbrains.kotlin.multiplatform")
-        }
-        requireEvidence("su.kidoz.jetaprog.vala") { "*.vala" in matches || "*.vapi" in matches }
         return ProjectFeatures(
             plugins = wanted,
             python = selection?.entry == null && pythonRoots.any { it in matches },
@@ -288,9 +276,9 @@ internal class ProjectPlugins(
             }
         }
         if (id !in demand.workspace) return null
+        if (id == SpringPlugin.PLUGIN_ID && !hasSpringConfiguration(demand.documents)) return null
         return when (id) {
-            EntityFrameworkPlugin.PLUGIN_ID, SpringPlugin.PLUGIN_ID -> "Dependency detected"
-            KotlinMultiplatformPlugin.PLUGIN_ID -> "Multiplatform build detected"
+            SpringPlugin.PLUGIN_ID -> "Open Spring Boot configuration"
             DotNetPlugin.PLUGIN_ID -> ".NET project or solution detected"
             else -> "Matching workspace files"
         }

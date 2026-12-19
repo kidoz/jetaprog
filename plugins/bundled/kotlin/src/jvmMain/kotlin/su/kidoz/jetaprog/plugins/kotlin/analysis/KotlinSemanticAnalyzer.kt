@@ -449,7 +449,10 @@ public class KotlinSemanticAnalyzer(
         filePath: String?,
     ): String = "${classpathProvider(filePath).hashCode()}:${text.hashCode()}:${text.length}"
 
-    override fun dispose() {
+    override fun dispose(): Unit = clearCaches()
+
+    /** Release compiler environments on idle unload. A later navigation request can rebuild them. */
+    public fun clearCaches() {
         synchronized(lock) {
             sessions.values.forEach { it.close() }
             sessions.clear()

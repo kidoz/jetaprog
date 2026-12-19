@@ -79,7 +79,8 @@ public class JustProject(
 }
 
 /**
- * Reads the justfiles a project is made of.
+ * Reads the justfiles a project is made of. When supplied, [workspaceRoot] is the last
+ * directory searched for files inside that workspace.
  *
  * Each file is read once per [load]. Imports and modules are resolved the way `just` resolves
  * them: an import's path is relative to the importing file, and a module named `foo` is `foo.just`
@@ -87,7 +88,10 @@ public class JustProject(
  */
 public class JustProjectLoader(
     private val fileSystem: FileSystem,
+    workspaceRoot: String? = null,
 ) {
+    private val boundary = workspaceRoot?.let { fileSystem.resolve(it, ".") }
+
     /**
      * Loads the project whose root justfile is nearest to the file at [path]: the file itself
      * when it is a justfile, and otherwise the first justfile in the directories above it.
@@ -99,21 +103,26 @@ public class JustProjectLoader(
         path: String,
         content: String? = null,
     ): JustProject? {
-        val root =
-            if (isRootName(fileSystem.fileName(path))) {
-                path
-            } else {
-                findRoot(fileSystem.parent(path))
-            } ?: return null
+        val root = rootFor(path) ?: return null
         return JustProject(loadModule(root, path, content, mutableSetOf(), declaration = null) ?: return null)
     }
 
-    /** The justfile in [directory] or in a directory above it, as `just` searches for one. */
-    private suspend fun findRoot(directory: String?): String? {
-        var current = directory
+    /** Find a project without parsing its recipes, imports or modules. */
+    internal suspend fun rootIn(directory: String): Result<String?> =
+        fileSystem.listDirectory(directory).map { entries ->
+            val root =
+                entries.firstOrNull { it.isFile && it.name.equals("justfile", ignoreCase = true) }
+                    ?: entries.firstOrNull { it.isFile && it.name.equals(".justfile", ignoreCase = true) }
+            root?.let { fileSystem.resolve(directory, it.name) }
+        }
+
+    internal suspend fun rootFor(path: String): String? {
+        if (isRootName(fileSystem.fileName(path))) return path
+        var current = fileSystem.parent(path)
         var remaining = MAX_SEARCH_DEPTH
         while (current != null && remaining-- > 0) {
-            findFile(current, emptyList(), listOf("justfile", ".justfile"))?.let { return it }
+            rootIn(current).getOrNull()?.let { return it }
+            if (current == boundary) break
             current = fileSystem.parent(current)
         }
         return null

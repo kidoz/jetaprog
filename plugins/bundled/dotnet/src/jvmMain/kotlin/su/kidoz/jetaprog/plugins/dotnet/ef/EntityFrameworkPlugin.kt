@@ -1,99 +1,109 @@
 package su.kidoz.jetaprog.plugins.dotnet.ef
 
-import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
+import su.kidoz.jetaprog.build.dotnet.ProjectFileParser
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
+import su.kidoz.jetaprog.plugins.api.CommandContribution
+import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.executeDotNetCommand
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-private val logger = KotlinLogging.logger {}
-
-/**
- * Entity Framework Core support, layered on top of the .NET plugin.
- *
- * Detection is dependency-based: the plugin activates on any .NET workspace but stays
- * dormant unless a project references `Microsoft.EntityFrameworkCore`. When detected it
- * registers the day-to-day `dotnet ef` workflows (migrations, database update, DbContext
- * inspection) as IDE commands. The `dotnet-ef` global tool must be installed; when it is
- * missing the command output carries the CLI's install hint.
- */
-public class EntityFrameworkPlugin(
-    private val tools: () -> DotNetToolchain = { DotNetToolchain() },
+/** Entity Framework commands resolve their target only when invoked. */
+public class EntityFrameworkPlugin internal constructor(
+    private val createRunner: () -> DotNetRunner,
+    private val workspace: StateFlow<DotNetWorkspace>?,
     private val selection: (() -> DotNetProject?)? = null,
-) : BasePlugin(
-        manifest = descriptor(),
-    ) {
+) : BasePlugin(manifest = descriptor()) {
+    /** Use the desktop's current solution, startup project and evaluated package references. */
+    public constructor(workspace: StateFlow<DotNetWorkspace>, tools: () -> DotNetToolchain) :
+        this({ JvmDotNetRunner(JvmProcessExecutor(), tools = tools) }, workspace)
+
+    /** Standalone hosts can supply a project or let the plugin locate a single C# project. */
+    public constructor(
+        tools: () -> DotNetToolchain = { DotNetToolchain() },
+        selection: (() -> DotNetProject?)? = null,
+    ) : this({ JvmDotNetRunner(JvmProcessExecutor(), tools = tools) }, null, selection)
+
+    private val execution = Mutex()
     private var runner: DotNetRunner? = null
-    private var project: DotNetProject? = null
 
     override suspend fun onActivate() {
-        if (!context.build.hasDependency(EF_CORE_PACKAGE_PREFIX)) {
-            logger.debug { "No Entity Framework Core dependency found; EF support stays dormant" }
-            return
+        for (command in EfCommand.entries) {
+            val registration =
+                context.commands.registerCommand(command.id) { args ->
+                    execution.withLock { execute(command, args) }
+                }
+            context.subscriptions.add(registration)
         }
-
-        val workspacePath = context.workspace.rootPath ?: return
-        logger.info { "Entity Framework Core detected; registering dotnet-ef commands" }
-
-        runner = JvmDotNetRunner(JvmProcessExecutor(), tools = tools)
-        if (selection == null) project = detectProject(workspacePath)
-        registerEfCommands()
     }
 
     override suspend fun onDeactivate() {
         runner?.cancel()
         runner = null
-        project = null
-        logger.info { "Deactivating Entity Framework Core support" }
     }
 
-    private suspend fun detectProject(workspacePath: String): DotNetProject? {
-        val solutionPath =
-            context.workspace.findFiles("*.sln", maxResults = 1).firstOrNull()
-                ?: context.workspace.findFiles("*.slnx", maxResults = 1).firstOrNull()
-        val projectPath = context.workspace.findFiles("*.csproj", maxResults = 1).firstOrNull()
-        return if (solutionPath != null || projectPath != null) {
-            DotNetProject(rootPath = workspacePath, solutionPath = solutionPath, projectPath = projectPath)
-        } else {
-            null
+    private suspend fun execute(
+        command: EfCommand,
+        args: List<Any?>,
+    ): String {
+        val current = workspace?.value
+        val project =
+            if (current == null) {
+                val selected = standaloneProject() ?: return SELECT_PROJECT
+                val path = selected.projectPath ?: return SELECT_PROJECT
+                val text = context.workspace.readFile(path).getOrNull() ?: return "Cannot read project $path"
+                if (ProjectFileParser.parsePackageReferences(text).none { isEfPackage(it.id) }) return NO_EF
+                selected
+            } else {
+                if (current.loading || current.problem != null) return REFRESH_PROJECT
+                if (current.entry == null) return SELECT_PROJECT
+                val candidates = current.targets.filter { target -> target.packages.any { isEfPackage(it.id) } }
+                if (candidates.isEmpty()) return NO_EF
+                val target = current.startup ?: candidates.singleOrNull() ?: return SELECT_PROJECT
+                if (target !in candidates) return SELECT_PROJECT
+                DotNetProject(
+                    rootPath = File(target.path).parent ?: return SELECT_PROJECT,
+                    projectPath = target.path,
+                    targetFramework = target.framework,
+                )
+            }
+        val cli = runner ?: createRunner().also { runner = it }
+        val arguments =
+            buildList {
+                addAll(command.arguments(args))
+                project.targetFramework?.let {
+                    add("--framework")
+                    add(it)
+                }
+            }
+        return try {
+            executeDotNetCommand { cli.ef(project, arguments) }
+        } finally {
+            if (cli.isRunning) cli.cancel()
         }
     }
 
-    private fun registerEfCommands() {
-        registerEfCommand("dotnet.ef.migrations.add") { args ->
-            val name = args.filterIsInstance<String>().firstOrNull() ?: defaultMigrationName()
-            listOf("migrations", "add", name)
-        }
-        registerEfCommand("dotnet.ef.migrations.list") { listOf("migrations", "list") }
-        registerEfCommand("dotnet.ef.migrations.remove") { listOf("migrations", "remove") }
-        registerEfCommand("dotnet.ef.database.update") { args ->
-            val target = args.filterIsInstance<String>().firstOrNull()
-            listOfNotNull("database", "update", target)
-        }
-        registerEfCommand("dotnet.ef.dbcontext.list") { listOf("dbcontext", "list") }
-        registerEfCommand("dotnet.ef.dbcontext.info") { listOf("dbcontext", "info") }
+    private suspend fun standaloneProject(): DotNetProject? {
+        if (selection != null) return selection.invoke()
+        val root = context.workspace.rootPath ?: return null
+        val path = context.workspace.findFiles("*.csproj", maxResults = 2).singleOrNull() ?: return null
+        return DotNetProject(rootPath = root, projectPath = path)
     }
 
-    private fun registerEfCommand(
-        commandId: String,
-        arguments: (List<Any?>) -> List<String>,
-    ) {
-        context.commands
-            .registerCommand(commandId) { args ->
-                val efRunner = runner ?: return@registerCommand "Entity Framework support is not active"
-                val efProject =
-                    (if (selection == null) project else selection.invoke())
-                        ?: return@registerCommand "No .NET project found"
-                executeDotNetCommand { efRunner.ef(efProject, arguments(args)) }
-            }.also { context.subscriptions.add(it) }
-    }
+    private fun isEfPackage(id: String): Boolean =
+        id.equals(EF_CORE, ignoreCase = true) || id.startsWith("$EF_CORE.", ignoreCase = true)
 
     public companion object {
         /** Metadata available before a project creates this plugin. */
@@ -102,12 +112,14 @@ public class EntityFrameworkPlugin(
                 id = PLUGIN_ID,
                 name = "Entity Framework Core Support",
                 version = "1.0.0",
-                description = "Entity Framework Core detection and dotnet-ef commands",
-                activationEvents =
-                    listOf(
-                        "workspaceContains:*.sln",
-                        "workspaceContains:*.slnx",
-                        "workspaceContains:*.csproj",
+                description = "Entity Framework Core migrations, database updates and DbContext inspection",
+                activationEvents = EfCommand.entries.map { "onCommand:${it.id}" },
+                contributes =
+                    Contributions(
+                        commands =
+                            EfCommand.entries.map {
+                                CommandContribution(command = it.id, title = it.title, category = "Entity Framework")
+                            },
                     ),
                 dependencies = mapOf(DotNetPlugin.PLUGIN_ID to "*"),
             )
@@ -115,15 +127,38 @@ public class EntityFrameworkPlugin(
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet.ef"
 
-        private const val EF_CORE_PACKAGE_PREFIX = "Microsoft.EntityFrameworkCore"
-
+        private const val EF_CORE = "Microsoft.EntityFrameworkCore"
+        private const val NO_EF = "No Entity Framework Core reference found in the selected .NET project or solution"
+        private const val REFRESH_PROJECT = "Refresh the .NET project before running Entity Framework commands"
+        private const val SELECT_PROJECT = "Select an Entity Framework Core project and target framework"
         private val MIGRATION_NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
 
-        /**
-         * Fallback migration name when the command is invoked without one, e.g. from
-         * the command palette.
-         */
         internal fun defaultMigrationName(now: LocalDateTime = LocalDateTime.now()): String =
             "Migration_${MIGRATION_NAME_FORMAT.format(now)}"
+    }
+}
+
+private enum class EfCommand(
+    val title: String,
+    val group: String,
+    val action: String,
+) {
+    ADD("Add Migration", "migrations", "add"),
+    LIST("List Migrations", "migrations", "list"),
+    REMOVE("Remove Migration", "migrations", "remove"),
+    UPDATE("Update Database", "database", "update"),
+    CONTEXTS("List DbContexts", "dbcontext", "list"),
+    INFO("Show DbContext Info", "dbcontext", "info"),
+    ;
+
+    val id = "dotnet.ef.$group.$action"
+
+    fun arguments(args: List<Any?>): List<String> {
+        val value = args.filterIsInstance<String>().firstOrNull()
+        return when (this) {
+            ADD -> listOf(group, action, value ?: EntityFrameworkPlugin.defaultMigrationName())
+            UPDATE -> listOfNotNull(group, action, value)
+            else -> listOf(group, action)
+        }
     }
 }
