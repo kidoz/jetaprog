@@ -888,7 +888,7 @@ private fun MainScreenContent(
     }
     val dispatchDebug: (DebugIntent) -> Unit = { intent ->
         session.debugViewModel.dispatch(intent)
-        if (intent is DebugIntent.AddWatch) openDebuggerTab()
+        if (intent is DebugIntent.AddWatch || intent is DebugIntent.AddVariableWatch) openDebuggerTab()
     }
 
     var watchFocusId by remember(session) { mutableStateOf<String?>(null) }

@@ -172,6 +172,13 @@ use the right and left arrow keys to expand and collapse it. The debugger
 adapter determines which members appear. For example, netcoredbg can show a
 `List<T>` with `Count` and an expandable backing array named `_items`.
 
+When the debugger provides a watch expression, use **+** beside the row in
+Variables, an expanded watch or Quick Evaluate. The tooltip shows the exact
+expression, such as `customer.Address.City` or `items[0]`. The new watch
+uses the current value without running the expression again. It evaluates
+automatically on later stops and frame changes. If the expression is already
+saved, the eye button focuses that watch and preserves its enabled state.
+
 Use **Copy Value** beside a variable, parameter, property or array element
 in Variables, Watches or Quick Evaluate. You can also focus the row and
 press **Ctrl+C** (**⌘C** on macOS). This copies the full value the debugger

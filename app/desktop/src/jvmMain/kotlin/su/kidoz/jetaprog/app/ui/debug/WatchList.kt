@@ -79,6 +79,7 @@ internal fun WatchList(
     dispatch: (DebugIntent) -> Unit,
     modifier: Modifier,
     canRefresh: Boolean,
+    actions: VariableWatchActions? = null,
     focusId: String? = null,
     onFocusHandled: () -> Unit = {},
 ) {
@@ -169,7 +170,7 @@ internal fun WatchList(
             if (!editing && watch.variables.size > 1) {
                 items(count = watch.variables.size - 1, key = { WatchKey(watch.id, it + 1) }) { row ->
                     Box(Modifier.padding(start = inset + Dimensions.iconLg.dp)) {
-                        VariableRow(watch.variables[row + 1]) {
+                        VariableRow(watch.variables[row + 1], actions) {
                             dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))
                         }
                     }

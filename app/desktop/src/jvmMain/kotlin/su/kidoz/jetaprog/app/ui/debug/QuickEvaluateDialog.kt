@@ -70,6 +70,11 @@ internal fun QuickEvaluateContent(
     val evaluate: () -> Unit = {
         if (ready) dispatch(DebugIntent.EvaluateExpression(expression))
     }
+    val actions =
+        VariableWatchActions(watchedExpressions, dispatch) { existing ->
+            dispatch(DebugIntent.CloseQuickEvaluate)
+            onFocusWatch(existing)
+        }
     LaunchedEffect(focus) { focus.requestFocus() }
     Column(Modifier.fillMaxWidth().padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         Text("Quick Evaluate", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
@@ -91,7 +96,7 @@ internal fun QuickEvaluateContent(
         if (evaluation.loading) {
             Text("Evaluating…", color = colors.textSecondary)
         } else if (evaluation.expression == expression) {
-            QuickEvaluateResult(evaluation, dispatch)
+            QuickEvaluateResult(evaluation, actions)
         }
         HorizontalDivider(color = colors.border)
         FlowRow(
@@ -102,10 +107,7 @@ internal fun QuickEvaluateContent(
             if (expression in watchedExpressions) {
                 IntelliJButton(
                     "Focus Existing Watch",
-                    {
-                        dispatch(DebugIntent.CloseQuickEvaluate)
-                        onFocusWatch(expression)
-                    },
+                    { actions.focus(expression) },
                     enabled = ready,
                 )
             } else {
@@ -132,7 +134,7 @@ internal fun QuickEvaluateContent(
 @Composable
 private fun QuickEvaluateResult(
     evaluation: QuickEvaluation,
-    dispatch: (DebugIntent) -> Unit,
+    actions: VariableWatchActions,
 ) {
     val value = evaluation.error ?: evaluation.result ?: return
     val colors = LocalIntelliJColors.current
@@ -146,7 +148,9 @@ private fun QuickEvaluateResult(
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
         Text(title, color = colors.textSecondary)
         if (evaluation.variables.isNotEmpty()) {
-            VariableList(evaluation.variables, bounds) { dispatch(DebugIntent.ToggleEvaluationVariable(it)) }
+            VariableList(evaluation.variables, bounds, actions) {
+                actions.dispatch(DebugIntent.ToggleEvaluationVariable(it))
+            }
         } else {
             SelectionContainer {
                 Text(

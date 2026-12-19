@@ -149,6 +149,19 @@ class DotNetBreakpointTest {
         val rows = expand(values)
         assertEquals("20", rows.singleOrNull { it.name == "[0]" && it.depth == 2 }?.value, rows.toString())
         assertEquals("22", rows.singleOrNull { it.name == "[1]" && it.depth == 2 }?.value, rows.toString())
+        val element = rows.single { it.name == "[1]" }
+        val expression = checkNotNull(element.evaluateName) { rows.toString() }
+        val watch = model.perform(DebugIntent.AddVariableWatch(element)).watches.last()
+        assertEquals(expression, watch.expr)
+        assertEquals(
+            "22",
+            model
+                .perform(DebugIntent.RefreshWatch(watch.id))
+                .watches
+                .last()
+                .value,
+        )
+        model.perform(DebugIntent.RemoveWatch(watch.id))
         val list = members.singleOrNull { it.name == "Numbers" }
         assertTrue(list != null && list.expandable, members.toString())
         val collection = expand(list)
@@ -232,6 +245,12 @@ class DotNetBreakpointTest {
                 val first = model.state.first { it.stoppedAt == line && "i" in it.variableValues }
                 assertEquals("2", first.variableValues["i"])
                 assertTrue(first.variableTypes["i"].orEmpty().isNotBlank())
+                val local = first.variables.single { it.name == "i" }
+                assertEquals("i", local.evaluateName)
+                val variableWatch = model.perform(DebugIntent.AddVariableWatch(local)).watches.single()
+                assertEquals("2", variableWatch.value)
+                assertEquals(listOf("i"), DebugPrefsStore(files, root.path).load().watches)
+                model.perform(DebugIntent.RemoveWatch(variableWatch.id))
                 val deferred = model.perform(DebugIntent.AddWatch("data.Next", enabled = false)).watches.single()
                 assertFalse(deferred.enabled)
                 assertEquals("—", deferred.value)

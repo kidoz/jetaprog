@@ -230,6 +230,20 @@ public class DebugViewModel internal constructor(
                 setEvaluation(null)
             }
 
+            is DebugIntent.AddVariableWatch -> {
+                val row = intent.variable
+                val expression = row.evaluateName?.takeIf { it.isNotBlank() } ?: return
+                val snapshot = state.value
+                if (snapshot.canRefreshWatches && session?.inspectionId == inspectionId &&
+                    (
+                        row in snapshot.variables || row in snapshot.quickEvaluation?.variables.orEmpty() ||
+                            snapshot.watches.any { row in it.variables }
+                    )
+                ) {
+                    saveWatch(expression, source = row)
+                }
+            }
+
             is DebugIntent.AddWatch -> {
                 saveWatch(intent.expr, initiallyEnabled = intent.enabled)
             }
@@ -521,6 +535,7 @@ public class DebugViewModel internal constructor(
         expr: String,
         replaceId: String? = null,
         initiallyEnabled: Boolean = true,
+        source: VarView? = null,
     ) {
         val trimmed = expr.trim()
         val snapshot = state.value
@@ -531,10 +546,16 @@ public class DebugViewModel internal constructor(
         // Saving an evaluated expression must not run a method or getter a second time.
         val evaluation =
             snapshot.quickEvaluation?.takeIf {
-                enabled && it.expression == trimmed && snapshot.canEvaluate && active?.inspectionId == inspectionId
+                source == null && enabled && it.expression == trimmed && snapshot.canEvaluate &&
+                    active?.inspectionId == inspectionId
             }
-        val value = evaluation?.result ?: evaluation?.error
-        val variables = if (evaluation?.result != null) evaluationTree?.collapsedCopy() else null
+        val value = source?.value ?: evaluation?.result ?: evaluation?.error
+        val variables =
+            when {
+                source?.expandable == true -> DebugVariables(source, trimmed)
+                evaluation?.result != null -> evaluationTree?.collapsedCopy()
+                else -> null
+            }
         if (variables != null) watchTrees[trimmed] = variables
         val watch =
             if (value == null) {

@@ -170,6 +170,89 @@ class DebugViewModelPerformTest {
     }
 
     @Test
+    fun variableWatchesUseAdapterExpressionsAndReuseIndependentCachedResults() =
+        runTest {
+            val model = evaluationModel()
+            val client = session.client
+            val array =
+                DapVariable("Values", "{int[1]}", "int[]", evaluateName = "  data.Values  ", variablesReference = 8)
+            val item = DapVariable("[0]", "42", evaluateName = "data.Values[0]")
+            coEvery { client.variables(7) } returns
+                Result.success(listOf(array, DapVariable("group", "", evaluateName = " ")))
+            coEvery { client.variables(8) } returns Result.success(listOf(item))
+            coEvery { session.evaluateWatch(any(), 2) } returns Result.success(EvaluateResponseBody("new frame"))
+            try {
+                runCurrent()
+                val locals = model.perform(DebugIntent.ToggleVariable(7)).variables
+                assertNull(locals.last().evaluateName)
+                assertTrue(model.perform(DebugIntent.AddVariableWatch(locals.last())).watches.isEmpty())
+                val expanded = model.perform(DebugIntent.ToggleVariable(8)).variables
+                val source = expanded[1]
+                assertTrue(source.expanded)
+                val add = DebugIntent.AddVariableWatch(source)
+                val saved = model.perform(add)
+                assertEquals(expanded, saved.variables)
+                val watch = saved.watches.single()
+                assertEquals("data.Values", watch.expr)
+                assertEquals(array.value, watch.value)
+                assertEquals(WatchEvaluation.COMPLETE, watch.evaluation)
+                val root = watch.variables.single()
+                assertEquals(0, root.depth)
+                assertEquals(watch.expr, root.name)
+                assertFalse(root.expanded)
+                assertEquals(source.kind, root.kind)
+                val nested = model.perform(DebugIntent.ToggleWatchVariable(watch.id, 8))
+                val element =
+                    nested.watches
+                        .single()
+                        .variables
+                        .last()
+                val added = model.perform(DebugIntent.AddVariableWatch(element))
+                assertEquals(listOf("data.Values", "data.Values[0]"), added.watches.map { it.expr })
+                assertEquals("42", added.watches.last().value)
+                assertEquals(nested.watches.single(), added.watches.first())
+                val disabled = model.perform(DebugIntent.SetWatchEnabled(watch.id, false))
+                assertEquals(disabled.watches, model.perform(add).watches)
+                coVerify(exactly = 0) { session.evaluateWatch(any(), 1) }
+                frame.value = caller
+                runCurrent()
+                val refreshed = model.state.value.watches
+                assertEquals("new frame", refreshed.last().value)
+                assertFalse(refreshed.first().enabled)
+                model.perform(DebugIntent.RemoveWatch(watch.id))
+                assertEquals(listOf(refreshed.last()), model.perform(add).watches)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun watchingQuickEvaluateChildrenKeepsTheDialogAndRejectsDismissedRows() =
+        runTest {
+            val model = evaluationModel()
+            val client = session.client
+            val child = DapVariable("Count", "12", evaluateName = "data.Count")
+            coEvery { client.variables(7) } returns Result.success(listOf(child))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate("data"))
+                model.perform(DebugIntent.EvaluateExpression("data"))
+                val result = checkNotNull(model.perform(DebugIntent.ToggleEvaluationVariable(7)).quickEvaluation)
+                val add = DebugIntent.AddVariableWatch(result.variables.last())
+                val saved = model.perform(add)
+                assertEquals(result, saved.quickEvaluation)
+                assertEquals("data.Count", saved.watches.single().expr)
+                assertEquals("12", saved.watches.single().value)
+                model.perform(DebugIntent.RemoveWatch("data.Count"))
+                model.perform(DebugIntent.CloseQuickEvaluate)
+                assertTrue(model.perform(add).watches.isEmpty())
+                coVerify(exactly = 0) { session.evaluateWatch(any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun savingQuickEvaluationReusesTheValueAndKeepsExpansionIndependent() =
         runTest {
             val model = evaluationModel()

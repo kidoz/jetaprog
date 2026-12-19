@@ -713,6 +713,88 @@ class DebuggerPanelUiTest {
             assertEquals(emptyList(), commands)
         }
 
+    @Test
+    fun variableActionsUseAdapterNamesAndFocusSavedWatchesWithoutChangingThem() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val local = paused.variables.first().copy(evaluateName = "batch")
+            val member = paused.variables[1].copy(evaluateName = "batch.size")
+            val unnamed = paused.variables[2].copy(evaluateName = " ")
+            val child = member.copy(evaluateName = "queue[0].size")
+            val root = local.copy(name = "queue[0]", evaluateName = "queue[0]")
+            val watch =
+                WatchView(
+                    "first",
+                    "queue[0]",
+                    root.value,
+                    false,
+                    listOf(root, child),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            val saved = WatchView("manual", "batch.size", "—", false, enabled = false)
+            val state =
+                mutableStateOf(paused.copy(variables = listOf(local, member, unnamed), watches = listOf(watch, saved)))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("variable-actions"),
+                    ) {
+                        DebugBottomContent(state.value, commands::add, {}, {})
+                    }
+                }
+            }
+            onNodeWithContentDescription("Add message to Watches").assertDoesNotExist()
+            onNodeWithContentDescription("Add size to Watches").assertDoesNotExist()
+            onNodeWithContentDescription("Add batch.size to Watches").assertDoesNotExist()
+            onNodeWithTag("variable-actions").saveUiArtifacts("add-variable-dark")
+            val add = onNodeWithContentDescription("Add batch to Watches")
+            add.performClick()
+            onNodeWithContentDescription("Add queue[0].size to Watches").requestFocus().performKeyInput {
+                pressKey(Key.Enter)
+            }
+            assertEquals(
+                listOf<DebugIntent>(DebugIntent.AddVariableWatch(local), DebugIntent.AddVariableWatch(child)),
+                commands,
+            )
+            dark.value = false
+            onNodeWithContentDescription("Focus existing watch batch.size").performClick()
+            onNodeWithText("batch.size").assertIsFocused()
+            onNodeWithContentDescription("Evaluate watch batch.size automatically").assertIsOff()
+            onNodeWithTag("variable-actions").saveUiArtifacts("add-variable-light")
+            state.value = state.value.copy(pendingCommand = "Stepping…")
+            add.assertIsNotEnabled()
+            assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun quickEvaluateAddsAnArrayElementAndNavigatesWhenAlreadyWatched() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val focused = mutableListOf<String>()
+            val watched = mutableStateOf(emptySet<String>())
+            val root = VarView(8, "items", "{int[1]}", 0, true, true, VarKind.ARRAY)
+            val item = VarView(0, "[0]", "42", 1, false, false, VarKind.NUMBER, evaluateName = "items[0]")
+            val evaluation = QuickEvaluation("items", result = root.value, variables = listOf(root, item))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    QuickEvaluateDialog(evaluation, commands::add, watched.value, focused::add)
+                }
+            }
+            onNodeWithContentDescription("Add items to Watches").assertDoesNotExist()
+            onNodeWithContentDescription("Add items[0] to Watches").performClick()
+            assertEquals(DebugIntent.AddVariableWatch(item), commands.single())
+            watched.value = setOf("items[0]")
+            onNodeWithText("42").assertIsDisplayed()
+            onNodeWithContentDescription("Focus existing watch items[0]").performClick()
+            assertEquals(listOf("items[0]"), focused)
+            assertEquals(DebugIntent.CloseQuickEvaluate, commands.last())
+            assertEquals(2, commands.size)
+        }
+
     @OptIn(ExperimentalComposeUiApi::class)
     private class DebugClipboard(
         var busy: Boolean = false,

@@ -13,18 +13,32 @@ internal fun EvaluateResponseBody.variableTree(expression: String): DebugVariabl
 }
 
 /** Child references are valid only for this frame at this stop. */
-internal class DebugVariables(
-    private val roots: List<DapVariable>,
+internal class DebugVariables private constructor(
+    private val rootRows: List<VarView>,
 ) {
+    constructor(roots: Collection<DapVariable>) : this(convert(roots, 0))
+
+    /** Start a separate tree with the cached variable as its collapsed root. */
+    constructor(variable: VarView, expression: String) : this(
+        listOf(
+            variable.copy(
+                name = expression,
+                depth = 0,
+                expanded = false,
+                loading = false,
+                failure = null,
+            ),
+        ),
+    )
+
     private val expanded = mutableSetOf<Int>()
     private val loading = mutableSetOf<Int>()
     private val failures = mutableMapOf<Int, String>()
     private val children = mutableMapOf<Int, List<DapVariable>>()
     private val levels = mutableMapOf<Pair<Int, Int>, List<VarView>>()
-    private val rootRows = convert(roots, 0)
 
     /** Share the current result with a new watch without copying expansion state or pending requests. */
-    fun collapsedCopy(): DebugVariables = DebugVariables(roots)
+    fun collapsedCopy(): DebugVariables = DebugVariables(rootRows)
 
     /** True when a request is needed. A second click while loading cancels expansion. */
     fun toggle(reference: Int): Boolean {
@@ -75,15 +89,24 @@ internal class DebugVariables(
         if (start < rows.size) addAll(if (start == 0) rows else rows.subList(start, rows.size))
     }
 
-    private fun convert(
-        vars: List<DapVariable>,
-        depth: Int,
-    ): List<VarView> =
-        vars.map { v ->
-            VarView(v.variablesReference, v.name, v.value, depth, v.variablesReference > 0, false, kindOf(v))
-        }
-
     private companion object {
+        fun convert(
+            vars: Collection<DapVariable>,
+            depth: Int,
+        ): List<VarView> =
+            vars.map { v ->
+                VarView(
+                    v.variablesReference,
+                    v.name,
+                    v.value,
+                    depth,
+                    v.variablesReference > 0,
+                    false,
+                    kindOf(v),
+                    evaluateName = v.evaluateName?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }
+
         fun kindOf(v: DapVariable): VarKind {
             if (v.variablesReference > 0) {
                 val isArray =

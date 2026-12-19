@@ -78,6 +78,8 @@ public data class VarView(
     val loading: Boolean = false,
     /** A failed expansion can be retried from this row. */
     val failure: String? = null,
+    /** Adapter-provided expression for watching this row, when available. */
+    val evaluateName: String? = null,
 )
 
 /** Evaluation state of a saved expression in the current frame. */
@@ -271,6 +273,11 @@ public sealed interface DebugIntent {
 
     /** Close Quick Evaluate and discard any pending reply. */
     public data object CloseQuickEvaluate : DebugIntent
+
+    /** Watch a visible variable using the adapter's expression and current value. */
+    public data class AddVariableWatch(
+        val variable: VarView,
+    ) : DebugIntent
 
     /** Save [expr] with automatic evaluation controlled by [enabled] from the first frame. */
     public data class AddWatch(

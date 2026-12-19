@@ -521,12 +521,20 @@ public fun DebugBottomContent(
     onWatchFocusHandled: () -> Unit = {},
     evaluationSeed: () -> String = { "" },
 ) {
+    var localFocusId by remember { mutableStateOf<String?>(null) }
+    val watched = remember(state.watches) { state.watches.map { it.expr }.toSet() }
+    val actions =
+        VariableWatchActions(watched, dispatch, state.canRefreshWatches) { expression ->
+            localFocusId = state.watches.firstOrNull { it.expr == expression }?.id
+        }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compact = maxHeight < (Dimensions.panelHeaderHeight * 4).dp
         Column(Modifier.fillMaxSize()) {
             DebugToolbar(state, dispatch, onRestart, onShowBreakpoints, onOpenLocation, onStart, evaluationSeed)
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) { VariablesTree(state, dispatch, compact) }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    VariablesTree(state, dispatch, compact, actions)
+                }
                 Box(
                     Modifier
                         .width(Dimensions.dividerThickness.dp)
@@ -535,8 +543,11 @@ public fun DebugBottomContent(
                 )
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     // Wait for the Quick Evaluate dialog to release keyboard focus.
-                    val target = watchFocusId.takeIf { state.quickEvaluation == null }
-                    WatchesPanel(state, dispatch, compact, target, onWatchFocusHandled)
+                    val target = (watchFocusId ?: localFocusId).takeIf { state.quickEvaluation == null }
+                    WatchesPanel(state, dispatch, compact, actions, target) {
+                        localFocusId = null
+                        if (watchFocusId != null) onWatchFocusHandled()
+                    }
                 }
             }
         }
@@ -736,6 +747,7 @@ private fun VariablesTree(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     compact: Boolean,
+    actions: VariableWatchActions,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("VARIABLES")
@@ -767,20 +779,30 @@ private fun VariablesTree(
                 modifier = Modifier.padding(horizontal = Spacing.md.dp),
             )
         } else {
-            VariableList(state.variables, Modifier.fillMaxSize()) { dispatch(DebugIntent.ToggleVariable(it)) }
+            VariableList(state.variables, Modifier.fillMaxSize(), actions) {
+                dispatch(DebugIntent.ToggleVariable(it))
+            }
         }
     }
 }
+
+internal class VariableWatchActions(
+    val watched: Set<String>,
+    val dispatch: (DebugIntent) -> Unit,
+    val canAdd: Boolean = true,
+    val focus: (String) -> Unit,
+)
 
 @Composable
 internal fun VariableList(
     rows: List<VarView>,
     modifier: Modifier,
+    actions: VariableWatchActions,
     onToggle: (Int) -> Unit,
 ) {
     // Different expanded objects can have identically named primitive children.
     LazyColumn(modifier = modifier) {
-        items(rows) { v -> VariableRow(v, onToggle = onToggle) }
+        items(rows) { v -> VariableRow(v, actions, onToggle) }
     }
 }
 
@@ -848,9 +870,32 @@ private fun CopyableValueRow(
 @Composable
 internal fun VariableRow(
     v: VarView,
+    actions: VariableWatchActions?,
     onToggle: (Int) -> Unit,
 ) {
-    CopyableValueRow(name = v.name, value = v.value) {
+    CopyableValueRow(
+        name = v.name,
+        value = v.value,
+        trailingActions = {
+            val expression = v.evaluateName
+            if (actions != null && !expression.isNullOrBlank()) {
+                if (expression in actions.watched) {
+                    ToolWindowButton(
+                        Icons.Default.Visibility,
+                        { actions.focus(expression) },
+                        "Focus existing watch $expression",
+                    )
+                } else {
+                    ToolWindowButton(
+                        Icons.Default.Add,
+                        { actions.dispatch(DebugIntent.AddVariableWatch(v)) },
+                        "Add $expression to Watches",
+                        enabled = actions.canAdd,
+                    )
+                }
+            }
+        },
+    ) {
         VariableContent(v, Modifier.weight(1f), onToggle = onToggle)
     }
 }
@@ -1014,22 +1059,22 @@ private fun WatchesPanel(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     compact: Boolean,
+    actions: VariableWatchActions,
     requestedFocusId: String?,
     onFocusHandled: () -> Unit,
 ) {
     var input by remember { mutableStateOf("") }
     val inputFocus = remember { FocusRequester() }
-    var focusId by remember { mutableStateOf<String?>(null) }
     val expression = input.trim()
-    val duplicate = state.watches.firstOrNull { it.expr == expression }
+    val duplicate = expression in actions.watched
 
     fun focusExisting() {
-        focusId = duplicate?.id ?: return
+        actions.focus(expression)
         input = ""
     }
 
     fun submit(enabled: Boolean) {
-        if (duplicate != null) {
+        if (duplicate) {
             focusExisting()
         } else if (expression.isNotEmpty()) {
             dispatch(DebugIntent.AddWatch(expression, enabled = enabled))
@@ -1045,13 +1090,11 @@ private fun WatchesPanel(
             dispatch,
             Modifier.weight(1f),
             canRefresh = state.canRefreshWatches,
-            focusId = requestedFocusId ?: focusId,
-            onFocusHandled = {
-                focusId = null
-                if (requestedFocusId != null) onFocusHandled()
-            },
+            actions = actions,
+            focusId = requestedFocusId,
+            onFocusHandled = onFocusHandled,
         )
-        if (duplicate != null) DuplicateWatchNotice(::focusExisting)
+        if (duplicate) DuplicateWatchNotice(::focusExisting)
         Row(
             modifier =
                 Modifier
@@ -1113,7 +1156,7 @@ private fun WatchesPanel(
                     }
                 },
             )
-            WatchAddActions(enabled = expression.isNotEmpty() && duplicate == null, submit = ::submit)
+            WatchAddActions(enabled = expression.isNotEmpty() && !duplicate, submit = ::submit)
         }
     }
 }
