@@ -226,8 +226,23 @@ changes to whitespace visible.
   Use `src/*` for direct children or `src/**/*.kt` for Kotlin files in
   `src` and its subfolders. A standalone `**` path segment matches zero or
   more directory levels. Only the literal parts of a pattern are underlined.
+- Separate patterns with commas to include files matching any of them.
+  Prefix a pattern with `!` to exclude matches in any order. For example,
+  `*.kt, *.md, !*Test.kt` shows Kotlin and Markdown files except Kotlin
+  test files ending in `Test.kt`. With only exclusions, the filter starts
+  from all files. Use `!build/**` to hide the top-level build folder.
+  Quote a pattern containing a comma or starting with a literal `!`,
+  such as `"!Notes, draft.md"`.
 - The original Find query and match numbers stay the same. Clear the
   filter with **×** or **Escape**. Reopening the picker also clears it.
+- Choosing a result with a file filter saves the pattern. Click **Recent
+  file filters** in the filter field or press **Alt+Down** (**Option+Down**
+  on macOS) there to reuse one. Use **Up** and **Down**, then **Enter**
+  to apply a pattern, or **Escape** to keep your draft. Choose a result
+  separately to jump to it.
+- The current merge preview keeps up to ten distinct filters in memory,
+  most recent first. **Clear recent filters** forgets them and leaves
+  the current filter in place. Leaving the preview discards the list.
 - Click a file heading to collapse or expand its matches. With multiple
   files, **Collapse all** and **Expand all** affect only files shown by
   the filename filter. The picker remembers collapsed files when reopened

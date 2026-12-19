@@ -1,15 +1,70 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 
-/** Returns literal spans in the displayed path, or null if the filter excludes the file. */
+/** Include any matching pattern, then veto matches for any exclusion regardless of order. */
 internal class McpMergePathFilter(
     input: String,
 ) {
-    private val query = input.replace('\\', '/')
+    private val includes = mutableListOf<PathPattern>()
+    private val excludes = mutableListOf<PathPattern>()
+
+    init {
+        for (entry in splitPatterns(input.replace('\\', '/'))) {
+            val exclude = entry.startsWith('!')
+            val query = entry.removePrefix("!").trimStart().removeSurrounding("\"")
+            if (query.isEmpty()) continue
+            val patterns = if (exclude) excludes else includes
+            patterns += PathPattern(query)
+        }
+    }
+
+    val isEmpty: Boolean get() = includes.isEmpty() && excludes.isEmpty()
+
+    /** Null hides the file. An empty list shows it without highlighting any text. */
+    fun match(path: String): List<IntRange>? {
+        val normalized = path.replace('\\', '/')
+        if (excludes.any { it.match(normalized) != null }) return null
+        if (includes.isEmpty()) return emptyList()
+        if (includes.size == 1) return includes.first().match(normalized)
+
+        val hits = includes.mapNotNull { it.match(normalized) }
+        if (hits.isEmpty()) return null
+        if (hits.size == 1) return hits.first()
+        // Keep the first visible match independent of input order and style overlapping text once.
+        return buildList<IntRange> {
+            for (span in hits.flatten().sortedBy { it.first }) {
+                val previous = lastOrNull()
+                if (previous == null || previous.last < span.first) {
+                    add(span)
+                } else {
+                    this[lastIndex] = previous.first..maxOf(previous.last, span.last)
+                }
+            }
+        }
+    }
+}
+
+// Quotes protect commas and a leading ! without repurposing Windows path separators.
+private fun splitPatterns(input: String): List<String> =
+    buildList {
+        var start = 0
+        var quoted = false
+        for ((index, char) in input.withIndex()) {
+            if (char == '"') quoted = !quoted
+            if (char == ',' && !quoted) {
+                add(input.substring(start, index).trim())
+                start = index + 1
+            }
+        }
+        add(input.substring(start).trim())
+    }
+
+private class PathPattern(
+    private val query: String,
+) {
     private val pattern =
         if ('*' in query || '?' in query) query.split('/').map { it.codePoints().toArray() } else null
 
-    fun match(path: String): List<IntRange>? {
-        val normalized = path.replace('\\', '/')
+    fun match(normalized: String): List<IntRange>? {
         val mask = pattern ?: return plain(normalized)
         val start = if (mask.size == 1) normalized.lastIndexOf('/') + 1 else 0
         val parts = normalized.substring(start).split('/')
@@ -44,7 +99,6 @@ internal class McpMergePathFilter(
     }
 
     private fun plain(path: String): List<IntRange>? {
-        if (query.isEmpty()) return emptyList()
         val ranges = mutableListOf<IntRange>()
         var start = path.indexOf(query, ignoreCase = true)
         while (start >= 0) {

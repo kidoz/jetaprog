@@ -44,6 +44,7 @@ import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.mcp.preview
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergeBrowser
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergePathFilter
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.MergeSearch
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.findMergeMatches
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -515,6 +516,110 @@ class McpSettingsUiTest {
     }
 
     @Test
+    fun filePatternsCombineInPathOrderWithExclusionsTakingPriority() {
+        val filter = McpMergePathFilter(" !*Test.kt, *.kt, *.md, !src\\generated\\**, ")
+        assertEquals(listOf(8..10), filter.match("src/Main.kt"))
+        assertEquals(listOf(16..18), filter.match("docs/Quick Start.md"))
+        assertEquals(null, filter.match("src/MainTest.KT"))
+        assertEquals(null, filter.match("src/generated/sub/Main.kt"))
+        assertEquals(null, filter.match("src/Main.java"))
+        assertEquals(null, McpMergePathFilter("*.kt, !*").match("Main.kt"))
+        assertEquals(emptyList(), McpMergePathFilter("!tests/, !*.md").match("src/Main.kt"))
+        assertEquals(null, McpMergePathFilter("!tests/, !*.md").match("Tests/Main.kt"))
+        assertEquals(emptyList(), McpMergePathFilter(" , !, , ").match("Main.kt"))
+        assertEquals(listOf(4..7), McpMergePathFilter("*, Main, !").match("src/Main.kt"))
+        assertEquals(listOf(0..2, 4..12), McpMergePathFilter("*.kt, Config., src, Config").match("src/Config.kt"))
+    }
+
+    @Test
+    fun quotedFilePatternsPreserveCommasAndLeadingExclamationMarks() {
+        val path = "docs/!Notes, draft.md"
+        val filter = McpMergePathFilter("\"!Notes, draft\", *.kt")
+        assertEquals(listOf(5..17), filter.match(path))
+        assertEquals(null, filter.match("docs/draft.md"))
+        assertEquals(null, McpMergePathFilter("*.md, !\"!Notes, draft\"").match(path))
+    }
+
+    @Test
+    fun recentFiltersAreDistinctBoundedAndLocalToOnePreview() {
+        val search = MergeSearch()
+        repeat(12) { search.recordFilter("file$it") }
+        assertEquals((11 downTo 2).map { "file$it" }, search.recentFilters)
+        search.recordFilter("  file3  ")
+        search.recordFilter(" ")
+        search.recordFilter(", !, ")
+        assertEquals(listOf("file3") + (11 downTo 4).map { "file$it" } + "file2", search.recentFilters)
+        assertTrue(MergeSearch().recentFilters.isEmpty())
+        search.clearRecentFilters()
+        assertTrue(search.recentFilters.isEmpty())
+    }
+
+    @Test
+    fun recentFiltersRestoreOnlyChosenPatternsAndPreserveDraftsOnDismissal() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("src/App.kt", listOf("+ flag new")),
+                    McpMergeDiff("tests/AppTest.kt", listOf("+ flag new")),
+                    McpMergeDiff("README.md", listOf("+ flag new")),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            val find = onNodeWithContentDescription("Find in preview")
+            find.performTextReplacement("flag")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 3").fetchSemanticsNodes().isNotEmpty() }
+            val results = onNodeWithText("Results")
+            val filter = onNodeWithContentDescription("Filter files")
+            val history = onNodeWithContentDescription("Recent file filters")
+            val clear = onNodeWithText("Clear recent filters")
+            results.performClick()
+            filter.performTextReplacement("tests/")
+            filter.performKeyInput { pressKey(Key.Escape) }
+            history.assertDoesNotExist()
+            val kotlin = "*.kt, !*Test.kt"
+            filter.performTextReplacement(kotlin)
+            onNodeWithText("Match 1").performClick()
+            results.performClick()
+            onNodeWithText("3 files · 3 matches").assertIsDisplayed()
+            filter.performTextReplacement("*.md")
+            filter.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("3 of 3").assertExists()
+
+            find.performTextReplacement("new")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 3").fetchSemanticsNodes().isNotEmpty() }
+            results.performClick()
+            filter.performTextReplacement("draft")
+            onNodeWithText("No files match this filter.").assertIsDisplayed()
+            filter.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("*.md").assertIsSelected()
+            onNodeWithText("tests/").assertDoesNotExist()
+            onNode(
+                isPopup() and hasAnyDescendant(hasText("Clear recent filters")),
+            ).saveUiArtifacts("mcp-recent-filters")
+            clear.performKeyInput { pressKey(Key.Escape) }
+            filter.assertIsFocused().assertTextEquals("draft")
+            history.performMouseInput { click() }
+            clear.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText(kotlin).assertIsSelected().performKeyInput { pressKey(Key.Enter) }
+            filter.assertIsFocused().assertTextEquals(kotlin)
+            onNodeWithText("1 of 3 files · 1 match").assertIsDisplayed()
+            onNodeWithText("Match 1").assertIsSelected()
+            history.performClick()
+            onNodeWithText("*.md").performClick()
+            filter.assertIsFocused().assertTextEquals("*.md")
+            onNodeWithText("Match 3").assertIsSelected()
+            history.performClick()
+            clear.performClick()
+            history.assertDoesNotExist()
+            filter.assertIsFocused().assertTextEquals("*.md")
+            filter.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Match 1").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.Escape) }
+            find.assertIsFocused().assertTextEquals("new")
+            onNodeWithText("1 of 3").assertExists()
+        }
+
+    @Test
     fun fileFilterKeepsAMatchedDirectoryVisibleInLongPaths() =
         runComposeUiTest {
             val path = "parent/".repeat(12) + "Module42/" + "source/".repeat(12) + "Config.kt"
@@ -569,6 +674,15 @@ class McpSettingsUiTest {
             onNodeWithText("Match 4").assertDoesNotExist()
             filter.performTextReplacement("*.md")
             onNodeWithText("Match 5").assertIsSelected()
+            filter.performTextReplacement("*.md, *.kt, !tests/, !Other")
+            onNodeWithText("2 of 4 files · 3 matches").assertIsDisplayed()
+            onNodeWithText("Match 1").assertIsSelected()
+            onNodeWithText("Match 3").assertDoesNotExist()
+            onNodeWithText("Match 4").assertDoesNotExist()
+            filter.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Match 5").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Match 1").assertIsSelected()
             filter.performTextReplacement("**/c?nfig.kt")
             onNodeWithText("Match 1").assertIsSelected()
             filter.performKeyInput { pressKey(Key.DirectionUp) }
@@ -828,6 +942,13 @@ class McpSettingsUiTest {
         assertEquals(listOf("src", ".kt"), markedParts())
         onNodeWithText("Match 1").assertDoesNotExist()
         onNode(isPopup()).saveUiArtifacts("mcp-wildcard-$theme")
+        fileFilter.performTextReplacement("*.kt, Config, !Main")
+        onNodeWithText("1 of 2 files · 2 matches").assertIsDisplayed()
+        assertEquals(listOf("Config", ".kt"), markedParts())
+        onNode(isPopup()).saveUiArtifacts("mcp-patterns-$theme")
+        fileFilter.performTextReplacement("!Main")
+        assertEquals(emptyList(), markedParts())
+        onNodeWithText("Match 2").assertIsSelected()
         fileFilter.performTextReplacement("src/C*.kt")
         onNodeWithText("Expand all").assertIsNotEnabled()
         onNodeWithText("Collapse all").performClick()

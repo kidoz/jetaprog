@@ -280,13 +280,27 @@ private fun McpMergeDiff.findHits(
     return MergeFileHits(rows, count)
 }
 
-private val openResults = KeyboardShortcut(Key.DirectionDown, alt = true)
+private const val MAX_RECENT_FILTERS = 10
+internal val openMergeMenu = KeyboardShortcut(Key.DirectionDown, alt = true)
 
 internal class MergeSearch {
     var query by mutableStateOf<TextSearchQuery?>(null)
     val field = FocusRequester()
     var focused by mutableStateOf(false)
     var expanded by mutableStateOf(false)
+    var recentFilters by mutableStateOf(emptyList<String>())
+        private set
+
+    // Keep paths local to this preview, including when Find is edited or reopened.
+    fun recordFilter(value: String) {
+        val filter = value.trim()
+        if (filter.isEmpty() || McpMergePathFilter(filter).isEmpty) return
+        recentFilters = (listOf(filter) + recentFilters).distinct().take(MAX_RECENT_FILTERS)
+    }
+
+    fun clearRecentFilters() {
+        recentFilters = emptyList()
+    }
 
     fun open() {
         if (query == null) query = TextSearchQuery("") else field.requestFocus()
@@ -304,7 +318,7 @@ internal class MergeSearch {
         matches: MergeMatches?,
         focus: FocusRequester,
     ): Boolean {
-        if (openResults.matches(event) && matches != null && matches.count > 0) {
+        if (openMergeMenu.matches(event) && matches != null && matches.count > 0) {
             expanded = true
             return true
         }
@@ -388,7 +402,7 @@ internal fun MergeSearchBar(
             color = LocalIntelliJColors.current.textPrimary,
             fontSize = 12.sp,
         )
-        if (results != null && count > 0) MergeResultsPicker(search, results, openResults)
+        if (results != null && count > 0) MergeResultsPicker(search, results)
         SearchOptionToggle("Aa", "Match case", request.caseSensitive) {
             search.query = request.copy(caseSensitive = !request.caseSensitive)
             search.field.requestFocus()

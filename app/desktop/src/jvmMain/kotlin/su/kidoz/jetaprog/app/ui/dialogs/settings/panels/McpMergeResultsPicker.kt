@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
@@ -56,12 +57,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
-import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -117,19 +120,14 @@ internal class MergeSearchResult(
 internal fun MergeResultsPicker(
     search: MergeSearch,
     results: MergeMatches,
-    shortcut: KeyboardShortcut,
 ) {
-    val label = "Choose search result (${shortcut.toDisplayString(DefaultKeymap.isMac)})"
+    val label = "Choose search result (${openMergeMenu.toDisplayString(DefaultKeymap.isMac)})"
     var height by remember { mutableIntStateOf(0) }
     var collapsed by remember(results) { mutableStateOf(emptySet<MergeResultGroup>()) }
     Box(Modifier.onSizeChanged { height = it.height }) {
         SearchOptionToggle("Results", label, search.expanded) { search.expanded = !search.expanded }
         if (search.expanded) {
-            ResultMenu(results, height, collapsed, { collapsed = it }) { position ->
-                if (position != null) results.choose(position)
-                search.expanded = false
-                search.field.requestFocus()
-            }
+            ResultMenu(search, results, height, collapsed) { collapsed = it }
         }
     }
 }
@@ -141,6 +139,7 @@ private class ResultCursor(
 ) {
     var query by mutableStateOf("")
         private set
+    var historyOpen by mutableStateOf(false)
     var groups by mutableStateOf(all)
         private set
     var highlights by mutableStateOf<Map<MergeResultGroup, List<IntRange>>>(emptyMap())
@@ -195,15 +194,24 @@ private class ResultCursor(
 
 @Composable
 private fun ResultMenu(
+    search: MergeSearch,
     results: MergeMatches,
     height: Int,
     collapsed: Set<MergeResultGroup>,
     onCollapse: (Set<MergeResultGroup>) -> Unit,
-    finish: (Int?) -> Unit,
 ) {
     val cursor = remember(results) { ResultCursor(results.resultGroups(), results.index) }
     val focus = remember { FocusRequester() }
     val multiple = cursor.all.size > 1
+
+    fun finish(position: Int?) {
+        if (position != null) {
+            results.choose(position)
+            search.recordFilter(cursor.query)
+        }
+        search.expanded = false
+        search.field.requestFocus()
+    }
 
     fun clear() {
         cursor.filter("")
@@ -230,6 +238,10 @@ private fun ResultMenu(
             if (event.type != KeyEventType.KeyDown) return@Popup false
             val filtering = cursor.query.isNotEmpty()
             when {
+                multiple && openMergeMenu.matches(event) -> {
+                    cursor.historyOpen = search.recentFilters.isNotEmpty()
+                }
+
                 event.key == Key.Escape && filtering -> {
                     clear()
                 }
@@ -295,7 +307,7 @@ private fun ResultMenu(
                 .padding(vertical = Spacing.xs.dp),
         ) {
             val groups = cursor.groups
-            if (multiple) ResultFileFilter(cursor, focus, collapsed, ::clear, ::setAll)
+            if (multiple) ResultFileFilter(search, cursor, focus, collapsed, ::clear, ::setAll)
             if (groups.isEmpty()) {
                 Text(
                     "No files match this filter.",
@@ -312,6 +324,7 @@ private fun ResultMenu(
 
 @Composable
 private fun ResultFileFilter(
+    search: MergeSearch,
     cursor: ResultCursor,
     focus: FocusRequester,
     collapsed: Set<MergeResultGroup>,
@@ -323,18 +336,46 @@ private fun ResultFileFilter(
     val files = if (cursor.query.isEmpty()) "${groups.size} files" else "${groups.size} of ${cursor.all.size} files"
     val hits = if (count == 1) "1 match" else "$count matches"
     LaunchedEffect(focus) { focus.requestFocus() }
-    IntelliJTextField(
-        value = cursor.query,
-        onValueChange = cursor::filter,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-        inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = "Filter files" },
-        placeholder = "Filter by filename or path (e.g. *.kt)",
-        trailingContent = {
-            if (cursor.query.isNotEmpty()) {
-                ToolWindowButton(Icons.Filled.Close, clear, "Clear file filter")
-            }
-        },
-    )
+    var anchor by remember { mutableStateOf(IntSize.Zero) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)) {
+        IntelliJTextField(
+            value = cursor.query,
+            onValueChange = cursor::filter,
+            modifier = Modifier.fillMaxWidth().onSizeChanged { anchor = it },
+            inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = "Filter files" },
+            placeholder = "Filter by filename or path (e.g. *.kt, !*Test.kt)",
+            trailingContent = {
+                Row {
+                    if (cursor.query.isNotEmpty()) {
+                        ToolWindowButton(Icons.Filled.Close, clear, "Clear file filter")
+                    }
+                    if (search.recentFilters.isNotEmpty()) {
+                        ToolWindowButton(
+                            Icons.Filled.History,
+                            { cursor.historyOpen = true },
+                            "Recent file filters",
+                            tooltipText = "Recent file filters (${openMergeMenu.toDisplayString(DefaultKeymap.isMac)})",
+                        )
+                    }
+                }
+            },
+        )
+        if (cursor.historyOpen) {
+            CommandPopup(
+                offset = IntOffset(0, anchor.height),
+                modifier = Modifier.width(with(LocalDensity.current) { anchor.width.toDp() }),
+                entries =
+                    search.recentFilters.map { pattern ->
+                        IdeContextMenuItem(pattern, { cursor.filter(pattern) })
+                    } + IdeContextMenuItem("Clear recent filters", search::clearRecentFilters, startsGroup = true),
+                initialIndex = 0,
+                onDismiss = {
+                    cursor.historyOpen = false
+                    focus.requestFocus()
+                },
+            )
+        }
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
