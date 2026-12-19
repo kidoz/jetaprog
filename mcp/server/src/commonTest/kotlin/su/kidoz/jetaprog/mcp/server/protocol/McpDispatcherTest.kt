@@ -201,6 +201,37 @@ class McpDispatcherTest {
         }
 
     @Test
+    fun groupedCallsRecheckPolicyAndRejectInvalidResults() =
+        runTest {
+            var allowed = true
+            val registry = ToolsRegistry { it != "query" || allowed }
+            val schema = buildJsonObject { put("type", "object") }
+            val query =
+                Tool("query", "Query", schema, schema, ToolAnnotations(readOnlyHint = true)) {
+                    ToolResult.Success(emptyList())
+                }
+            registry.register(query)
+            registry.register(query.copy(name = "action", annotations = ToolAnnotations(destructiveHint = true)))
+            registry.groupReadOnly("inspect", setOf("query", "action"), { true }) { listOf("query") }
+            assertEquals(listOf("action", "inspect"), registry.list().map { it.name })
+            val cached = requireNotNull(registry.get("inspect"))
+            val args =
+                buildJsonObject {
+                    put("tool", "query")
+                    putJsonObject("arguments") {}
+                }
+            assertEquals(ToolResult.Error("Invalid tool output"), cached.handler(args))
+            allowed = false
+            assertNull(registry.get("inspect"))
+            val suggestions = cached.handler(buildJsonObject {}) as ToolResult.Success
+            assertEquals(listOf(ToolContent.Text("")), suggestions.content)
+            assertTrue(cached.handler(args) is ToolResult.Error)
+            assertTrue(cached.handler(buildJsonObject { put("tool", "query") }) is ToolResult.Error)
+            registry.clear()
+            assertTrue(registry.list().isEmpty())
+        }
+
+    @Test
     fun unknownMethodReturnsMethodNotFound() =
         runTest {
             val response = dispatcher().handle(request(4, "does/notExist"))!!

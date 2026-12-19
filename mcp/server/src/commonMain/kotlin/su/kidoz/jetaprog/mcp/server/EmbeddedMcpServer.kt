@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.mcp.server
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.mcp.server.prompts.PromptsRegistry
 import su.kidoz.jetaprog.mcp.server.protocol.McpDispatcher
 import su.kidoz.jetaprog.mcp.server.protocol.ServerInfo
@@ -7,6 +9,7 @@ import su.kidoz.jetaprog.mcp.server.resources.ResourcesManager
 import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
 import su.kidoz.jetaprog.mcp.server.transport.McpTransport
 import su.kidoz.jetaprog.mcp.server.transport.createMcpTransport
+import kotlin.concurrent.Volatile
 
 /**
  * Embedded MCP (Model Context Protocol) server for AI agent integration.
@@ -27,13 +30,14 @@ public class EmbeddedMcpServer(
     /** Live, sanitized request history for this server only. */
     public val diagnostics: McpDiagnostics = McpDiagnostics { toolsRegistry.get(it) != null }
 
-    private var transport: McpTransport? = null
-    private var isRunning = false
+    private val lifecycle = Mutex()
+
+    @Volatile private var transport: McpTransport? = null
 
     /**
      * Whether the server is running.
      */
-    public val running: Boolean get() = isRunning
+    public val running: Boolean get() = transport != null
 
     /**
      * The endpoint clients connect to (e.g. `http://127.0.0.1:3000/mcp`), or null when not running.
@@ -64,7 +68,11 @@ public class EmbeddedMcpServer(
      * Starts the MCP server.
      */
     public suspend fun start(useAvailablePort: Boolean = false) {
-        if (isRunning) return
+        lifecycle.withLock { bind(useAvailablePort) }
+    }
+
+    private suspend fun bind(useAvailablePort: Boolean) {
+        if (running) return
         if (!config.enabled) return
 
         val dispatcher =
@@ -85,20 +93,17 @@ public class EmbeddedMcpServer(
         val candidate = createMcpTransport(binding, diagnostics) ?: return
         candidate.start { request -> dispatcher.handle(request) }
         transport = candidate
-
-        isRunning = true
     }
 
     /**
      * Stops the MCP server.
      */
     public suspend fun stop() {
-        if (!isRunning) return
-
-        transport?.stop()
-        transport = null
-
-        diagnostics.clear()
-        isRunning = false
+        lifecycle.withLock {
+            val active = transport ?: return
+            active.stop()
+            transport = null
+            diagnostics.clear()
+        }
     }
 }

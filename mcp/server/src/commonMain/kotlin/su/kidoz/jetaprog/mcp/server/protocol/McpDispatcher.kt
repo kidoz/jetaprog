@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.mcp.server.CapabilitiesConfig
 import su.kidoz.jetaprog.mcp.server.prompts.PromptsRegistry
 import su.kidoz.jetaprog.mcp.server.resources.ResourceContent
 import su.kidoz.jetaprog.mcp.server.resources.ResourcesManager
+import su.kidoz.jetaprog.mcp.server.tools.Tool
 import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
@@ -164,24 +165,7 @@ public class McpDispatcher(
     private fun toolsListResult(): JsonObject =
         buildJsonObject {
             putJsonArray("tools") {
-                tools.list().forEach { tool ->
-                    add(
-                        buildJsonObject {
-                            put("name", tool.name)
-                            put("description", tool.description)
-                            put("inputSchema", tool.inputSchema)
-                            tool.outputSchema?.let { put("outputSchema", it) }
-                            tool.annotations?.let { hints ->
-                                putJsonObject("annotations") {
-                                    hints.readOnlyHint?.let { put("readOnlyHint", it) }
-                                    hints.destructiveHint?.let { put("destructiveHint", it) }
-                                    hints.openWorldHint?.let { put("openWorldHint", it) }
-                                    hints.idempotentHint?.let { put("idempotentHint", it) }
-                                }
-                            }
-                        },
-                    )
-                }
+                tools.list().forEach { add(it.descriptor()) }
             }
         }
 
@@ -422,3 +406,19 @@ public class McpDispatcher(
             }
         }
 }
+
+internal fun Tool.descriptor(): JsonObject =
+    buildJsonObject {
+        put("name", name)
+        put("description", description)
+        put("inputSchema", inputSchema)
+        outputSchema?.let { put("outputSchema", it) }
+        annotations?.let { hints ->
+            putJsonObject("annotations") {
+                hints.readOnlyHint?.let { put("readOnlyHint", it) }
+                hints.destructiveHint?.let { put("destructiveHint", it) }
+                hints.openWorldHint?.let { put("openWorldHint", it) }
+                hints.idempotentHint?.let { put("idempotentHint", it) }
+            }
+        }
+    }

@@ -91,7 +91,27 @@ public data class SecurityConfig(
      * Browser requests are rejected separately: any `Origin` header is refused.
      */
     val rateLimiting: RateLimitingConfig = RateLimitingConfig(),
+    /** Resource budgets for individual HTTP calls. */
+    val limits: RequestLimits = RequestLimits(),
 )
+
+/** Bounds applied independently of the rolling rate limit. */
+@Serializable
+public data class RequestLimits(
+    /** Maximum UTF-8 request size, including the JSON envelope. */
+    val maxBodyBytes: Int = 2 * 1024 * 1024,
+    /** Maximum number of simultaneous body readers and handlers together. */
+    val maxConcurrent: Int = 8,
+    /** Maximum time to receive a request body. */
+    val readMillis: Long = 10_000,
+    /** Cooperative execution deadline, including approval time. */
+    val executionMillis: Long = 120_000,
+) {
+    init {
+        require(maxBodyBytes in 1 until Int.MAX_VALUE && maxConcurrent > 0)
+        require(readMillis > 0 && executionMillis > 0)
+    }
+}
 
 /**
  * Rate limiting configuration.

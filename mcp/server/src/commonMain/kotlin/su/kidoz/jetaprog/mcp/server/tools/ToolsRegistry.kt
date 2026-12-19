@@ -90,11 +90,28 @@ public class ToolsRegistry(
     private val allowed: (String) -> Boolean = { true },
 ) {
     private val tools = mutableMapOf<String, Tool>()
+    private var group: ReadOnlyGroup? = null
+
+    /**
+     * Optionally advertise selected read-only tools through one discovery and invocation tool.
+     * Membership never grants access. Native calls still work for clients with cached catalogs.
+     * Configure once before starting the server.
+     */
+    public fun groupReadOnly(
+        name: String,
+        members: Set<String>,
+        enabled: () -> Boolean,
+        recommend: () -> List<String>,
+    ) {
+        require(name !in tools && name !in members)
+        group = ReadOnlyGroup(name, members.toSet(), enabled, recommend)
+    }
 
     /**
      * Registers a tool.
      */
     public fun register(tool: Tool) {
+        require(tool.name != group?.name) { "Tool name reserved for read-only discovery" }
         tools[tool.name] = tool
     }
 
@@ -108,17 +125,25 @@ public class ToolsRegistry(
     /** Release all registered callbacks, including entries currently hidden by policy. */
     public fun clear() {
         tools.clear()
+        group = null
     }
 
     /**
      * Gets a tool by name.
      */
-    public fun get(name: String): Tool? = tools[name]?.takeIf { allowed(name) }
+    public fun get(name: String): Tool? {
+        if (name == group?.name) return list().find { it.name == name }
+        return tools[name]?.takeIf { allowed(name) }
+    }
 
     /**
-     * Lists all registered tools.
+     * Lists the tools advertised to clients under the current policy and discovery settings.
      */
-    public fun list(): List<Tool> = tools.values.filter { allowed(it.name) }
+    public fun list(): List<Tool> {
+        val available = tools.values.filter { allowed(it.name) }
+        val catalog = group ?: return available
+        return if (catalog.enabled() && allowed(catalog.name)) catalog.project(this, available) else available
+    }
 
     /**
      * Executes a tool.
