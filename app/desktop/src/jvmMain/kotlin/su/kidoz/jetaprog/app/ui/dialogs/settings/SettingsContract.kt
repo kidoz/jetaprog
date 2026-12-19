@@ -422,10 +422,11 @@ public sealed interface SettingsIntent : Intent {
         val preset: KeymapPreset?,
     ) : SettingsIntent
 
-    /** Replace one action's shortcut. */
+    /** Replace an action's primary shortcut and any alternatives at the selected scope. */
     public data class SetShortcut(
         val action: String,
         val spec: ShortcutSpec,
+        val additional: List<ShortcutSpec> = emptyList(),
     ) : SettingsIntent
 
     public data class ResetShortcut(

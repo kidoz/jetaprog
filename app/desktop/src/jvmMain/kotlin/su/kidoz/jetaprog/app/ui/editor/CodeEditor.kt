@@ -91,8 +91,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
+import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
@@ -206,6 +208,7 @@ public fun CodeEditor(
 ) {
     val palette = LocalIntelliJColors.current
     val bindings = editorBindings()
+    val keymap = LocalKeymapManager.current
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
     val viewports = rememberWorkspaceViewports()
     val uri = state.activeDocumentUri
@@ -902,7 +905,7 @@ public fun CodeEditor(
     val controls = debug?.breakpoints?.takeIf { preview == null }
     var markerMenu by remember(documentKey, preview) { mutableStateOf<Int?>(null) }
     var editCondition by remember(documentKey) { mutableStateOf(false) }
-    var breakpointHeld by remember(documentKey) { mutableStateOf(false) }
+    var breakpointHeld by remember(documentKey) { mutableStateOf<Key?>(null) }
 
     fun openMarkerMenu(line: Int) {
         editCondition = false
@@ -1636,7 +1639,7 @@ public fun CodeEditor(
                                     .onFocusChanged {
                                         if (textFieldFocused && !it.hasFocus) {
                                             focusGeneration++
-                                            breakpointHeld = false
+                                            breakpointHeld = null
                                             keys.focusLost()
                                         }
                                         textFieldFocused = it.hasFocus
@@ -1651,16 +1654,20 @@ public fun CodeEditor(
                                     }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
                                     .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
+                                        val action = keymap?.findAction(keyEvent) ?: bindings.findAction(keyEvent)
                                         if (controls != null && textFieldValue.composition == null) {
-                                            val binding = controls.shortcut
-                                            if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key == binding?.key) {
-                                                breakpointHeld = false
+                                            if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key == breakpointHeld) {
+                                                breakpointHeld = null
                                             }
-                                            if (keyEvent.type == KeyEventType.KeyDown &&
-                                                binding?.matches(keyEvent) == true
-                                            ) {
-                                                if (!breakpointHeld) controls.toggle(caretLine())
-                                                breakpointHeld = true
+                                            val toggle =
+                                                if (keymap != null) {
+                                                    action == RunActions.TOGGLE_BREAKPOINT
+                                                } else {
+                                                    controls.shortcut?.matches(keyEvent) == true
+                                                }
+                                            if (keyEvent.type == KeyEventType.KeyDown && toggle) {
+                                                if (breakpointHeld != keyEvent.key) controls.toggle(caretLine())
+                                                breakpointHeld = keyEvent.key
                                                 return@onPreviewKeyEvent true
                                             }
                                             if (keyEvent.opensContextMenu()) {
@@ -1689,7 +1696,6 @@ public fun CodeEditor(
                                             ctrlOrMeta && !keyEvent.isAltPressed && !keyEvent.isShiftPressed
 
                                         // Route shortcuts through the same preview check as the Edit menu.
-                                        val action = bindings.findAction(keyEvent)
                                         if (action == EditorActions.FIND || action == EditorActions.REPLACE) {
                                             val replace = action == EditorActions.REPLACE
                                             onIntent(EditorIntent.OpenFindBar(withReplace = replace))
@@ -1767,7 +1773,7 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            ctrlOrMeta && keyEvent.isShiftPressed &&
+                                            action == null && ctrlOrMeta && keyEvent.isShiftPressed &&
                                                 keyEvent.key == Key.LeftBracket -> {
                                                 expandedByDocument[documentKey] = emptySet()
                                                 dependencyFolds
@@ -1782,13 +1788,13 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            ctrlOrMeta && keyEvent.isShiftPressed &&
+                                            action == null && ctrlOrMeta && keyEvent.isShiftPressed &&
                                                 keyEvent.key == Key.RightBracket -> {
                                                 expandFolds(dependencyFolds.map { it.key }.toSet())
                                                 true
                                             }
 
-                                            plainCtrlOrMeta && keyEvent.key.isClipboardKey() -> {
+                                            action == null && plainCtrlOrMeta && keyEvent.key.isClipboardKey() -> {
                                                 clipboardCommand(keyEvent.key)
                                                 true
                                             }

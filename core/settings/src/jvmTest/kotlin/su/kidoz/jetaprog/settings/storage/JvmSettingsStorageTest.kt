@@ -39,6 +39,13 @@ class JvmSettingsStorageTest {
                         keymap =
                             KeymapSettings(
                                 preset = KeymapPreset.VS_CODE,
+                                additionalShortcuts =
+                                    mapOf(
+                                        "execution.run" to
+                                            listOf(
+                                                ShortcutSpec(75, ctrl = true, second = ShortcutSpec(82, ctrl = true)),
+                                            ),
+                                    ),
                                 customShortcuts =
                                     mapOf(
                                         "execution.run" to ShortcutSpec(keyCode = 82, shift = true),

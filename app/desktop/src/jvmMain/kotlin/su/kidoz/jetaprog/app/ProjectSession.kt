@@ -1414,12 +1414,6 @@ public class ProjectSession(
         event: KeyEvent,
         modalOpen: Boolean = false,
     ): Boolean {
-        // Resolved before anything returns early: the once-per-press rule in
-        // IdeActions has to see each held key's key-up as well.
-        val ideAction = ideActions.onKeyEvent(event)
-
-        if (modalOpen) return false
-
         // While a navigation popup is open it owns the keyboard.
         val navState = navigationViewModel.state.value
         val popupOpen =
@@ -1429,7 +1423,13 @@ public class ProjectSession(
                 navState.isUsagesPopupVisible ||
                 navState.isRecentFilesVisible ||
                 commandPaletteViewModel.state.value.isVisible
-        if (popupOpen) return false
+        if (modalOpen || popupOpen) {
+            keymapManager.sequence.reset()
+            if (event.type == KeyEventType.KeyUp) ideActions.onKeyEvent(event)
+            return false
+        }
+        if (keymapManager.sequence.preview(event, keymapManager.bindings.value)) return true
+        val ideAction = ideActions.onKeyEvent(event)
 
         if (event.type == KeyEventType.KeyDown &&
             keymapManager.findAction(event) == CommandActions.COMMAND_PALETTE
@@ -1897,6 +1897,7 @@ public class ProjectSession(
     }
 
     override fun dispose() {
+        keymapManager.sequence.reset()
         tests.dispose()
         packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()

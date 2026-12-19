@@ -54,15 +54,19 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.ShortcutSequence
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.OpenProjectDialog
 import su.kidoz.jetaprog.app.ui.PendingProjectDialog
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.rememberJetaProgIcon
 import su.kidoz.jetaprog.app.ui.debug.isWatchShortcut
 import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
@@ -159,12 +163,14 @@ private fun IdeWindow(
         icon = iconPainter,
         undecorated = customFrame,
         // Focused watches handle editing and reordering before global navigation shortcuts.
-        onPreviewKeyEvent = { !isWatchShortcut(it) && handleShortcut(it) },
+        onPreviewKeyEvent = {
+            (!isWatchShortcut(it) || app.keymapManager.sequence.pending.value != null) && handleShortcut(it)
+        },
         onKeyEvent = { isWatchShortcut(it) && handleShortcut(it) },
     ) {
         val focused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(focused) {
-            if (focused) projectWindow.markFocused()
+            if (focused) projectWindow.markFocused() else app.keymapManager.sequence.reset()
         }
 
         // Initialize the application (registers language providers, etc.)
@@ -218,6 +224,7 @@ private fun IdeWindow(
                                     MainScreen(projectWindow)
                                 }
                             }
+                            ShortcutHint(app.keymapManager)
                             // Edge/corner handles that resize the undecorated window.
                             if (customFrame && windowState.placement == WindowPlacement.Floating) {
                                 CompositionLocalProvider(
@@ -517,4 +524,26 @@ private fun Window.resizeWindow(
         h = MIN_WINDOW_HEIGHT
     }
     setBounds(x, y, w, h)
+}
+
+@Composable
+private fun BoxScope.ShortcutHint(manager: KeymapManager) {
+    val sequence = manager.sequence
+    val pending by sequence.pending.collectAsState()
+    val prefix = pending ?: return
+    LaunchedEffect(prefix) {
+        delay(ShortcutSequence.TIMEOUT_MS)
+        if (sequence.pending.value == prefix) sequence.reset()
+    }
+    Text(
+        "${prefix.first.toDisplayString(DefaultKeymap.isMac)}  ·  Press the second key or Esc to cancel",
+        color = LocalIntelliJColors.current.textPrimary,
+        fontSize = 12.sp,
+        modifier =
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(Spacing.lg.dp)
+                .popupChrome()
+                .padding(Spacing.sm.dp),
+    )
 }

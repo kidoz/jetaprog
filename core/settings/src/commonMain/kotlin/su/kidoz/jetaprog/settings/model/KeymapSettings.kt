@@ -21,6 +21,8 @@ public data class ShortcutSpec(
     val alt: Boolean = false,
     /** Whether Meta (Cmd on macOS, Win on Windows) is required. */
     val meta: Boolean = false,
+    /** Optional second key press. Only a single continuation is supported. */
+    val second: ShortcutSpec? = null,
 )
 
 /** Built-in desktop keymaps. The platform selects the appropriate modifier keys. */
@@ -48,10 +50,34 @@ public data class KeymapSettings(
     val customShortcuts: Map<String, ShortcutSpec> = emptyMap(),
     /** Null inherits from the lower settings scope, falling back to IntelliJ IDEA. */
     val preset: KeymapPreset? = null,
+    /** Ordered alternatives to each custom primary shortcut, stored separately for legacy settings. */
+    val additionalShortcuts: Map<String, List<ShortcutSpec>> = emptyMap(),
 ) {
     /** Resolve this scope on top of [parent], preserving unrelated bindings. */
     public fun resolve(parent: KeymapSettings): KeymapSettings =
-        KeymapSettings(parent.customShortcuts + customShortcuts, preset ?: parent.preset)
+        KeymapSettings(
+            parent.customShortcuts + customShortcuts,
+            preset ?: parent.preset,
+            // A workspace edit replaces the entire list for that action.
+            (parent.additionalShortcuts - customShortcuts.keys) +
+                additionalShortcuts.filterKeys { it in customShortcuts },
+        )
+
+    /** Replace a scope's complete binding list. An empty list restores inheritance. */
+    public fun withShortcuts(
+        action: String,
+        shortcuts: List<ShortcutSpec>,
+    ): KeymapSettings =
+        copy(
+            customShortcuts =
+                if (shortcuts.isEmpty()) customShortcuts - action else customShortcuts + (action to shortcuts.first()),
+            additionalShortcuts =
+                if (shortcuts.size > 1) {
+                    additionalShortcuts + (action to shortcuts.drop(1))
+                } else {
+                    additionalShortcuts - action
+                },
+        )
 
     public companion object {
         /**

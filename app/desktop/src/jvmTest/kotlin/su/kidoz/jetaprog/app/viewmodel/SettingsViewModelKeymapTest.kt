@@ -82,14 +82,21 @@ class SettingsViewModelKeymapTest {
             viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
             val first = KeyboardShortcut(Key.P, ctrl = true).toSpec()
             val second = KeyboardShortcut(Key.R, alt = true).toSpec()
-            viewModel.dispatch(SettingsIntent.SetShortcut(CommandActions.COMMAND_PALETTE, first))
+            val action = CommandActions.COMMAND_PALETTE
+            val alternative = first.copy(second = second)
+            viewModel.dispatch(SettingsIntent.SetShortcut(action, first, listOf(alternative)))
+            assertEquals(
+                listOf(alternative),
+                viewModel.state.value.effectiveSettings.keymap.additionalShortcuts[action],
+            )
             viewModel.dispatch(SettingsIntent.SetShortcut("navigation.rename", second))
 
             viewModel.dispatch(SettingsIntent.ResetShortcut(CommandActions.COMMAND_PALETTE))
 
-            val custom = viewModel.state.value.effectiveSettings.keymap.customShortcuts
-            assertFalse(custom.containsKey(CommandActions.COMMAND_PALETTE))
-            assertEquals(second, custom["navigation.rename"])
+            val restored = viewModel.state.value.effectiveSettings.keymap
+            assertFalse(restored.customShortcuts.containsKey(action))
+            assertTrue(restored.additionalShortcuts.isEmpty())
+            assertEquals(second, restored.customShortcuts["navigation.rename"])
             viewModel.dispose()
         }
 

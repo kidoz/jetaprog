@@ -44,10 +44,12 @@ public data class KeyboardShortcut(
      * Whether Meta (Cmd on macOS, Win on Windows) is required.
      */
     val meta: Boolean = false,
+    /** Optional second press of a two-step shortcut. */
+    val second: KeyboardShortcut? = null,
 ) {
     /** Match physical modifiers exactly. Double Shift is handled by the window's gesture tracker. */
     public fun matches(event: KeyEvent): Boolean =
-        key != Key.ShiftLeft && event.key == key &&
+        second == null && key != Key.ShiftLeft && event.key == key &&
             event.isShiftPressed == shift && event.isAltPressed == alt &&
             event.isCtrlPressed == ctrl && event.isMetaPressed == meta
 
@@ -68,6 +70,7 @@ public data class KeyboardShortcut(
                 if (meta) append("Win+")
             }
             append(key.toDisplayString())
+            second?.let { append(", ").append(it.toDisplayString(isMac)) }
         }
 }
 
@@ -596,62 +599,80 @@ internal class DoubleShiftGesture(
 /** One resolved snapshot for settings previews, labels and dispatch. Overrides take priority. */
 internal class ResolvedKeymap(
     val preset: KeymapPreset,
-    val custom: Map<String, KeyboardShortcut>,
-    mac: Boolean,
+    val custom: Map<String, List<KeyboardShortcut>>,
+    private val mac: Boolean,
 ) {
-    private val primary = preset.bindings(mac).mapValues { (action, chord) -> custom[action] ?: chord }
-    private val alternates = preset.alternates(mac)
-    private val owners =
-        buildMap {
-            // Unknown IDs from older settings must not steal a working shortcut.
-            custom.forEach { (action, chord) -> if (action in primary) putIfAbsent(chord, action) }
-            primary.forEach { (action, chord) -> putIfAbsent(chord, action) }
-            alternates.forEach { (action, chord) ->
-                if (action !in custom) putIfAbsent(chord, action)
-            }
-            if (preset == KeymapPreset.CLASSIC) {
-                // Classic accepted both Control and Command for primary shortcuts.
-                for ((chord, action) in toMap()) {
-                    if (action !in custom && chord.ctrl != chord.meta) {
-                        putIfAbsent(chord.copy(ctrl = chord.meta, meta = chord.ctrl), action)
-                    }
+    private val owners = linkedMapOf<KeyboardShortcut, String>()
+    private val prefixes = mutableSetOf<KeyboardShortcut>()
+
+    init {
+        val primary = preset.bindings(mac)
+        // Unknown IDs from older settings must not steal a working shortcut.
+        custom.forEach { (action, keys) -> if (action in primary) keys.forEach { claim(action, it) } }
+        primary.forEach { (action, key) -> if (action !in custom) claim(action, key) }
+        preset.alternates(mac).forEach { (action, key) -> if (action !in custom) claim(action, key) }
+        if (preset == KeymapPreset.CLASSIC) {
+            for ((key, action) in owners.toMap()) {
+                if (action !in custom && key.ctrl != key.meta) {
+                    claim(action, key.copy(ctrl = key.meta, meta = key.ctrl))
                 }
             }
         }
+    }
 
-    // A preset switch can bring a new default into conflict with an existing override.
-    // Keep that row editable, but never advertise a chord that will run another action.
-    val shortcuts = primary.filter { (action, chord) -> owners[chord] == action }
+    private fun claim(
+        action: String,
+        key: KeyboardShortcut,
+    ) {
+        val first = key.copy(second = null)
+        if (key in owners || first in owners || (key.second == null && first in prefixes)) return
+        owners[key] = action
+        if (key.second != null) prefixes.add(first)
+    }
+
+    private val byAction = owners.entries.groupBy({ it.value }, { it.key })
+    val shortcuts = byAction.mapValues { it.value.first() }
+
+    fun keys(action: String): List<KeyboardShortcut> = byAction[action].orEmpty()
 
     fun owner(chord: KeyboardShortcut): String? = owners[chord]
 
-    fun label(action: String): String? = shortcuts[action]?.toDisplayString(DefaultKeymap.isMac)
+    fun isPrefix(key: KeyboardShortcut): Boolean = key in prefixes
 
-    fun shortcutList(action: String): String {
-        val alternate = alternates[action]?.takeIf { owners[it] == action }
-        return listOfNotNull(label(action), alternate?.toDisplayString(DefaultKeymap.isMac))
-            .joinToString(" / ")
-            .ifEmpty { "Unassigned" }
-    }
+    // Two sequences may share their first press. A complete shortcut cannot also be a prefix.
+    fun conflict(
+        candidate: KeyboardShortcut,
+        replacing: KeyboardShortcut?,
+    ): String? =
+        owners.entries
+            .firstOrNull { (key, _) ->
+                key != replacing && key.copy(second = null) == candidate.copy(second = null) &&
+                    (key.second == null || candidate.second == null || key.second == candidate.second)
+            }?.value
 
-    fun findAction(event: KeyEvent): String? {
-        if (event.key == Key.ShiftLeft) return null
-        return owners[
-            KeyboardShortcut(
-                event.key,
-                event.isCtrlPressed,
-                event.isShiftPressed,
-                event.isAltPressed,
-                event.isMetaPressed,
-            ),
-        ]
-    }
+    fun label(action: String): String? = shortcuts[action]?.toDisplayString(mac)
+
+    fun shortcutList(action: String): String =
+        keys(action).joinToString(" / ") { it.toDisplayString(mac) }.ifEmpty { "Unassigned" }
+
+    fun findAction(event: KeyEvent): String? = if (event.key == Key.ShiftLeft) null else owner(event.stroke())
 }
+
+internal fun KeyEvent.stroke(): KeyboardShortcut =
+    KeyboardShortcut(key, isCtrlPressed, isShiftPressed, isAltPressed, isMetaPressed)
 
 internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap =
     ResolvedKeymap(
         preset ?: KeymapPreset.INTELLIJ,
-        customShortcuts.mapNotNull { (action, spec) -> spec.toKeyboardShortcut()?.let { action to it } }.toMap(),
+        customShortcuts
+            .mapNotNull { (action, spec) ->
+                val keys =
+                    (listOf(spec) + additionalShortcuts[action].orEmpty())
+                        .mapNotNull { it.toKeyboardShortcut() }
+                        .filter { it != doubleShift || action == NavigationActions.SEARCH_EVERYWHERE }
+                        .distinct()
+                if (keys.isEmpty()) null else action to keys
+            }.toMap(),
         mac,
     )
 
@@ -661,9 +682,10 @@ public class KeymapManager(
 ) {
     private val mutableBindings = MutableStateFlow(KeymapSettings.DEFAULT.resolveBindings(mac))
     internal val bindings = mutableBindings.asStateFlow()
+    internal val sequence = ShortcutSequence()
     private val mutableCustomShortcuts = MutableStateFlow(emptyMap<String, KeyboardShortcut>())
 
-    /** The current custom overrides, keyed by action id. */
+    /** Primary overrides by action ID. Use [getShortcuts] for all active bindings. */
     public val customShortcuts: StateFlow<Map<String, KeyboardShortcut>> = mutableCustomShortcuts.asStateFlow()
 
     /** Get the effective shortcut, excluding bindings claimed by another action. */
@@ -674,8 +696,20 @@ public class KeymapManager(
         action: String,
         shortcut: KeyboardShortcut,
     ) {
+        setShortcuts(action, listOf(shortcut))
+    }
+
+    /** All effective shortcuts for [action], primary first. */
+    public fun getShortcuts(action: String): List<KeyboardShortcut> = bindings.value.keys(action)
+
+    /** Replace the entire binding list or restore the preset when [shortcuts] is empty. */
+    public fun setShortcuts(
+        action: String,
+        shortcuts: List<KeyboardShortcut>,
+    ) {
+        if (shortcuts.isEmpty()) return removeCustomShortcut(action)
         val current = bindings.value
-        publish(ResolvedKeymap(current.preset, current.custom + (action to shortcut), mac))
+        publish(ResolvedKeymap(current.preset, current.custom + (action to shortcuts.distinct()), mac))
     }
 
     /** Restore the selected preset's bindings for the given action. */
@@ -692,18 +726,27 @@ public class KeymapManager(
     private fun publish(next: ResolvedKeymap) {
         val current = bindings.value
         if (current.preset == next.preset && current.custom == next.custom) return
+        sequence.reset()
         mutableBindings.value = next
-        mutableCustomShortcuts.value = next.custom
+        mutableCustomShortcuts.value = next.custom.mapValues { it.value.first() }
     }
 
     /** The persisted form of the active preset and overrides. */
     public fun toSettings(): KeymapSettings {
         val current = bindings.value
-        return KeymapSettings(current.custom.mapValues { it.value.toSpec() }, current.preset)
+        return KeymapSettings(
+            customShortcuts = current.custom.mapValues { it.value.first().toSpec() },
+            preset = current.preset,
+            additionalShortcuts =
+                current.custom.filterValues { it.size > 1 }.mapValues { (_, keys) ->
+                    keys.drop(1).map { it.toSpec() }
+                },
+        )
     }
 
     /** Resolve a key press to its action. */
-    public fun findAction(event: KeyEvent): String? = bindings.value.findAction(event)
+    public fun findAction(event: KeyEvent): String? =
+        sequence.completedAction(event) ?: bindings.value.findAction(event)
 
     /** Get all active primary shortcuts. */
     public fun getAllShortcuts(): Map<String, KeyboardShortcut> = bindings.value.shortcuts
@@ -715,14 +758,21 @@ public class KeymapManager(
 /**
  * Converts a shortcut into its persisted settings form.
  */
-public fun KeyboardShortcut.toSpec(): ShortcutSpec = ShortcutSpec(key.keyCode, ctrl, shift, alt, meta)
+public fun KeyboardShortcut.toSpec(): ShortcutSpec = ShortcutSpec(key.keyCode, ctrl, shift, alt, meta, second?.toSpec())
 
 /**
  * Rebuilds a shortcut from its persisted form, or null when the key code is
  * not one of the assignable keys.
  */
-public fun ShortcutSpec.toKeyboardShortcut(): KeyboardShortcut? =
-    ASSIGNABLE_KEYS.firstOrNull { it.keyCode == keyCode }?.let { KeyboardShortcut(it, ctrl, shift, alt, meta) }
+public fun ShortcutSpec.toKeyboardShortcut(): KeyboardShortcut? {
+    if (this == doubleShift.toSpec()) return doubleShift
+    val key = ASSIGNABLE_KEYS.firstOrNull { it.keyCode == keyCode } ?: return null
+    val continuation = second
+    if (continuation?.second != null) return null
+    val next = continuation?.toKeyboardShortcut()
+    if (continuation != null && (next == null || next == doubleShift || next.key == Key.Escape)) return null
+    return KeyboardShortcut(key, ctrl, shift, alt, meta, next)
+}
 
 /**
  * Keys a user shortcut may be bound to — the full set accepted by the

@@ -1,7 +1,10 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performKeyInput
@@ -23,6 +26,36 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class KeymapEditorUiTest {
+    @Test
+    fun editorSequenceTakesPriorityOverClipboardAndRetainsPrimaryBinding() =
+        runComposeUiTest {
+            val manager = KeymapManager(mac = false)
+            val shortcut = KeyboardShortcut(Key.K, ctrl = true, second = KeyboardShortcut(Key.C, ctrl = true))
+            manager.setShortcuts(EditorActions.FIND, manager.getShortcuts(EditorActions.FIND) + shortcut)
+            val requests = mutableListOf<EditorIntent>()
+            setContent {
+                JetaProgTheme {
+                    CompositionLocalProvider(LocalKeymapManager provides manager) {
+                        Box(Modifier.onPreviewKeyEvent { manager.sequence.preview(it, manager.bindings.value) }) {
+                            CodeEditor(
+                                state = EditorState(content = "hello"),
+                                onContentChange = {},
+                                onIntent = { if (it is EditorIntent.OpenFindBar) requests.add(it) },
+                            )
+                        }
+                    }
+                }
+            }
+            onNode(hasSetTextAction()).requestFocus().performKeyInput {
+                withKeyDown(Key.CtrlLeft) {
+                    pressKey(Key.K)
+                    pressKey(Key.C)
+                    pressKey(Key.F)
+                }
+            }
+            runOnIdle { assertEquals(2, requests.size) }
+        }
+
     @Test
     fun focusedEditorUsesAppliedPresetAndDropsReplacedKeys() =
         runComposeUiTest {

@@ -4,15 +4,32 @@
    **Workspace** for the current project.
 2. Select **IntelliJ IDEA** (default), **VS Code** or **JetaProg Classic**.
    The list previews your changes immediately. Classic uses JetaProg's previous layout.
-3. Filter by action name or shortcut. Select **Modify**, then press a key combination
-   or a function key. If another action uses that shortcut, choose a different one
-   or press **Esc** and rebind the other action first.
-4. Choose **Apply** to try your changes or **OK** to save and close Settings.
+3. Filter by action or shortcut. Select **Add** to keep the current shortcuts, or
+   **Modify** beside the one you want to replace. Press a key combination or function key.
+   For a sequence, check **Two steps** before pressing either combination.
+4. If a shortcut conflicts with an existing binding, press **Esc** and rebind the
+   conflicting action, or record a different shortcut.
+5. Choose **Apply** to try your changes or **OK** to save and close Settings.
 
-Custom shortcuts carry across presets. **Reset** removes an individual override at the
-selected scope. **Inherit** uses the parent scope's preset and retains your overrides.
-Workspace settings take precedence over user settings. If a custom shortcut takes a
+The first shortcut appears in menus. **Remove** deletes one of several shortcuts.
+Removing the first promotes the next one. **Reset** restores all inherited or preset
+shortcuts for that action.
+
+Custom shortcut lists carry across presets. **Inherit** uses the parent scope's
+preset and retains your overrides. A workspace edit replaces the entire shortcut
+list for that action at workspace scope. If a custom shortcut takes a
 key from a new preset, filter for **Unassigned** to find the action that needs a new key.
+
+## Two-step shortcuts
+
+For example, to add **Ctrl+K, Ctrl+C** to **Toggle Line Comment** on Windows or Linux,
+first rebind **Commit…** from **Ctrl+K**. Then choose **Add**, check **Two steps**,
+press **Ctrl+K**, release K and press **Ctrl+C**. Your original shortcut still works.
+
+Several sequences can start with the same combination. A single-step action cannot
+use that combination at the same time. During use, a prompt appears after the first
+step. Complete the shortcut within two seconds, or press **Esc** to cancel. An
+unrecognized second step cancels the sequence without running another command.
 
 ## IntelliJ IDEA defaults
 
