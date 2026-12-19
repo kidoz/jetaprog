@@ -683,7 +683,7 @@ internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac):
                         .mapNotNull { it.toKeyboardShortcut() }
                         .filter { it != doubleShift || action == NavigationActions.SEARCH_EVERYWHERE }
                         .distinct()
-                if (keys.isEmpty()) null else action to keys
+                if (keys.isEmpty() && specs.isNotEmpty()) null else action to keys
             }.toMap()
     return ResolvedKeymap(profile.base, custom, mac)
 }
@@ -742,7 +742,7 @@ public class KeymapManager(
         if (current.preset == next.preset && current.custom == next.custom) return
         sequence.reset()
         mutableBindings.value = next
-        mutableCustomShortcuts.value = next.custom.mapValues { it.value.first() }
+        mutableCustomShortcuts.value = next.custom.filterValues { it.isNotEmpty() }.mapValues { it.value.first() }
     }
 
     /** The persisted form of the active preset and overrides. */
@@ -756,7 +756,7 @@ public class KeymapManager(
             return settings.copy(profiles = settings.profiles + (name to selected.copy(shortcuts = keys)))
         }
         return settings.copy(
-            customShortcuts = current.custom.mapValues { it.value.first().toSpec() },
+            customShortcuts = current.custom.filterValues { it.isNotEmpty() }.mapValues { it.value.first().toSpec() },
             preset = current.preset,
             additionalShortcuts =
                 current.custom.filterValues { it.size > 1 }.mapValues { (_, keys) ->

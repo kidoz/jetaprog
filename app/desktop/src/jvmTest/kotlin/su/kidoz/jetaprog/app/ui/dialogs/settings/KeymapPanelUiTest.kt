@@ -53,6 +53,8 @@ class KeymapPanelUiTest {
         runComposeUiTest {
             val root = Files.createTempDirectory("keymap-controls")
             val path = root.resolve("layout.json")
+            val xml = root.resolve("layout.xml")
+            var selection = path
             val key = KeyboardShortcut(Key.F4).toSpec()
             var pending by mutableStateOf(KeymapSettings.DEFAULT.withShortcuts("editor.find", listOf(key)))
             try {
@@ -83,7 +85,7 @@ class KeymapPanelUiTest {
                                             }
                                         }
                                 },
-                                chooseFile = { path },
+                                chooseFile = { if (it?.endsWith(".xml") == true) xml else selection },
                             )
                         }
                     }
@@ -92,11 +94,16 @@ class KeymapPanelUiTest {
                 onNode(hasSetTextAction()).assertIsFocused().performTextReplacement("Laptop")
                 onNodeWithText("Create").performClick()
                 runOnIdle { assertEquals(listOf(key), pending.snapshot().shortcuts["editor.find"]) }
-                onNodeWithText("Export…").performClick()
+                onNodeWithText("Export JSON…").performClick()
                 waitUntil(timeoutMillis = 10_000) {
                     onAllNodesWithText("Exported layout.json").fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals("Laptop", KeymapFile.read(path).name)
+                onNodeWithText("Export XML…").performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithText("Exported layout.xml").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals("Laptop", KeymapFile.read(xml).name)
                 onNodeWithText("New").performClick()
                 onNode(hasSetTextAction()).performTextReplacement("laptop")
                 onNodeWithText("Create").assertIsNotEnabled()
@@ -118,6 +125,18 @@ class KeymapPanelUiTest {
                 onNodeWithText("Delete…").performClick()
                 onNodeWithText("Delete").performClick()
                 runOnIdle { assertEquals(setOf("Laptop", "Clean"), pending.profiles.keys) }
+                selection = xml
+                val plugin = """<action id="MissingPlugin"/>"""
+                Files.writeString(xml, Files.readString(xml).replace("</keymap>", "$plugin</keymap>"))
+                onNodeWithText("Import…").performClick()
+                waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Import").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Skipped unsupported actions (1).").assertIsDisplayed()
+                onRoot().saveUiArtifacts("keymap-import-xml")
+                onNodeWithText("Import").performClick()
+                runOnIdle {
+                    assertEquals("Laptop 2", pending.activeProfile)
+                    assertEquals(listOf(key), pending.snapshot().shortcuts["editor.find"])
+                }
             } finally {
                 root.toFile().deleteRecursively()
             }

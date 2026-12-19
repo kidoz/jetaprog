@@ -43,7 +43,7 @@ public enum class KeymapPreset {
 public data class KeymapProfile(
     /** Built-in layout for all actions without overrides. */
     val base: KeymapPreset,
-    /** Per-action shortcuts, with the primary binding first. */
+    /** Primary shortcut first. An empty list disables all inherited bindings for that action. */
     val shortcuts: Map<String, List<ShortcutSpec>> = emptyMap(),
 )
 

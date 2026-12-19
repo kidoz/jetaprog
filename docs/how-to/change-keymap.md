@@ -38,16 +38,30 @@ preset that no longer follows changes to the user preset.
 
 ## Share a keymap
 
-Choose **Export…** to save the currently displayed preset as a JetaProg JSON
-file. This writes immediately, even if you have unsaved edits. The file contains
-the preset name, built-in layout and overrides. On another operating system,
-the base layout adapts to that platform and custom shortcuts retain their physical
-modifiers.
+Choose **Import…** and select a JetaProg JSON or IntelliJ IDEA XML file up to
+1 MiB. Review the suggested name, base layout and any skipped items. Select
+**Import**, then **Apply**. Existing names get a numbered suggestion to preserve
+the original. Conflicting custom shortcuts must be resolved in the source file.
 
-Choose **Import…**, select the JSON file, review the name and base layout, then
-select **Import** and **Apply**. Existing names get a numbered suggestion so the
-original stays intact. The importer accepts JetaProg keymap files up to 1 MiB.
-It rejects invalid shortcuts, conflicts between overrides and unsupported actions.
+Both export buttons write the displayed preset immediately, including pending edits.
+
+- **Export JSON…** saves the name, built-in layout and all overrides, including
+  JetaProg-specific actions. Use this format to transfer a preset between JetaProg
+  installations. The base layout adapts to the operating system and custom
+  shortcuts retain their physical modifiers.
+- **Export XML…** writes IntelliJ IDEA keymap changes relative to the current
+  platform’s IntelliJ layout. VS Code and Classic bindings are converted to
+  changes against that same layout. Copy the file to the `keymaps` directory in
+  the [IntelliJ IDEA configuration directory](https://www.jetbrains.com/help/idea/configuring-keyboard-and-mouse-shortcuts.html)
+  and select the preset in **Settings → Keymap**.
+
+XML supports 60 shared actions, multiple shortcuts per action, two-step shortcuts
+and Double Shift for Search Everywhere. An empty action removes all its inherited
+shortcuts. Use **Reset** to restore them. JetaProg skips unknown actions, mouse
+gestures and unsupported keys during import, and reports skipped items in the
+preview. If every shortcut on an action is unsupported, the inherited keys stay
+in place. Unknown parent layouts fall back to IntelliJ IDEA. XML export reports
+omitted JetaProg-only overrides.
 
 ## Two-step shortcuts
 

@@ -62,6 +62,7 @@ private data class Draft(
     val mode: Mode,
     val name: String,
     val profile: KeymapProfile,
+    val notices: List<String> = emptyList(),
 )
 
 private fun Set<String>.availableName(original: String): String =
@@ -92,24 +93,26 @@ internal fun KeymapPresetControls(
     var exported by remember(settings) { mutableStateOf<String?>(null) }
 
     fun transfer(
-        importing: Boolean,
+        extension: String? = null,
         existing: Path? = null,
     ) {
         replace = null
         error = null
         exported = null
-        val path = existing ?: chooseFile(if (importing) null else resolved.label) ?: return
+        val importing = existing == null && extension == null
+        val path = existing ?: chooseFile(extension?.let { "${resolved.label}.$it" }) ?: return
+        val notices = mutableListOf<String>()
         busy = true
         scope.launch {
             try {
                 if (importing) {
-                    val file = withContext(Dispatchers.IO) { KeymapFile.read(path) }
-                    draft = Draft(Mode.IMPORT, reserved.availableName(file.name.trim()), file.profile)
+                    val file = withContext(Dispatchers.IO) { KeymapFile.read(path, notices::add) }
+                    draft = Draft(Mode.IMPORT, reserved.availableName(file.name.trim()), file.profile, notices)
                 } else {
                     withContext(Dispatchers.IO) {
-                        KeymapFile(resolved.label, current).write(path, replace = existing != null)
+                        KeymapFile(resolved.label, current).write(path, replace = existing != null, warn = notices::add)
                     }
-                    exported = "Exported ${path.fileName}"
+                    exported = (listOf("Exported ${path.fileName}") + notices).joinToString(" · ")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -178,7 +181,7 @@ internal fun KeymapPresetControls(
 
         destination != null -> {
             ConfirmAction("Replace “${destination.fileName}”?", "Replace", { replace = null }) {
-                transfer(importing = false, existing = destination)
+                transfer(existing = destination)
             }
         }
 
@@ -192,8 +195,9 @@ internal fun KeymapPresetControls(
                 IntelliJButton("Duplicate", {
                     draft = Draft(Mode.COPY, reserved.availableName("${resolved.label} copy"), current)
                 }, enabled = !busy)
-                IntelliJButton("Import…", { transfer(importing = true) }, enabled = !busy)
-                IntelliJButton("Export…", { transfer(importing = false) }, enabled = !busy)
+                IntelliJButton("Import…", { transfer() }, enabled = !busy)
+                IntelliJButton("Export JSON…", { transfer("json") }, enabled = !busy)
+                IntelliJButton("Export XML…", { transfer("xml") }, enabled = !busy)
                 if (local != null) IntelliJButton("Delete…", { deleting = true }, enabled = !busy)
             }
             error?.let { Text(it, color = colors.error, fontSize = 12.sp, maxLines = 2) }
@@ -230,6 +234,9 @@ private fun ProfileForm(
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 12.sp,
         )
+        if (draft.notices.isNotEmpty()) {
+            Text(draft.notices.joinToString(" "), color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
+        }
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -294,10 +301,19 @@ private fun chooseKeymapFile(name: String?): Path? {
     val title = if (importing) "Import Keymap" else "Export Keymap"
     val dialog = FileDialog(null as Frame?, title, if (importing) FileDialog.LOAD else FileDialog.SAVE)
     return try {
-        if (name != null) dialog.file = name.replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + ".json"
-        dialog.setFilenameFilter { _, file -> file.endsWith(".json", ignoreCase = true) }
+        val suffix = name?.let { "." + it.substringAfterLast('.') }
+        if (name != null) dialog.file = name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + suffix
+        dialog.setFilenameFilter { _, file ->
+            val allowed = if (suffix == null) listOf(".json", ".xml") else listOf(suffix)
+            allowed.any { file.endsWith(it, ignoreCase = true) }
+        }
         dialog.isVisible = true
-        dialog.files.firstOrNull()?.toPath()
+        val path = dialog.files.firstOrNull()?.toPath() ?: return null
+        if (suffix == null || path.fileName.toString().endsWith(suffix, ignoreCase = true)) {
+            path
+        } else {
+            path.resolveSibling("${path.fileName}$suffix")
+        }
     } finally {
         dialog.dispose()
     }

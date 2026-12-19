@@ -25,9 +25,15 @@ internal data class KeymapFile(
     fun write(
         destination: Path,
         replace: Boolean = false,
+        warn: (String) -> Unit = {},
     ) {
-        validate()
-        val data = format.encodeToString(this).encodeToByteArray()
+        val keys = validate()
+        val data =
+            if (destination.isXml()) {
+                IdeaKeymapXml.encode(name, profile.base, keys, warn)
+            } else {
+                format.encodeToString(this).encodeToByteArray()
+            }
         require(data.size <= MAX_FILE_BYTES) { "The preset exceeds 1 MiB." }
         val temporary = Files.createTempFile(destination.toAbsolutePath().parent, ".keymap-", ".tmp")
         try {
@@ -42,13 +48,12 @@ internal data class KeymapFile(
         }
     }
 
-    private fun validate() {
+    private fun validate(): Map<String, List<KeyboardShortcut>> {
         require(version == FORMAT_VERSION) { "Unsupported keymap version $version." }
         require(name.isNotBlank() && name.none { it.isISOControl() }) { "Invalid preset name." }
         val keys =
             profile.shortcuts.mapValues { (action, specs) ->
                 val label = requireNotNull(ACTION_DISPLAY_NAMES[action]) { "Unknown action: $action" }
-                require(specs.isNotEmpty()) { "No shortcuts for $label." }
                 specs.map { spec ->
                     val shortcut = requireNotNull(spec.toKeyboardShortcut()) { "Invalid shortcut for $label." }
                     require(shortcut.validStart(action)) { "Invalid first key for $label." }
@@ -60,26 +65,34 @@ internal data class KeymapFile(
         keys.forEach { (action, shortcuts) ->
             require(resolved.keys(action) == shortcuts) { "Conflicting shortcuts for ${ACTION_DISPLAY_NAMES[action]}." }
         }
+        return keys
     }
 
     companion object {
-        fun read(path: Path): KeymapFile {
-            require(Files.isRegularFile(path)) { "Choose a keymap JSON file." }
+        fun read(
+            path: Path,
+            warn: (String) -> Unit = {},
+        ): KeymapFile {
+            require(Files.isRegularFile(path)) { "Choose a JSON or XML keymap file." }
             val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_FILE_BYTES + 1) }
             require(bytes.size <= MAX_FILE_BYTES) { "The preset exceeds 1 MiB." }
-            val file =
-                try {
-                    format.decodeFromString<KeymapFile>(bytes.decodeToString(throwOnInvalidSequence = true))
-                } catch (error: SerializationException) {
-                    throw IllegalArgumentException("Invalid JetaProg keymap JSON.", error)
-                }
+            val file = if (path.isXml()) IdeaKeymapXml.decode(bytes, warn) else decodeJson(bytes)
             file.validate()
             return file
         }
+
+        private fun decodeJson(bytes: ByteArray): KeymapFile =
+            try {
+                format.decodeFromString<KeymapFile>(bytes.decodeToString(throwOnInvalidSequence = true))
+            } catch (error: SerializationException) {
+                throw IllegalArgumentException("Invalid JetaProg keymap JSON.", error)
+            }
     }
 }
 
-private fun KeyboardShortcut.validStart(action: String): Boolean =
+private fun Path.isXml(): Boolean = fileName.toString().endsWith(".xml", ignoreCase = true)
+
+internal fun KeyboardShortcut.validStart(action: String): Boolean =
     if (this == doubleShift) {
         action == NavigationActions.SEARCH_EVERYWHERE
     } else {
