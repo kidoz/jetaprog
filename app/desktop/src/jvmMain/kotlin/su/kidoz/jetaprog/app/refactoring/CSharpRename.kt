@@ -79,7 +79,7 @@ internal suspend fun prepareCSharpRename(
     }
 }
 
-private class SourceLines(
+internal class SourceLines(
     private val source: String,
 ) {
     private val starts =

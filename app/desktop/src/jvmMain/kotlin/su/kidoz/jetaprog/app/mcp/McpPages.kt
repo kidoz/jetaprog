@@ -1,16 +1,21 @@
 package su.kidoz.jetaprog.app.mcp
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import java.security.MessageDigest
 
 internal const val PREVIEW_BYTES = 32 * 1024
-private const val PAGE_ROWS = 200
+internal const val COMPACT_BYTES = 4 * 1024
+internal const val PAGE_ROWS = 200
+internal const val COMPACT_ROWS = 20
 
 internal fun JsonObjectBuilder.pageFields() {
     putJsonObject("cursor") {
@@ -35,10 +40,14 @@ internal fun structured(
 internal class McpPage(
     scope: String,
     private val cursor: String?,
+    compact: Boolean,
 ) {
+    private val rowLimit = if (compact) COMPACT_ROWS else PAGE_ROWS
+    private val byteLimit = if (compact) COMPACT_BYTES else PREVIEW_BYTES
     private val digest = MessageDigest.getInstance("SHA-256")
     private val start = cursor?.substringBefore(':')?.toIntOrNull() ?: 0
     private val lines = mutableListOf<String>()
+    private val locations = mutableListOf<JsonObject>()
     private var bytes = 0
     private var total = 0
     private var clipped = false
@@ -54,23 +63,30 @@ internal class McpPage(
         digest.update(data)
     }
 
-    fun add(row: String) {
+    fun add(
+        row: String,
+        alreadyClipped: Boolean = false,
+        location: (() -> JsonObject)? = null,
+    ) {
         revision(row)
         if (total++ < start || full) return
-        val preview = row.bytePreview(PREVIEW_BYTES)
+        val preview = row.bytePreview(byteLimit)
         val size = preview.encodeToByteArray().size + if (lines.isEmpty()) 0 else 1
-        if (lines.size == PAGE_ROWS || bytes + size > PREVIEW_BYTES) {
+        if (lines.size == rowLimit || bytes + size > byteLimit) {
             full = true
             return
         }
         bytes += size
         lines += preview
-        if (preview != row) clipped = true
+        if (alreadyClipped || preview != row) clipped = true
+        if (location != null && preview == row) locations += location()
     }
 
     fun finish(
         empty: String,
         skipped: Int = 0,
+        changes: Boolean = false,
+        checkpoint: (() -> String)? = null,
     ): ToolResult {
         revision(skipped.toString())
         val hash = digest.digest().toHexString()
@@ -79,9 +95,25 @@ internal class McpPage(
         }
         val end = start + lines.size
         val next = if (end < total) "$end:$hash" else null
+        val completed = if (next == null) checkpoint?.invoke() else null
         val result =
             buildJsonObject {
-                put("text", lines.joinToString("\n"))
+                when {
+                    changes -> {
+                        putJsonArray("added") { lines.filter { it.startsWith("+ ") }.forEach { add(it.drop(2)) } }
+                        putJsonArray("removed") { lines.filter { it.startsWith("- ") }.forEach { add(it.drop(2)) } }
+                    }
+
+                    checkpoint != null -> {
+                        putJsonArray("entries") { lines.forEach { add(it) } }
+                    }
+
+                    else -> {
+                        put("text", lines.joinToString("\n"))
+                    }
+                }
+                completed?.let { put("revision", it) }
+                if (locations.isNotEmpty()) put("locations", JsonArray(locations))
                 put("total", total)
                 put("skippedFiles", skipped)
                 put("clipped", clipped)
@@ -93,6 +125,7 @@ internal class McpPage(
                 if (skipped > 0) append("\nIncomplete coverage. Skipped $skipped files.")
                 if (clipped) append("\nLong preview clipped.")
                 next?.let { append("\nnextCursor: $it") }
+                completed?.let { append("\nrevision: $it") }
             }
         return structured(result, message)
     }

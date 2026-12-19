@@ -22,8 +22,13 @@ import kotlin.test.assertTrue
 /** Opt-in CLI discovery checks with disposable homes, no project and no model calls. */
 class McpClientsLiveTest {
     @Test
-    fun codexListsIdeToolsAndResources() =
-        checkClient { server, home ->
+    fun codexListsIdeToolsAndResources() = checkCodex(false)
+
+    @Test
+    fun codexListsCompactCatalog() = checkCodex(true)
+
+    private fun checkCodex(compact: Boolean) =
+        checkClient(compact) { server, home ->
             home.resolve("config.toml").writeText(
                 """
                 [mcp_servers.jeta]
@@ -108,22 +113,24 @@ class McpClientsLiveTest {
             assertTrue(cli("list").lineSequence().any { "jeta:" in it && "Connected" in it })
         }
 
-    private fun checkClient(check: suspend (EmbeddedMcpServer, File) -> Unit) =
-        runBlocking {
-            val server = newProjectMcpServer(0)
-            val home = Files.createTempDirectory("mcp-client").toFile()
-            try {
-                registerIdeTools(server, JvmFileSystem(), { null })
-                server.start()
-                check(server, home)
-                val history = server.diagnostics.history.value
-                assertTrue(history.any { it.operation == "initialize" || it.operation == "server/discover" })
-                assertTrue(history.none { it.failed }, history.toString())
-            } finally {
-                server.stop()
-                home.deleteRecursively()
-            }
+    private fun checkClient(
+        compact: Boolean = false,
+        check: suspend (EmbeddedMcpServer, File) -> Unit,
+    ) = runBlocking {
+        val server = newProjectMcpServer(0)
+        val home = Files.createTempDirectory("mcp-client").toFile()
+        try {
+            registerIdeTools(server, JvmFileSystem(), { null }, compact = { compact })
+            server.start()
+            check(server, home)
+            val history = server.diagnostics.history.value
+            assertTrue(history.any { it.operation == "initialize" || it.operation == "server/discover" })
+            assertTrue(history.none { it.failed }, history.toString())
+        } finally {
+            server.stop()
+            home.deleteRecursively()
         }
+    }
 
     private fun isolated(
         home: File,

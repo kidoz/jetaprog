@@ -142,11 +142,61 @@ and workspace diagnostics have no comparable response budget.
    Enforce the selected policy on direct calls and resource reads too.
    Hints and hidden list entries cannot enforce access.
 
-#### Measured catalog size
+#### Compact discovery measurements
+
+With all operations enabled, the desktop server now offers two discovery
+modes. `McpCompactTest` compares the serialized `tools/list` responses,
+checks every deferred schema against the original and verifies that the
+compact catalog stays below half the original size in bytes.
+
+| Mode | Advertised entries | UTF-8 bytes | Tokens with `o200k_base` |
+| --- | ---: | ---: | ---: |
+| Full (default) | 23 | 14,060 | 3,121 |
+| Compact | 10 | 6,037 | 1,335 |
+
+The input was `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`. Count the
+entire single-line JSON response with `tiktoken.get_encoding("o200k_base").encode(response)`
+and take the length. The 57% reduction applies to the initial payload.
+Client preprocessing, follow-up schema requests and pagination affect
+actual model usage. See the [compact mode guide](../../how-to/mcp.md#reduce-the-initial-tool-catalog).
+
+#### Incremental diagnostic responses
+
+`McpChangesTest` sends JSON-RPC requests through the dispatcher for 100
+synthetic diagnostics, then repeats the query through compact `inspect`.
+The initial tracked snapshot used 18,148 UTF-8 bytes. An unchanged poll
+used 287 bytes. Removing one diagnostic produced a 456-byte response.
+These sizes include both text and structured content. The test keeps the
+same revision across the mode switch and checks that unchanged findings
+are absent. The [polling guide](../../how-to/mcp.md#poll-diagnostics-and-git-status-for-changes)
+covers pagination, expiry and Git status.
+
+#### Incremental file reads
+
+`McpEndpointTest` reads a 400-line UTF-8 file through the authenticated
+loopback HTTP endpoint. The initial tracked `read_file` response measured
+8,736 bytes, an unchanged poll measured 716 bytes and replacing line 250
+produced an 839-byte response. These are JSON-RPC response bodies including
+both text and structured content. The server reads and hashes the current
+source on each poll. The savings apply to the response sent to the client.
+See [file synchronization](../../how-to/mcp.md#keep-a-local-copy-of-a-file-in-sync)
+for edit ordering, continuation and recovery.
+
+#### Targeted file writes
+
+`McpFilePatchTest` compares serialized `write_file` requests for replacing
+line 5,000 in a synthetic 10,000-line file. Both requests specify the same
+base hash and produce the same intended text. The complete replacement
+body measured 209,090 UTF-8 bytes. The [line patch](../../how-to/mcp.md#apply-a-line-patch)
+body measured 259 bytes. The test sends the patch over authenticated HTTP,
+checks that the review omits unrelated lines, verifies the saved file and
+returned hash, and confirms that replaying the old request fails.
+
+#### Original 15-tool measurements
 
 | Catalog | Tools | UTF-8 bytes | Reduction |
 | --- | ---: | ---: | ---: |
-| Current desktop | 15 | 6,379 | — |
+| Original desktop | 15 | 6,379 | — |
 | Inspection plus Java previews | 11 | 4,982 | 22% |
 | Inspection only | 8 | 2,062 | 68% |
 

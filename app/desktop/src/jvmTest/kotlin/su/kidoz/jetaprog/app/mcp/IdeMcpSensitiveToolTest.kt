@@ -52,7 +52,7 @@ class IdeMcpSensitiveToolTest {
                         },
                     )
                 assertEquals(ToolResult.Error("The user denied: Write A.kt"), write)
-                coVerify(exactly = 0) { fileSystem.writeReviewedText(any(), any(), any()) }
+                coVerify(exactly = 0) { fileSystem.writeReviewedText(any(), any(), any(), any()) }
 
                 val option =
                     tools.execute(

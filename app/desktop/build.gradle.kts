@@ -103,6 +103,7 @@ tasks.named<Test>("jvmTest") {
     exclude(
         "**/AgentRecoveryLiveTest*",
         "**/McpClientsLiveTest*",
+        "**/McpSemanticLiveTest*",
         "**/PluginStartupBenchmark*",
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
@@ -117,6 +118,7 @@ tasks.named<Test>("jvmTest") {
 val externalChecks =
     mapOf(
         "mcpClientsTest" to "McpClientsLiveTest",
+        "mcpSemanticTest" to "McpSemanticLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
@@ -129,6 +131,7 @@ externalChecks.forEach { (task, suite) ->
         group = "verification"
         description =
             when (task) {
+                "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
                 "clangdTest" -> "Exercises C and C++ projects with CMake, Meson, clangd and clang-format."

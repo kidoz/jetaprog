@@ -266,6 +266,8 @@ public data class HierarchyNode(
      * Whether this node can be expanded (has potential children).
      */
     val canExpand: Boolean = false,
+    /** True for the parent side of a type hierarchy. */
+    val isSupertype: Boolean = false,
 )
 
 /**

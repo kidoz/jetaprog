@@ -120,6 +120,15 @@ public data class TextDocumentClientCapabilities(
     /** Static document diagnostic support for servers that require pull requests. */
     val diagnostic: DiagnosticClientCapabilities? = null,
     val rename: RenameClientCapabilities? = null,
+    val callHierarchy: HierarchyClientCapabilities? = null,
+    val typeHierarchy: HierarchyClientCapabilities? = null,
+    val implementation: DefinitionClientCapabilities? = null,
+)
+
+/** Static hierarchy registration for editor navigation. */
+@Serializable
+public data class HierarchyClientCapabilities(
+    val dynamicRegistration: Boolean = false,
 )
 
 /** Request the symbol range before showing a rename dialog. */
@@ -324,6 +333,12 @@ public data class ServerCapabilities(
     val documentRangeFormattingProvider: Boolean? = null,
     @Serializable(with = LspCapabilitySerializer::class)
     val renameProvider: Boolean? = null,
+    @Serializable(with = LspCapabilitySerializer::class)
+    val callHierarchyProvider: Boolean? = null,
+    @Serializable(with = LspCapabilitySerializer::class)
+    val typeHierarchyProvider: Boolean? = null,
+    @Serializable(with = LspCapabilitySerializer::class)
+    val implementationProvider: Boolean? = null,
     @Serializable(with = LspCapabilitySerializer::class)
     val workspaceSymbolProvider: Boolean? = null,
     val semanticTokensProvider: SemanticTokensOptions? = null,

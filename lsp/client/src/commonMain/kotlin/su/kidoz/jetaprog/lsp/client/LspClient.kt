@@ -26,6 +26,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditParams
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditResult
+import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
+import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CancelParams
 import su.kidoz.jetaprog.lsp.protocol.ClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CodeActionClientCapabilities
@@ -47,6 +49,8 @@ import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.HierarchyClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.HoverClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.InitializeParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeResult
@@ -54,6 +58,9 @@ import su.kidoz.jetaprog.lsp.protocol.JsonRpcMessage
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcResponse
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyIncomingCall
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyItem
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyOutgoingCall
 import su.kidoz.jetaprog.lsp.protocol.LspCodeAction
 import su.kidoz.jetaprog.lsp.protocol.LspCodeActionKind
 import su.kidoz.jetaprog.lsp.protocol.LspCompletionItem
@@ -70,6 +77,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSignatureHelp
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
+import su.kidoz.jetaprog.lsp.protocol.LspTypeHierarchyItem
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceSymbolResultSerializer
 import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsClientCapabilities
@@ -91,6 +99,8 @@ import su.kidoz.jetaprog.lsp.protocol.SignatureHelpParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentPositionParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentSyncClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySubtypesParams
+import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySupertypesParams
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceDiagnosticsCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceEditClientCapabilities
@@ -140,7 +150,7 @@ public class LspClient(
     private val transport: LspTransport,
     private val config: LspClientConfig,
     context: CoroutineContext = Dispatchers.Default,
-) {
+) : HierarchyProvider {
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -282,6 +292,9 @@ public class LspClient(
                         DefinitionClientCapabilities(
                             linkSupport = true,
                         ),
+                    implementation = DefinitionClientCapabilities(linkSupport = true),
+                    callHierarchy = HierarchyClientCapabilities(),
+                    typeHierarchy = HierarchyClientCapabilities(),
                     references = ReferenceClientCapabilities(),
                     rename = RenameClientCapabilities(prepareSupport = true),
                     documentSymbol =
@@ -717,6 +730,58 @@ public class LspClient(
             TextDocumentPositionParams.serializer(),
             LspLocationsResultSerializer,
         )
+
+    override suspend fun prepareCallHierarchy(params: TextDocumentPositionParams): List<LspCallHierarchyItem> =
+        sendRequest(
+            LspMethod.CALL_HIERARCHY_PREPARE,
+            params,
+            TextDocumentPositionParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspCallHierarchyItem.serializer()),
+        ).orEmpty()
+
+    override suspend fun callHierarchyIncomingCalls(
+        params: CallHierarchyIncomingCallsParams,
+    ): List<LspCallHierarchyIncomingCall> =
+        sendRequest(
+            LspMethod.CALL_HIERARCHY_INCOMING,
+            params,
+            CallHierarchyIncomingCallsParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspCallHierarchyIncomingCall.serializer()),
+        ).orEmpty()
+
+    override suspend fun callHierarchyOutgoingCalls(
+        params: CallHierarchyOutgoingCallsParams,
+    ): List<LspCallHierarchyOutgoingCall> =
+        sendRequest(
+            LspMethod.CALL_HIERARCHY_OUTGOING,
+            params,
+            CallHierarchyOutgoingCallsParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspCallHierarchyOutgoingCall.serializer()),
+        ).orEmpty()
+
+    override suspend fun prepareTypeHierarchy(params: TextDocumentPositionParams): List<LspTypeHierarchyItem> =
+        sendRequest(
+            LspMethod.TYPE_HIERARCHY_PREPARE,
+            params,
+            TextDocumentPositionParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspTypeHierarchyItem.serializer()),
+        ).orEmpty()
+
+    override suspend fun typeHierarchySupertypes(params: TypeHierarchySupertypesParams): List<LspTypeHierarchyItem> =
+        sendRequest(
+            LspMethod.TYPE_HIERARCHY_SUPERTYPES,
+            params,
+            TypeHierarchySupertypesParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspTypeHierarchyItem.serializer()),
+        ).orEmpty()
+
+    override suspend fun typeHierarchySubtypes(params: TypeHierarchySubtypesParams): List<LspTypeHierarchyItem> =
+        sendRequest(
+            LspMethod.TYPE_HIERARCHY_SUBTYPES,
+            params,
+            TypeHierarchySubtypesParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspTypeHierarchyItem.serializer()),
+        ).orEmpty()
 
     /**
      * Request implementation locations for an interface/abstract method.

@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.platform.filesystem
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Mutex
@@ -59,12 +61,15 @@ public class JvmFileSystem(
         path: String,
         content: ByteArray,
     ): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val p = Paths.get(path)
-                p.parent?.let { Files.createDirectories(it) }
-                Files.write(p, content)
-                Unit
+        writeLock(path).withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val p = Paths.get(path)
+                    p.parent?.let { Files.createDirectories(it) }
+                    currentCoroutineContext().ensureActive()
+                    Files.write(p, content)
+                    Unit
+                }
             }
         }
 
@@ -84,19 +89,39 @@ public class JvmFileSystem(
         expected: String,
     ): Result<Boolean> = writeText(path, content, "UTF-8", expected)
 
-    private val reviewLock = Mutex()
+    // Bound lock storage and coordinate editor and MCP saves even across filesystem instances.
+    private companion object {
+        val writes = Array(64) { Mutex() }
+
+        fun writeLock(path: String): Mutex {
+            // Invalid paths still go through the normal Result failure path inside the lock.
+            val key =
+                runCatching {
+                    Paths
+                        .get(path)
+                        .toAbsolutePath()
+                        .normalize()
+                        .hashCode()
+                }.getOrDefault(0)
+            return writes[Math.floorMod(key, writes.size)]
+        }
+    }
 
     override suspend fun writeReviewedText(
         path: String,
         content: String,
         expected: String?,
-    ): Result<Boolean> =
-        reviewLock.withLock {
-            if (expected != null) return@withLock replaceExistingText(path, content, expected)
+        canCommit: () -> Boolean,
+    ): Result<Boolean> {
+        if (expected != null) return writeText(path, content, "UTF-8", expected, canCommit)
+        return writeLock(path).withLock {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val target = Paths.get(path).toAbsolutePath()
+                    if (!canCommit()) return@runCatching false
                     Files.createDirectories(target.parent)
+                    currentCoroutineContext().ensureActive()
+                    if (!canCommit()) return@runCatching false
                     try {
                         Files.writeString(target, content, StandardOpenOption.CREATE_NEW)
                         true
@@ -106,34 +131,43 @@ public class JvmFileSystem(
                 }
             }
         }
+    }
 
     private suspend fun writeText(
         path: String,
         content: String,
         charset: String,
         expected: String?,
+        canCommit: () -> Boolean = { true },
     ): Result<Boolean> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val target = Paths.get(path).toAbsolutePath()
-                require(!Files.isSymbolicLink(target)) { "Refusing to replace a symbolic link. Choose a regular file." }
-                val parent = checkNotNull(target.parent) { "Cannot replace a filesystem root" }
-                if (expected == null) Files.createDirectories(parent)
-                if (privateStorage) restrictToOwner(parent)
-                val encoding = Charset.forName(charset)
-                var temporary: Path? = null
-                try {
-                    val temporaryFile = Files.createTempFile(parent, ".${target.fileName}.", ".tmp")
-                    temporary = temporaryFile
-                    if (privateStorage) restrictToOwner(temporaryFile)
-                    Files.writeString(temporaryFile, content, encoding)
-                    if (!privateStorage) carryOverPermissions(temporaryFile, target)
-                    // A directory can be moved while the editor prepares the replacement.
-                    if (expected != null && Files.readString(target, encoding) != expected) return@runCatching false
-                    replaceFile(temporaryFile, target)
-                    true
-                } finally {
-                    temporary?.let { Files.deleteIfExists(it) }
+        writeLock(path).withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = Paths.get(path).toAbsolutePath()
+                    require(
+                        !Files.isSymbolicLink(target),
+                    ) { "Refusing to replace a symbolic link. Choose a regular file." }
+                    val parent = checkNotNull(target.parent) { "Cannot replace a filesystem root" }
+                    if (expected == null) Files.createDirectories(parent)
+                    if (privateStorage) restrictToOwner(parent)
+                    val encoding = Charset.forName(charset)
+                    var temporary: Path? = null
+                    try {
+                        val temporaryFile = Files.createTempFile(parent, ".${target.fileName}.", ".tmp")
+                        temporary = temporaryFile
+                        if (privateStorage) restrictToOwner(temporaryFile)
+                        Files.writeString(temporaryFile, content, encoding)
+                        if (!privateStorage) carryOverPermissions(temporaryFile, target)
+                        // Validate the target again after preparing the replacement.
+                        if (Files.isSymbolicLink(target)) return@runCatching false
+                        if (expected != null && Files.readString(target, encoding) != expected) return@runCatching false
+                        if (!canCommit()) return@runCatching false
+                        currentCoroutineContext().ensureActive()
+                        replaceFile(temporaryFile, target)
+                        true
+                    } finally {
+                        temporary?.let { Files.deleteIfExists(it) }
+                    }
                 }
             }
         }

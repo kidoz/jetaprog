@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.mcp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
@@ -64,18 +66,47 @@ private fun ProjectSession.javaMcpContext(path: String?): String? =
  * Registers the IDE's tools on the embedded MCP [server], exposing live workspace
  * context to external agents (a terminal `claude`/`codex`). Handlers read the
  * **current** [ProjectSession] each call via [currentSession], so they always
- * reflect the open project.
+ * reflect the open project. When [compact] is enabled, clients can discover and invoke
+ * secondary read-only queries through `inspect` and receive smaller preview pages.
  */
 public fun registerIdeTools(
     server: EmbeddedMcpServer,
     fileSystem: FileSystem,
     currentSession: () -> ProjectSession?,
     onDestructiveTool: (String) -> Unit = {},
+    requireReview: (String) -> Boolean = { false },
+    compact: () -> Boolean = { false },
     approve: suspend (McpSensitiveAction, String) -> Boolean = { _, _ -> false },
 ) {
+    server.tools.groupReadOnly(
+        name = "inspect",
+        members = (mcpInspection + mcpJava) - setOf("project_info", "read_file", "search_text"),
+        enabled = compact,
+        recommend = { currentSession()?.suggestInspections().orEmpty() },
+    )
+    val fileHistory = McpFileHistory()
+    val diagnosticHistory = McpChangeHistory()
+    val gitHistory = McpChangeHistory()
     val pathGuard = WorkspacePathGuard { currentSession()?.projectPath }
 
     fun resolve(path: String): String = pathGuard.resolve(path)
+
+    suspend fun authorize(
+        name: String,
+        action: McpSensitiveAction,
+        message: String,
+    ): Boolean {
+        val review = requireReview(name)
+        val requested =
+            when {
+                !review -> action
+                action == McpSensitiveAction.RUN -> McpSensitiveAction.REVIEW_RUN
+                else -> McpSensitiveAction.REVIEW
+            }
+        if (!approve(requested, message)) return false
+        currentCoroutineContext().ensureActive()
+        return (review || !requireReview(name)) && server.tools.get(name) != null
+    }
 
     server.tools.register(
         Tool(
@@ -86,6 +117,11 @@ public fun registerIdeTools(
                 objectSchema(
                     "path" to "File path to read",
                     "source" to "disk (default) or editor. Line bounds are one-based and inclusive.",
+                    "since" to
+                        (
+                            "Whole file only. Use start then the last revision. Keep since while paging. " +
+                                "Join continued text first. In order, replace deleteCount lines at one-based startLine with text."
+                        ),
                     required = listOf("path"),
                 ) {
                     positiveField("startLine")
@@ -95,7 +131,7 @@ public fun registerIdeTools(
         ) { args ->
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
             val path = args.sourceString("path") ?: return@Tool missing("path")
-            session.readMcpFile(fileSystem, resolve(path), args)
+            session.readMcpFile(fileSystem, resolve(path), args, compact(), fileHistory)
         },
     )
 
@@ -156,50 +192,82 @@ public fun registerIdeTools(
         Tool(
             name = "write_file",
             annotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true),
-            description = "Write (create or overwrite) a text file in the open project.",
+            description = "Supply content or edits for a project file. Edits require expectedSha256 from a disk read.",
             inputSchema =
                 objectSchema(
                     "path" to "File path to write",
                     "content" to "Full new file contents",
                     "expectedSha256" to "Base sourceSha256 from read_file or 'missing' for create only.",
-                    required = listOf("path", "content"),
-                ),
+                    required = listOf("path"),
+                ) { fileEditSchema() },
         ) { args ->
-            val path = args.string("path") ?: return@Tool missing("path")
-            val content = args.sourceString("content") ?: return@Tool missing("content")
-            val resolved = resolve(path)
+            val path = args.sourceString("path") ?: return@Tool missing("path")
+            val patching = "edits" in args
+            if (patching == ("content" in args)) {
+                return@Tool ToolResult.Error("Supply exactly one of content or edits.")
+            }
+            val expected = args.sourceString("expectedSha256")
+            if (patching && (expected == null || expected == "missing")) {
+                return@Tool ToolResult.Error("Edits require expectedSha256 from an existing disk file.")
+            }
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            val resolved = resolve(path)
+            if (session.dirtyEditor(resolved)) return@Tool ToolResult.Error("File has unsaved edits.")
+            val before = if (fileSystem.exists(resolved)) fileSystem.readText(resolved).getOrThrow() else null
+            if (expected != null && expected != (before?.let(::sourceSha256) ?: "missing")) {
+                return@Tool ToolResult.Error("Stale base. Read the file again.")
+            }
+            val patch = if (patching) args.filePatch(requireNotNull(before)) else null
+            val content = patch?.content ?: args.sourceString("content") ?: return@Tool missing("content")
             val report =
                 if (languageOf(resolved) == "java") {
                     validateAgentJava(resolved, content, session.javaLevels.value.buildLevelFor(resolved))
                 } else {
                     null
                 }
-            if (session.dirtyEditor(resolved)) return@Tool ToolResult.Error("File has unsaved edits.")
-            val before = if (fileSystem.exists(resolved)) fileSystem.readText(resolved).getOrThrow() else null
-            val expected = args.sourceString("expectedSha256")
-            if (expected != null && expected != (before?.let(::sourceSha256) ?: "missing")) {
-                return@Tool ToolResult.Error("Stale base. Read the file again.")
-            }
-            val action = if (before != null && expected == null) McpSensitiveAction.REVIEW else McpSensitiveAction.EDIT
+            val needsReview = (before != null && expected == null) || requireReview("write_file")
+            val action = if (needsReview) McpSensitiveAction.REVIEW else McpSensitiveAction.EDIT
             val relative = File(resolved).relativeTo(File(session.projectPath).canonicalFile).invariantSeparatorsPath
             val title = "Write $relative"
-            val diff = writePreview(before, content)
-            if (diff.length > 128 * 1024) return@Tool ToolResult.Error("Diff too large to review. Send a smaller edit.")
+            val diff = patch?.preview ?: writePreview(before, content)
+            if (diff.length > MAX_WRITE_PREVIEW) {
+                return@Tool ToolResult.Error("Diff too large to review. Send a smaller edit.")
+            }
             val description = listOfNotNull(title, report?.warning, diff).joinToString("\n")
-            if (!approve(action, description)) return@Tool denied(title)
-            if (currentSession() !== session || resolve(path) != resolved || session.dirtyEditor(resolved) ||
-                server.tools.get("write_file") == null
-            ) {
+            if (!authorize("write_file", action, description)) return@Tool denied(title)
+
+            fun canCommit(): Boolean =
+                currentSession() === session && resolve(path) == resolved &&
+                    !session.dirtyEditor(resolved) && server.tools.get("write_file") != null &&
+                    (needsReview || !requireReview("write_file"))
+            currentCoroutineContext().ensureActive()
+            if (!canCommit()) {
                 return@Tool ToolResult.Error("The write target or permission changed during approval.")
             }
-            fileSystem.writeReviewedText(resolved, content, before).fold(
+            fileSystem.writeReviewedText(resolved, content, before, ::canCommit).fold(
                 onSuccess = { written ->
-                    if (!written) return@Tool ToolResult.Error("File changed during approval. Read it again.")
+                    if (!written) return@Tool ToolResult.Error("Target or permission changed. Read the file again.")
                     // Writes arrive from an external agent; make them visible rather than silent.
-                    logger.info { "MCP write_file: $resolved (${content.length} chars)" }
+                    logger.info { "MCP write_file (${content.length} chars)" }
                     onDestructiveTool("Agent wrote ${File(resolved).name}")
-                    text(listOfNotNull("Wrote ${content.length} chars to $path", report?.summary).joinToString("\n"))
+                    val summary =
+                        listOfNotNull(
+                            "Wrote ${content.length} chars to $path",
+                            report?.summary,
+                        ).joinToString("\n")
+                    if (patch == null) {
+                        text(summary)
+                    } else {
+                        val hash = sourceSha256(content)
+                        structured(
+                            buildJsonObject {
+                                put("path", relative)
+                                put("appliedEdits", patch.count)
+                                put("sourceSha256", hash)
+                            },
+                            "$summary\nsourceSha256: $hash",
+                        )
+                    }
                 },
                 onFailure = { ToolResult.Error("Failed to write $path: ${it.message}") },
             )
@@ -216,7 +284,7 @@ public fun registerIdeTools(
             val path = args.string("path") ?: return@Tool missing("path")
             fileSystem.listDirectory(resolve(path)).fold(
                 onSuccess = { entries ->
-                    val page = McpPage("directory:" + resolve(path), args.sourceString("cursor"))
+                    val page = McpPage("directory:" + resolve(path), args.sourceString("cursor"), compact())
                     entries.sortedBy { it.name }.forEach {
                         page.add((if (it.isDirectory) "[dir]  " else "[file] ") + it.name)
                     }
@@ -253,10 +321,12 @@ public fun registerIdeTools(
             name = "git_status",
             annotations = ToolAnnotations(readOnlyHint = true),
             description = "Get the Git status of the open project: branch, staged and unstaged changes.",
-            inputSchema = objectSchema(required = emptyList()),
-        ) {
+            inputSchema = objectSchema(required = emptyList()) { changeFields() },
+        ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
             val git = session.gitViewModel.state.value
+            if ("since" in args) return@Tool gitHistory.query(session, args, compact(), git.changeRows())
+            if ("cursor" in args) return@Tool ToolResult.Error("Repeat the original since value with cursor.")
             val staged = git.staged.joinToString("\n") { "  + ${it.type} ${it.path}" }.ifEmpty { "  (none)" }
             val unstaged = git.unstaged.joinToString("\n") { "  + ${it.type} ${it.path}" }.ifEmpty { "  (none)" }
             text(
@@ -270,11 +340,20 @@ public fun registerIdeTools(
             name = "get_diagnostics",
             annotations = ToolAnnotations(readOnlyHint = true),
             description = "Get current errors and warnings across the open workspace.",
-            inputSchema = objectSchema(required = emptyList()) { pageFields() },
+            inputSchema = objectSchema(required = emptyList()) { changeFields() },
         ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
-            val page = McpPage("diagnostics:" + session.projectPath, args.sourceString("cursor"))
-            session.editorViewModel.state.value.workspaceDiagnostics.forEach { item ->
+            val diagnostics = session.editorViewModel.state.value.workspaceDiagnostics
+            if ("since" in args) {
+                return@Tool diagnosticHistory.query(
+                    session,
+                    args,
+                    compact(),
+                    diagnostics.asSequence().map { it.changeRow() },
+                )
+            }
+            val page = McpPage("diagnostics:" + session.projectPath, args.sourceString("cursor"), compact())
+            diagnostics.forEach { item ->
                 val diagnostic = item.diagnostic
                 val tag = if (diagnostic.severity == DiagnosticSeverity.ERROR) "ERROR" else "WARN"
                 page.add(
@@ -343,7 +422,7 @@ public fun registerIdeTools(
         ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
             debugAction(session, args, ::resolve) { action, message ->
-                approve(action, message) && currentSession() === session && server.tools.get("debug") != null
+                authorize("debug", action, message) && currentSession() === session
             }
         },
     )
@@ -361,7 +440,9 @@ public fun registerIdeTools(
                 ),
         ) { args ->
             val session = currentSession() ?: return@Tool text("No project is open.")
-            runConfigurationsAction(session, args)
+            runConfigurationsAction(session, args) { message ->
+                authorize("run_configurations", McpSensitiveAction.EDIT, message) && currentSession() === session
+            }
         },
     )
 
@@ -381,13 +462,15 @@ public fun registerIdeTools(
             val session = currentSession() ?: return@Tool text("No project is open.")
             val projectRoot = File(session.projectPath)
             val searchRoot = resolve(args.string("path") ?: ".")
-            val page = McpPage("search:$searchRoot", args.sourceString("cursor"))
+            val page = McpPage("search:$searchRoot", args.sourceString("cursor"), compact())
             page.revision(query)
+            val searchContext = currentCoroutineContext()
             var skipped = 0
             ContainedFileWalker(fileSystem).walk(
                 rootPath = searchRoot,
                 onDirectory = { entry -> entry.name !in SEARCH_EXCLUDED_DIRECTORIES },
             ) { entry ->
+                searchContext.ensureActive()
                 if (entry.size == 0L) return@walk true
                 val content =
                     if (entry.size in 1..MAX_SEARCH_FILE_BYTES) {
@@ -402,6 +485,7 @@ public fun registerIdeTools(
                     page.revision(relative)
                     page.revision(content)
                     content.lineSequence().forEachIndexed { index, line ->
+                        searchContext.ensureActive()
                         if (query in line) page.add("$relative:${index + 1}:$line")
                     }
                 }
@@ -442,7 +526,7 @@ public fun registerIdeTools(
                 return@Tool ToolResult.Error("A Gradle task is already running")
             }
             val description = "Run Gradle task $task"
-            if (!approve(McpSensitiveAction.RUN, description)) return@Tool denied(description)
+            if (!authorize("run_gradle_task", McpSensitiveAction.RUN, description)) return@Tool denied(description)
             if (currentSession() !== session || server.tools.get("run_gradle_task") == null) {
                 return@Tool ToolResult.Error("Project or permission changed.")
             }
@@ -470,8 +554,32 @@ public fun registerIdeTools(
             buildStatus(session.currentBuild(), args.sourceString("runId") ?: return@Tool missing("runId"))
         },
     )
-    server.tools.register(navigationTool(false, currentSession))
-    server.tools.register(navigationTool(true, currentSession))
+    navigationTools.forEach { (name, description) ->
+        server.tools.register(navigationTool(name, description, currentSession, compact))
+    }
+    val batches =
+        McpBatchEdits(
+            fileSystem,
+            currentSession,
+            {
+                server.tools.get("edit_files") != null &&
+                    server.tools.get("read_file") != null &&
+                    server.tools.get("write_file") != null
+            },
+            onDestructiveTool,
+        ) { message -> authorize("edit_files", McpSensitiveAction.REVIEW, message) }
+    server.tools.register(batches.tool())
+    server.tools.register(
+        renameTool(
+            fileSystem,
+            currentSession,
+            {
+                server.tools.get("rename_symbol") != null &&
+                    server.tools.get("write_file") != null
+            },
+            onDestructiveTool,
+        ) { message -> authorize("rename_symbol", McpSensitiveAction.REVIEW, message) },
+    )
 
     server.resources.register(
         Resource(
@@ -681,6 +789,23 @@ internal fun formatInspection(
         }
     }
 
+private fun ProjectSession.suggestInspections(): List<String> =
+    buildList {
+        val editor = editorViewModel.state.value
+        if (editor.workspaceDiagnostics.isNotEmpty()) add("get_diagnostics")
+        if (currentBuild().runId != null) add("build_status")
+        val path = editorFilePath(this@suggestInspections)
+        if (path == null) {
+            add("list_directory")
+        } else {
+            if (languageOf(path) == "java") add("validate_java")
+            add("go_to_definition")
+            add("find_references")
+        }
+        add("search_symbol")
+        add("git_status")
+    }
+
 private fun editorFilePath(session: ProjectSession): String? {
     val uri =
         session.editorViewModel.state.value.activeDocumentUri
@@ -701,6 +826,7 @@ internal fun languageOf(path: String): String =
 private suspend fun runConfigurationsAction(
     session: ProjectSession,
     args: JsonObject,
+    approve: suspend (String) -> Boolean,
 ): ToolResult {
     val action = args.string("action")?.trim()?.takeIf { it.isNotEmpty() } ?: "list"
     val configurations = session.configurationViewModel
@@ -714,9 +840,12 @@ private suspend fun runConfigurationsAction(
         args.string("id")?.trim()?.takeIf { it.isNotEmpty() }
             ?: return ToolResult.Error("Pass a configuration id.")
     val current = configurations.state.value
-    if (current.configurations.none { it.id.value == id }) {
-        return ToolResult.Error("No run configuration has id $id.")
-    }
+    val selected =
+        current.configurations.singleOrNull { it.id.value == id }
+            ?: return ToolResult.Error("No run configuration has id $id.")
+    val description = "Select run configuration ${oneLine(selected.name)}"
+    if (!approve(description)) return denied(description)
+    if (configurations.state.value != current) return ToolResult.Error("Run configurations changed during approval.")
     val state = configurations.perform(ConfigurationIntent.SelectConfiguration(ConfigurationId(id)))
     return text("requested: select\n" + formatRunConfigurations(state))
 }

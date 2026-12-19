@@ -20,7 +20,12 @@ internal suspend fun ProjectSession.readMcpFile(
     fileSystem: FileSystem,
     path: String,
     args: JsonObject,
+    compact: Boolean,
+    history: McpFileHistory,
 ): ToolResult {
+    if ("since" in args && ("startLine" in args || "endLine" in args)) {
+        return ToolResult.Error("File synchronization requires a whole file. Omit startLine and endLine.")
+    }
     val source = args.sourceString("source") ?: "disk"
     val content =
         when (source) {
@@ -28,6 +33,15 @@ internal suspend fun ProjectSession.readMcpFile(
             "editor" -> editorViewModel.openDocumentContent(path) ?: return ToolResult.Error("File is not open.")
             else -> return ToolResult.Error("Choose disk or editor.")
         }
+    val hash = sourceSha256(content)
+    val metadata =
+        buildJsonObject {
+            put("path", File(path).relativeTo(File(projectPath).canonicalFile).invariantSeparatorsPath)
+            put("source", source)
+            put("dirty", dirtyEditor(path))
+            put("sourceSha256", hash)
+        }
+    if ("since" in args) return history.read(this, path, content, metadata, args, compact)
     val start = if ("startLine" in args) args.positiveInt("startLine") ?: 0 else 1
     val end = if ("endLine" in args) args.positiveInt("endLine") ?: 0 else Int.MAX_VALUE
     if (start < 1 || end < start) return ToolResult.Error("Invalid one-based line range.")
@@ -41,7 +55,6 @@ internal suspend fun ProjectSession.readMcpFile(
                 .take(end - start + 1)
                 .joinToString("\n")
         }
-    val hash = sourceSha256(content)
     val revision = sourceSha256("$path:$source:$start:$end:$hash")
     val cursor = args.sourceString("cursor")
     val offset = cursor?.substringBefore(':')?.toIntOrNull() ?: 0
@@ -52,24 +65,30 @@ internal suspend fun ProjectSession.readMcpFile(
     ) {
         return ToolResult.Error("Invalid or stale cursor. Read the file again.")
     }
-    val slice = selection.substring(offset, offset + minOf(PREVIEW_BYTES, selection.length - offset))
-    val bytes = slice.dropLast(if (slice.lastOrNull()?.isHighSurrogate() == true) 1 else 0).encodeToByteArray()
-    var length = minOf(bytes.size, PREVIEW_BYTES)
-    while (length < bytes.size && (bytes[length].toInt() and 0xc0) == 0x80) length--
-    val preview = bytes.decodeToString(endIndex = length)
+    val byteLimit = if (compact) COMPACT_BYTES else PREVIEW_BYTES
+    val preview = selection.fileChunk(offset, byteLimit)
     val next = offset + preview.length
     val clipped = next < selection.length
     val data =
         buildJsonObject {
-            put("path", File(path).relativeTo(File(projectPath).canonicalFile).invariantSeparatorsPath)
-            put("source", source)
-            put("dirty", dirtyEditor(path))
-            put("sourceSha256", hash)
+            metadata.forEach { (key, value) -> put(key, value) }
             put("text", preview)
             put("clipped", clipped)
             if (clipped) put("nextCursor", "$next:$revision")
         }
     return structured(data, if (clipped) "$preview\nnextCursor: $next:$revision" else preview)
+}
+
+/** Return a lossless UTF-8 page ending on a code point boundary. */
+internal fun String.fileChunk(
+    offset: Int,
+    byteLimit: Int,
+): String {
+    val slice = substring(offset, offset + minOf(byteLimit, length - offset))
+    val bytes = slice.dropLast(if (slice.lastOrNull()?.isHighSurrogate() == true) 1 else 0).encodeToByteArray()
+    var end = minOf(bytes.size, byteLimit)
+    while (end < bytes.size && (bytes[end].toInt() and 0xc0) == 0x80) end--
+    return bytes.decodeToString(endIndex = end)
 }
 
 internal fun writePreview(

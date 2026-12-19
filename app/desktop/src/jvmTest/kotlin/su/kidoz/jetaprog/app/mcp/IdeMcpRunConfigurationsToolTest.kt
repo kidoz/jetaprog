@@ -169,6 +169,22 @@ class IdeMcpRunConfigurationsToolTest {
         }
 
     @Test
+    fun listingIsReadOnlyAndDeniedSelectionDoesNotChangeTheActiveConfiguration() =
+        runTest {
+            val configurations = configurations(ConfigurationState(configurations = listOf(application("app"))))
+            val tools = server(session(configurations), allow = false).tools
+            assertTrue(tools.execute("run_configurations", buildJsonObject {}) is ToolResult.Success)
+            val args =
+                buildJsonObject {
+                    put("action", "select")
+                    put("id", "app")
+                }
+            val result = tools.execute("run_configurations", args)
+            assertTrue(result is ToolResult.Error && "denied" in result.message)
+            coVerify(exactly = 0) { configurations.perform(any()) }
+        }
+
+    @Test
     fun selectsAnExistingConfiguration() =
         runTest {
             val initial =
@@ -307,9 +323,17 @@ class IdeMcpRunConfigurationsToolTest {
         return project
     }
 
-    private fun server(session: ProjectSession?): EmbeddedMcpServer {
+    private fun server(
+        session: ProjectSession?,
+        allow: Boolean = true,
+    ): EmbeddedMcpServer {
         val mcp = EmbeddedMcpServer(McpServerConfig(enabled = false))
-        registerIdeTools(mcp, mockk<FileSystem>(relaxed = true), currentSession = { session })
+        registerIdeTools(
+            mcp,
+            mockk<FileSystem>(relaxed = true),
+            currentSession = { session },
+            approve = { _, _ -> allow },
+        )
         return mcp
     }
 

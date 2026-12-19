@@ -1,9 +1,6 @@
 package su.kidoz.jetaprog.lsp.server
 
 import su.kidoz.jetaprog.common.Disposable
-import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
-import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
-import su.kidoz.jetaprog.lsp.protocol.CallHierarchyPrepareParams
 import su.kidoz.jetaprog.lsp.protocol.CodeActionParams
 import su.kidoz.jetaprog.lsp.protocol.CompletionParams
 import su.kidoz.jetaprog.lsp.protocol.DidChangeTextDocumentParams
@@ -13,11 +10,9 @@ import su.kidoz.jetaprog.lsp.protocol.DidSaveTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentHighlightParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.InitializeParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeResult
-import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyIncomingCall
-import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyItem
-import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyOutgoingCall
 import su.kidoz.jetaprog.lsp.protocol.LspCodeAction
 import su.kidoz.jetaprog.lsp.protocol.LspCompletionList
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
@@ -26,16 +21,12 @@ import su.kidoz.jetaprog.lsp.protocol.LspHover
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
-import su.kidoz.jetaprog.lsp.protocol.LspTypeHierarchyItem
 import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
 import su.kidoz.jetaprog.lsp.protocol.ReferenceParams
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokens
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams
 import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentPositionParams
-import su.kidoz.jetaprog.lsp.protocol.TypeHierarchyPrepareParams
-import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySubtypesParams
-import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySupertypesParams
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
 
 /**
@@ -45,7 +36,9 @@ import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
  * embedded servers use direct method calls for zero-latency communication
  * while maintaining LSP protocol semantics.
  */
-public interface EmbeddedLspServer : Disposable {
+public interface EmbeddedLspServer :
+    Disposable,
+    HierarchyProvider {
     /**
      * Server identifier (e.g., "kotlin-embedded", "java-embedded").
      */
@@ -224,66 +217,6 @@ public interface EmbeddedLspServer : Disposable {
      * @return List of document highlights
      */
     public suspend fun documentHighlight(params: DocumentHighlightParams): List<LspDocumentHighlight>
-
-    // ========================================================================
-    // Call Hierarchy
-    // ========================================================================
-
-    /**
-     * Prepare call hierarchy at a position.
-     *
-     * @param params Position parameters
-     * @return List of call hierarchy items at the position
-     */
-    public suspend fun prepareCallHierarchy(params: CallHierarchyPrepareParams): List<LspCallHierarchyItem>
-
-    /**
-     * Get incoming calls for a call hierarchy item.
-     *
-     * @param params Call hierarchy item
-     * @return List of incoming calls
-     */
-    public suspend fun callHierarchyIncomingCalls(
-        params: CallHierarchyIncomingCallsParams,
-    ): List<LspCallHierarchyIncomingCall>
-
-    /**
-     * Get outgoing calls for a call hierarchy item.
-     *
-     * @param params Call hierarchy item
-     * @return List of outgoing calls
-     */
-    public suspend fun callHierarchyOutgoingCalls(
-        params: CallHierarchyOutgoingCallsParams,
-    ): List<LspCallHierarchyOutgoingCall>
-
-    // ========================================================================
-    // Type Hierarchy
-    // ========================================================================
-
-    /**
-     * Prepare type hierarchy at a position.
-     *
-     * @param params Position parameters
-     * @return List of type hierarchy items at the position
-     */
-    public suspend fun prepareTypeHierarchy(params: TypeHierarchyPrepareParams): List<LspTypeHierarchyItem>
-
-    /**
-     * Get supertypes for a type hierarchy item.
-     *
-     * @param params Type hierarchy item
-     * @return List of supertype items
-     */
-    public suspend fun typeHierarchySupertypes(params: TypeHierarchySupertypesParams): List<LspTypeHierarchyItem>
-
-    /**
-     * Get subtypes for a type hierarchy item.
-     *
-     * @param params Type hierarchy item
-     * @return List of subtype items
-     */
-    public suspend fun typeHierarchySubtypes(params: TypeHierarchySubtypesParams): List<LspTypeHierarchyItem>
 
     // ========================================================================
     // Diagnostics (Server-to-Client)

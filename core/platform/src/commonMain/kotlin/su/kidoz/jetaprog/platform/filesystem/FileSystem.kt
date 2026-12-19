@@ -113,11 +113,15 @@ public interface FileSystem {
         charset: String = "UTF-8",
     ): Result<Unit>
 
-    /** Replace a matching UTF-8 snapshot, or create exclusively when [expected] is null. */
+    /**
+     * Replace a matching UTF-8 snapshot, or create exclusively when [expected] is null.
+     * [canCommit] rechecks caller authorization under the write lock immediately before mutation.
+     */
     public suspend fun writeReviewedText(
         path: String,
         content: String,
         expected: String?,
+        canCommit: () -> Boolean = { true },
     ): Result<Boolean> = Result.failure(UnsupportedOperationException("Conditional writes unavailable"))
 
     /**

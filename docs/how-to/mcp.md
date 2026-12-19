@@ -19,11 +19,47 @@ the main checkout. These are separate connections.
    **All** removes restrictions at the current scope. Restrictions in other
    scopes still apply. Click **Apply**, then refresh the client's tool list.
    The IDE checks each call against the active restrictions.
+4. Under **Show individual tools and resources**, choose **Ask for** on
+   any sensitive tool that should require review even with automatic edits
+   or full access. The IDE combines requirements across IDE, user and
+   workspace settings. A required review respects a **Never** policy.
+   Selecting a run configuration uses the Edit policy. Listing configurations
+   and reading debugger status do not prompt. Pending decisions wait in order.
 
 The loopback HTTP endpoint accepts the 2025-06-18 initialization flow and
 2026-07-28 requests with per-request metadata. The newer flow supports
 `server/discover` and direct calls. This server returns JSON over HTTP.
 It does not offer a subscription stream.
+
+## Reduce the initial tool catalog
+
+Open **Settings → User → Tools → Embedded MCP server**, select
+**Compact MCP catalog and results**, apply and refresh the client. This
+personal setting affects all clients of the embedded server. It defaults to
+off. Leave it off if your client needs separate permission rules for each
+read-only query or already loads tools on demand.
+
+With all tools enabled, the catalog drops from 23 entries to 10.
+`project_info`, `read_file`, `search_text` and the six action tools keep
+their own names. Use `inspect` for the other 14 read-only queries.
+
+| What you need | Arguments to `inspect` |
+| --- | --- |
+| Available names, suggested queries first | `{}` |
+| A tool's description and schemas | `{"tool":"find_references"}` |
+| A query with no parameters | `{"tool":"get_diagnostics","arguments":{}}` |
+| A navigation query | `{"tool":"find_references","arguments":{"path":"Main.kt","line":4,"column":5}}` |
+
+Suggestions reflect workspace problems, the latest build and the active
+editor. Opening a Java file prioritizes validation. The advertised catalog
+stays stable as you work. Disabled tools remain unavailable through both
+`inspect` and direct calls. Enabled native calls still work for cached clients.
+Actions such as writing files and starting Gradle tasks cannot run through
+`inspect`.
+
+Compact pages return up to 4 KiB of preview text and 20 list rows. To
+continue a grouped query, put `cursor` inside `arguments`. Retrieving every
+page or requesting many schemas can require more round trips.
 
 ## Diagnose the embedded server
 
@@ -39,6 +75,26 @@ size counts UTF-8 body bytes before transport, excluding HTTP headers.
 **Failures only** includes JSON-RPC errors and tool failures with HTTP 200.
 For HTTP 401, check whether the client is using a previous project's token.
 For HTTP 429, wait a minute before retrying.
+
+If the server stops responding, choose **Restart server…** and confirm.
+This cancels pending requests, clears history and asks the OS for a free port.
+Reload the regenerated private configuration or start a new agent chat.
+The project token stays valid until the project closes. Reopening the
+project rotates it. The IDE never replays requests automatically.
+
+The embedded server uses the following defaults. The request size includes
+the entire JSON envelope, including escaped characters.
+
+| HTTP status | Limit | What to do |
+| --- | --- | --- |
+| 413 | 2 MiB per body | Reduce the payload. A file write still needs the entire replacement text. |
+| 408 | 10 seconds to receive the body | Check the connection and send a complete request. |
+| 503 | 8 concurrent body readers and handlers combined | Wait for active calls to finish. |
+| 504 | 120 seconds to execute, including approval | Check the file or build state before retrying. |
+
+Disconnecting a client cancels its pending request. A cancelled approval
+cannot approve the next action. Cancellation is cooperative. Blocking work
+may finish, and a committed change or dispatched build can outlive the request.
 
 History stays in memory until you click **Clear history** or close the project.
 It keeps recognized operation names, times, sizes and status codes. Arguments,
@@ -81,19 +137,230 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Goal | Calls and result |
 | --- | --- |
 | Read a file | Call `read_file` with `path`. The default source is `disk`. Use `source: "editor"` for an open document. Optional `startLine` and `endLine` are one-based and inclusive. The structured result includes the path, source, dirty flag, text and SHA-256 of the entire source. |
-| Update a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
-| Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition` or `find_references`. These use IDE navigation without moving the caret. Unresolved symbols or unavailable navigation return an error. |
+| Edit selected lines | Send `path`, `expectedSha256` and `edits` to `write_file`. See [Apply a line patch](#apply-a-line-patch). |
+| Edit several files | Use `edit_files` to [preview and apply one batch](#review-a-multi-file-edit). |
+| Create or replace a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
+| Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
+| Explore calls | Call `call_hierarchy` at the same coordinates. Set `direction` to `incoming` (the default) for callers or `outgoing` for callees. |
+| Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes and direct subtypes. |
+| Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
 | Track a build | Call `run_gradle_task` with a task path, then pass the returned `runId` to `build_status`. It reports the latest invocation only. A superseded ID returns an error. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../../README.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
 For `read_file`, `search_text`, `list_directory`, `get_diagnostics` and navigation,
 repeat the same arguments with `cursor` set to the returned `nextCursor`. If
 the source or result set changes, start again. File pages preserve long lines.
-List previews are limited to 200 rows and 32 KiB of text per page. A clipped
+By default, list previews return up to 200 rows and 32 KiB of text per page. A clipped
 search line can be read separately with `read_file`. Text search skips excluded
 directories and counts oversized or unreadable files in `skippedFiles`.
 
-The write check compares expected text immediately before replacement. An
-external process can still change a file between that check and the filesystem
-rename. Creation uses an exclusive open. Diffs larger than 128 Ki UTF-16 code
-units are rejected before approval.
+Editor and MCP saves to the same normalized path share a lock inside the IDE.
+The IDE rechecks the expected text, project, resolved path, tool availability
+and unsaved buffers before replacement. An external process can still change
+a file between that check and the filesystem rename. Creation uses an exclusive
+open. Diffs larger than 128 Ki UTF-16 code units are rejected before approval.
+
+## Apply a line patch
+
+Read the current disk file with `read_file`. For a small change, you can
+read just the affected line range. The returned `sourceSha256` covers the
+whole file. Pass it as `expectedSha256` to `write_file`. The following example
+replaces line 4 and inserts a comment before the original line 8. Substitute
+the actual disk hash before sending it.
+
+```json
+{
+  "path": "src/Main.kt",
+  "expectedSha256": "<sourceSha256 from the disk read>",
+  "edits": [
+    {"startLine": 4, "deleteCount": 1, "text": "val port = 8080\n"},
+    {"startLine": 8, "deleteCount": 0, "text": "// Local development only\n"}
+  ]
+}
+```
+
+- Supply either `edits` or full `content`. Patches require an existing file.
+  A revision token from incremental reads cannot replace the disk hash.
+- Send 1–200 edits. Use one-based positions in the original file, in any
+  order. Ranges must be disjoint and each edit must have a distinct start.
+- A zero `deleteCount` inserts before the line. To append, use the line
+  after the last one, or line 1 for an empty file. To delete lines, supply
+  empty `text` and a positive count. A line includes its terminator. Include
+  the exact desired LF, CRLF or CR in the replacement. No newline is added.
+- When reusing edits from `read_file`, collect all pages and join continued
+  fragments before submission. The target must still match `baseSha256`.
+
+JetaProg checks the entire batch before requesting a single write decision.
+The existing Edit policy and **Ask for write_file** setting apply. The
+review shows the original line positions and quotes the removed and inserted
+lines so line endings are visible. Java checks run on the resulting file.
+
+On success the structured response includes `path`, `appliedEdits` and the
+new `sourceSha256`. If the file changed or has unsaved edits, the batch is
+rejected. Refresh the disk read and recompute the edit positions before
+retrying. Updating only the hash could change the wrong lines.
+
+## Review a multi-file edit
+
+Enable `edit_files`, `read_file` and `write_file`. Save or reload affected
+buffers first. Read each file from disk and supply its own `sourceSha256`
+as `expectedSha256`. Call `edit_files` with an array of [line patches](#apply-a-line-patch).
+For example, replace the hash placeholders below with the two disk hashes.
+
+```json
+{
+  "files": [
+    {
+      "path": "src/Config.kt",
+      "expectedSha256": "<Config.kt disk hash>",
+      "edits": [{"startLine": 5, "deleteCount": 1, "text": "const val PORT = 8080\n"}]
+    },
+    {
+      "path": "settings.properties",
+      "expectedSha256": "<settings.properties disk hash>",
+      "edits": [{"startLine": 2, "deleteCount": 1, "text": "port=8080\n"}]
+    }
+  ]
+}
+```
+
+The default action is `preview`. Inspect the combined `diff` and the proposed
+hash for each file. No files change during preview. To apply, call
+`edit_files` again with only these two fields.
+
+```json
+{"action":"apply","previewId":"<ID from the preview>"}
+```
+
+The IDE rebuilds the preview and asks for one explicit decision even with
+full access. The existing **Never** policy can block the operation. Each ID
+belongs to the open project and is consumed on use, including a denial.
+The server keeps up to eight pending requests in memory. Preview again if
+the ID expires or the underlying files change.
+
+Before the first write, JetaProg checks every target again. Each replacement
+also checks the expected disk content under the IDE's write lock. Success
+returns `status: "applied"` and the new `sourceSha256` for each file. Open
+tabs refresh and the IDE requests reindexing.
+
+**Rollback is best effort.** Other processes can observe individual writes.
+On failure or cancellation, JetaProg attempts to restore earlier writes in
+reverse order. It skips a file whose content has changed since that write.
+If recovery is incomplete, inspect the reported paths and read the files
+again before preparing a new batch.
+
+One batch accepts up to 50 distinct existing project files, 200 edits per
+file and 1,000 edits overall. The combined original files can total up to
+4 MiB and the combined review up to 128 Ki UTF-16 code units. Use
+`write_file` for creation or full replacement.
+
+## Keep a local copy of a file in sync
+
+Call `read_file` with `{"path":"src/Main.kt","since":"start"}`. Concatenate
+the `text` pages in order. Save the final `revision` and `sourceSha256`
+alongside the complete text. Use `"source":"editor"` on every request to
+track an open buffer. The default source is `disk`. Tracking requires the
+whole file, so omit `startLine` and `endLine`.
+
+For the next read, replace `"start"` with the saved revision. The response
+contains `baseSha256`, `sourceSha256` and `edits`. An empty array means
+the file text is unchanged. For example, a single replacement might return
+this edit.
+
+```json
+{"startLine":4,"deleteCount":1,"text":"val port = 8080\n"}
+```
+
+1. Check that `baseSha256` matches your saved text. If a page has
+   `nextCursor`, pass it as `cursor` with the same path, source and `since`.
+   If an edit has `continued: true`, append the next part's `text` to it
+   until the flag is absent. This is one edit.
+2. Apply the complete edits in the returned order, from bottom to top.
+   Replace `deleteCount` lines beginning at the one-based `startLine` with
+   the exact `text`. A zero count inserts before that line, including just
+   past the last line to append. Empty replacement text deletes the lines.
+   Each line includes its LF, CRLF or CR terminator when present. A final
+   terminator creates no extra line. Preserve whitespace and line endings.
+3. Check the SHA-256 of the resulting UTF-8 text against `sourceSha256`,
+   then save the final page's `revision`. Only the last page supplies a
+   revision. If a cursor goes stale, discard the partial response and retry
+   from the original revision. If a revision expires or a hash mismatches,
+   start again with `"since":"start"`.
+
+Revisions are specific to the project, resolved path and source. The IDE
+keeps up to 32 snapshots and 100,000 line fingerprints in memory. Individual
+files can have up to 50,000 lines and two million UTF-16 code units. For
+larger files, omit `since` and read by line range or cursor. Large rewrites
+with repeated lines may produce a wider replacement. Synchronization only
+reads files. Any later write still uses the disk hash and normal approvals.
+
+## Poll diagnostics and Git status for changes
+
+Use `get_diagnostics` or `git_status` to compare the IDE's current view with
+a previous snapshot. Each tool has its own revisions. Calls without `since`
+keep the original response format.
+
+1. Pass `{"since":"start"}` and collect the `entries` arrays. Save the
+   `revision` returned on the **last page**.
+2. On the next poll, use that revision as `since`. The response contains
+   `added` and `removed` arrays. Apply each entry once, including duplicates.
+   Empty arrays mean nothing changed. An updated finding appears as a removal
+   and an addition.
+3. On any page with `nextCursor`, keep the original `since` and pass
+   `nextCursor` as `cursor`. Advance the revision only after the final page.
+   If a cursor goes stale, discard the partial result and repeat the poll
+   from the same revision without a cursor.
+
+In compact mode, start a poll through `inspect` with
+`{"tool":"get_diagnostics","arguments":{"since":"start"}}`. On subsequent
+calls put both `since` and any `cursor` inside `arguments`.
+
+Diagnostic entries include severity, path, one-based range, source and code
+when available, and message. Git entries cover the branch, ahead/behind
+counts, staged and unstaged paths, change types and rename origins. Changes
+are relative to the selected snapshot. A second edit to an already modified
+file can leave Git status unchanged. Read the file to check its content.
+
+Each tool retains up to eight snapshots in memory for the open project,
+with a combined limit of 50,000 rows and two million UTF-16 code units.
+If a revision expires, restart with `{"since":"start"}`. If one snapshot
+exceeds the limit, use the ordinary query without `since`. Long entries
+use a consistent preview and a hash of the full entry so clients can match
+removals across page sizes.
+
+## Explore and rename symbols
+
+Hierarchy queries return one level at a time. Repeat the query at a returned
+location to expand it. Navigation responses include a text preview and
+structured `locations` for complete rows, with project-relative paths and
+one-based coordinates. Hierarchy rows also include a `relation` such as
+`incoming` or `supertype`. Only project files are shown. Availability depends on
+the language provider and its index. Open the source in the IDE and wait for
+the language server to initialize before querying it. A provider can support
+incoming calls without supporting outgoing calls.
+
+For a rename, first save all affected files. Both `rename_symbol` and
+`write_file` must be enabled to apply changes. The first call previews the
+diff without writing. For example, on a line containing `int twice(int x)`,
+place the column inside `twice`.
+
+```json
+{"path":"main.cpp","line":3,"column":6,"newName":"doubleValue"}
+```
+
+Inspect the diff and repeat the same arguments with `"action":"apply"` and
+the exact `previewId` from the response. The IDE requires explicit review,
+including under full access. If the proposed edits or file contents change,
+start again. The IDE attempts to roll back earlier writes if a later file
+changes. A multi-file rename is not a single filesystem transaction.
+
+Kotlin uses the project's semantic analyzer and requires a ready classpath.
+Other languages require an open, synchronized source and a server that
+supports preparing and computing a rename. The tool accepts plain ASCII
+identifier replacements. It rejects file moves, additional edits, overlapping
+ranges, unsaved buffers and targets outside the project. A preview is limited
+to 50 files, 1,000 edits, 4 MiB per file, 4,194,304 UTF-16 code units of
+combined source and 32,768 code units of diff.
+
+With `clangd` on PATH, run `./gradlew :app:desktop:mcpSemanticTest` to exercise
+navigation and a reviewed rename in a temporary C++ project.

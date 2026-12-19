@@ -19,6 +19,7 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
+import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
@@ -406,6 +407,45 @@ public class LanguageRegistry(
      * Whether a running LSP server is registered for the given language.
      */
     public fun hasLspServer(languageId: String): Boolean = lspServers.values.any { languageId in it.config.languageIds }
+
+    /** Whether a running server advertises implementation lookup for this document. */
+    public fun supportsImplementation(
+        languageId: String,
+        uri: String,
+    ): Boolean =
+        lspServers.values.any {
+            it.isRunning && it.supportsImplementation && languageId in it.config.languageIds && it.config.accepts(uri)
+        }
+
+    /** Hierarchy providers that own this document and advertised the requested capability. */
+    public fun hierarchyProviders(
+        languageId: String,
+        uri: String,
+        calls: Boolean,
+    ): List<HierarchyProvider> =
+        lspServers.values
+            .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
+            .mapNotNull { it.hierarchyProvider(calls) }
+
+    /** Check a versioned workspace edit against the version sent to this server. */
+    public suspend fun matchesVersion(
+        server: LspLanguageServer,
+        uri: String,
+        version: Int,
+    ): Boolean = sync.withLock { server.isRunning && server.versionOf(uri) == version }
+
+    /** Choose a single rename provider synchronized to the exact open file. */
+    public suspend fun renameProvider(
+        languageId: String,
+        uri: String,
+        content: String,
+    ): LspLanguageServer? =
+        sync.withLock {
+            if (contents[uri] != content) return@withLock null
+            lspServers.values.singleOrNull {
+                it.isRunning && it.supportsRename && languageId in it.config.languageIds && it.config.accepts(uri)
+            }
+        }
 
     /** Return the server only after the open document has caught up with the editor. */
     public suspend fun synchronizedServer(

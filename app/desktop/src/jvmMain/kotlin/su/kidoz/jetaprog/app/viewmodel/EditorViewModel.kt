@@ -1390,6 +1390,19 @@ public class EditorViewModel(
             if (reviewPreview(currentState.activeTab, "renaming a symbol")) null else currentState
         }
 
+    /** Serialize reviewed MCP writes with editor intents, then refresh clean open tabs. */
+    internal suspend fun commitReviewedFiles(
+        paths: Set<String>,
+        commit: suspend () -> Unit,
+    ) {
+        withIntentLock {
+            commit()
+            withContext(NonCancellable) {
+                for (path in paths) reloadFile(path, discardChanges = false)
+            }
+        }
+    }
+
     internal suspend fun canShowRename(plan: RenamePlan): Boolean = withIntentLock { checkRenameTargets(plan) }
 
     private suspend fun checkRenameTargets(plan: RenamePlan): Boolean {

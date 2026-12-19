@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -94,10 +95,15 @@ import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
 import su.kidoz.jetaprog.app.plugin.ProjectPlugins
 import su.kidoz.jetaprog.app.plugin.RustRoot
 import su.kidoz.jetaprog.app.plugin.goServers
+import su.kidoz.jetaprog.app.plugin.hasSpringConfiguration
 import su.kidoz.jetaprog.app.plugin.javaScriptServers
+import su.kidoz.jetaprog.app.plugin.javaServers
+import su.kidoz.jetaprog.app.plugin.jvmProjectMarkers
+import su.kidoz.jetaprog.app.plugin.kotlinServers
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.pythonInputs
 import su.kidoz.jetaprog.app.plugin.rustServers
+import su.kidoz.jetaprog.app.plugin.valaServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
 import su.kidoz.jetaprog.app.python.PythonEnvironments
@@ -201,6 +207,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
 import su.kidoz.jetaprog.plugins.kotlin.mpp.KotlinMultiplatformPlugin
 import su.kidoz.jetaprog.plugins.kotlin.server.KotlinEmbeddedServer
+import su.kidoz.jetaprog.plugins.meson.MesonPlugin
 import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
@@ -544,7 +551,7 @@ public class ProjectSession(
     /** Create/rename/delete operations offered by the project tree. */
     public val projectFileActions: ProjectFileActions = ProjectFileActions(fileSystem)
 
-    private val renameService: KotlinRenameService =
+    internal val renameService: KotlinRenameService =
         KotlinRenameService(
             fileSystem = fileSystem,
             symbolIndex = kotlinSymbolIndex,
@@ -727,6 +734,7 @@ public class ProjectSession(
                     classpathProvider = { kotlinClasspathResolver?.workspaceClasspath().orEmpty() },
                     sharedSemanticAnalyzer = kotlinSemanticAnalyzer,
                     sharedSymbolIndex = kotlinSymbolIndex,
+                    startProjectServers = ::startKotlinServers,
                 )
             },
             BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
@@ -734,13 +742,15 @@ public class ProjectSession(
             BundledPlugin(CppPlugin.descriptor()) { CppPlugin(clangdHost = clangdServers) },
             BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(dotNetTools) { dotNet.state.value } },
             BundledPlugin(EntityFrameworkPlugin.descriptor()) {
-                EntityFrameworkPlugin(dotNetTools) { dotNet.state.value.project(projectPath) }
+                EntityFrameworkPlugin(dotNet.state, dotNetTools)
             },
-            BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin() },
+            BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin(dotNet.state, dotNetTools) },
             BundledPlugin(GoPlugin.descriptor()) {
                 GoPlugin(startProjectServers = { goServers.start(sessionScope) })
             },
-            BundledPlugin(JavaPlugin.descriptor()) { JavaPlugin() },
+            BundledPlugin(JavaPlugin.descriptor()) {
+                JavaPlugin(startProjectServers = { javaServers.start(sessionScope) })
+            },
             BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
             BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) {
                 JavaScriptTypeScriptPlugin(startProjectServers = { frontendServers.start(sessionScope) })
@@ -755,8 +765,26 @@ public class ProjectSession(
             BundledPlugin(RustPlugin.descriptor()) {
                 RustPlugin(startProjectServers = { rustServers.start(sessionScope) })
             },
-            BundledPlugin(ValaPlugin.descriptor()) { ValaPlugin() },
-            BundledPlugin(JustPlugin.descriptor()) { JustPlugin(fileSystem) },
+            BundledPlugin(ValaPlugin.descriptor()) {
+                ValaPlugin(startProjectServers = { valaServers.start(sessionScope) })
+            },
+            BundledPlugin(MesonPlugin.descriptor()) {
+                MesonPlugin {
+                    if (languageRegistry.openDocuments.value.values
+                            .any { it == "c" || it == "cpp" }
+                    ) {
+                        clangdServers.refresh()
+                    }
+                }
+            },
+            BundledPlugin(JustPlugin.descriptor()) {
+                JustPlugin(fileSystem) { registerEditing ->
+                    sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        languageRegistry.openDocuments.first { "just" in it.values }
+                        registerEditing()
+                    }
+                }
+            },
         )
     }
 
@@ -787,7 +815,10 @@ public class ProjectSession(
     private var pluginRefreshJob: Job? = null
 
     private suspend fun scanPlugins(): ProjectFeatures =
-        pluginScan.detect(dotNet.state.value.takeIf { dotNet.explicitSelection })
+        pluginScan.detect(
+            dotNet.state.value.takeIf { dotNet.explicitSelection },
+            springConfigurationOpen = hasSpringConfiguration(languageRegistry.openDocuments.value),
+        )
 
     private fun refreshPluginScope() {
         pluginRefresh.trySend(Unit)
@@ -1009,6 +1040,41 @@ public class ProjectSession(
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
 
+    private val javaServers: ProjectLanguageServers<String> by lazy {
+        javaServers(projectPath, languageRegistry, projectPlugins.idleMillis)
+    }
+
+    private val kotlinServers: ProjectLanguageServers<String> by lazy {
+        kotlinServers(projectPath, languageRegistry, projectPlugins.idleMillis)
+    }
+
+    private fun startKotlinServers(): Job =
+        sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val factory =
+                embeddedServerRegistry.registerServerFactory("kotlin") {
+                    KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer)
+                }
+            try {
+                val sync =
+                    languageRegistry.attachDocumentSyncListener(
+                        "kotlin",
+                        EmbeddedServerDocumentSync(embeddedServerRegistry),
+                    )
+                try {
+                    kotlinServers.start(this)
+                    awaitCancellation()
+                } finally {
+                    sync.dispose()
+                }
+            } finally {
+                factory.dispose()
+                withContext(NonCancellable) {
+                    embeddedServerRegistry.shutdownServer("kotlin")
+                    kotlinSemanticAnalyzer.clearCaches()
+                }
+            }
+        }
+
     private val clangdServers: ClangdServers by lazy {
         ClangdServers(sessionScope, projectPath, languageRegistry, projectPlugins.idleMillis)
     }
@@ -1019,6 +1085,10 @@ public class ProjectSession(
 
     private val rustServers: ProjectLanguageServers<RustRoot> by lazy {
         rustServers(projectPath, languageRegistry, projectPlugins.idleMillis, processExecutor)
+    }
+
+    private val valaServers: ProjectLanguageServers<String> by lazy {
+        valaServers(projectPath, languageRegistry, projectPlugins.idleMillis)
     }
 
     private val frontendServers: ProjectLanguageServers<String> by lazy {
@@ -1169,14 +1239,6 @@ public class ProjectSession(
         configureUnloading(settingsService.getCurrentSettings().performance)
         val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
         sessionScope.launch { performance.collect(::configureUnloading) }
-        // Register the embedded Kotlin language server, backed by the shared
-        // symbol index. Navigation prefers LSP answers, so features migrate to
-        // the server automatically as it gains capabilities.
-        embeddedServerRegistry.registerServerFactory("kotlin") {
-            KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer)
-        }
-        // Keep embedded servers in step with the editor, as the external ones already are.
-        languageRegistry.addDocumentSyncListener(EmbeddedServerDocumentSync(embeddedServerRegistry))
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
         languageRegistry.registerCompletionProvider(
             languageId = "msbuild",
@@ -1229,6 +1291,11 @@ public class ProjectSession(
                     if (!enabled) withContext(Dispatchers.Main) { focusPython(null) }
                     configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
                 }
+            }
+        }
+        sessionScope.launch {
+            languageRegistry.openDocuments.map(::hasSpringConfiguration).distinctUntilChanged().collect { open ->
+                if (open) refreshPluginScope()
             }
         }
         pluginRefreshJob =
@@ -1463,11 +1530,22 @@ public class ProjectSession(
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
             }
+            if (changed.name in jvmProjectMarkers) {
+                val open = languageRegistry.openDocuments.value.values
+                if ("java" in open) javaServers.refresh()
+                if ("kotlin" in open) kotlinServers.refresh()
+            }
             if (changed.name in CFamilyProject.markers &&
                 languageRegistry.openDocuments.value.values
                     .any { it == "c" || it == "cpp" }
             ) {
                 clangdServers.refresh()
+            }
+            if (changed.name == "meson.build" &&
+                languageRegistry.openDocuments.value.values
+                    .any { it == "vala" || it == "vapi" }
+            ) {
+                valaServers.refresh()
             }
             if ((changed.name == "go.mod" || changed.name == "go.work") &&
                 "go" in languageRegistry.openDocuments.value.values

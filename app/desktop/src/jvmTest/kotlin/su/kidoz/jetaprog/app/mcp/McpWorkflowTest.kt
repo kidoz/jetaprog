@@ -33,6 +33,7 @@ import kotlin.test.assertTrue
 class McpWorkflowTest {
     private val session = mockk<ProjectSession>()
     private val editor = MutableStateFlow(EditorState())
+    private var reviewed = emptySet<String>()
     private var disabled = emptySet<String>()
     private val server = newProjectMcpServer(0) { it !in disabled }
     private var onApprove: (McpSensitiveAction, String) -> Unit = { _, _ -> }
@@ -43,7 +44,10 @@ class McpWorkflowTest {
             try {
                 every { session.projectPath } returns root.path
                 every { session.editorViewModel.state } returns editor
-                registerIdeTools(server, JvmFileSystem(), { session }, approve = { action, message ->
+                registerIdeTools(server, JvmFileSystem(), { session }, requireReview = { it in reviewed }, approve = {
+                    action,
+                    message,
+                    ->
                     onApprove(action, message)
                     true
                 })
@@ -110,6 +114,19 @@ class McpWorkflowTest {
             assertIs<ToolResult.Success>(write(sourceSha256("terminal")))
             assertEquals("new", file.readText())
             assertIs<ToolResult.Error>(write(hash))
+        }
+
+    @Test
+    fun requiredReviewAppliesToVersionedWritesAndPermissionCanBeRevoked() =
+        project { file ->
+            file.writeText("old")
+            reviewed = setOf("write_file")
+            onApprove = { action, _ ->
+                assertEquals(McpSensitiveAction.REVIEW, action)
+                disabled = setOf("write_file")
+            }
+            assertIs<ToolResult.Error>(write(sourceSha256("old")))
+            assertEquals("old", file.readText())
         }
 
     @Test

@@ -29,12 +29,15 @@ import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentHighlightParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyItem
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlightKind
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
+import su.kidoz.jetaprog.lsp.protocol.LspTypeHierarchyItem
 import su.kidoz.jetaprog.lsp.protocol.ReferenceContext
 import su.kidoz.jetaprog.lsp.protocol.ReferenceParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentIdentifier
@@ -538,180 +541,75 @@ public class DefaultNavigationService(
     // Hierarchy Navigation
     // ========================================================================
 
+    private suspend fun hierarchyProviders(
+        path: String,
+        calls: Boolean,
+    ): List<HierarchyProvider> {
+        val language = detectLanguageId(path)
+        val external = languageRegistryProvider()?.hierarchyProviders(language, pathToUri(path), calls).orEmpty()
+        return listOfNotNull(embeddedServerRegistry?.getServer(language)) + external + listOfNotNull(lspClient)
+    }
+
     override suspend fun getCallHierarchy(
         filePath: String,
         position: TextPosition,
         incoming: Boolean,
     ): HierarchyNode? {
-        // Try embedded server first
-        val languageId = detectLanguageId(filePath)
-        embeddedServerRegistry?.getServer(languageId)?.let { server ->
-            val prepareParams =
-                TextDocumentPositionParams(
-                    textDocument = TextDocumentIdentifier(pathToUri(filePath)),
-                    position = LspPosition(position.line, position.column),
-                )
-
-            val items = server.prepareCallHierarchy(prepareParams)
-            if (items.isEmpty()) return null
-
-            val rootItem = items.first()
-            val rootTarget =
-                NavigationTarget(
-                    name = rootItem.name,
-                    qualifiedName = rootItem.detail ?: rootItem.name,
-                    kind = adapter.toLspSymbolKind(rootItem.kind),
-                    filePath = uriToPath(rootItem.uri) ?: filePath,
-                    position =
-                        TextPosition(
-                            rootItem.selectionRange.start.line,
-                            rootItem.selectionRange.start.character,
-                        ),
-                )
-
-            val children =
-                if (incoming) {
-                    val incomingCalls =
-                        server.callHierarchyIncomingCalls(
-                            CallHierarchyIncomingCallsParams(item = rootItem),
-                        )
-                    incomingCalls.map { call ->
-                        HierarchyNode(
-                            target =
-                                NavigationTarget(
-                                    name = call.from.name,
-                                    qualifiedName = call.from.detail ?: call.from.name,
-                                    kind = adapter.toLspSymbolKind(call.from.kind),
-                                    filePath = uriToPath(call.from.uri) ?: "",
-                                    position =
-                                        TextPosition(
-                                            call.from.selectionRange.start.line,
-                                            call.from.selectionRange.start.character,
-                                        ),
-                                ),
-                            canExpand = true,
-                        )
-                    }
-                } else {
-                    val outgoingCalls =
-                        server.callHierarchyOutgoingCalls(
-                            CallHierarchyOutgoingCallsParams(item = rootItem),
-                        )
-                    outgoingCalls.map { call ->
-                        HierarchyNode(
-                            target =
-                                NavigationTarget(
-                                    name = call.to.name,
-                                    qualifiedName = call.to.detail ?: call.to.name,
-                                    kind = adapter.toLspSymbolKind(call.to.kind),
-                                    filePath = uriToPath(call.to.uri) ?: "",
-                                    position =
-                                        TextPosition(
-                                            call.to.selectionRange.start.line,
-                                            call.to.selectionRange.start.character,
-                                        ),
-                                ),
-                            canExpand = true,
-                        )
-                    }
-                }
-
-            return HierarchyNode(
-                target = rootTarget,
-                children = children,
-                canExpand = children.isNotEmpty(),
+        val params =
+            TextDocumentPositionParams(
+                TextDocumentIdentifier(pathToUri(filePath)),
+                LspPosition(position.line, position.column),
             )
+        for (server in hierarchyProviders(filePath, true)) {
+            val item = server.prepareCallHierarchy(params).firstOrNull() ?: continue
+            val root = item.target() ?: continue
+            val related =
+                if (incoming) {
+                    server.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(item)).map { it.from }
+                } else {
+                    server.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(item)).map { it.to }
+                }
+            val nodes = related.mapNotNull { it.target() }.map { HierarchyNode(it, canExpand = true) }
+            return HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty())
         }
-
-        // TODO: Fall back to external LSP client when callHierarchy is added
         return null
     }
+
+    private fun LspCallHierarchyItem.target(): NavigationTarget? =
+        adapter
+            .toNavigationTarget(LspLocation(uri, selectionRange), name, adapter.mapSymbolKind(kind))
+            ?.copy(qualifiedName = detail ?: name)
+
+    private fun LspTypeHierarchyItem.target(): NavigationTarget? =
+        adapter
+            .toNavigationTarget(LspLocation(uri, selectionRange), name, adapter.mapSymbolKind(kind))
+            ?.copy(qualifiedName = detail ?: name)
 
     override suspend fun getTypeHierarchy(
         filePath: String,
         position: TextPosition,
     ): HierarchyNode? {
-        // Try embedded server first
-        val languageId = detectLanguageId(filePath)
-        embeddedServerRegistry?.getServer(languageId)?.let { server ->
-            val prepareParams =
-                TextDocumentPositionParams(
-                    textDocument = TextDocumentIdentifier(pathToUri(filePath)),
-                    position = LspPosition(position.line, position.column),
-                )
-
-            val items = server.prepareTypeHierarchy(prepareParams)
-            if (items.isEmpty()) return null
-
-            val rootItem = items.first()
-            val rootTarget =
-                NavigationTarget(
-                    name = rootItem.name,
-                    qualifiedName = rootItem.detail ?: rootItem.name,
-                    kind = adapter.toLspSymbolKind(rootItem.kind),
-                    filePath = uriToPath(rootItem.uri) ?: filePath,
-                    position =
-                        TextPosition(
-                            rootItem.selectionRange.start.line,
-                            rootItem.selectionRange.start.character,
-                        ),
-                )
-
-            // Get supertypes (parents)
-            val supertypes =
-                server.typeHierarchySupertypes(TypeHierarchySupertypesParams(item = rootItem))
-            val supertypeNodes =
-                supertypes.map { item ->
-                    HierarchyNode(
-                        target =
-                            NavigationTarget(
-                                name = item.name,
-                                qualifiedName = item.detail ?: item.name,
-                                kind = adapter.toLspSymbolKind(item.kind),
-                                filePath = uriToPath(item.uri) ?: "",
-                                position =
-                                    TextPosition(
-                                        item.selectionRange.start.line,
-                                        item.selectionRange.start.character,
-                                    ),
-                            ),
-                        canExpand = true,
-                    )
-                }
-
-            // Get subtypes (children)
-            val subtypes =
-                server.typeHierarchySubtypes(TypeHierarchySubtypesParams(item = rootItem))
-            val subtypeNodes =
-                subtypes.map { item ->
-                    HierarchyNode(
-                        target =
-                            NavigationTarget(
-                                name = item.name,
-                                qualifiedName = item.detail ?: item.name,
-                                kind = adapter.toLspSymbolKind(item.kind),
-                                filePath = uriToPath(item.uri) ?: "",
-                                position =
-                                    TextPosition(
-                                        item.selectionRange.start.line,
-                                        item.selectionRange.start.character,
-                                    ),
-                            ),
-                        canExpand = true,
-                    )
-                }
-
-            // Combine supertypes and subtypes as children
-            val allChildren = supertypeNodes + subtypeNodes
-
-            return HierarchyNode(
-                target = rootTarget,
-                children = allChildren,
-                canExpand = allChildren.isNotEmpty(),
+        val params =
+            TextDocumentPositionParams(
+                TextDocumentIdentifier(pathToUri(filePath)),
+                LspPosition(position.line, position.column),
             )
+        for (server in hierarchyProviders(filePath, false)) {
+            val item = server.prepareTypeHierarchy(params).firstOrNull() ?: continue
+            val root = item.target() ?: continue
+            val parents =
+                server
+                    .typeHierarchySupertypes(TypeHierarchySupertypesParams(item))
+                    .mapNotNull { it.target() }
+                    .map { HierarchyNode(it, canExpand = true, isSupertype = true) }
+            val children =
+                server
+                    .typeHierarchySubtypes(TypeHierarchySubtypesParams(item))
+                    .mapNotNull { it.target() }
+                    .map { HierarchyNode(it, canExpand = true) }
+            val nodes = parents + children
+            return HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty())
         }
-
-        // TODO: Fall back to external LSP client when typeHierarchy is added
         return null
     }
 

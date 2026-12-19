@@ -10,11 +10,14 @@ public enum class McpSensitiveAction {
     /** Writing a project file or changing a breakpoint. Uses the Edit policy. */
     EDIT,
 
-    /** Replacing a file without a caller-provided base requires an explicit diff review. */
+    /** Edit requiring explicit review, including replacement without a base hash. */
     REVIEW,
 
     /** Running Gradle or controlling a debug session. Uses the Run policy. */
     RUN,
+
+    /** Run action requiring individual review even under automatic or full access. */
+    REVIEW_RUN,
 }
 
 /**
@@ -25,7 +28,7 @@ public enum class McpSensitiveAction {
  *
  * @param permissions The current per-kind policies for the open project.
  * @param ask Shows the approval and returns the user's decision.
- * @param fullAccess When returning true, allows sensitive actions without prompting.
+ * @param fullAccess Bypasses the regular policy for actions without a mandatory review.
  */
 public class McpActionAuthorizer(
     private val permissions: suspend () -> Map<PermissionKind, PermissionPolicy>,
@@ -39,16 +42,16 @@ public class McpActionAuthorizer(
         action: McpSensitiveAction,
         description: String,
     ): Boolean {
-        if (action != McpSensitiveAction.REVIEW && fullAccess()) return true
+        val review = action == McpSensitiveAction.REVIEW || action == McpSensitiveAction.REVIEW_RUN
+        if (!review && fullAccess()) return true
         val kind =
             when (action) {
                 McpSensitiveAction.EDIT, McpSensitiveAction.REVIEW -> PermissionKind.EDIT
-                McpSensitiveAction.RUN -> PermissionKind.RUN
+                McpSensitiveAction.RUN, McpSensitiveAction.REVIEW_RUN -> PermissionKind.RUN
             }
-        return when (permissions()[kind] ?: PermissionPolicy.ASK) {
-            PermissionPolicy.AUTO -> action != McpSensitiveAction.REVIEW || ask(description)
-            PermissionPolicy.NEVER -> false
-            PermissionPolicy.ASK -> ask(description)
-        }
+        val policy = permissions()[kind] ?: PermissionPolicy.ASK
+        if (policy == PermissionPolicy.NEVER) return false
+        if (!review && policy == PermissionPolicy.AUTO) return true
+        return ask(description) && permissions()[kind] != PermissionPolicy.NEVER
     }
 }

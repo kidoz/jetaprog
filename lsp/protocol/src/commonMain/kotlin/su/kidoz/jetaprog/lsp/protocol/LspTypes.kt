@@ -547,11 +547,15 @@ public data class LspDocumentHighlight(
 @Serializable
 public data class LspCallHierarchyItem(
     val name: String,
+    @Serializable(with = HierarchyKindSerializer::class)
     val kind: LspSymbolKind,
     val detail: String? = null,
     val uri: String,
     val range: LspRange,
     val selectionRange: LspRange,
+    /** Provider state to return unchanged when expanding this item. */
+    val data: JsonElement? = null,
+    val tags: List<Int>? = null,
 )
 
 /**
@@ -582,11 +586,15 @@ public data class LspCallHierarchyOutgoingCall(
 @Serializable
 public data class LspTypeHierarchyItem(
     val name: String,
+    @Serializable(with = HierarchyKindSerializer::class)
     val kind: LspSymbolKind,
     val detail: String? = null,
     val uri: String,
     val range: LspRange,
     val selectionRange: LspRange,
+    /** Provider state to return unchanged when expanding this item. */
+    val data: JsonElement? = null,
+    val tags: List<Int>? = null,
 )
 
 // ============================================================================

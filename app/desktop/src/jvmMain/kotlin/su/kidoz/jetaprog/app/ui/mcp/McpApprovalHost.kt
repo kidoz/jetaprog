@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,37 +34,39 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 public fun McpApprovalHost(requests: McpApprovalRequests) {
     val request by requests.requests.collectAsState(initial = null)
     val current = request ?: return
-    IntelliJDialog(
-        onDismissRequest = { current.deny() },
-        minWidth = Dimensions.dialogMinWidth.dp,
-        maxWidth = Dimensions.dialogMinWidth.dp,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(Spacing.xl.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
+    key(current) {
+        IntelliJDialog(
+            onDismissRequest = { current.deny() },
+            minWidth = Dimensions.dialogMinWidth.dp,
+            maxWidth = Dimensions.dialogMinWidth.dp,
         ) {
-            Text(
-                text = current.title,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = current.message,
-                modifier =
-                    Modifier
-                        .heightIn(max = Dimensions.dialogFilePickerListHeight.dp)
-                        .verticalScroll(rememberScrollState()),
-                color = LocalIntelliJColors.current.textSecondary,
-                fontSize = 12.sp,
-                fontFamily = JetaProgFonts.codeFont,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(Spacing.xl.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.lg.dp),
             ) {
-                IntelliJButton(text = "Deny", onClick = { current.deny() })
-                IntelliJButton(text = "Allow", onClick = { current.allow() }, style = ButtonStyle.PRIMARY)
+                Text(
+                    text = current.title,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = current.message,
+                    modifier =
+                        Modifier
+                            .heightIn(max = Dimensions.dialogFilePickerListHeight.dp)
+                            .verticalScroll(rememberScrollState()),
+                    color = LocalIntelliJColors.current.textSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = JetaProgFonts.codeFont,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+                ) {
+                    IntelliJButton(text = "Deny", onClick = { current.deny() })
+                    IntelliJButton(text = "Allow", onClick = { current.allow() }, style = ButtonStyle.PRIMARY)
+                }
             }
         }
     }

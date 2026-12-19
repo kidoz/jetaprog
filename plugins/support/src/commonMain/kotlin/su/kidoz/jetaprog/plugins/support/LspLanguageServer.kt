@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.lsp.protocol.DidOpenTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DidSaveTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.IncrementalTextChange
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
@@ -100,6 +101,18 @@ public class LspLanguageServer(
     internal suspend fun updateSettings(settings: JsonObject) {
         client.updateSettings(settings)
     }
+
+    internal fun hierarchyProvider(calls: Boolean): HierarchyProvider? {
+        val features = client.serverCapabilities ?: return null
+        val supported = if (calls) features.callHierarchyProvider else features.typeHierarchyProvider
+        return client.takeIf { isRunning && supported == true }
+    }
+
+    internal val supportsImplementation: Boolean get() = client.serverCapabilities?.implementationProvider == true
+
+    internal val supportsRename: Boolean get() = client.serverCapabilities?.renameProvider == true
+
+    internal fun versionOf(uri: String): Int? = documentVersions[uri]
 
     private val documentVersions = mutableMapOf<String, Int>()
 

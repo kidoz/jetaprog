@@ -234,7 +234,7 @@ public class KotlinRenameService(
         return builder.toString()
     }
 
-    private fun validateName(
+    internal fun validateName(
         newName: String,
         oldName: String,
     ): String? =

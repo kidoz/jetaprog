@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.test.GradleTestStatus
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.SearchScope
@@ -33,53 +34,131 @@ internal fun javaOutputSchema(validation: Boolean): JsonObject =
         putJsonArray("required") { fields.keys.forEach { add(it) } }
     }
 
+internal val navigationTools =
+    mapOf(
+        "go_to_definition" to "Find the definition.",
+        "find_references" to "Find project references.",
+        "find_implementations" to "Find implementations of an interface or method.",
+        "call_hierarchy" to "Show direct callers or callees. Repeat at a returned position to expand.",
+        "type_hierarchy" to "Show direct supertypes and subtypes. Repeat at a returned position to expand.",
+    )
+
 internal fun navigationTool(
-    references: Boolean,
+    name: String,
+    description: String,
     current: () -> ProjectSession?,
+    compact: () -> Boolean,
 ): Tool =
     Tool(
-        name = if (references) "find_references" else "go_to_definition",
-        description = "Query project navigation at a one-based line and UTF-16 column without moving the caret.",
+        name = name,
+        description = "$description Use a one-based line and UTF-16 column. The caret stays in place.",
         annotations = ToolAnnotations(readOnlyHint = true),
         inputSchema =
             objectSchema("path" to "Project file", required = listOf("path", "line", "column")) {
                 positiveField("line")
                 positiveField("column")
                 pageFields()
+                if (name == "call_hierarchy") {
+                    putJsonObject("direction") {
+                        put("type", "string")
+                        put("description", "incoming (default) or outgoing")
+                        putJsonArray("enum") {
+                            add("incoming")
+                            add("outgoing")
+                        }
+                    }
+                }
             },
     ) { args ->
         val session = current() ?: return@Tool ToolResult.Error("No project is open.")
         val path = args.sourceString("path") ?: return@Tool ToolResult.Error("Missing path.")
         val guard = WorkspacePathGuard { session.projectPath }
         val absolute = guard.resolve(path)
-        val line = args.positiveInt("line") ?: return@Tool ToolResult.Error("Expected positive line.")
-        val column = args.positiveInt("column") ?: return@Tool ToolResult.Error("Expected positive column.")
-        val position = TextPosition(line - 1, column - 1)
+        val position = args.symbolPosition() ?: return@Tool ToolResult.Error("Expected positive line and column.")
+        val direction = args.sourceString("direction") ?: "incoming"
+        if (direction != "incoming" && direction != "outgoing") return@Tool ToolResult.Error("Unknown direction.")
+        val page = McpPage("$absolute:$position:$name:$direction", args.sourceString("cursor"), compact())
         val navigation = session.navigationService
-        val targets =
-            if (references) {
-                navigation.findUsages(absolute, position, SearchScope.PROJECT)?.groups?.flatMap { group ->
-                    group.usages.map { it.target }
-                }
-            } else {
-                navigation.getDefinition(absolute, position)?.let(::listOf)
-            }
-                ?: return@Tool ToolResult.Error(
-                    "Unresolved symbol or navigation unavailable. Check indexing and position.",
-                )
-        if (current() !== session) return@Tool ToolResult.Error("Project changed.")
-        val page = McpPage("$absolute:$line:$column:$references", args.sourceString("cursor"))
         var skipped = 0
-        targets.forEach {
-            if (guard.isInsideWorkspace(it.filePath)) {
-                val relative = File(guard.resolve(it.filePath)).relativeTo(File(session.projectPath).canonicalFile)
-                page.add(it.location(relative.invariantSeparatorsPath))
-            } else {
+
+        fun addLocation(
+            target: NavigationTarget,
+            relation: String = "",
+        ) {
+            if (target.filePath.isBlank() || !guard.isInsideWorkspace(target.filePath)) {
                 skipped++
+                return
+            }
+            val relative = File(guard.resolve(target.filePath)).relativeTo(File(session.projectPath).canonicalFile)
+            val path = relative.invariantSeparatorsPath
+            page.add(relation + target.location(path)) {
+                buildJsonObject {
+                    put("path", path)
+                    put("name", target.name)
+                    put("kind", target.kind.name)
+                    put("line", target.position.line + 1)
+                    put("column", target.position.column + 1)
+                    target.endPosition?.let {
+                        put("endLine", it.line + 1)
+                        put("endColumn", it.column + 1)
+                    }
+                    if (relation.isNotEmpty()) put("relation", relation.trim())
+                }
             }
         }
+
+        val unavailable = ToolResult.Error("Unresolved symbol or navigation unavailable. Check indexing and position.")
+        when (name) {
+            "find_references" -> {
+                val usages = navigation.findUsages(absolute, position, SearchScope.PROJECT) ?: return@Tool unavailable
+                usages.groups.forEach { group -> group.usages.forEach { addLocation(it.target) } }
+            }
+
+            "go_to_definition" -> {
+                addLocation(navigation.getDefinition(absolute, position) ?: return@Tool unavailable)
+            }
+
+            "find_implementations" -> {
+                val targets = navigation.getImplementations(absolute, position)
+                if (targets.isEmpty() &&
+                    !session.languageRegistry.supportsImplementation(languageOf(absolute), fileUri(absolute))
+                ) {
+                    return@Tool ToolResult.Error(
+                        "Implementation lookup unavailable. Open the file with a supporting language server.",
+                    )
+                }
+                targets.forEach { addLocation(it) }
+            }
+
+            else -> {
+                val calls = name == "call_hierarchy"
+                val hierarchy =
+                    if (calls) {
+                        navigation.getCallHierarchy(absolute, position, direction == "incoming")
+                    } else {
+                        navigation.getTypeHierarchy(absolute, position)
+                    } ?: return@Tool unavailable
+                addLocation(hierarchy.target, "root ")
+                for (child in hierarchy.children) {
+                    val relation =
+                        when {
+                            calls -> direction
+                            child.isSupertype -> "supertype"
+                            else -> "subtype"
+                        }
+                    addLocation(child.target, "$relation ")
+                }
+            }
+        }
+        if (current() !== session) return@Tool ToolResult.Error("Project changed.")
         page.finish("No project locations.", skipped)
     }
+
+internal fun JsonObject.symbolPosition(): TextPosition? {
+    val line = positiveInt("line") ?: return null
+    val column = positiveInt("column") ?: return null
+    return TextPosition(line - 1, column - 1)
+}
 
 private fun NavigationTarget.location(relative: String): String {
     val end = endPosition ?: position

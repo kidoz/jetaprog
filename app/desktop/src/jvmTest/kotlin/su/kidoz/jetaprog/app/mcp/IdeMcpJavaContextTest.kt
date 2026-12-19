@@ -45,7 +45,7 @@ class IdeMcpJavaContextTest {
             every { session.editorViewModel.state } returns MutableStateFlow(EditorState())
             coEvery { fs.exists(any()) } returns false
             val writes = mutableListOf<String>()
-            coEvery { fs.writeReviewedText(any(), any(), null) } answers {
+            coEvery { fs.writeReviewedText(any(), any(), null, any()) } answers {
                 writes.add(firstArg())
                 Result.success(true)
             }
