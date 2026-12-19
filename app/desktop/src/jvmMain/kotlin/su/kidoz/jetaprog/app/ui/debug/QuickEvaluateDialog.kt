@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -118,6 +119,7 @@ internal fun QuickEvaluateContent(
             loading = evaluation.loading,
             evaluate = evaluate,
             recall = prefill,
+            remove = { dispatch(DebugIntent.RemoveEvaluationHistoryEntry(it)) },
             clear = { dispatch(DebugIntent.ClearEvaluationHistory) },
         )
         if (evaluation.loading) {
@@ -159,6 +161,7 @@ internal fun QuickEvaluateContent(
 }
 
 private val historyShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
+private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
 
 @Composable
 private fun QuickEvaluateInput(
@@ -169,6 +172,7 @@ private fun QuickEvaluateInput(
     loading: Boolean,
     evaluate: () -> Unit,
     recall: (String) -> Unit,
+    remove: (String) -> Unit,
     clear: () -> Unit,
 ) {
     val available = history.isNotEmpty() && !loading
@@ -211,6 +215,7 @@ private fun QuickEvaluateInput(
                 size = size,
                 history = history,
                 recall = recall,
+                remove = remove,
                 clear = clear,
                 onDismiss = {
                     expanded = false
@@ -226,15 +231,30 @@ private fun ExpressionHistoryPopup(
     size: IntSize,
     history: List<String>,
     recall: (String) -> Unit,
+    remove: (String) -> Unit,
     clear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     val matches = remember(history, query) { history.filter { it.contains(query, ignoreCase = true) } }
-    var selected by remember(history, query) { mutableIntStateOf(0) }
+    var selected by remember(query) { mutableIntStateOf(0) }
+    val search = remember { FocusRequester() }
     // Clear History is a separate command, never a search result.
     val showClear = query.isEmpty()
     val last = if (showClear) matches.size else matches.lastIndex
+
+    fun removeEntry(index: Int) {
+        val expression = matches.getOrNull(index) ?: return
+        if (history.size == 1) {
+            onDismiss()
+        } else {
+            // Keep the same expression selected or choose its nearest neighbor, never Clear History.
+            val next = if (index < selected) selected - 1 else selected
+            selected = next.coerceAtMost((matches.lastIndex - 1).coerceAtLeast(0))
+            search.requestFocus()
+        }
+        remove(expression)
+    }
 
     fun activate(index: Int) {
         if (index !in 0..last) return
@@ -249,6 +269,7 @@ private fun ExpressionHistoryPopup(
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
             when {
+                removeHistoryShortcut.matches(event) -> removeEntry(selected)
                 event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
                 event.key == Key.Enter || event.key == Key.NumPadEnter -> activate(selected)
                 event.key == Key.DirectionDown -> selected = if (selected < last) selected + 1 else 0
@@ -261,10 +282,10 @@ private fun ExpressionHistoryPopup(
         },
     ) {
         val colors = LocalIntelliJColors.current
-        val search = remember { FocusRequester() }
         val list = rememberLazyListState()
+        val shortcut = removeHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         LaunchedEffect(search) { search.requestFocus() }
-        LaunchedEffect(query, selected) { list.revealSelection(selected) }
+        LaunchedEffect(matches, selected) { list.revealSelection(selected) }
         Column(
             Modifier
                 .width(with(LocalDensity.current) { size.width.toDp() })
@@ -293,10 +314,17 @@ private fun ExpressionHistoryPopup(
                     PopupListRow(selected = selected == index, onClick = { activate(index) }) {
                         Text(
                             expression,
+                            modifier = Modifier.weight(1f),
                             color = colors.textPrimary,
                             fontFamily = JetaProgFonts.codeFont,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        ToolWindowButton(
+                            Icons.Default.Close,
+                            { removeEntry(index) },
+                            "Remove $expression from history",
+                            tooltipText = "Remove from history ($shortcut)",
                         )
                     }
                 }

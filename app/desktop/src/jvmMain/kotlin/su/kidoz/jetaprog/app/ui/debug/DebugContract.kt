@@ -283,6 +283,11 @@ public sealed interface DebugIntent {
         val reference: Int,
     ) : DebugIntent
 
+    /** Remove one exact expression from session history without changing the open evaluation. */
+    public data class RemoveEvaluationHistoryEntry(
+        val expression: String,
+    ) : DebugIntent
+
     /** Forget the session's expressions without closing Quick Evaluate or changing its result. */
     public data object ClearEvaluationHistory : DebugIntent
 

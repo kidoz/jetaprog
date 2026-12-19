@@ -332,6 +332,83 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun removingFilteredHistoryKeepsTheSearchAndDraftWithoutRecallingAnExpression() =
+        runComposeUiTest {
+            val history = mutableStateOf(listOf("other", "data.Next", "Data.next", "last"))
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.RemoveEvaluationHistoryEntry) history.value -= intent.expression
+            }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(QuickEvaluation("draft"), dispatch, emptySet(), history.value) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("C# expression")
+            val search = onNodeWithContentDescription("Search history")
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("next")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Data.next").assertIsSelected()
+            onNodeWithContentDescription("Remove data.Next from history").performClick()
+            search.assertIsFocused().assertTextEquals("next")
+            onNodeWithText("data.Next").assertDoesNotExist()
+            onNodeWithText("Data.next").assertIsSelected()
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+            onNodeWithText("No matching expressions").assertIsDisplayed()
+            search.assertIsFocused().assertTextEquals("next")
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+            search.performKeyInput { pressKey(Key.Escape) }
+            field.assertIsFocused().assertTextEquals("draft")
+            assertEquals(listOf("other", "last"), history.value)
+            assertEquals(
+                listOf<DebugIntent>(
+                    DebugIntent.RemoveEvaluationHistoryEntry("data.Next"),
+                    DebugIntent.RemoveEvaluationHistoryEntry("Data.next"),
+                ),
+                commands,
+            )
+        }
+
+    @Test
+    fun deletingHistorySkipsClearAndReturnsFocusAfterTheLastEntry() =
+        runComposeUiTest {
+            val history = mutableStateOf(listOf("one", "two", "three"))
+            val result = QuickEvaluation("three", result = "42")
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                check(intent is DebugIntent.RemoveEvaluationHistoryEntry)
+                history.value -= intent.expression
+            }
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    QuickEvaluateDialog(result, dispatch, emptySet(), history.value) { error("Unexpected navigation") }
+                }
+            }
+            val button = onNodeWithContentDescription("Expression history")
+            val search = onNodeWithContentDescription("Search history")
+            button.performClick()
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Clear History").assertIsSelected()
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+            assertEquals(listOf("one", "two", "three"), history.value)
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+            onNodeWithText("two").assertIsSelected()
+            search.performKeyInput { pressKey(Key.Delete) }
+            assertEquals(listOf("one", "two"), history.value)
+            onNodeWithContentDescription("Remove two from history").performClick()
+            onNodeWithText("one").assertIsSelected()
+            onNodeWithContentDescription("Remove one from history").performClick()
+            search.assertDoesNotExist()
+            button.assertIsNotEnabled()
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("three")
+            onNodeWithText("42").assertIsDisplayed()
+        }
+
+    @Test
     fun historyButtonAndKeyboardClearKeepTheResultWithoutReevaluation() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()

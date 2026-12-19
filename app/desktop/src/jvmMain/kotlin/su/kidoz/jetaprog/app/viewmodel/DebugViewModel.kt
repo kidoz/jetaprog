@@ -239,6 +239,10 @@ public class DebugViewModel internal constructor(
                 if (session != null) quickEvaluate(session, intent.expression.trim())
             }
 
+            is DebugIntent.RemoveEvaluationHistoryEntry -> {
+                _state.update { it.copy(evaluationHistory = it.evaluationHistory - intent.expression) }
+            }
+
             DebugIntent.ClearEvaluationHistory -> {
                 _state.update { it.copy(evaluationHistory = emptyList()) }
             }

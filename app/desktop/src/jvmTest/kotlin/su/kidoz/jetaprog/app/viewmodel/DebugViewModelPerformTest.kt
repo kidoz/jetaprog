@@ -302,6 +302,34 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun removingHistoryUsesExactExpressionsAndKeepsTheEvaluationAndWatch() =
+        runTest {
+            val model = evaluationModel()
+            coEvery { session.quickEvaluate("Data", 1) } returns Result.success(EvaluateResponseBody("42"))
+            coEvery { session.quickEvaluate("bad", 1) } returns Result.failure(IllegalStateException("unknown"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate())
+                model.perform(DebugIntent.EvaluateExpression("Data"))
+                model.perform(DebugIntent.EvaluateExpression("bad"))
+                model.perform(DebugIntent.EvaluateExpression("data"))
+                val saved = model.perform(DebugIntent.AddWatch("data"))
+                val remove = DebugIntent.RemoveEvaluationHistoryEntry("data")
+                val removed = model.perform(remove)
+                assertEquals(saved.copy(evaluationHistory = listOf("bad", "Data")), removed)
+                assertEquals(removed, model.perform(remove))
+                val remaining = model.perform(DebugIntent.RemoveEvaluationHistoryEntry("bad"))
+                assertEquals(listOf("Data"), remaining.evaluationHistory)
+                coVerify(exactly = 3) { session.quickEvaluate(any(), any()) }
+                coVerify(exactly = 0) { session.evaluateWatch(any(), any()) }
+                val submitted = model.perform(DebugIntent.EvaluateExpression("data"))
+                assertEquals(listOf("data", "Data"), submitted.evaluationHistory)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun historyIsBoundedAndClearingItKeepsTheCurrentResult() =
         runTest {
             val model = evaluationModel()

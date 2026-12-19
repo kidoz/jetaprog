@@ -220,8 +220,10 @@ run it. Press **Escape** to keep your draft. Each time you open history,
 the search starts empty.
 
 History keeps the 20 most recent distinct submissions, including failed
-attempts, in memory for the current debug session. With the search empty,
-**Clear History** removes the list and leaves the current input and result intact.
+attempts, in memory for the current debug session. Click **Remove from history**
+beside an expression or press **Shift+Delete** on the selected row to remove
+just that entry. With the search empty, **Clear History** removes the whole
+list. Both actions leave the current input and result intact.
 
 While paused in a .NET frame, click **Open in Quick Evaluate** (Σ) beside
 a variable or saved watch, or focus the row and press **Alt+F8** (**⌥F8**
