@@ -4,10 +4,12 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.UsageKind
+import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.lsp.server.DefaultServerRegistry
 import su.kidoz.jetaprog.lsp.server.EmbeddedServerConfig
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -20,7 +22,10 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class KotlinIndexNavigationServiceTest {
@@ -184,6 +189,29 @@ class KotlinIndexNavigationServiceTest {
 
             assertEquals(listOf("Greeter", "greet"), targets.map { it.name })
             assertEquals("Greeter", layered.getDefinition("/w/Main.kt", caret)?.name)
+        }
+
+    @Test
+    fun onlyAValidKotlinUsageFallbackCreatesTheProjectSearcher() =
+        runTest {
+            val files = JvmFileSystem()
+            val search = lazy { ProjectTextSearcher(files) }
+            val delegate = mockk<NavigationService>()
+            val answer = mockk<FindUsagesResult>()
+            coEvery { delegate.findUsages(any(), any(), any()) } returns answer andThen null
+            coEvery { delegate.getDefinitions(any(), any()) } returns emptyList()
+            val layered = KotlinIndexNavigationService(delegate, symbolIndex, files, projectDir.path, search)
+            val path = File(projectDir, "Greeter.kt").absolutePath
+            val caret = TextPosition(2, 6)
+
+            assertSame(answer, layered.findUsages(path, caret))
+            assertNull(layered.findUsages("Other.java", caret))
+            assertNull(layered.findUsages(path, TextPosition(1, 0)))
+            assertFalse(search.isInitialized())
+
+            val usages = assertNotNull(layered.findUsages(path, caret))
+            assertTrue(search.isInitialized())
+            assertTrue(usages.groups.any { it.fileName == "Main.kt" })
         }
 
     @Test

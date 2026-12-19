@@ -231,6 +231,21 @@ checks an unused session, an actual replacement and a subsequent reopen.
 The startup benchmark checks that opening and closing an idle project
 leaves the model uninitialized.
 
+## Kotlin navigation and rename
+
+[Find Usages](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinIndexNavigationService.kt)
+and [Kotlin rename](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/refactoring/KotlinRenameService.kt)
+share one project text searcher. The first request that needs a whole-word
+scan creates it. A language server answer, a file outline or a rename
+request without a Kotlin classpath skips that scan. Each query keeps its
+own matches, result limit and cancellation state.
+
+The editor and MCP create the Kotlin rename service on the first Kotlin
+rename request. C# rename continues to use Roslyn. The
+[session tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/SessionFeaturesTest.kt)
+cover unsupported files and cross-file usage search without opening the
+Find in Files panel.
+
 ## Index monitoring on demand
 
 The [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)

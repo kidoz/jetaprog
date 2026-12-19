@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.refactoring
 
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
@@ -20,6 +21,7 @@ class KotlinRenameServiceTest {
     private lateinit var analyzer: KotlinSemanticAnalyzer
     private lateinit var symbolIndex: KotlinSymbolIndex
     private lateinit var service: KotlinRenameService
+    private lateinit var search: Lazy<ProjectTextSearcher>
 
     private val stdlibPath: String =
         File(
@@ -32,9 +34,12 @@ class KotlinRenameServiceTest {
         projectDir = createTempDirectory("kotlin-rename-test").toFile()
         analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(stdlibPath) })
         symbolIndex = KotlinSymbolIndex()
+        val files = JvmFileSystem()
+        search = lazy { ProjectTextSearcher(files) }
         service =
             KotlinRenameService(
-                fileSystem = JvmFileSystem(),
+                fileSystem = files,
+                projectSearch = search,
                 symbolIndex = symbolIndex,
                 semanticAnalyzer = analyzer,
                 workspacePath = projectDir.absolutePath,
@@ -88,7 +93,9 @@ class KotlinRenameServiceTest {
 
             // Caret on Beta.ping's declaration name.
             val position = TextPosition(3, 8)
+            assertFalse(search.isInitialized())
             val preparation = service.prepare(betaFile.absolutePath, position, betaContent)
+            assertTrue(search.isInitialized())
 
             val ready = assertIs<RenamePreparation.Ready>(preparation)
             assertEquals("ping", ready.plan.symbolName)
@@ -119,6 +126,7 @@ class KotlinRenameServiceTest {
             val preparation = service.prepare(file.absolutePath, TextPosition(2, 0), file.readText())
 
             val unavailable = assertIs<RenamePreparation.Unavailable>(preparation)
+            assertFalse(search.isInitialized())
             assertTrue("caret" in unavailable.reason, "reason should guide the user: ${unavailable.reason}")
         }
 

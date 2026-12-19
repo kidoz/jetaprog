@@ -50,17 +50,36 @@ import java.io.File
  *
  * Navigation history and file search are always served by the delegate.
  */
-public class KotlinIndexNavigationService(
+public class KotlinIndexNavigationService internal constructor(
     private val delegate: NavigationService,
     private val symbolIndex: KotlinSymbolIndex,
     private val fileSystem: FileSystem,
     private val workspacePath: String,
+    projectSearch: Lazy<ProjectTextSearcher>,
     private val semanticAnalyzer: KotlinSemanticAnalyzer? = null,
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
 ) : NavigationService {
-    private val navigationProvider = KotlinNavigationProvider(symbolIndex)
-    private val textSearcher = ProjectTextSearcher(fileSystem)
+    /** Creates a standalone navigation layer with its own on-demand usage search. */
+    public constructor(
+        delegate: NavigationService,
+        symbolIndex: KotlinSymbolIndex,
+        fileSystem: FileSystem,
+        workspacePath: String,
+        semanticAnalyzer: KotlinSemanticAnalyzer? = null,
+        liveContent: (String) -> String? = { null },
+    ) : this(
+        delegate,
+        symbolIndex,
+        fileSystem,
+        workspacePath,
+        lazy { ProjectTextSearcher(fileSystem) },
+        semanticAnalyzer,
+        liveContent,
+    )
+
+    private val navigationProvider by lazy { KotlinNavigationProvider(symbolIndex) }
+    private val textSearcher by projectSearch
 
     /** The editor's buffer when the file is open, so unsaved edits do not shift positions. */
     private suspend fun contentOf(filePath: String): String? =

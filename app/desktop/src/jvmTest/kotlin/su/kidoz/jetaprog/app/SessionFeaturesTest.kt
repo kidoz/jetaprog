@@ -15,7 +15,9 @@ import su.kidoz.jetaprog.app.keymap.keyUp
 import su.kidoz.jetaprog.app.plugin.createSolution
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -53,6 +55,55 @@ class SessionFeaturesTest {
             assertEquals(listOf("Test Explorer (idle, unloads after 2 min)"), session.loadedFeatures())
             assertNull(session.packages.current.value)
             assertSame(assertNotNull(session.packages.activate()), session.packages.current.value)
+        }
+
+    @Test
+    fun unrelatedNavigationAndUnsupportedRenameSkipKotlinServices() =
+        withProject({ root ->
+            root.resolve("notes.txt").writeText("Sample")
+            root
+        }) { session, root ->
+            val path = root.resolve("notes.txt").path
+            session.editorViewModel.perform(EditorIntent.OpenFile(path))
+            session.navigationService.findUsages(path, TextPosition.Zero)
+            session.startRename()
+            val message = withTimeout(5000) { session.renameMessages.first() }
+            assertEquals("Rename is available for Kotlin and C# files.", message)
+            assertFalse(session.kotlinRenameInitialized)
+            assertFalse(session.kotlinSearchInitialized)
+        }
+
+    @Test
+    fun kotlinUsageSearchWorksWithoutOpeningAnEditorOrStartingRename() =
+        withProject({ root ->
+            root.resolve("Sample.kt").writeText("class Sample")
+            root.resolve("Use.kt").writeText("val sample = Sample()")
+            root
+        }) { session, root ->
+            val file = root.resolve("Sample.kt").path
+            session.navigationService.getFileStructure(file)
+            assertFalse(session.kotlinSearchInitialized)
+            val usages = assertNotNull(session.navigationService.findUsages(file, TextPosition(0, 6)))
+            assertTrue(usages.groups.any { it.fileName == "Use.kt" })
+            assertTrue(session.kotlinSearchInitialized)
+            assertFalse(session.kotlinRenameInitialized)
+            assertNull(session.currentTextSearch)
+        }
+
+    @Test
+    fun kotlinRenameWithoutAClasspathSkipsTheCandidateSearch() =
+        withProject({ root ->
+            root.resolve("Sample.kt").writeText("class Sample")
+            root
+        }) { session, root ->
+            session.editorViewModel.perform(EditorIntent.OpenFile(root.resolve("Sample.kt").path))
+            assertFalse(session.kotlinRenameInitialized)
+            assertFalse(session.kotlinSearchInitialized)
+            session.startRename()
+            val message = withTimeout(5000) { session.renameMessages.first() }
+            assertTrue("classpath" in message, message)
+            assertTrue(session.kotlinRenameInitialized)
+            assertFalse(session.kotlinSearchInitialized)
         }
 
     @Test

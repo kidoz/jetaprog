@@ -9,6 +9,8 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
 
+internal const val UNSUPPORTED_RENAME_MESSAGE = "Rename is available for Kotlin and C# files."
+
 /** A single occurrence to replace, as half-open character offsets within its file. */
 public data class RenameOccurrence(
     /** Inclusive start offset. */
@@ -87,13 +89,22 @@ public sealed interface RenameOutcome {
  * content, so a plan that has gone stale (the file changed after it was
  * prepared) aborts without modifying anything.
  */
-public class KotlinRenameService(
+public class KotlinRenameService internal constructor(
     private val fileSystem: FileSystem,
     private val symbolIndex: KotlinSymbolIndex,
     private val semanticAnalyzer: KotlinSemanticAnalyzer,
     private val workspacePath: String,
+    projectSearch: Lazy<ProjectTextSearcher>,
 ) {
-    private val textSearcher = ProjectTextSearcher(fileSystem)
+    /** Creates a standalone service with its own on-demand candidate search. */
+    public constructor(
+        fileSystem: FileSystem,
+        symbolIndex: KotlinSymbolIndex,
+        semanticAnalyzer: KotlinSemanticAnalyzer,
+        workspacePath: String,
+    ) : this(fileSystem, symbolIndex, semanticAnalyzer, workspacePath, lazy { ProjectTextSearcher(fileSystem) })
+
+    private val textSearcher by projectSearch
 
     /**
      * Resolves the symbol at [position] and collects every occurrence to rename.
@@ -106,7 +117,7 @@ public class KotlinRenameService(
         content: String,
     ): RenamePreparation {
         if (!isKotlinFile(filePath)) {
-            return RenamePreparation.Unavailable("Rename is available for Kotlin and C# files.")
+            return RenamePreparation.Unavailable(UNSUPPORTED_RENAME_MESSAGE)
         }
         if (!semanticAnalyzer.isReady(filePath)) {
             return RenamePreparation.Unavailable(

@@ -84,6 +84,8 @@ internal suspend fun JetaProgApplication.measureStartup(
             ),
         )
         closeProject()
+        assertFalse(session.kotlinRenameInitialized, "Closing an idle project created Kotlin rename")
+        assertFalse(session.kotlinSearchInitialized, "Closing an idle project created Kotlin text search")
         assertNull(session.currentTextSearch, "Closing an idle project created Find in Files")
         assertNull(session.currentTerminal, "Closing an idle project created the terminal")
         assertNull(session.currentCommandPalette.value, "Closing an idle project created the command palette")
@@ -94,6 +96,8 @@ internal suspend fun JetaProgApplication.measureStartup(
 internal suspend fun ProjectSession.assertIdleStartup() {
     assertFalse(workspaceIndex.resident, "Unexpected workspace index on startup")
     assertFalse(kotlinIndex.resident, "Unexpected Kotlin index on startup")
+    assertFalse(kotlinRenameInitialized, "Unexpected Kotlin rename creation on startup")
+    assertFalse(kotlinSearchInitialized, "Unexpected Kotlin text search creation on startup")
     assertNull(currentTextSearch, "Unexpected Find in Files creation on startup")
     assertNull(currentTerminal, "Unexpected terminal creation on startup")
     assertNull(currentCommandPalette.value, "Unexpected command palette creation on startup")

@@ -113,6 +113,7 @@ import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
 import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
+import su.kidoz.jetaprog.app.refactoring.UNSUPPORTED_RENAME_MESSAGE
 import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
@@ -173,6 +174,7 @@ import su.kidoz.jetaprog.editor.navigation.index.PrologSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SqlSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
 import su.kidoz.jetaprog.editor.navigation.index.TypeScriptSymbolExtractor
+import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import su.kidoz.jetaprog.lint.JvmLintConfigurationStorage
@@ -483,6 +485,10 @@ public class ProjectSession(
      */
     private val navigationHistory = NavigationHistory()
 
+    // Find Usages and rename share the searcher. Each scan keeps its own matches and limits.
+    private val kotlinProjectSearch = lazy { ProjectTextSearcher(fileSystem) }
+    internal val kotlinSearchInitialized: Boolean get() = kotlinProjectSearch.isInitialized()
+
     /** One acceptance history for every editor in the project, saved with the workspace. */
     private val completionStatistics = CompletionStatistics()
 
@@ -512,6 +518,7 @@ public class ProjectSession(
                     symbolIndex = kotlinSymbolIndex,
                     fileSystem = fileSystem,
                     workspacePath = projectPath,
+                    projectSearch = kotlinProjectSearch,
                     semanticAnalyzer = kotlinSemanticAnalyzer,
                     liveContent = ::openDocumentContent,
                 ),
@@ -553,13 +560,18 @@ public class ProjectSession(
     /** Create/rename/delete operations offered by the project tree. */
     public val projectFileActions: ProjectFileActions = ProjectFileActions(fileSystem)
 
-    internal val renameService: KotlinRenameService =
-        KotlinRenameService(
-            fileSystem = fileSystem,
-            symbolIndex = kotlinSymbolIndex,
-            semanticAnalyzer = kotlinSemanticAnalyzer,
-            workspacePath = projectPath,
-        )
+    private val renameDelegate =
+        lazy {
+            KotlinRenameService(
+                fileSystem = fileSystem,
+                symbolIndex = kotlinSymbolIndex,
+                semanticAnalyzer = kotlinSemanticAnalyzer,
+                workspacePath = projectPath,
+                projectSearch = kotlinProjectSearch,
+            )
+        }
+    internal val renameService: KotlinRenameService by renameDelegate
+    internal val kotlinRenameInitialized: Boolean get() = renameDelegate.isInitialized()
 
     private var renameJob: Job? = null
     private val _renamePlan = MutableStateFlow<RenamePlan?>(null)
@@ -597,8 +609,10 @@ public class ProjectSession(
                                 state.cursor.position,
                                 state.content,
                             )
-                        } else {
+                        } else if (isKotlinSource(path)) {
                             renameService.prepare(path, state.cursor.position, state.content)
+                        } else {
+                            RenamePreparation.Unavailable(UNSUPPORTED_RENAME_MESSAGE)
                         }
                     }
                 when (preparation) {
