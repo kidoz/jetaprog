@@ -102,6 +102,7 @@ tasks.register<Test>("uiTest") {
 tasks.named<Test>("jvmTest") {
     exclude(
         "**/AgentRecoveryLiveTest*",
+        "**/McpClientsLiveTest*",
         "**/PluginStartupBenchmark*",
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
@@ -111,18 +112,20 @@ tasks.named<Test>("jvmTest") {
 }
 
 // Keep wall-clock measurements and real external binaries out of the default test suite.
-val pluginChecks =
+val externalChecks =
     mapOf(
+        "mcpClientsTest" to "McpClientsLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
         "rustServerTest" to "RustServerLiveTest",
     )
-pluginChecks.forEach { (task, suite) ->
+externalChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
         group = "verification"
         description =
             when (task) {
+                "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
                 "rustServerTest" -> "Exercises Cargo commands and rust-analyzer in separate workspaces."
                 "frontendServerTest" -> "Exercises TypeScript language servers and Prettier in separate packages."

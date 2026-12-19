@@ -387,7 +387,7 @@ private fun McpServerEditPanel(
 }
 
 @Composable
-private fun McpNote(message: String) {
+internal fun McpNote(message: String) {
     Text(
         message,
         color = LocalIntelliJColors.current.textSecondary,
@@ -406,6 +406,7 @@ private fun EmbeddedMcpPanel(
     var expanded by remember { mutableStateOf(false) }
     SettingSection(title = "EMBEDDED MCP SERVER") {
         McpNote(state.mcpEndpoint)
+        McpDiagnosticsPanel(state, onIntent)
         if (state.retryMcpAvailable) {
             IntelliJButton(text = "Retry connection", onClick = { onIntent(SettingsIntent.RetryMcp) })
         }

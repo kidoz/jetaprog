@@ -94,6 +94,7 @@ class McpRevisionTest {
                 assertContains(request("tools/list"), "io.modelcontextprotocol/serverInfo")
                 assertFalse(discovery.contains("resources"))
                 assertContains(request("resources/list", status = 404), "-32601")
+                assertContains(request("resources/templates/list", status = 404), "-32601")
                 assertContains(request("initialize", MCP_PROTOCOL_VERSION), MCP_PROTOCOL_VERSION)
                 assertContains(request("tools/call", "unknown", status = 400), "-32022")
                 assertContains(request("tools/call", header = "ping", name = "test", status = 400), "-32020")

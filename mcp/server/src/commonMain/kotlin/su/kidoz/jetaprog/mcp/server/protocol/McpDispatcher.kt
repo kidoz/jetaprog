@@ -93,6 +93,11 @@ public class McpDispatcher(
                     success(id, resourcesListResult())
                 }
 
+                "resources/templates/list" -> {
+                    // Only concrete project resources are registered.
+                    success(id, buildJsonObject { putJsonArray("resourceTemplates") {} })
+                }
+
                 "resources/read" -> {
                     resourcesRead(id, params)
                 }

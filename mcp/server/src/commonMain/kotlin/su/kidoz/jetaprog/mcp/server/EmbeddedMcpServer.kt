@@ -24,6 +24,9 @@ public class EmbeddedMcpServer(
     private val resourcesManager = ResourcesManager { config.capabilities.resources && allowResource(it) }
     private val promptsRegistry = PromptsRegistry()
 
+    /** Live, sanitized request history for this server only. */
+    public val diagnostics: McpDiagnostics = McpDiagnostics { toolsRegistry.get(it) != null }
+
     private var transport: McpTransport? = null
     private var isRunning = false
 
@@ -79,7 +82,7 @@ public class EmbeddedMcpServer(
             } else {
                 config
             }
-        val candidate = createMcpTransport(binding) ?: return
+        val candidate = createMcpTransport(binding, diagnostics) ?: return
         candidate.start { request -> dispatcher.handle(request) }
         transport = candidate
 
@@ -95,6 +98,7 @@ public class EmbeddedMcpServer(
         transport?.stop()
         transport = null
 
+        diagnostics.clear()
         isRunning = false
     }
 }

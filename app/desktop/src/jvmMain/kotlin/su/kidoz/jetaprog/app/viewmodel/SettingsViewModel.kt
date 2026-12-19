@@ -1,13 +1,17 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.build.validPaths
 import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.mcp.issue
+import su.kidoz.jetaprog.app.mcp.testConnection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.common.mvi.MviViewModel
+import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
@@ -24,8 +28,11 @@ public class SettingsViewModel(
     private val endpointStatus: () -> String = { "No project open" },
     private val retryMcp: suspend () -> Unit = {},
     private val shouldRetryMcp: () -> Boolean = { false },
+    private val embeddedServer: () -> EmbeddedMcpServer? = { null },
     private val newAgentChat: () -> Unit = {},
 ) : MviViewModel<SettingsIntent, SettingsState, SettingsEffect>(SettingsState()) {
+    private var probe: Job? = null
+
     override suspend fun handleIntent(intent: SettingsIntent) {
         when (intent) {
             // Dialog visibility
@@ -218,6 +225,14 @@ public class SettingsViewModel(
             }
 
             // MCP Servers
+            SettingsIntent.TestMcp -> {
+                testMcp()
+            }
+
+            SettingsIntent.ClearMcpHistory -> {
+                embeddedServer()?.takeIf { it.diagnostics.history === currentState.mcpHistory }?.diagnostics?.clear()
+            }
+
             SettingsIntent.RetryMcp -> {
                 retryMcp()
                 refreshMcp()
@@ -338,7 +353,16 @@ public class SettingsViewModel(
     }
 
     private fun handleHide() {
-        updateState { copy(isVisible = false, editingMcpServer = null) }
+        probe?.cancel()
+        updateState {
+            copy(
+                isVisible = false,
+                editingMcpServer = null,
+                mcpHistory = null,
+                testingMcp = false,
+                mcpCheck = null,
+            )
+        }
     }
 
     private fun handleSelectCategory(category: SettingsCategory) {
@@ -460,11 +484,32 @@ public class SettingsViewModel(
         }
     }
 
+    private fun testMcp() {
+        val server = embeddedServer() ?: return
+        if (currentState.testingMcp || currentState.mcpHistory !== server.diagnostics.history) return
+        updateState { copy(testingMcp = true, mcpCheck = null) }
+        probe =
+            viewModelScope.launch {
+                val result = server.testConnection()
+                updateState {
+                    if (mcpHistory === server.diagnostics.history) {
+                        copy(testingMcp = false, mcpCheck = result.takeIf { embeddedServer() === server })
+                    } else {
+                        this
+                    }
+                }
+            }
+    }
+
     private fun refreshMcp() {
+        val history = embeddedServer()?.takeIf { it.running }?.diagnostics?.history
         val active = connections()
         val entries = currentState.tools.mcpServers
         updateState {
             copy(
+                mcpHistory = history,
+                testingMcp = testingMcp && mcpHistory === history,
+                mcpCheck = mcpCheck.takeIf { mcpHistory === history },
                 mcpEndpoint = endpointStatus(),
                 hasMcpProject = active != null,
                 retryMcpAvailable = active != null && shouldRetryMcp(),

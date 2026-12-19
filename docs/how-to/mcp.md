@@ -25,6 +25,33 @@ The loopback HTTP endpoint accepts the 2025-06-18 initialization flow and
 `server/discover` and direct calls. This server returns JSON over HTTP.
 It does not offer a subscription stream.
 
+## Diagnose the embedded server
+
+In **Settings → Tools → Embedded MCP server**, click **Test connection**.
+JetaProg sends an authenticated MCP ping to the current loopback address.
+If it succeeds but an agent cannot connect, reload the project's private
+`mcp.json` in the client. A successful ping verifies the IDE endpoint.
+External servers forwarded to the agent have their own connections.
+
+Open **Request history** to see the last 50 completed requests, newest first.
+The duration includes approvals, execution and JSON encoding. The response
+size counts UTF-8 body bytes before transport, excluding HTTP headers.
+**Failures only** includes JSON-RPC errors and tool failures with HTTP 200.
+For HTTP 401, check whether the client is using a previous project's token.
+For HTTP 429, wait a minute before retrying.
+
+History stays in memory until you click **Clear history** or close the project.
+It keeps recognized operation names, times, sizes and status codes. Arguments,
+paths, headers, request IDs, response bodies and raw error messages are omitted.
+An in-flight request can appear after clearing when it finishes.
+
+To repeat the client compatibility checks, install `codex` and `claude` on
+your PATH and run `./gradlew :app:desktop:mcpClientsTest`. This opt-in task
+uses temporary client homes and an isolated IDE server for discovery and
+health checks. It does not submit model prompts. The regular desktop test
+suite exercises the generated configuration and file reads in a temporary
+project without requiring either CLI.
+
 ## Send an external server to the agent
 
 1. Under **External MCP servers**, click **Add MCP Server**. Give the entry

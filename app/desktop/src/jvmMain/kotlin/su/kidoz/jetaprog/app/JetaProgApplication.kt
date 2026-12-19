@@ -174,6 +174,7 @@ public class JetaProgApplication(
             settingsService,
             connections = { _session.value?.mcpConnections },
             endpointStatus = { endpointStatus() },
+            embeddedServer = { _session.value?.let { mcpServer } },
             retryMcp = { retryMcp() },
             shouldRetryMcp = { !mcpServer.running || clientConfig == null },
             newAgentChat = { _session.value?.agentSessionViewModel?.dispatch(AgentIntent.NewChat) },

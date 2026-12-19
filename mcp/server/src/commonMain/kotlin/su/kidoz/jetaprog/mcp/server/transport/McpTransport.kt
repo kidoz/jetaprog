@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.mcp.server.transport
 
 import kotlinx.serialization.json.JsonObject
+import su.kidoz.jetaprog.mcp.server.McpDiagnostics
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 
 /**
@@ -24,4 +25,7 @@ public interface McpTransport {
  * Creates the platform default transport for [config], or `null` when no networked
  * transport is available on this platform.
  */
-public expect fun createMcpTransport(config: McpServerConfig): McpTransport?
+public expect fun createMcpTransport(
+    config: McpServerConfig,
+    diagnostics: McpDiagnostics = McpDiagnostics(),
+): McpTransport?

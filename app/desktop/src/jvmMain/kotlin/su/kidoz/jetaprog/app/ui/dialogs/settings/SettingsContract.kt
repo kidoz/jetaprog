@@ -1,9 +1,12 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.State
+import su.kidoz.jetaprog.mcp.server.McpRequest
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -103,6 +106,12 @@ public data class SettingsState(
     /** Whether an agent chat can be started for an open checkout. */
     val hasMcpProject: Boolean = false,
     val mcpStatus: Map<String, String> = emptyMap(),
+    /** Live server metadata, collected only while the diagnostics panel is expanded. */
+    @Transient val mcpHistory: StateFlow<List<McpRequest>>? = null,
+    /** Local connection check in progress. */
+    @Transient val testingMcp: Boolean = false,
+    /** Last check for this dialog and project. */
+    @Transient val mcpCheck: String? = null,
     val trustedMcp: Set<String> = emptySet(),
 ) : State {
     /**
@@ -279,6 +288,12 @@ public sealed interface SettingsIntent : Intent {
     ) : SettingsIntent
 
     // MCP Servers
+
+    /** Send an authenticated ping to the embedded server. */
+    public data object TestMcp : SettingsIntent
+
+    /** Discard this project's completed requests. */
+    public data object ClearMcpHistory : SettingsIntent
 
     /** Retry a failed bind on a free port or rebuild the private configuration. */
     public data object RetryMcp : SettingsIntent

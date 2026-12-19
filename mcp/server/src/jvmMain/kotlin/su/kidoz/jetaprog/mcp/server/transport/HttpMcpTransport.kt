@@ -11,7 +11,7 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondText
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -20,12 +20,16 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import su.kidoz.jetaprog.mcp.server.McpDiagnostics
+import su.kidoz.jetaprog.mcp.server.McpRequest
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_REQUEST_VERSION
 import su.kidoz.jetaprog.mcp.server.protocol.McpErrorCodes
 import java.net.BindException
 import java.util.ArrayDeque
+import kotlin.time.TimeSource
 
 private const val STOP_GRACE_MILLIS = 500L
 private const val STOP_TIMEOUT_MILLIS = 1500L
@@ -36,7 +40,10 @@ private const val RATE_WINDOW_MILLIS = 60_000L
  * that accepts a JSON-RPC message and returns the JSON-RPC response). Bound to
  * loopback only. Compatible with MCP clients configured with `"type": "http"`.
  */
-public actual fun createMcpTransport(config: McpServerConfig): McpTransport? {
+public actual fun createMcpTransport(
+    config: McpServerConfig,
+    diagnostics: McpDiagnostics,
+): McpTransport? {
     if (!config.transports.sse.enabled) return null
     val rateLimit =
         config.security.rateLimiting
@@ -54,6 +61,7 @@ public actual fun createMcpTransport(config: McpServerConfig): McpTransport? {
                 null
             },
         maxRequestsPerMinute = rateLimit,
+        diagnostics = diagnostics,
     )
 }
 
@@ -72,6 +80,7 @@ public class HttpMcpTransport(
     private val port: Int,
     private val authToken: String? = null,
     private val maxRequestsPerMinute: Int? = null,
+    private val diagnostics: McpDiagnostics = McpDiagnostics(),
 ) : McpTransport {
     private val json =
         Json {
@@ -90,24 +99,8 @@ public class HttpMcpTransport(
         val candidate =
             createServer {
                 routing {
-                    get("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
-                    post("/mcp") {
-                        // A browser-issued request carries Origin; genuine MCP clients do
-                        // not. Rejecting it blocks DNS-rebinding attacks on the local port.
-                        if (call.request.headers["Origin"] != null) {
-                            call.respond(HttpStatusCode.Forbidden)
-                            return@post
-                        }
-                        if (!tryAcquire()) {
-                            call.respond(HttpStatusCode.TooManyRequests)
-                            return@post
-                        }
-                        if (!call.isAuthorized()) {
-                            call.respond(HttpStatusCode.Unauthorized)
-                            return@post
-                        }
-                        call.serve(handler)
-                    }
+                    get("/mcp") { call.exchange { Response("GET", HttpStatusCode.MethodNotAllowed) } }
+                    post("/mcp") { call.exchange { call.serve(handler) } }
                 }
             }
         try {
@@ -126,7 +119,47 @@ public class HttpMcpTransport(
         }
     }
 
-    private suspend fun ApplicationCall.serve(handler: suspend (JsonObject) -> JsonObject?) {
+    private class Response(
+        val operation: String,
+        val status: HttpStatusCode,
+        val body: ByteArray? = null,
+        val code: Int? = null,
+        val toolError: Boolean = false,
+    )
+
+    private suspend fun ApplicationCall.exchange(dispatch: suspend () -> Response) {
+        val start = TimeSource.Monotonic.markNow()
+        val response =
+            try {
+                dispatch()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Response("POST", HttpStatusCode.InternalServerError)
+            }
+        diagnostics.record(
+            McpRequest(
+                completedAt = System.currentTimeMillis(),
+                operation = response.operation,
+                durationMillis = start.elapsedNow().inWholeMilliseconds,
+                responseBytes = response.body?.size ?: 0,
+                status = response.status.value,
+                errorCode = response.code,
+                toolError = response.toolError,
+            ),
+        )
+        if (response.body == null) {
+            respond(response.status)
+        } else {
+            respondBytes(response.body, ContentType.Application.Json, response.status)
+        }
+    }
+
+    private suspend fun ApplicationCall.serve(handler: suspend (JsonObject) -> JsonObject?): Response {
+        // Reject browser origins before reading any untrusted payload.
+        if (request.headers["Origin"] != null) return Response("POST", HttpStatusCode.Forbidden)
+        if (!tryAcquire()) return Response("POST", HttpStatusCode.TooManyRequests)
+        if (!isAuthorized()) return Response("POST", HttpStatusCode.Unauthorized)
         val request =
             try {
                 json.parseToJsonElement(receiveText()) as? JsonObject
@@ -135,18 +168,13 @@ public class HttpMcpTransport(
             } catch (_: IllegalArgumentException) {
                 null
             }
-        if (request == null) {
-            respond(HttpStatusCode.BadRequest)
-            return
-        }
+        if (request == null) return Response("POST", HttpStatusCode.BadRequest)
+        val operation = diagnostics.operation(request)
         val headers = this.request.headers
         val error = request.metadataError(headers)
         val modern = headers[VERSION_HEADER] == MCP_REQUEST_VERSION
         val response = error ?: handler(request)
-        if (response == null) {
-            respond(HttpStatusCode.Accepted)
-            return
-        }
+        if (response == null) return Response(operation, HttpStatusCode.Accepted)
         val code = ((response["error"] as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull
         val status =
             when {
@@ -154,7 +182,9 @@ public class HttpMcpTransport(
                 modern && code == McpErrorCodes.METHOD_NOT_FOUND -> HttpStatusCode.NotFound
                 else -> HttpStatusCode.OK
             }
-        respondText(response.toString(), ContentType.Application.Json, status)
+        val result = response["result"] as? JsonObject
+        val failed = (result?.get("isError") as? JsonPrimitive)?.booleanOrNull == true
+        return Response(operation, status, response.toString().encodeToByteArray(), code, failed)
     }
 
     private fun createServer(routes: suspend Application.() -> Unit): EmbeddedServer<*, *> {
