@@ -49,7 +49,6 @@ import su.kidoz.jetaprog.app.keymap.stroke
 import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
-import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.settings.LocalPanelFindFocus
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -57,21 +56,12 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
-import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 
 private data class ShortcutEdit(
     val action: String,
     val index: Int,
 )
-
-private val KeymapPreset.label: String
-    get() =
-        when (this) {
-            KeymapPreset.INTELLIJ -> "IntelliJ IDEA"
-            KeymapPreset.VS_CODE -> "VS Code"
-            KeymapPreset.CLASSIC -> "JetaProg Classic"
-        }
 
 /** Preview pending changes against the inherited keymap before Apply or OK. */
 @Composable
@@ -81,11 +71,12 @@ public fun KeymapPanel(
     modifier: Modifier = Modifier,
     parent: KeymapSettings = KeymapSettings.DEFAULT,
 ) {
-    val bindings = remember(settings, parent) { settings.resolve(parent).resolveBindings() }
+    val resolved = remember(settings, parent) { settings.resolve(parent) }
+    val bindings = remember(resolved) { resolved.resolveBindings() }
     var recording by remember(settings, parent) { mutableStateOf<ShortcutEdit?>(null) }
     var query by remember { mutableStateOf("") }
     val colors = LocalIntelliJColors.current
-    val inherited = parent.preset ?: KeymapPreset.INTELLIJ
+    val overrides = settings.selectedProfile?.shortcuts?.keys ?: settings.customShortcuts.keys
 
     fun save(
         action: String,
@@ -99,29 +90,14 @@ public fun KeymapPanel(
         modifier = modifier.fillMaxSize().padding(Spacing.sm.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        ) {
-            IntelliJDropdown(
-                selectedItem = bindings.preset,
-                items = KeymapPreset.entries,
-                onItemSelected = {
-                    recording = null
-                    onIntent(SettingsIntent.SetKeymapPreset(it))
-                },
-                itemToString = { it.label },
-                accessibleLabel = "Keymap preset",
-                modifier = Modifier.weight(1f),
-            )
-            if (settings.preset != null) {
-                IntelliJButton("Inherit", { onIntent(SettingsIntent.SetKeymapPreset(null)) })
-            }
-        }
-        Text(
-            text = "Inherited preset · ${inherited.label}. Custom shortcuts apply across presets.",
-            color = colors.textMuted,
-            fontSize = 11.sp,
+        KeymapPresetControls(
+            settings = settings,
+            resolved = resolved,
+            parent = parent,
+            onIntent = {
+                recording = null
+                onIntent(it)
+            },
         )
         IntelliJTextField(
             value = query,
@@ -158,7 +134,7 @@ public fun KeymapPanel(
                 KeymapActionRow(
                     name = name,
                     keys = keys,
-                    isCustom = action in settings.customShortcuts,
+                    isCustom = action in overrides,
                     recordingIndex = recording?.takeIf { it.action == action }?.index,
                     onEdit = { index ->
                         val edit = ShortcutEdit(action, index)

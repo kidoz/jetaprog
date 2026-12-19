@@ -1,0 +1,304 @@
+package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.keymap.KeymapFile
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
+import su.kidoz.jetaprog.settings.model.KeymapSettings
+import java.awt.FileDialog
+import java.awt.Frame
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Path
+
+private val KeymapPreset.label: String
+    get() =
+        when (this) {
+            KeymapPreset.INTELLIJ -> "IntelliJ IDEA"
+            KeymapPreset.VS_CODE -> "VS Code"
+            KeymapPreset.CLASSIC -> "JetaProg Classic"
+        }
+
+private val builtIns = KeymapPreset.entries.associateBy { it.label }
+
+private val KeymapSettings.label: String
+    get() = activeProfile ?: (preset ?: KeymapPreset.INTELLIJ).label
+
+private enum class Mode { NEW, COPY, IMPORT }
+
+private data class Draft(
+    val mode: Mode,
+    val name: String,
+    val profile: KeymapProfile,
+)
+
+private fun Set<String>.availableName(original: String): String =
+    generateSequence(1) { it + 1 }
+        .map { if (it == 1) original else "$original $it" }
+        .first { candidate -> none { it.equals(candidate, ignoreCase = true) } }
+
+/** All mutations use the dialog's pending settings. Only an explicit export writes a file immediately. */
+@Composable
+internal fun KeymapPresetControls(
+    settings: KeymapSettings,
+    resolved: KeymapSettings,
+    parent: KeymapSettings,
+    onIntent: (SettingsIntent) -> Unit,
+    chooseFile: (String?) -> Path? = ::chooseKeymapFile,
+) {
+    val scope = rememberCoroutineScope()
+    val colors = LocalIntelliJColors.current
+    val current = resolved.snapshot()
+    val names = builtIns.keys + settings.profiles.keys
+    val reserved = names + parent.profiles.keys
+    val local = settings.activeProfile
+    var draft by remember(settings) { mutableStateOf<Draft?>(null) }
+    var deleting by remember(settings) { mutableStateOf(false) }
+    var replace by remember(settings) { mutableStateOf<Path?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember(settings) { mutableStateOf<String?>(null) }
+    var exported by remember(settings) { mutableStateOf<String?>(null) }
+
+    fun transfer(
+        importing: Boolean,
+        existing: Path? = null,
+    ) {
+        replace = null
+        error = null
+        exported = null
+        val path = existing ?: chooseFile(if (importing) null else resolved.label) ?: return
+        busy = true
+        scope.launch {
+            try {
+                if (importing) {
+                    val file = withContext(Dispatchers.IO) { KeymapFile.read(path) }
+                    draft = Draft(Mode.IMPORT, reserved.availableName(file.name.trim()), file.profile)
+                } else {
+                    withContext(Dispatchers.IO) {
+                        KeymapFile(resolved.label, current).write(path, replace = existing != null)
+                    }
+                    exported = "Exported ${path.fileName}"
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: FileAlreadyExistsException) {
+                replace = path
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not read or write this keymap."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        IntelliJDropdown(
+            selectedItem = resolved.label,
+            items = names.toList(),
+            onItemSelected = { name ->
+                val base = builtIns[name]
+                if (base != null) {
+                    onIntent(SettingsIntent.SetKeymapPreset(base))
+                } else {
+                    onIntent(SettingsIntent.SelectKeymapProfile(name))
+                }
+            },
+            enabled = !busy,
+            itemToString = { it },
+            accessibleLabel = "Keymap preset",
+            modifier = Modifier.weight(1f),
+        )
+        if (settings.preset != null || local != null) {
+            IntelliJButton("Inherit", { onIntent(SettingsIntent.SetKeymapPreset(null)) }, enabled = !busy)
+        }
+    }
+    val info =
+        when {
+            local != null -> "Based on ${current.base.label}. Shortcut changes stay in this preset."
+            resolved.activeProfile != null -> "Inherited from ${parent.label}. Changes apply only at this scope."
+            else -> "Inherited preset · ${parent.label}. Overrides are shared across built-in layouts."
+        }
+    Text(info, color = colors.textMuted, fontSize = 11.sp)
+    val editing = draft
+    val destination = replace
+    when {
+        editing != null -> {
+            ProfileForm(
+                editing,
+                reserved,
+                onCancel = { draft = null },
+                onSave = { name, profile ->
+                    draft = null
+                    onIntent(SettingsIntent.AddKeymapProfile(name, profile))
+                },
+            )
+        }
+
+        deleting && local != null -> {
+            ConfirmAction("Delete “$local”?", "Delete", { deleting = false }) {
+                deleting = false
+                onIntent(SettingsIntent.RemoveKeymapProfile(local))
+            }
+        }
+
+        destination != null -> {
+            ConfirmAction("Replace “${destination.fileName}”?", "Replace", { replace = null }) {
+                transfer(importing = false, existing = destination)
+            }
+        }
+
+        else -> {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                IntelliJButton("New", { draft = Draft(Mode.NEW, "", KeymapProfile(current.base)) }, enabled = !busy)
+                IntelliJButton("Duplicate", {
+                    draft = Draft(Mode.COPY, reserved.availableName("${resolved.label} copy"), current)
+                }, enabled = !busy)
+                IntelliJButton("Import…", { transfer(importing = true) }, enabled = !busy)
+                IntelliJButton("Export…", { transfer(importing = false) }, enabled = !busy)
+                if (local != null) IntelliJButton("Delete…", { deleting = true }, enabled = !busy)
+            }
+            error?.let { Text(it, color = colors.error, fontSize = 12.sp, maxLines = 2) }
+            exported?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileForm(
+    draft: Draft,
+    reserved: Set<String>,
+    onCancel: () -> Unit,
+    onSave: (String, KeymapProfile) -> Unit,
+) {
+    var name by remember(draft) { mutableStateOf(draft.name) }
+    var profile by remember(draft) { mutableStateOf(draft.profile) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(draft) { focus.requestFocus() }
+    val trimmed = name.trim()
+    val problem =
+        when {
+            trimmed.any { it.isISOControl() } -> "Choose a name without control characters."
+            reserved.any { it.equals(trimmed, ignoreCase = true) } -> "This preset name is already in use."
+            else -> null
+        }
+    val valid = trimmed.isNotEmpty() && problem == null
+    if (draft.mode != Mode.NEW) {
+        val count = profile.shortcuts.size
+        val summary = if (count == 1) "1 customized action" else "$count customized actions"
+        val operation = if (draft.mode == Mode.IMPORT) "Import" else "Duplicate"
+        Text(
+            "$operation · ${profile.base.label} · $summary",
+            color = LocalIntelliJColors.current.textSecondary,
+            fontSize = 12.sp,
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        IntelliJTextField(
+            value = name,
+            onValueChange = { name = it },
+            placeholder = "Preset name",
+            modifier = Modifier.weight(1f),
+            inputModifier =
+                Modifier.focusRequester(focus).onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.Escape -> onCancel()
+                        Key.Enter -> if (valid) onSave(trimmed, profile)
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+        )
+        if (draft.mode == Mode.NEW) {
+            IntelliJDropdown(
+                selectedItem = profile.base,
+                items = KeymapPreset.entries,
+                onItemSelected = { profile = profile.copy(base = it) },
+                itemToString = { it.label },
+                accessibleLabel = "Base keymap",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        IntelliJButton(
+            if (draft.mode == Mode.IMPORT) "Import" else "Create",
+            { onSave(trimmed, profile) },
+            style = ButtonStyle.PRIMARY,
+            enabled = valid,
+        )
+        IntelliJButton("Cancel", onCancel)
+    }
+    problem?.let { Text(it, color = LocalIntelliJColors.current.error, fontSize = 12.sp) }
+}
+
+@Composable
+private fun ConfirmAction(
+    prompt: String,
+    action: String,
+    cancel: () -> Unit,
+    confirm: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Text(prompt, Modifier.weight(1f), color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
+        IntelliJButton(action, confirm, style = ButtonStyle.DANGER)
+        IntelliJButton("Cancel", cancel)
+    }
+}
+
+private fun chooseKeymapFile(name: String?): Path? {
+    val importing = name == null
+    val title = if (importing) "Import Keymap" else "Export Keymap"
+    val dialog = FileDialog(null as Frame?, title, if (importing) FileDialog.LOAD else FileDialog.SAVE)
+    return try {
+        if (name != null) dialog.file = name.replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + ".json"
+        dialog.setFilenameFilter { _, file -> file.endsWith(".json", ignoreCase = true) }
+        dialog.isVisible = true
+        dialog.files.firstOrNull()?.toPath()
+    } finally {
+        dialog.dispose()
+    }
+}

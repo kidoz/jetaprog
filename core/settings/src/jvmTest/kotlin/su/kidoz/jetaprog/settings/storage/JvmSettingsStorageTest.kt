@@ -7,6 +7,7 @@ import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.SettingField
@@ -39,6 +40,12 @@ class JvmSettingsStorageTest {
                         keymap =
                             KeymapSettings(
                                 preset = KeymapPreset.VS_CODE,
+                                activeProfile = "Laptop",
+                                profiles =
+                                    mapOf(
+                                        "Laptop" to KeymapProfile(KeymapPreset.INTELLIJ),
+                                        "External" to KeymapProfile(KeymapPreset.CLASSIC),
+                                    ),
                                 additionalShortcuts =
                                     mapOf(
                                         "execution.run" to

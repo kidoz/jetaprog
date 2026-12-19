@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -23,15 +25,18 @@ import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.KeymapFile
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPresetControls
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -42,6 +47,81 @@ class KeymapPanelUiTest {
 
     @Test
     fun presetAndRebindPreviewInLightTheme() = checkPanel(dark = false)
+
+    @Test
+    fun createDuplicateExportImportAndConfirmRemoval() =
+        runComposeUiTest {
+            val root = Files.createTempDirectory("keymap-controls")
+            val path = root.resolve("layout.json")
+            val key = KeyboardShortcut(Key.F4).toSpec()
+            var pending by mutableStateOf(KeymapSettings.DEFAULT.withShortcuts("editor.find", listOf(key)))
+            try {
+                setContent {
+                    JetaProgTheme(darkTheme = true) {
+                        Column(
+                            Modifier
+                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                                .background(LocalIntelliJColors.current.background),
+                        ) {
+                            KeymapPresetControls(
+                                settings = pending,
+                                parent = KeymapSettings.DEFAULT,
+                                resolved = pending.resolve(KeymapSettings.DEFAULT),
+                                onIntent = {
+                                    pending =
+                                        when (it) {
+                                            is SettingsIntent.AddKeymapProfile -> {
+                                                pending.addProfile(it.name, it.profile)
+                                            }
+
+                                            is SettingsIntent.RemoveKeymapProfile -> {
+                                                pending.removeProfile(it.name)
+                                            }
+
+                                            else -> {
+                                                error("Unexpected keymap intent")
+                                            }
+                                        }
+                                },
+                                chooseFile = { path },
+                            )
+                        }
+                    }
+                }
+                onNodeWithText("Duplicate").performClick()
+                onNode(hasSetTextAction()).assertIsFocused().performTextReplacement("Laptop")
+                onNodeWithText("Create").performClick()
+                runOnIdle { assertEquals(listOf(key), pending.snapshot().shortcuts["editor.find"]) }
+                onNodeWithText("Export…").performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithText("Exported layout.json").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals("Laptop", KeymapFile.read(path).name)
+                onNodeWithText("New").performClick()
+                onNode(hasSetTextAction()).performTextReplacement("laptop")
+                onNodeWithText("Create").assertIsNotEnabled()
+                onNode(hasSetTextAction()).performTextReplacement("Clean")
+                onNodeWithText("Create").performClick()
+                runOnIdle { assertEquals(emptyMap(), pending.snapshot().shortcuts) }
+                onNodeWithText("Import…").performClick()
+                waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Import").fetchSemanticsNodes().isNotEmpty() }
+                onRoot().saveUiArtifacts("keymap-import")
+                runOnIdle { assertEquals("Clean", pending.activeProfile) }
+                onNodeWithText("Import").performClick()
+                runOnIdle {
+                    assertEquals("Laptop 2", pending.activeProfile)
+                    assertEquals(pending.profiles["Laptop"], pending.snapshot())
+                }
+                onNodeWithText("Delete…").performClick()
+                onNodeWithText("Cancel").performClick()
+                onNodeWithText("Laptop 2").assertIsDisplayed()
+                onNodeWithText("Delete…").performClick()
+                onNodeWithText("Delete").performClick()
+                runOnIdle { assertEquals(setOf("Laptop", "Clean"), pending.profiles.keys) }
+            } finally {
+                root.toFile().deleteRecursively()
+            }
+        }
 
     private fun checkPanel(dark: Boolean) =
         runComposeUiTest {
@@ -58,7 +138,15 @@ class KeymapPanelUiTest {
                             pending =
                                 when (it) {
                                     is SettingsIntent.SetKeymapPreset -> {
-                                        pending.copy(preset = it.preset)
+                                        pending.copy(preset = it.preset, activeProfile = null)
+                                    }
+
+                                    is SettingsIntent.AddKeymapProfile -> {
+                                        pending.addProfile(it.name, it.profile)
+                                    }
+
+                                    is SettingsIntent.SelectKeymapProfile -> {
+                                        pending.copy(activeProfile = it.name)
                                     }
 
                                     is SettingsIntent.SetShortcut -> {
@@ -126,5 +214,17 @@ class KeymapPanelUiTest {
             onNodeWithText("Reset").performClick()
             onNodeWithText("Inherit").performClick()
             runOnIdle { assertEquals(KeymapSettings.DEFAULT, pending) }
+
+            onNodeWithText("Duplicate").performClick()
+            onNodeWithText("Create").performClick()
+            onNodeWithText("Modify").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F4) }
+            onNodeWithText("IntelliJ IDEA copy").performClick()
+            onNodeWithText("VS Code").performClick()
+            onNodeWithText(presetKey).assertIsDisplayed()
+            onNodeWithText("VS Code").performClick()
+            onNodeWithText("IntelliJ IDEA copy").performClick()
+            onNodeWithText("F4").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-$theme-named")
         }
 }

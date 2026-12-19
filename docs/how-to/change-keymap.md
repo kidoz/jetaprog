@@ -2,8 +2,8 @@
 
 1. Open **File → Settings → Keymap**. Choose **User** for all projects or
    **Workspace** for the current project.
-2. Select **IntelliJ IDEA** (default), **VS Code** or **JetaProg Classic**.
-   The list previews your changes immediately. Classic uses JetaProg's previous layout.
+2. Select **IntelliJ IDEA** (default), **VS Code**, **JetaProg Classic** or a named
+   preset. The list previews your changes immediately. Classic uses JetaProg's previous layout.
 3. Filter by action or shortcut. Select **Add** to keep the current shortcuts, or
    **Modify** beside the one you want to replace. Press a key combination or function key.
    For a sequence, check **Two steps** before pressing either combination.
@@ -15,10 +15,39 @@ The first shortcut appears in menus. **Remove** deletes one of several shortcuts
 Removing the first promotes the next one. **Reset** restores all inherited or preset
 shortcuts for that action.
 
-Custom shortcut lists carry across presets. **Inherit** uses the parent scope's
-preset and retains your overrides. A workspace edit replaces the entire shortcut
-list for that action at workspace scope. If a custom shortcut takes a
-key from a new preset, filter for **Unassigned** to find the action that needs a new key.
+The three built-in layouts share your overrides. Switching to a named preset
+uses its own shortcuts. If a custom shortcut takes a key from a new layout,
+filter for **Unassigned** to find the action that needs a new key.
+
+## Manage named presets
+
+- Choose **New**, enter a unique name and choose the built-in layout to start
+  from. Select **Create** for a clean copy of that layout.
+- Choose **Duplicate** to copy the current layout, including unsaved edits,
+  alternative shortcuts and two-step shortcuts. Give the copy a name and select
+  **Create**. You can edit either preset independently.
+- **Reset** on a named preset restores that action's built-in shortcuts.
+  **Delete…** removes the selected local preset after confirmation.
+- Choose **Apply** or **OK** to save changes. Cancelling Settings discards
+  changes made since the last Apply.
+
+Presets belong to the scope in which you create them. To start from the active
+user preset in a workspace, choose **Inherit**. Workspace edits replace the
+shortcut list for that action locally. **Duplicate** creates a separate workspace
+preset that no longer follows changes to the user preset.
+
+## Share a keymap
+
+Choose **Export…** to save the currently displayed preset as a JetaProg JSON
+file. This writes immediately, even if you have unsaved edits. The file contains
+the preset name, built-in layout and overrides. On another operating system,
+the base layout adapts to that platform and custom shortcuts retain their physical
+modifiers.
+
+Choose **Import…**, select the JSON file, review the name and base layout, then
+select **Import** and **Apply**. Existing names get a numbered suggestion so the
+original stays intact. The importer accepts JetaProg keymap files up to 1 MiB.
+It rejects invalid shortcuts, conflicts between overrides and unsupported actions.
 
 ## Two-step shortcuts
 

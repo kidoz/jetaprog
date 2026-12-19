@@ -673,26 +673,27 @@ internal class ResolvedKeymap(
 internal fun KeyEvent.stroke(): KeyboardShortcut =
     KeyboardShortcut(key, isCtrlPressed, isShiftPressed, isAltPressed, isMetaPressed)
 
-internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap =
-    ResolvedKeymap(
-        preset ?: KeymapPreset.INTELLIJ,
-        customShortcuts
-            .mapNotNull { (action, spec) ->
+internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap {
+    val profile = snapshot()
+    val custom =
+        profile.shortcuts
+            .mapNotNull { (action, specs) ->
                 val keys =
-                    (listOf(spec) + additionalShortcuts[action].orEmpty())
+                    specs
                         .mapNotNull { it.toKeyboardShortcut() }
                         .filter { it != doubleShift || action == NavigationActions.SEARCH_EVERYWHERE }
                         .distinct()
                 if (keys.isEmpty()) null else action to keys
-            }.toMap(),
-        mac,
-    )
+            }.toMap()
+    return ResolvedKeymap(profile.base, custom, mac)
+}
 
 /** The live keymap shared by project windows. Only applied settings reach this manager. */
 public class KeymapManager(
     private val mac: Boolean = DefaultKeymap.isMac,
 ) {
-    private val mutableBindings = MutableStateFlow(KeymapSettings.DEFAULT.resolveBindings(mac))
+    private var source = KeymapSettings.DEFAULT
+    private val mutableBindings = MutableStateFlow(source.resolveBindings(mac))
     internal val bindings = mutableBindings.asStateFlow()
     internal val sequence = ShortcutSequence()
     private val mutableCustomShortcuts = MutableStateFlow(emptyMap<String, KeyboardShortcut>())
@@ -732,6 +733,7 @@ public class KeymapManager(
 
     /** Load a persisted preset and overrides, ignoring unknown key codes. */
     public fun applyFromSettings(settings: KeymapSettings) {
+        source = settings
         publish(settings.resolveBindings(mac))
     }
 
@@ -746,7 +748,14 @@ public class KeymapManager(
     /** The persisted form of the active preset and overrides. */
     public fun toSettings(): KeymapSettings {
         val current = bindings.value
-        return KeymapSettings(
+        val settings = source
+        val name = settings.activeProfile
+        val selected = settings.selectedProfile
+        if (name != null && selected != null) {
+            val keys = current.custom.mapValues { (_, keys) -> keys.map { it.toSpec() } }
+            return settings.copy(profiles = settings.profiles + (name to selected.copy(shortcuts = keys)))
+        }
+        return settings.copy(
             customShortcuts = current.custom.mapValues { it.value.first().toSpec() },
             preset = current.preset,
             additionalShortcuts =

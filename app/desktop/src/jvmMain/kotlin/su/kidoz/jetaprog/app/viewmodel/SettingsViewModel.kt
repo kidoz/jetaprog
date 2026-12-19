@@ -363,7 +363,19 @@ public class SettingsViewModel(
 
             // Keymap
             is SettingsIntent.SetKeymapPreset -> {
-                updateKeymap { copy(preset = intent.preset) }
+                updateKeymap { copy(preset = intent.preset, activeProfile = null) }
+            }
+
+            is SettingsIntent.SelectKeymapProfile -> {
+                updateKeymap { if (intent.name in profiles) copy(activeProfile = intent.name) else this }
+            }
+
+            is SettingsIntent.AddKeymapProfile -> {
+                updateKeymap { addProfile(intent.name, intent.profile) }
+            }
+
+            is SettingsIntent.RemoveKeymapProfile -> {
+                updateKeymap { removeProfile(intent.name) }
             }
 
             is SettingsIntent.SetShortcut -> {

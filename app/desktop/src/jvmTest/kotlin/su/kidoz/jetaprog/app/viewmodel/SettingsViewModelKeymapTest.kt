@@ -18,6 +18,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -115,6 +116,38 @@ class SettingsViewModelKeymapTest {
             assertEquals(spec, state.effectiveSettings.keymap.customShortcuts[CommandActions.COMMAND_PALETTE])
             viewModel.dispatch(SettingsIntent.Cancel)
             assertEquals(null, viewModel.state.value.effectiveSettings.keymap.preset)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun editingACopyDoesNotChangeTheOriginalOrBuiltInsAndCancelRevertsAll() =
+        runTest {
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
+            val action = CommandActions.COMMAND_PALETTE
+            val builtIn = KeyboardShortcut(Key.F4).toSpec()
+            val custom = KeyboardShortcut(Key.F6).toSpec()
+            val profile = KeymapProfile(KeymapPreset.VS_CODE, mapOf(action to listOf(custom)))
+
+            fun pending() = viewModel.state.value.effectiveSettings.keymap
+
+            viewModel.dispatch(SettingsIntent.SetShortcut(action, builtIn))
+            viewModel.dispatch(SettingsIntent.AddKeymapProfile("Work", profile))
+            viewModel.dispatch(SettingsIntent.AddKeymapProfile("Work copy", pending().snapshot()))
+            viewModel.dispatch(SettingsIntent.ResetShortcut(action))
+            assertTrue(pending().snapshot().shortcuts.isEmpty())
+            viewModel.dispatch(SettingsIntent.SelectKeymapProfile("Work"))
+            assertEquals(profile, pending().snapshot())
+            viewModel.dispatch(SettingsIntent.RemoveKeymapProfile("Work copy"))
+            assertEquals(setOf("Work"), pending().profiles.keys)
+            viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.CLASSIC))
+            assertEquals(listOf(builtIn), pending().snapshot().shortcuts[action])
+            assertTrue(
+                viewModel.state.value.keymap.profiles
+                    .isEmpty(),
+            )
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertTrue(pending().profiles.isEmpty())
             viewModel.dispose()
         }
 
