@@ -4,6 +4,7 @@ import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +51,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
@@ -139,6 +143,8 @@ private class ResultCursor(
         private set
     var groups by mutableStateOf(all)
         private set
+    var highlights by mutableStateOf<Map<MergeResultGroup, List<IntRange>>>(emptyMap())
+        private set
     var position by mutableIntStateOf(start)
         private set
     private var preferred = start
@@ -147,9 +153,15 @@ private class ResultCursor(
 
     fun filter(value: String) {
         query = value
-        val path = value.replace('\\', '/')
-        groups =
-            if (path.isEmpty()) all else all.filter { it.path.replace('\\', '/').contains(path, ignoreCase = true) }
+        val filter = McpMergePathFilter(value)
+        highlights =
+            buildMap {
+                for (group in all) {
+                    val spans = filter.match(group.path) ?: continue
+                    put(group, spans)
+                }
+            }
+        groups = highlights.keys.toList()
         // Keep the previous choice when clearing or broadening a temporary filter.
         position =
             if (groups.any { preferred in it.first until it.first + it.count }) {
@@ -316,7 +328,7 @@ private fun ResultFileFilter(
         onValueChange = cursor::filter,
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = "Filter files" },
-        placeholder = "Filter by filename or path",
+        placeholder = "Filter by filename or path (e.g. *.kt)",
         trailingContent = {
             if (cursor.query.isNotEmpty()) {
                 ToolWindowButton(Icons.Filled.Close, clear, "Clear file filter")
@@ -374,7 +386,12 @@ private fun ResultList(
             groups.forEachIndexed { index, group ->
                 val folded = group in collapsed
                 stickyHeader(key = -index - 1) {
-                    ResultHeader(group, folded, folded && index == cursor.file) { toggle(group) }
+                    ResultHeader(
+                        group,
+                        cursor.highlights[group].orEmpty(),
+                        folded,
+                        folded && index == cursor.file,
+                    ) { toggle(group) }
                 }
                 if (!folded) {
                     items(group.count, key = { group.first + it }) { offset ->
@@ -393,6 +410,7 @@ private fun ResultList(
 @Composable
 private fun ResultHeader(
     group: MergeResultGroup,
+    highlights: List<IntRange>,
     collapsed: Boolean,
     selected: Boolean,
     toggle: () -> Unit,
@@ -414,15 +432,7 @@ private fun ResultHeader(
             modifier = Modifier.size(Dimensions.iconMd.dp),
             tint = colors.textPrimary,
         )
-        Text(
-            group.path,
-            modifier = Modifier.weight(1f),
-            fontFamily = JetaProgFonts.codeFont,
-            fontSize = 12.sp,
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-        )
+        ResultPath(group.path, highlights, Modifier.weight(1f))
         Text(
             if (group.count == 1) "1 match" else "${group.count} matches",
             modifier = Modifier.padding(end = Spacing.sm.dp),
@@ -430,6 +440,66 @@ private fun ResultHeader(
             fontSize = 12.sp,
         )
     }
+}
+
+@Composable
+private fun ResultPath(
+    path: String,
+    highlights: List<IntRange>,
+    modifier: Modifier,
+) {
+    val colors = LocalIntelliJColors.current
+    val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
+    BoxWithConstraints(modifier) {
+        val width = constraints.maxWidth
+        val measure = rememberTextMeasurer()
+        val content =
+            remember(path, highlights, colors, style, width, measure) {
+                if (highlights.isEmpty()) return@remember AnnotatedString(path)
+                val marked =
+                    buildAnnotatedString {
+                        append(path)
+                        val mark =
+                            SpanStyle(background = colors.editorSelection, textDecoration = TextDecoration.Underline)
+                        for (span in highlights) addStyle(mark, span.first, span.last + 1)
+                    }
+
+                marked.fitPath(highlights.first()) { text ->
+                    measure.measure(text, style, softWrap = false, maxLines = 1).size.width <= width
+                }
+            }
+        Text(
+            content,
+            style = style,
+            modifier = Modifier.semantics { if (content.text != path) contentDescription = path },
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
+    }
+}
+
+// Desktop text can truncate at the end even with MiddleEllipsis. Keep the matching
+// component and the filename together, retaining their original highlight spans.
+private fun AnnotatedString.fitPath(
+    match: IntRange,
+    fits: (AnnotatedString) -> Boolean,
+): AnnotatedString {
+    if (fits(this)) return this
+    val separators = charArrayOf('/', '\\')
+    val ellipsis = AnnotatedString("…")
+    val start = text.lastIndexOfAny(separators, match.first - 1) + 1
+    val prefix = if (start == 0) AnnotatedString("") else ellipsis
+    val tail = prefix + subSequence(start, length)
+    if (fits(tail)) return tail
+    val end = text.indexOfAny(separators, match.last + 1)
+    val filename = text.lastIndexOfAny(separators)
+    if (end in 0 until filename) {
+        val compact = prefix + subSequence(start, end + 1) + ellipsis + subSequence(filename, length)
+        if (fits(compact)) return compact
+    }
+    // A single component can itself be wider than the popup.
+    return if (match.first == 0) this else ellipsis + subSequence(match.first, length)
 }
 
 @Composable

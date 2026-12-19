@@ -216,11 +216,18 @@ changes to whitespace visible.
   and **Added** snippets show the line number in the merged result.
   **Path** matches have no line number.
 - When results span multiple files, type part of a filename or relative
-  path in **Filter by filename or path**. The filter ignores case and
-  accepts either path separator. For example, enter `tests/Config` to
-  narrow the list to files with that path fragment. The original Find
-  query and match numbers stay the same. Clear the filter with **×** or
-  **Escape**. Reopening the picker also clears it.
+  path in **Filter by filename or path**. Plain text such as `tests/Config`
+  matches anywhere in the path. The filter ignores case, accepts either
+  path separator and underlines the matching text in each file heading.
+- Use `*` for any number of characters within one name and `?` for one
+  character. A wildcard pattern without a separator matches the whole
+  filename, so `*.kt` finds Kotlin files at any depth and skips `.kts`.
+  With a separator, the pattern matches the whole project-relative path.
+  Use `src/*` for direct children or `src/**/*.kt` for Kotlin files in
+  `src` and its subfolders. A standalone `**` path segment matches zero or
+  more directory levels. Only the literal parts of a pattern are underlined.
+- The original Find query and match numbers stay the same. Clear the
+  filter with **×** or **Escape**. Reopening the picker also clears it.
 - Click a file heading to collapse or expand its matches. With multiple
   files, **Collapse all** and **Expand all** affect only files shown by
   the filename filter. The picker remembers collapsed files when reopened

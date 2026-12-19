@@ -43,6 +43,7 @@ import su.kidoz.jetaprog.app.mcp.mcpActions
 import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.mcp.preview
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergeBrowser
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergePathFilter
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.findMergeMatches
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -489,6 +490,55 @@ class McpSettingsUiTest {
         }
 
     @Test
+    fun pathFilterHighlightsLiteralSpansAndMatchesWildcardsAtPathBoundaries() {
+        fun fragments(
+            query: String,
+            path: String,
+        ): List<String>? = McpMergePathFilter(query).match(path)?.map { path.substring(it) }
+
+        assertEquals(listOf("Config", "config"), fragments("CONFIG", "Config/config.kt"))
+        assertEquals(listOf("src\\Main"), fragments("src/main", "src\\Main.kt"))
+        assertEquals(listOf(".KT"), fragments("*.kt", "src/util/Thing.KT"))
+        assertEquals(null, fragments("*.kt", "src/Thing.kt.bak"))
+        assertEquals(null, fragments("*.kt", "module.kt/readme"))
+        assertEquals(listOf("src"), fragments("src/*", "src/Main.kt"))
+        assertEquals(null, fragments("src/*", "src/main/Main.kt"))
+        assertEquals(null, fragments("src/*", "other/src/Main.kt"))
+        assertEquals(listOf("src", ".kt"), fragments("src/**/*.kt", "src/Main.kt"))
+        assertEquals(listOf("SRC", "Main", ".kt"), fragments("src\\**\\Main*.kt", "SRC/a/b/MainTest.kt"))
+        assertEquals(listOf("a", "z.kt"), fragments("a?z.kt", "a🔎z.kt"))
+        assertEquals(null, fragments("a?z.kt", "a/z.kt"))
+        assertEquals(listOf("[v1]+", ".kt"), fragments("[v1]+*.kt", "src/[v1]+.kt"))
+        assertEquals(listOf("a", "b"), fragments("*a*b", "aaabb"))
+        assertEquals(emptyList(), fragments("*", "src/Any.kt"))
+        assertEquals(null, fragments("*a".repeat(150) + "b", "a".repeat(500)))
+    }
+
+    @Test
+    fun fileFilterKeepsAMatchedDirectoryVisibleInLongPaths() =
+        runComposeUiTest {
+            val path = "parent/".repeat(12) + "Module42/" + "source/".repeat(12) + "Config.kt"
+            val files = listOf(McpMergeDiff(path, listOf("+ flag")), McpMergeDiff("test.kt", listOf("- flag")))
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            onNodeWithContentDescription("Find in preview").performTextReplacement("flag")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Results").performClick()
+            onNodeWithContentDescription("Filter files").performTextReplacement("module42")
+            val header = onNodeWithContentDescription(path).assertIsDisplayed()
+            val label = header.fetchSemanticsNode().config[SemanticsProperties.Text].first()
+            assertEquals("…Module42/…/Config.kt", label.text)
+            val span = label.spanStyles.single()
+            assertEquals("Module42", label.text.substring(span.start, span.end))
+            onNode(isPopup()).saveUiArtifacts("mcp-long-path")
+            onNodeWithContentDescription("Filter files").performTextReplacement("*.kt")
+            val suffix = header.fetchSemanticsNode().config[SemanticsProperties.Text].first()
+            assertTrue(suffix.text.endsWith("Config.kt"))
+            val extension = suffix.spanStyles.single()
+            assertEquals(".kt", suffix.text.substring(extension.start, extension.end))
+        }
+
+    @Test
     fun fileFilterNavigatesOriginalMatchNumbersAcrossNonAdjacentFiles() =
         runComposeUiTest {
             val files =
@@ -513,6 +563,16 @@ class McpSettingsUiTest {
             onNodeWithText("Match 4").assertIsSelected()
             filter.performKeyInput { pressKey(Key.DirectionDown) }
             onNodeWithText("Match 1").assertIsSelected()
+            filter.performTextReplacement("src/*")
+            onNodeWithText("2 of 4 files · 3 matches").assertIsDisplayed()
+            onNodeWithText("Match 3").assertExists()
+            onNodeWithText("Match 4").assertDoesNotExist()
+            filter.performTextReplacement("*.md")
+            onNodeWithText("Match 5").assertIsSelected()
+            filter.performTextReplacement("**/c?nfig.kt")
+            onNodeWithText("Match 1").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Match 4").assertIsSelected()
             filter.performTextReplacement("tests\\config")
             onNodeWithText("1 of 4 files · 1 match").assertIsDisplayed()
             filter.performKeyInput { pressKey(Key.Enter) }
@@ -752,11 +812,29 @@ class McpSettingsUiTest {
         onNode(hasText("src/Main.kt") and hasText("1 match")).assertDoesNotExist()
         onNodeWithText("Match 2").assertIsSelected()
         onNode(isPopup()).saveUiArtifacts("mcp-file-filter-$theme")
+
+        fun markedParts(): List<String> {
+            val header = onNode(hasText("src/Config.kt") and hasText("2 matches"))
+            val path = header.fetchSemanticsNode().config[SemanticsProperties.Text].first()
+            return path.spanStyles
+                .filter { it.item.textDecoration == TextDecoration.Underline }
+                .map { path.text.substring(it.start, it.end) }
+        }
+        assertEquals(listOf("Config"), markedParts())
+        fileFilter.performTextReplacement("C*g.kt")
+        assertEquals(listOf("C", "g.kt"), markedParts())
+        fileFilter.performTextReplacement("src/*.KT")
+        onNodeWithText("2 of 2 files · 3 matches").assertIsDisplayed()
+        assertEquals(listOf("src", ".kt"), markedParts())
+        onNodeWithText("Match 1").assertDoesNotExist()
+        onNode(isPopup()).saveUiArtifacts("mcp-wildcard-$theme")
+        fileFilter.performTextReplacement("src/C*.kt")
         onNodeWithText("Expand all").assertIsNotEnabled()
         onNodeWithText("Collapse all").performClick()
         onNodeWithText("Match 2").assertDoesNotExist()
         onNodeWithText("Expand all").performClick()
         fileFilter.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        assertEquals(emptyList(), markedParts())
         onNodeWithText("Match 1").assertDoesNotExist()
         onNodeWithText("Match 2").assertIsDisplayed()
         onNodeWithText("Collapse all").performClick()
