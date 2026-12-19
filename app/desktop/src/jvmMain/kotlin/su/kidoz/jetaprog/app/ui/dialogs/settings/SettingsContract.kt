@@ -448,6 +448,12 @@ public sealed interface SettingsIntent : Intent {
         val displaced: Map<String, List<ShortcutSpec>> = emptyMap(),
     ) : SettingsIntent
 
+    /** Remove the last shortcut without restoring the inherited bindings. */
+    public data class UnassignShortcut(
+        val action: String,
+    ) : SettingsIntent
+
+    /** Drop the local override and restore the preset or inherited bindings. */
     public data class ResetShortcut(
         val action: String,
     ) : SettingsIntent

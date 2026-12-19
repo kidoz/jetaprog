@@ -382,6 +382,10 @@ public class SettingsViewModel(
                 updateKeymap { withShortcuts(intent.action, listOf(intent.spec) + intent.additional, intent.displaced) }
             }
 
+            is SettingsIntent.UnassignShortcut -> {
+                updateKeymap { unassign(intent.action) }
+            }
+
             is SettingsIntent.ResetShortcut -> {
                 updateKeymap { withShortcuts(intent.action, emptyList()) }
             }

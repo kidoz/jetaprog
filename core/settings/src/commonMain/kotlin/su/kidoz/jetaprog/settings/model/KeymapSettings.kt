@@ -134,6 +134,9 @@ public data class KeymapSettings(
         return updated.replaceBindings(action, shortcuts.ifEmpty { null })
     }
 
+    /** Leave [action] unassigned at this scope, even when the preset or parent provides shortcuts. */
+    public fun unassign(action: String): KeymapSettings = replaceBindings(action, emptyList())
+
     private fun replaceBindings(
         action: String,
         shortcuts: List<ShortcutSpec>?,

@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
@@ -150,6 +151,35 @@ class DefaultSettingsServiceTest {
                 mapOf(GOTO_DECLARATION to goToDeclaration, RUN to projectRun),
                 service.getCurrentSettings().keymap.customShortcuts,
             )
+        }
+
+    @Test
+    fun workspaceUnassignmentSurvivesReloadAndResetRestoresInheritedKeys() =
+        runTest {
+            val keys = listOf(ShortcutSpec(82, ctrl = true), ShortcutSpec(82, alt = true))
+            val profile = KeymapProfile(KeymapPreset.INTELLIJ, mapOf(RUN to keys))
+            val user = KeymapSettings.DEFAULT.addProfile("Work", profile)
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            service.updateSettings(SettingsScope.USER) { copy(keymap = user) }.getOrThrow()
+            service.updateSettings(SettingsScope.WORKSPACE) { copy(keymap = keymap.unassign(RUN)) }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(
+                emptyList(),
+                service
+                    .getCurrentSettings()
+                    .keymap
+                    .snapshot()
+                    .shortcuts[RUN],
+            )
+            assertEquals(user, service.getRawSettings(SettingsScope.USER)?.keymap)
+
+            service
+                .updateSettings(SettingsScope.WORKSPACE) {
+                    copy(keymap = keymap.withShortcuts(RUN, emptyList()))
+                }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(profile, service.getCurrentSettings().keymap.snapshot())
         }
 
     @Test

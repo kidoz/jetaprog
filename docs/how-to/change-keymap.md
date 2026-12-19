@@ -12,9 +12,11 @@
    **Esc** to cancel without changing any bindings.
 5. Choose **Apply** to try your changes or **OK** to save and close Settings.
 
-The first shortcut appears in menus. **Remove** deletes one of several shortcuts.
-Removing the first promotes the next one. **Reset** restores all inherited or preset
-shortcuts for that action.
+The first shortcut appears in menus. **Remove** deletes the selected shortcut.
+Removing the first promotes the next one. Removing the last leaves the action
+**Unassigned**, including after you save and reopen Settings. Choose **Modify**
+to assign a new shortcut or **Reset** to restore the preset or inherited bindings.
+To undo an unsaved removal and keep your previous custom binding, cancel Settings.
 
 The three built-in layouts share your overrides. Switching to a named preset
 uses its own shortcuts. If a custom shortcut takes a key from a new layout,

@@ -126,6 +126,10 @@ public fun KeymapPanel(
         conflicts: Map<KeyboardShortcut, String> = emptyMap(),
     ) {
         recording = null
+        if (keys.isEmpty()) {
+            onIntent(SettingsIntent.UnassignShortcut(action))
+            return
+        }
         onIntent(
             SettingsIntent.SetShortcut(
                 action,
@@ -397,7 +401,7 @@ private fun KeymapActionRow(
                                 .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xxs.dp),
                     )
                     IntelliJButton(if (recordingIndex == index) "Cancel" else "Modify", { onEdit(index) })
-                    if (keys.size > 1) IntelliJButton("Remove", { onRemove(index) })
+                    if (keys.isNotEmpty()) IntelliJButton("Remove", { onRemove(index) })
                 }
             }
         }

@@ -398,6 +398,10 @@ class KeymapPanelUiTest {
                                         pending.withShortcuts(it.action, listOf(it.spec) + it.additional, it.displaced)
                                     }
 
+                                    is SettingsIntent.UnassignShortcut -> {
+                                        pending.unassign(it.action)
+                                    }
+
                                     is SettingsIntent.ResetShortcut -> {
                                         pending.withShortcuts(it.action, emptyList())
                                     }
@@ -417,6 +421,14 @@ class KeymapPanelUiTest {
             onNodeWithText("VS Code").performClick()
             runOnIdle { assertEquals(KeymapPreset.VS_CODE, pending.preset) }
             val presetKey = if (DefaultKeymap.isMac) "⌘P" else "Ctrl+P"
+            onNodeWithText(presetKey).assertIsDisplayed()
+            onNodeWithText("Remove").performClick()
+            onNodeWithText("Unassigned").assertIsDisplayed()
+            onNodeWithText("Remove").assertDoesNotExist()
+            onNodeWithText("Add").assertDoesNotExist()
+            onNodeWithText("Modify").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-$theme-unassigned")
+            onNodeWithText("Reset").performClick()
             onNodeWithText(presetKey).assertIsDisplayed()
             onNodeWithText("Modify").performClick()
             onNodeWithText("Press keys", substring = true).assertIsFocused().performKeyInput {
@@ -480,7 +492,15 @@ class KeymapPanelUiTest {
                 assertEquals(sequence.toSpec(), pending.customShortcuts[action])
                 assertEquals(emptyMap(), pending.additionalShortcuts)
             }
+            onNodeWithText("Remove").performClick()
+            onNodeWithText("Unassigned").assertIsDisplayed()
+            runOnIdle {
+                assertEquals(setOf(action), pending.disabledActions)
+                assertEquals(emptyMap(), pending.customShortcuts)
+                assertEquals(emptyMap(), pending.additionalShortcuts)
+            }
             onNodeWithText("Reset").performClick()
+            onNodeWithText(presetKey).assertIsDisplayed()
             onNodeWithText("Inherit").performClick()
             runOnIdle { assertEquals(KeymapSettings.DEFAULT, pending) }
 
@@ -495,5 +515,16 @@ class KeymapPanelUiTest {
             onNodeWithText("IntelliJ IDEA copy").performClick()
             onNodeWithText("F4").assertIsDisplayed()
             onRoot().saveUiArtifacts("keymap-$theme-named")
+            onNodeWithText("Remove").performClick()
+            onNodeWithText("Unassigned").assertIsDisplayed()
+            runOnIdle {
+                assertEquals(emptyList(), pending.selectedProfile?.shortcuts?.get(action))
+                assertEquals(emptySet(), pending.disabledActions)
+            }
+            onNodeWithText("Modify").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F6) }
+            onNodeWithText("F6").assertIsDisplayed()
+            onNodeWithText("Reset").performClick()
+            runOnIdle { assertEquals(emptyMap(), pending.selectedProfile?.shortcuts) }
         }
 }

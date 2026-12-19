@@ -176,6 +176,34 @@ class SettingsViewModelKeymapTest {
         }
 
     @Test
+    fun unassignSuppressesDefaultsUntilRebindingOrResetAndCancelRestoresCustomKeys() =
+        runTest {
+            val viewModel = viewModelWith()
+            val action = EditorActions.FIND
+            val key = KeyboardShortcut(Key.F4)
+            val defaults = AllSettings.DEFAULT.keymap
+            val original = defaults.withShortcuts(action, listOf(key.toSpec()))
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings(keymap = original)))
+
+            fun pending() = viewModel.state.value.effectiveSettings.keymap
+
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(action))
+            assertTrue(viewModel.state.value.hasUnsavedChanges)
+            assertEquals(original, viewModel.state.value.keymap)
+            assertEquals(setOf(action), pending().disabledActions)
+            assertTrue(pending().resolveBindings().keys(action).isEmpty())
+            viewModel.dispatch(SettingsIntent.SetShortcut(action, key.toSpec()))
+            assertEquals(original, pending())
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(action))
+            viewModel.dispatch(SettingsIntent.ResetShortcut(action))
+            assertEquals(defaults, pending())
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(action))
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(original, pending())
+            viewModel.dispose()
+        }
+
+    @Test
     fun loadingSettingsSeedsKeymapState() =
         runTest {
             val viewModel = SettingsViewModel(settingsService)
