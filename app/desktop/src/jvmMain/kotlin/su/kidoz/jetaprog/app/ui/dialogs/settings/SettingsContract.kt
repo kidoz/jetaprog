@@ -439,6 +439,12 @@ public sealed interface SettingsIntent : Intent {
         val profile: KeymapProfile,
     ) : SettingsIntent
 
+    /** Switch the selected local preset's base without changing its overrides. */
+    public data class SetKeymapProfileBase(
+        val name: String,
+        val base: KeymapPreset,
+    ) : SettingsIntent
+
     /** Rename the selected local preset as one pending edit. */
     public data class RenameKeymapProfile(
         val name: String,

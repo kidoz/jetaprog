@@ -378,6 +378,10 @@ public class SettingsViewModel(
                 updateKeymap { addProfile(intent.name, intent.profile) }
             }
 
+            is SettingsIntent.SetKeymapProfileBase -> {
+                updateKeymap { changeProfileBase(intent.name, intent.base) }
+            }
+
             is SettingsIntent.RenameKeymapProfile -> {
                 val newName = intent.newName.trim()
                 val inherited =

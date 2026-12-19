@@ -72,6 +72,32 @@ class JvmSettingsStorageTest {
         }
 
     @Test
+    fun changingTheWorkspaceProfileBasePersistsOnlyTheNewLayout() =
+        runTest {
+            withIdeHome { home ->
+                val project = home.resolve("project").apply { mkdir() }
+                val storage = JvmSettingsStorage()
+                val primary = ShortcutSpec(82, ctrl = true)
+                val chord = ShortcutSpec(75, ctrl = true, second = primary)
+                val keys = mapOf("execution.run" to listOf(primary, chord), "editor.find" to emptyList())
+                val profile = KeymapProfile(KeymapPreset.INTELLIJ, keys)
+                val local =
+                    KeymapSettings(preset = KeymapPreset.CLASSIC, disabledActions = setOf("editor.replace"))
+                        .addProfile("Travel", profile)
+                        .addProfile("Work", profile)
+                val workspace = local.changeProfileBase("Work", KeymapPreset.VS_CODE)
+                storage.save(SettingsScope.WORKSPACE, AllSettings(keymap = workspace), project.path).getOrThrow()
+                val loaded = JvmSettingsStorage().load(SettingsScope.WORKSPACE, project.path).getOrThrow()
+                val saved = requireNotNull(loaded).keymap
+                val changed = profile.copy(base = KeymapPreset.VS_CODE)
+                assertEquals(local.copy(profiles = mapOf("Travel" to profile, "Work" to changed)), saved)
+                assertEquals(local, local.changeProfileBase("Travel", KeymapPreset.VS_CODE))
+                assertEquals(local, local.changeProfileBase("Missing", KeymapPreset.VS_CODE))
+                assertEquals(local, saved.changeProfileBase("Work", KeymapPreset.INTELLIJ))
+            }
+        }
+
+    @Test
     fun ideUserAndExplicitWorkspaceSizeSurviveRestartAndInherit() =
         runTest {
             withIdeHome { home ->

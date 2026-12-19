@@ -120,6 +120,16 @@ public data class KeymapSettings(
         return copy(profiles = profiles + (key to profile), activeProfile = key)
     }
 
+    /** Change only the selected local preset's built-in layout, retaining all explicit bindings. */
+    public fun changeProfileBase(
+        name: String,
+        base: KeymapPreset,
+    ): KeymapSettings {
+        val profile = selectedProfile ?: return this
+        if (activeProfile != name || profile.base == base) return this
+        return copy(profiles = profiles + (name to profile.copy(base = base)))
+    }
+
     /** Rename a local preset in place, preserving its shortcuts, position and selection. */
     public fun renameProfile(
         name: String,

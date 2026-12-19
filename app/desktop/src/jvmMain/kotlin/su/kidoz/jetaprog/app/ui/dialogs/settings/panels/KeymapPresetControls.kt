@@ -88,9 +88,12 @@ internal fun KeymapPresetControls(
     parent: KeymapSettings,
     onIntent: (SettingsIntent) -> Unit,
     onPreviewReset: () -> Unit,
+    onCompare: () -> Unit,
     canUndo: Boolean = false,
     canRedo: Boolean = false,
     onAvailabilityChange: (Boolean) -> Unit = {},
+    conflictCount: Int = 0,
+    onReviewConflicts: () -> Unit = {},
     chooseFile: (String?) -> Path? = ::chooseKeymapFile,
 ) {
     val scope = rememberCoroutineScope()
@@ -183,6 +186,7 @@ internal fun KeymapPresetControls(
                 enabled = available && canRedo,
                 tooltipText = "Redo keymap change (${redoKeymapShortcut.toDisplayString(DefaultKeymap.isMac)})",
             )
+            IntelliJButton("Compare…", onCompare, enabled = available)
             IntelliJButton(
                 "Reset All Shortcuts…",
                 onPreviewReset,
@@ -190,13 +194,23 @@ internal fun KeymapPresetControls(
             )
         },
     )
-    val info =
-        when {
-            local != null -> "Based on ${current.base.label}. Shortcut changes stay in this preset."
-            resolved.activeProfile != null -> "Inherited from ${parent.label}. Changes apply only at this scope."
-            else -> "Inherited preset · ${parent.label}. Overrides are shared across built-in layouts."
-        }
-    Text(info, color = colors.textMuted, fontSize = 11.sp)
+    if (local != null) {
+        ProfileBaseSelector(
+            profile = current,
+            enabled = available,
+            onChange = { base -> onIntent(SettingsIntent.SetKeymapProfileBase(local, base)) },
+            conflictCount = conflictCount,
+            onReviewConflicts = onReviewConflicts,
+        )
+    } else {
+        val info =
+            if (resolved.activeProfile != null) {
+                "Inherited from ${parent.label}. Changes apply only at this scope."
+            } else {
+                "Inherited preset · ${parent.label}. Overrides are shared across built-in layouts."
+            }
+        Text(info, color = colors.textMuted, fontSize = 11.sp)
+    }
     val editing = draft
     val destination = replace
     when {
@@ -250,6 +264,40 @@ internal fun KeymapPresetControls(
             }
             error?.let { Text(it, color = colors.error, fontSize = 12.sp, maxLines = 2) }
             exported?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileBaseSelector(
+    profile: KeymapProfile,
+    enabled: Boolean,
+    onChange: (KeymapPreset) -> Unit,
+    conflictCount: Int,
+    onReviewConflicts: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Text("Base layout", color = colors.textPrimary, fontSize = 12.sp)
+        IntelliJDropdown(
+            selectedItem = profile.base,
+            items = KeymapPreset.entries,
+            onItemSelected = onChange,
+            itemToString = { it.label },
+            accessibleLabel = "Base layout",
+            enabled = enabled,
+            modifier = Modifier.weight(1f),
+        )
+        if (conflictCount > 0) {
+            val label = if (conflictCount == 1) "Review 1 conflict" else "Review $conflictCount conflicts"
+            IntelliJButton(label, onReviewConflicts, enabled = enabled)
+        } else {
+            val count = profile.shortcuts.size
+            val label = if (count == 1) "1 override" else "$count overrides"
+            Text(label, color = colors.textMuted, fontSize = 11.sp)
         }
     }
 }

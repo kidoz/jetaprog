@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -360,6 +361,51 @@ class KeymapPanelUiTest {
     }
 
     @Test
+    fun switchingProfileBasePreviewsBindingsAndOffersConflictReview() =
+        runComposeUiTest {
+            val action = NavigationActions.GOTO_FILE
+            val key = KeyboardShortcut(Key.F5).toSpec()
+            val profile = KeymapProfile(KeymapPreset.INTELLIJ, mapOf(action to listOf(key)))
+            var pending by mutableStateOf(KeymapSettings.DEFAULT.addProfile("Work", profile))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    KeymapPanel(
+                        settings = pending,
+                        modifier =
+                            Modifier
+                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                                .background(LocalIntelliJColors.current.background),
+                        onIntent = {
+                            check(it is SettingsIntent.SetKeymapProfileBase)
+                            pending = pending.changeProfileBase(it.name, it.base)
+                        },
+                    )
+                }
+            }
+
+            val query = onNode(hasSetTextAction())
+            query.performTextReplacement("Go to Declaration")
+            onNodeWithText("1 override").assertIsDisplayed()
+            onNodeWithContentDescription("Base layout, IntelliJ IDEA, collapsed").performClick()
+            onNodeWithText("VS Code").performClick()
+            onNodeWithContentDescription("Keymap preset, Work, collapsed").assertIsDisplayed()
+            query.assertTextEquals("Go to Declaration")
+            onNodeWithText("F12").assertIsDisplayed()
+            onNodeWithText("Review 1 conflict").performClick()
+            assertEquals("", query.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            onNodeWithText("Conflicting").assertIsDisplayed()
+            onNodeWithText("F5 overrides Start debugging").assertIsDisplayed()
+            onNodeWithText("F5 is assigned to Go to File").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-base-conflicts")
+
+            onNodeWithContentDescription("Base layout, VS Code, collapsed").performClick()
+            onNodeWithText("JetaProg Classic").performClick()
+            onNodeWithText("No shortcut conflicts").assertIsDisplayed()
+            onNodeWithText("Review 1 conflict").assertDoesNotExist()
+            runOnIdle { assertEquals(profile.copy(base = KeymapPreset.CLASSIC), pending.selectedProfile) }
+        }
+
+    @Test
     fun renamePresetInDarkTheme() = checkRename(dark = true)
 
     @Test
@@ -389,6 +435,7 @@ class KeymapPanelUiTest {
                                 pending = pending.renameProfile(it.name, it.newName)
                             },
                             onPreviewReset = { error("Unexpected reset") },
+                            onCompare = { error("Unexpected comparison") },
                         )
                     }
                 }
@@ -396,12 +443,17 @@ class KeymapPanelUiTest {
             val open = onNodeWithText("Rename…")
             onNodeWithText("Home").assertIsDisplayed()
             open.assertDoesNotExist()
+            onNodeWithText("Base layout").assertDoesNotExist()
             runOnIdle { pending = KeymapSettings(preset = KeymapPreset.INTELLIJ) }
             open.assertDoesNotExist()
+            onNodeWithText("Base layout").assertDoesNotExist()
             runOnIdle { pending = original }
             onNodeWithText("Work").assertIsDisplayed()
+            val base = onNodeWithContentDescription("Base layout, JetaProg Classic, collapsed")
+            base.assertIsDisplayed().assertIsEnabled()
             onNodeWithText("Reset All Shortcuts…").assertIsDisplayed()
             open.assertIsDisplayed().performClick()
+            base.assertIsNotEnabled()
             val field = onNode(hasSetTextAction())
             val save = onNodeWithText("Rename")
             field.assertIsFocused().assertTextEquals("Work")
@@ -471,6 +523,7 @@ class KeymapPanelUiTest {
                                         }
                                 },
                                 onPreviewReset = { error("Unexpected reset") },
+                                onCompare = { error("Unexpected comparison") },
                                 chooseFile = { if (it?.endsWith(".xml") == true) xml else selection },
                             )
                         }

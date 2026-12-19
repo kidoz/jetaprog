@@ -37,6 +37,25 @@ History holds the last 100 edits in the current scope. Applying changes,
 closing Settings or switching scopes clears it. Undo does not change files
 you exported.
 
+## Compare presets
+
+Choose **Compare…** to see two presets side by side without switching your
+active preset. The left column starts with the current layout, including
+pending edits. For a named preset, the right column starts with its base
+layout. Use either selector to choose another preset or the arrows to swap
+the columns.
+
+The comparison uses the shortcuts available in the current scope. It includes
+shared built-in overrides, inherited bindings and any action that loses a
+shortcut to a conflict. The order of alternative shortcuts matters because
+the first one appears in menus.
+
+- **Differences only** starts checked. Clear it to see matching actions too.
+- Search by action name or shortcut in either column. **Unassigned** finds
+  actions with no active shortcut on at least one side.
+- Choose **Back to Keymap** or press **Esc** to return to your original filter.
+  Comparing presets leaves pending changes and undo history intact.
+
 ## Reset all shortcuts
 
 Choose **Reset All Shortcuts…** beside the preset selector to compare the
@@ -111,7 +130,14 @@ bindings. To restore a specific custom shortcut after applying, record it again.
   it and choose **Rename…**. Enter a unique name, then press **Enter** or
   choose **Rename**. Press **Esc** to cancel. You can change capitalization
   alone. The preset keeps its shortcuts and position in the list.
-- **Reset** on a named preset restores that action's built-in shortcuts.
+- To change the defaults for a custom preset, select it in its own scope
+  and choose **IntelliJ IDEA**, **VS Code** or **JetaProg Classic** under
+  **Base layout**. Actions without overrides update immediately in the preview.
+  Custom shortcuts, alternatives, two-step shortcuts and unassigned actions
+  stay as you set them. If a custom shortcut takes priority over a new default,
+  use the **Review** button beside the layout to clear the search and show
+  conflicting actions. **Undo keymap change** reverses the switch.
+- **Reset** on a named preset restores that action's shortcuts from its current base layout.
   **Delete…** removes the selected local preset after confirmation.
 - Choose **Apply** or **OK** to save changes. Cancelling Settings discards
   changes made since the last Apply.

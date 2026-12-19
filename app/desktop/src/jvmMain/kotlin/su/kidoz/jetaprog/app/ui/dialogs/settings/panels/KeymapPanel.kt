@@ -69,6 +69,8 @@ import su.kidoz.jetaprog.settings.model.KeymapSettings
 internal val undoKeymapShortcut = primaryShortcut(Key.Z)
 internal val redoKeymapShortcut = primaryShortcut(Key.Z, shift = true)
 
+private enum class KeymapView { EDIT, RESET, COMPARE }
+
 private data class ShortcutEdit(
     val action: String,
     val index: Int,
@@ -104,11 +106,11 @@ public fun KeymapPanel(
     val bindings = remember(resolved) { resolved.resolveBindings() }
     var recording by remember(settings, parent) { mutableStateOf<ShortcutEdit?>(null) }
     var filter by remember { mutableStateOf(KeymapFilter()) }
+    val bindingConflicts = remember(bindings) { bindings.bindingConflicts() }
     val conflictsByAction =
-        remember(bindings, filter.status) {
+        remember(bindingConflicts, filter.status) {
             if (filter.status == KeymapStatus.CONFLICTING) {
-                bindings
-                    .bindingConflicts()
+                bindingConflicts
                     .flatMap {
                         listOf(it.activeAction to it, it.blockedAction to it)
                     }.groupBy({ it.first }, { it.second })
@@ -127,11 +129,19 @@ public fun KeymapPanel(
     }
     val colors = LocalIntelliJColors.current
     val overrides = settings.localOverrideActions
-    var resetting by remember(settings, parent, scope) { mutableStateOf(false) }
+    var view by remember(settings, parent, scope) { mutableStateOf(KeymapView.EDIT) }
 
     val historyFocus = remember { FocusRequester() }
     var controlsAvailable by remember { mutableStateOf(true) }
     var filtering by remember { mutableStateOf(false) }
+
+    fun showView(next: KeymapView) {
+        recording = null
+        searchFocused = false
+        filtering = false
+        historyFocus.requestFocus()
+        view = next
+    }
 
     fun editKeymap(intent: SettingsIntent) {
         recording = null
@@ -165,7 +175,7 @@ public fun KeymapPanel(
                 .padding(Spacing.sm.dp)
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || event.key != Key.Z || capturing ||
-                        filtering || resetting || !controlsAvailable
+                        filtering || view != KeymapView.EDIT || !controlsAvailable
                     ) {
                         return@onKeyEvent false
                     }
@@ -180,15 +190,19 @@ public fun KeymapPanel(
                 .focusable(),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        if (resetting) {
+        if (view == KeymapView.COMPARE) {
+            KeymapComparison(settings, parent, onBack = { showView(KeymapView.EDIT) })
+            return@Column
+        }
+        if (view == KeymapView.RESET) {
             KeymapResetPreview(
                 settings = settings,
                 parent = parent,
                 scope = scope,
                 before = bindings,
-                onCancel = { resetting = false },
+                onCancel = { showView(KeymapView.EDIT) },
                 onConfirm = {
-                    resetting = false
+                    view = KeymapView.EDIT
                     editKeymap(SettingsIntent.ResetAllShortcuts)
                 },
             )
@@ -196,17 +210,21 @@ public fun KeymapPanel(
         }
         KeymapPresetControls(
             settings = settings,
-            onPreviewReset = {
-                recording = null
-                searchFocused = false
-                resetting = true
-            },
+            onPreviewReset = { showView(KeymapView.RESET) },
+            onCompare = { showView(KeymapView.COMPARE) },
             resolved = resolved,
             parent = parent,
             onIntent = ::editKeymap,
             canUndo = canUndo,
             canRedo = canRedo,
             onAvailabilityChange = { controlsAvailable = it },
+            conflictCount = bindingConflicts.size,
+            onReviewConflicts = {
+                recording = null
+                searchFocused = false
+                historyFocus.requestFocus()
+                filter = KeymapFilter(status = KeymapStatus.CONFLICTING)
+            },
         )
         KeymapSearch(
             filter = filter,
