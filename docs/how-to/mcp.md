@@ -210,6 +210,12 @@ changes to whitespace visible.
   `\n` in literal mode or `\\n` in regex mode. Find skips zero-length
   matches and reports invalid expressions. If a regex search exceeds
   two seconds, simplify the pattern or narrow the preview.
+- When Find has matches, click **Results** or press **Alt+Down**
+  (**Option+Down** on macOS). Each occurrence in the current view has
+  its own highlighted snippet labeled **Added**, **Removed**, or **Path**.
+  Click a row to jump to that match, or use **Up** and **Down** followed
+  by **Enter**. **Home** and **End** select the first and last results.
+  **Escape** dismisses the list without moving the current match.
 - Press **F3** or **Shift+F3** to move to the next or previous match.
   In the search field, **Enter** and **Shift+Enter** do the same.
   The underlined match is current. Changing the file or filter updates

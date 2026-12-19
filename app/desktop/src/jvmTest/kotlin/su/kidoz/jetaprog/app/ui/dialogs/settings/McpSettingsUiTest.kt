@@ -9,20 +9,24 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.CancellationException
@@ -137,6 +141,42 @@ class McpSettingsUiTest {
         assertEquals(1, single.count)
         assertEquals(1, single.target())
         assertEquals(0, single.row(1)?.first)
+    }
+
+    @Test
+    fun resultSnippetsFollowLogicalMatchesAcrossRowsAndFilteredFiles() {
+        val path = McpMergeDiff("hit.kt", emptyList())
+        val changes = McpMergeDiff("config", listOf("@@ hit @@", "- \"hi\"", "- ↳ \"t h\"", "- ↳ \"iT\"", "+ \"  \""))
+        val hits = findMergeMatches(listOf(path, changes), TextSearchQuery("h.t", regex = true))
+        val style = SpanStyle(textDecoration = TextDecoration.Underline)
+        assertEquals(3, hits.count)
+        assertEquals(null, hits.result(0).sign)
+        assertEquals("hit.kt", hits.result(0).snippet(style).text)
+        val filtered = hits.showing(listOf(changes))
+        for (index in 0..1) {
+            val result = filtered.result(index)
+            assertEquals("config", result.path)
+            assertEquals('-', result.sign)
+            assertEquals(index + 2, result.target)
+            val snippet = result.snippet(style)
+            assertEquals("hit hiT", snippet.text)
+            val match = snippet.spanStyles.single()
+            assertEquals(index * 4, match.start)
+            assertEquals(match.start + 3, match.end)
+        }
+        val spaces = findMergeMatches(listOf(changes), TextSearchQuery("  "))
+        assertEquals("··", spaces.result(0).snippet(style).text)
+    }
+
+    @Test
+    fun longSnippetsKeepTheMatchInViewAndPreserveSurrogatePairs() {
+        val text = "a".repeat(90) + "🔎" + "b".repeat(15) + "needle" + "c".repeat(73) + "🔎tail"
+        val files = listOf(McpMergeDiff("test", listOf("+ \"$text\"")))
+        val result = findMergeMatches(files, TextSearchQuery("needle")).result(0)
+        val snippet = result.snippet(SpanStyle(textDecoration = TextDecoration.Underline))
+        assertEquals("…" + "b".repeat(15) + "needle" + "c".repeat(73) + "…", snippet.text)
+        val span = snippet.spanStyles.single()
+        assertEquals("needle", snippet.text.substring(span.start, span.end))
     }
 
     @Test
@@ -274,6 +314,45 @@ class McpSettingsUiTest {
             toggle.assertIsNotEnabled()
             onNodeWithText("All files (3)").assertExists()
             onNodeWithText("+ ignored").assertExists()
+        }
+
+    @Test
+    fun pickerJumpsToIndividualOccurrencesAndDistantFiles() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("first.kt", listOf("- \"port PORT\"") + List(48) { "+ \"port $it\"" }),
+                    McpMergeDiff("port.kt", emptyList()),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            val field = onNodeWithContentDescription("Find in preview")
+            val results = onNodeWithText("Results")
+            results.assertDoesNotExist()
+            field.performTextReplacement("port")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 51").fetchSemanticsNodes().isNotEmpty() }
+            results.performClick()
+            onNodeWithText("Match 1").assertIsSelected()
+            onNodeWithText("Match 2").performClick()
+            onNodeWithText("2 of 51").assertExists()
+            val line = onNodeWithText("- \"port PORT\"").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            assertEquals(8, line.spanStyles.single { it.item.textDecoration == TextDecoration.Underline }.start)
+            field.assertIsFocused().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            val popup = onNode(isPopup())
+            onNodeWithText("Match 2").assertIsSelected()
+            popup.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Path").assertIsSelected().assertIsDisplayed()
+            popup.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("51 of 51").assertExists()
+            onNodeWithText("port.kt · Unchanged").assertIsDisplayed()
+            results.performClick()
+            popup.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Match 1").assertIsSelected().assertIsDisplayed()
+            popup.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("51 of 51").assertExists()
+            field.assertIsFocused().performTextReplacement("missing")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty() }
+            results.assertDoesNotExist()
         }
 
     private fun checkPanel(
@@ -494,6 +573,14 @@ class McpSettingsUiTest {
         onNodeWithText("No files match this search.").assertDoesNotExist()
         find.assertIsFocused().performTextReplacement("true|false")
         waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Results").performClick()
+        onNodeWithText("debug = true").assertIsSelected()
+        onNode(isPopup()).saveUiArtifacts("mcp-results-$theme")
+        onNodeWithText("debug = false", useUnmergedTree = true).performMouseInput { click() }
+        find.assertIsFocused()
+        onNodeWithText("2 of 2").assertExists()
+        find.performKeyInput { pressKey(Key.F3) }
+        onNodeWithText("1 of 2").assertExists()
         find.performKeyInput { pressKey(Key.F3) }
         onNodeWithText("2 of 2").assertExists()
         val added = onNodeWithText("+ \"debug = false\"").fetchSemanticsNode().config[SemanticsProperties.Text].single()
@@ -547,6 +634,11 @@ class McpSettingsUiTest {
         find.performTextReplacement("debug")
         waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 1").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("1 match").assertExists()
+        onNodeWithText("Results").performClick()
+        onNodeWithText("debug = false").assertIsSelected()
+        onNodeWithText("debug = true").assertDoesNotExist()
+        onNodeWithText("Match 2").assertDoesNotExist()
+        onNodeWithText("Match 1").performClick()
         onlyMatches.performClick()
         onNodeWithText("Matching files (1 of 2)").assertExists()
         onNodeWithText("Confirm merge").performScrollTo().performClick()

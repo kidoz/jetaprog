@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.mcp.McpMergeDiff
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -59,14 +60,34 @@ import java.util.regex.Matcher
 import java.util.stream.IntStream
 import kotlin.time.Duration.Companion.seconds
 
-// Store only the matching columns, even for a frequent single-character query.
+// Keep the logical text once per matching line, shared by every fragment and occurrence.
 internal class MergeMatchRow(
     val item: Int,
     val first: Int,
     val starts: IntArray,
     val ends: IntArray,
     val left: Int,
-)
+    val source: String,
+    val offset: Int,
+    val continuedEnd: Int?,
+) {
+    fun result(
+        file: McpMergeDiff,
+        column: Int,
+        target: Int,
+    ): MergeSearchResult {
+        val start = offset + starts[column]
+        val end = if (column == ends.lastIndex && continuedEnd != null) continuedEnd else offset + ends[column]
+        return MergeSearchResult(
+            file.relative,
+            file.lines.getOrNull(item - 1)?.firstOrNull(),
+            source,
+            start,
+            end,
+            target,
+        )
+    }
+}
 
 /** Local row and match positions let a filtered preview reuse a single search. */
 internal class MergeFileHits(
@@ -79,8 +100,9 @@ internal class MergeMatches(
     val error: String? = null,
     private val cursor: MutableIntState = mutableIntStateOf(0),
 ) {
+    private val files = hits.keys.toList()
     private val groups = hits.values.toList()
-    private val items = hits.keys.runningFold(0) { start, file -> start + file.lines.size + 1 }
+    private val items = files.runningFold(0) { start, file -> start + file.lines.size + 1 }
     private val ordinals = groups.runningFold(0) { first, group -> first + group.count }
     val count = ordinals.last()
     var index by cursor
@@ -90,8 +112,12 @@ internal class MergeMatches(
     var revealed = false
 
     fun move(step: Int) {
-        if (count == 0) return
-        index = (index + step).mod(count)
+        if (count > 0) choose((index + step).mod(count))
+    }
+
+    fun choose(position: Int) {
+        require(position in 0 until count)
+        index = position
         reveal = Any()
         revealed = false
     }
@@ -113,17 +139,29 @@ internal class MergeMatches(
         val file = items.fileAt(item)
         val rows = groups.getOrNull(file)?.rows ?: return null
         val row = rows.getOrNull(rows.binarySearchBy(item - items[file]) { it.item }) ?: return null
-        return MergeMatchRow(item, row.first + ordinals[file], row.starts, row.ends, row.left)
+        return MergeMatchRow(
+            item,
+            row.first + ordinals[file],
+            row.starts,
+            row.ends,
+            row.left,
+            row.source,
+            row.offset,
+            row.continuedEnd,
+        )
     }
 
     // A match spanning continuation rows appears in each row. Jump to the first one.
-    fun target(): Int? {
-        if (count == 0) return null
-        val file = ordinals.fileAt(index)
-        val active = index - ordinals[file]
+    fun target(): Int? = if (count == 0) null else result(index).target
+
+    fun result(position: Int): MergeSearchResult {
+        require(position in 0 until count)
+        val file = ordinals.fileAt(position)
+        val active = position - ordinals[file]
         val rows = groups[file].rows
         val first = rows.binarySearch { if (it.first + it.starts.size <= active) -1 else 1 }.inv()
-        return items[file] + rows[first].item
+        val row = rows[first]
+        return row.result(files[file], active - row.first, items[file] + row.item)
     }
 }
 
@@ -189,15 +227,29 @@ private fun McpMergeDiff.findHits(
             if (found && matcher.start() < end) {
                 val starts = IntStream.builder()
                 val ends = IntStream.builder()
+                var continuedEnd: Int? = null
                 while (found && matcher.start() < end) {
                     // A continued match keeps its ordinal until its final fragment.
                     starts.add(left + matcher.start() - start)
                     ends.add(minOf(right, left + matcher.end() - start))
-                    if (matcher.end() > end) break
+                    if (matcher.end() > end) {
+                        continuedEnd = matcher.end()
+                        break
+                    }
                     count++
                     found = matcher.findNonEmpty()
                 }
-                rows += MergeMatchRow(item, first, starts.build().toArray(), ends.build().toArray(), left)
+                rows +=
+                    MergeMatchRow(
+                        item,
+                        first,
+                        starts.build().toArray(),
+                        ends.build().toArray(),
+                        left,
+                        text,
+                        start - left,
+                        continuedEnd,
+                    )
             }
             start = end
             item++
@@ -221,10 +273,13 @@ private fun McpMergeDiff.findHits(
     return MergeFileHits(rows, count)
 }
 
+private val openResults = KeyboardShortcut(Key.DirectionDown, alt = true)
+
 internal class MergeSearch {
     var query by mutableStateOf<TextSearchQuery?>(null)
     val field = FocusRequester()
     var focused by mutableStateOf(false)
+    var expanded by mutableStateOf(false)
 
     fun open() {
         if (query == null) query = TextSearchQuery("") else field.requestFocus()
@@ -233,6 +288,7 @@ internal class MergeSearch {
     fun close(focus: FocusRequester) {
         focus.requestFocus()
         focused = false
+        expanded = false
         query = null
     }
 
@@ -241,6 +297,10 @@ internal class MergeSearch {
         matches: MergeMatches?,
         focus: FocusRequester,
     ): Boolean {
+        if (openResults.matches(event) && matches != null && matches.count > 0) {
+            expanded = true
+            return true
+        }
         if (event.isAltPressed) return false
         if (event.isCtrlPressed || event.isMetaPressed) {
             if (event.key != Key.F || event.isShiftPressed) return false
@@ -321,6 +381,7 @@ internal fun MergeSearchBar(
             color = LocalIntelliJColors.current.textPrimary,
             fontSize = 12.sp,
         )
+        if (results != null && count > 0) MergeResultsPicker(search, results, openResults)
         SearchOptionToggle("Aa", "Match case", request.caseSensitive) {
             search.query = request.copy(caseSensitive = !request.caseSensitive)
             search.field.requestFocus()
