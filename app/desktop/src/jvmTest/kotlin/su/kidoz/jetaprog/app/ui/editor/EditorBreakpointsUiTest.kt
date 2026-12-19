@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -140,8 +141,118 @@ class EditorBreakpointsUiTest {
             field.performTextReplacement("total > 50")
             onNodeWithText("Apply").performClick()
             runOnIdle {
-                assertEquals(DebugIntent.SetBreakpointCondition(file, 3, "total > 50"), intents.single())
+                assertEquals(
+                    DebugIntent.SetBreakpointProperties(file, 3, false, false, "total > 50", null, false),
+                    intents.single(),
+                )
             }
+        }
+
+    @Test
+    fun breakpointPropertiesCommitOneDraftAndCancelRestoresAllFields() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(580.dp, 380.dp).testTag("properties-editor")) {
+                        CodeEditor(
+                            EditorState(
+                                content = "var total = price;\nif (count > 10)\n    total *= 0.9m;\nreturn total;",
+                            ),
+                            onContentChange = { error("Unexpected edit") },
+                            debug = debug,
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Enable breakpoint on line 3")
+            val condition = onNodeWithContentDescription("C# condition on line 3")
+            val count = onNodeWithContentDescription("Hit count on line 3")
+            val popup = onNodeWithTag("properties-editor")
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            condition.assertIsFocused().assertTextEquals("total > 100")
+            onNodeWithText("Enabled").performClick()
+            onNodeWithText("Remove after first pause").performClick()
+            condition.performTextReplacement("total > 250")
+            count.performTextReplacement("3")
+            popup.saveUiArtifacts("breakpoint-properties-dark")
+            runOnIdle { dark.value = false }
+            popup.saveUiArtifacts("breakpoint-properties-light")
+            onNodeWithText("Cancel").performClick()
+            runOnIdle { assertTrue(intents.isEmpty()) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            condition.assertTextEquals("total > 100")
+            assertEquals("", count.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            count.performTextReplacement("0")
+            onNodeWithText("Apply").assertIsNotEnabled()
+            condition.requestFocus().performKeyInput { pressKey(Key.Enter) }
+            runOnIdle { assertTrue(intents.isEmpty()) }
+            onNodeWithText("Enabled").performClick()
+            onNodeWithText("Remove after first pause").performClick()
+            condition.performTextReplacement(" total > 250 ")
+            count.performTextReplacement("3")
+            onNodeWithText("Apply").performClick()
+            onNode(hasSetTextAction()).assertIsFocused()
+            val expected = DebugIntent.SetBreakpointProperties(file, 3, true, true, "total > 250", 3, false)
+            runOnIdle { assertEquals(expected, intents.single()) }
+        }
+
+    @Test
+    fun verificationKeepsTheDraftButConsumingTheTemporaryStopClosesIt() =
+        runComposeUiTest {
+            val once = BreakpointView(file, 1, true, false, "i > 0", temporaryId = "once")
+            val active = mutableStateOf(mapOf(1 to once))
+            setContent {
+                val controls = EditorBreakpoints(file, active.value, true, false, null, intents::add) {}
+                JetaProgTheme {
+                    CodeEditor(
+                        EditorState(content = "Tick(i);"),
+                        onContentChange = { error("Unexpected edit") },
+                        debug = debug.copy(active.value.keys, executionLine = null, breakpoints = controls),
+                    )
+                }
+            }
+            onNodeWithContentDescription("Disable temporary breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            val field = onNodeWithContentDescription("C# condition on line 1")
+            field.performTextReplacement("i > 5")
+            runOnIdle { active.value = mapOf(1 to once.copy(verified = true)) }
+            field.assertTextEquals("i > 5")
+            runOnIdle { active.value = emptyMap() }
+            field.assertDoesNotExist()
+            onNode(hasSetTextAction()).assertIsFocused()
+            runOnIdle { assertTrue(intents.isEmpty()) }
+        }
+
+    @Test
+    fun propertiesOnAnEmptyJvmLineCanCreateADisabledStopWithoutACondition() =
+        runComposeUiTest {
+            val path = "/project/Loop.kt"
+            val controls = EditorBreakpoints(path, emptyMap(), false, false, null, intents::add) {}
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        EditorState(content = "println(i)"),
+                        onContentChange = { error("Unexpected edit") },
+                        debug = debug.copy(emptySet(), executionLine = null, breakpoints = controls),
+                    )
+                }
+            }
+            onNodeWithContentDescription("Set breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            onNodeWithText("C# condition").assertDoesNotExist()
+            val count = onNodeWithContentDescription("Hit count on line 1")
+            count.assertIsFocused().performTextReplacement("5")
+            onNodeWithText("Enabled").performClick()
+            count.requestFocus().performKeyInput { pressKey(Key.Enter) }
+            val expected = DebugIntent.SetBreakpointProperties(path, 1, false, false, null, 5, true)
+            runOnIdle { assertEquals(expected, intents.single()) }
         }
 
     @Test
@@ -201,8 +312,8 @@ class EditorBreakpointsUiTest {
             runOnIdle {
                 assertEquals(
                     listOf<DebugIntent>(
-                        DebugIntent.SetBreakpointHitCount(file, 1, 3),
-                        DebugIntent.SetBreakpointHitCount(file, 2, null),
+                        DebugIntent.SetBreakpointProperties(file, 1, true, false, null, 3, true),
+                        DebugIntent.SetBreakpointProperties(file, 2, true, false, null, null, false),
                     ),
                     intents,
                 )
@@ -291,6 +402,7 @@ class EditorBreakpointsUiTest {
             runOnIdle { dark.value = false }
             onNodeWithTag("logpoints").saveUiArtifacts("logpoints-light")
             marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").assertDoesNotExist()
             onNodeWithText("Edit Logpoint…").performClick()
             val edit = onNodeWithContentDescription("Log message on line 2")
             edit.assertTextEquals("Count {count}")
@@ -311,6 +423,71 @@ class EditorBreakpointsUiTest {
             marker.performMouseInput { click(button = MouseButton.Secondary) }
             onNodeWithText("Remove Logpoint").performClick()
             runOnIdle { assertEquals(DebugIntent.RemoveBreakpoint(log.id), intents.last()) }
+        }
+
+    @Test
+    fun runToCursorUsesTheClickedLineOrCaretAndOnlyRunsWhenPaused() =
+        runComposeUiTest {
+            val commands = EditorLineCommands()
+            val paused = mutableStateOf(true)
+            val dark = mutableStateOf(true)
+            setContent {
+                val controls =
+                    EditorBreakpoints(
+                        file,
+                        emptyMap(),
+                        live = true,
+                        muted = false,
+                        shortcut = null,
+                        dispatch = intents::add,
+                        canRunToCursor = paused.value,
+                        cursorLine = if (paused.value) null else 3,
+                        showAll = {},
+                    )
+                CompositionLocalProvider(LocalEditorLineCommands provides commands) {
+                    JetaProgTheme(darkTheme = dark.value) {
+                        Box(Modifier.size(540.dp, 200.dp).testTag("cursor")) {
+                            CodeEditor(
+                                EditorState(content = "int count = 0;\ncount++;\nreturn count;"),
+                                onContentChange = { error("Unexpected edit") },
+                                debug = debug.copy(emptySet(), executionLine = null, breakpoints = controls),
+                            )
+                        }
+                    }
+                }
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus().performKeyInput {
+                pressKey(Key.DirectionDown)
+                withKeyDown(Key.AltLeft) { pressKey(Key.F9) }
+            }
+            runOnIdle { checkNotNull(commands.runToCursor).invoke() }
+            onNodeWithContentDescription("Set breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Run to Cursor").performClick()
+            // Past the text on line 3, the editor keeps the caret on line 2.
+            field.performMouseInput { click(Offset(300f, 56f), button = MouseButton.Secondary) }
+            onNodeWithText("Run to Cursor").performClick()
+            runOnIdle {
+                assertEquals(listOf(2, 2, 1, 3).map { DebugIntent.RunToCursor(file, it) }, intents.toList())
+                paused.value = false
+            }
+            val target = onNodeWithContentDescription("Set breakpoint on line 3")
+            assertEquals(
+                "Run to Cursor target",
+                target.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            onNodeWithTag("cursor").saveUiArtifacts("run-to-cursor-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("cursor").saveUiArtifacts("run-to-cursor-light")
+            field.requestFocus().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.F9) } }
+            target.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Run to Cursor").assertDoesNotExist()
+            runOnIdle {
+                assertEquals(null, commands.runToCursor)
+                assertEquals(4, intents.size)
+            }
         }
 
     @Test
@@ -360,7 +537,10 @@ class EditorBreakpointsUiTest {
             condition.performKeyInput { pressKey(Key.Enter) }
             condition.assertDoesNotExist()
             runOnIdle {
-                assertEquals(DebugIntent.SetBreakpointCondition(file, 1, "count > 10"), intents.single())
+                assertEquals(
+                    DebugIntent.SetBreakpointProperties(file, 1, true, false, "count > 10", null, true),
+                    intents.single(),
+                )
             }
         }
 

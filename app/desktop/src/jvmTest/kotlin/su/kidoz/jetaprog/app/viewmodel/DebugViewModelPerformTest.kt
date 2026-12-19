@@ -155,6 +155,61 @@ class DebugViewModelPerformTest {
     }
 
     @Test
+    fun runToCursorClearsItsTargetOnFailureAndOnAnInterveningPause() =
+        runTest {
+            val model = pausedModel()
+            val run = DebugIntent.RunToCursor("/src/Main.kt", 37)
+            try {
+                runCurrent()
+                coEvery { session.runToCursor(run.file, run.line) } returns
+                    Result.failure(IllegalStateException("No executable code"))
+                val failed = model.perform(run)
+                assertEquals("No executable code", failed.commandError)
+                assertEquals(null, failed.cursorTarget)
+                coEvery { session.runToCursor(run.file, run.line) } returns Result.success(Unit)
+                model.perform(run)
+                status.value = DebugState.RUNNING
+                runCurrent()
+                assertEquals(
+                    37,
+                    model.state.value.cursorTarget
+                        ?.line,
+                )
+                assertTrue(
+                    model.state.value.breakpoints
+                        .isEmpty(),
+                )
+                model.perform(run)
+                coVerify(exactly = 2) { session.runToCursor(run.file, run.line) }
+                status.value = DebugState.PAUSED
+                runCurrent()
+                assertEquals(null, model.state.value.cursorTarget)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun gutterPropertiesReachTheAdapterTogetherWithoutAnIntermediatePlainStop() =
+        runTest {
+            val model = pausedModel()
+            try {
+                runCurrent()
+                val file = "/src/Loop.cs"
+                val add = DebugIntent.SetBreakpointProperties(file, 8, false, true, " i > 1 ", 4, true)
+                val marker = model.perform(add).breakpoints.single()
+                val token = checkNotNull(marker.temporaryId)
+                val manager = session.breakpointManager
+                coVerify(exactly = 1) { manager.addBreakpoint(file, 8, "i > 1", "4", null, false, token) }
+                model.perform(add.copy(enabled = true, hitCount = 6, condition = "i > 2", create = false))
+                val expected = UserBreakpoint(file, 8, "i > 2", "6", temporaryId = token)
+                coVerify(exactly = 1) { manager.editBreakpoints(listOf(expected)) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun consumedTemporaryMarkerDisappearsWhileTheDebuggerRemainsPaused() =
         runTest {
             val model = pausedModel()

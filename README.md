@@ -63,6 +63,28 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Git integration: status, staging, commit, push/pull, branches, diffs,
   commit history, and per-gutter line-change markers
 
+#### Breakpoint properties
+
+Right-click the gutter beside a line number and choose **Breakpoint Properties…**.
+With the caret on a line, **Shift+Enter** opens the same gutter menu. You can
+start on an empty line or edit an existing breakpoint.
+
+Set **Enabled**, **Hit count**, and **Remove after first pause** together.
+C# files also offer a **C# condition** field. Leave the hit count blank to
+pause on every matching hit. The marker beside the filename previews your
+changes. Choose **Apply** or press **Enter** in a field to save them.
+**Cancel** or **Escape** discards the draft.
+
+#### Run to Cursor
+
+While paused, right-click an executable line in the editor or its gutter and
+choose **Run to Cursor**. To use the caret, press **Alt+F9** (**Option+F9**
+on macOS) or choose **Run → Run to Cursor**.
+
+A green arrow marks the destination. The next pause clears it, even if an
+earlier breakpoint interrupts the run. Your saved breakpoints stay in place.
+If the debugger cannot verify the selected line, execution stays paused.
+
 #### Hit count breakpoints
 
 Right-click the gutter beside a line number and choose **Add Hit Count

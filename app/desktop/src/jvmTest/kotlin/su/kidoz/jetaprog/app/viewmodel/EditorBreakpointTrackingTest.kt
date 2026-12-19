@@ -110,6 +110,34 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun gutterPropertiesKeepLifetimeAndNeverRecreateARemovedMarker() =
+        withEditor { _, debug, source ->
+            val file = source.parentFile.resolve("Main.cs").path
+            val store = DebugPrefsStore(JvmFileSystem(), source.parent)
+            val create = DebugIntent.SetBreakpointProperties(file, 2, false, true, " i > 0 ", 3, true)
+            val first = debug.perform(create).breakpoints.single()
+            assertEquals(false, first.enabled)
+            assertEquals("i > 0", first.condition)
+            assertEquals(3, first.hitCount)
+            assertNotNull(first.temporaryId)
+            assertEquals(emptyList(), store.load().breakpoints)
+            val edit = create.copy(enabled = true, hitCount = 5, create = false)
+            val updated = first.copy(enabled = true, hitCount = 5)
+            assertEquals(updated, debug.perform(edit).breakpoints.single())
+            assertEquals(updated, debug.perform(create).breakpoints.single())
+            assertEquals(updated, debug.perform(edit.copy(hitCount = 0)).breakpoints.single())
+            debug.perform(edit.copy(temporary = false, condition = " ", hitCount = null))
+            assertEquals(
+                listOf(updated.copy(temporaryId = null, condition = null, hitCount = null)),
+                store.load().breakpoints,
+            )
+            debug.perform(DebugIntent.RemoveBreakpoint(first.id))
+            assertEquals(emptyList(), debug.perform(edit).breakpoints)
+            val log = debug.perform(DebugIntent.SetLogpoint(file, 2, "i={i}")).breakpoints
+            assertEquals(log, debug.perform(edit).breakpoints)
+        }
+
+    @Test
     fun temporaryMarkerFollowsEditsAndOnlyPermanentBreakpointsReachDisk() =
         withEditor { editor, debug, source ->
             val file = source.path

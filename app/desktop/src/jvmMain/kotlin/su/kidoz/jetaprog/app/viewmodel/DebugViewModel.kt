@@ -183,6 +183,17 @@ public class DebugViewModel internal constructor(
     private suspend fun applyIntent(intent: DebugIntent) {
         val session = active
         when (intent) {
+            is DebugIntent.RunToCursor -> {
+                if (session == null || state.value.status != DebugStatus.PAUSED) return
+                execute(session, "Running to line ${intent.line}…") {
+                    val target = SourceLocation(intent.file, intent.line)
+                    _state.update { it.copy(cursorTarget = target) }
+                    session.runToCursor(intent.file, intent.line).onFailure {
+                        if (session === active) _state.update { it.copy(cursorTarget = null) }
+                    }
+                }
+            }
+
             DebugIntent.Resume -> {
                 if (session != null) execute(session, "Resuming…") { session.continueExecution() }
             }
@@ -336,6 +347,10 @@ public class DebugViewModel internal constructor(
                 if (bp != null) removeBreakpoint(bp)
             }
 
+            is DebugIntent.SetBreakpointProperties -> {
+                setBreakpointProperties(intent)
+            }
+
             is DebugIntent.SetBreakpointHitCount -> {
                 val count = intent.hitCount
                 if (count != null && count <= 0) return
@@ -442,6 +457,7 @@ public class DebugViewModel internal constructor(
                 evaluationHistory = emptyList(),
                 pinnedEvaluationHistory = emptyList(),
                 stoppedAt = null,
+                cursorTarget = null,
                 commandError = null,
                 pendingCommand = null,
                 watches = it.resetWatches(paused = false),
@@ -567,6 +583,7 @@ public class DebugViewModel internal constructor(
                 pausedException = if (paused) session.pausedException else null,
                 conditionError = if (paused && session.isDotNet) session.conditionError else null,
                 stoppedAt = top?.source?.path?.let { SourceLocation(it, top.line) },
+                cursorTarget = previous.cursorTarget.takeUnless { changed && status != DebugStatus.RUNNING },
                 variables = if (rowsChanged) tree.rows() else previous.variables,
                 variableValues = if (rowsChanged) roots.associate { it.name to it.value } else previous.variableValues,
                 variableTypes =
@@ -892,6 +909,39 @@ public class DebugViewModel internal constructor(
         }
     }
 
+    private suspend fun setBreakpointProperties(intent: DebugIntent.SetBreakpointProperties) {
+        if (intent.line < 1 || (intent.hitCount != null && intent.hitCount < 1)) return
+        val current = state.value
+        val bp = current.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
+        if (intent.create != (bp == null) || bp?.logMessage != null) return
+        val condition =
+            if (intent.file.endsWith(".cs", ignoreCase = true)) {
+                intent.condition?.trim()?.ifEmpty { null }
+            } else {
+                bp?.condition
+            }
+        val token = if (intent.temporary) bp?.temporaryId ?: UUID.randomUUID().toString() else null
+        if (bp == null) {
+            addBreakpoint(
+                intent.file,
+                intent.line,
+                condition,
+                temporaryId = token,
+                hitCount = intent.hitCount,
+                enabled = intent.enabled,
+            )
+        } else {
+            val edit =
+                bp.copy(
+                    enabled = intent.enabled,
+                    condition = condition,
+                    hitCount = intent.hitCount,
+                    temporaryId = token,
+                )
+            if (edit != bp) applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
+        }
+    }
+
     private suspend fun applyBreakpoints(intent: DebugIntent.ApplyBreakpoints) {
         if (intent.lines.any { it.hitCount != null && (it.hitCount <= 0 || it.logMessage != null) }) return
         val edits = intent.lines.associateBy { it.id }
@@ -937,12 +987,13 @@ public class DebugViewModel internal constructor(
         logMessage: String? = null,
         temporaryId: String? = null,
         hitCount: Int? = null,
+        enabled: Boolean = true,
     ) {
         val bp =
             BreakpointView(
                 file,
                 line,
-                true,
+                enabled,
                 false,
                 condition,
                 logMessage = logMessage,
@@ -956,7 +1007,7 @@ public class DebugViewModel internal constructor(
             condition,
             hitCondition = hitCount?.toString(),
             logMessage = logMessage,
-            enabled = !state.value.breakpointsMuted,
+            enabled = enabled && !state.value.breakpointsMuted,
             temporaryId = temporaryId,
         )
         persist()

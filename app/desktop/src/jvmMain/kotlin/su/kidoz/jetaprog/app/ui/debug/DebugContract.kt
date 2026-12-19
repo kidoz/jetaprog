@@ -201,6 +201,8 @@ public data class DebugUiState(
     val watches: List<WatchView> = emptyList(),
     val breakpoints: List<BreakpointView> = emptyList(),
     val stoppedAt: SourceLocation? = null,
+    /** Session-only destination, cleared on the next stop. */
+    val cursorTarget: SourceLocation? = null,
     val variableValues: Map<String, String> = emptyMap(),
     val showInlineValues: Boolean = true,
     val hasSession: Boolean = false,
@@ -241,6 +243,12 @@ public data class DebugUiState(
 
 /** User intents for the debugger. */
 public sealed interface DebugIntent {
+    /** Resume to this one-based source line or until an earlier stop. */
+    public data class RunToCursor(
+        val file: String,
+        val line: Int,
+    ) : DebugIntent
+
     /** Resume execution. */
     public data object Resume : DebugIntent
 
@@ -367,6 +375,17 @@ public sealed interface DebugIntent {
     /** Remove an existing marker even if it is disabled or conditional. */
     public data class RemoveBreakpoint(
         val id: String,
+    ) : DebugIntent
+
+    /** Save one gutter draft. An edit cannot recreate a marker removed while the popup was open. */
+    public data class SetBreakpointProperties(
+        val file: String,
+        val line: Int,
+        val enabled: Boolean,
+        val temporary: Boolean,
+        val condition: String?,
+        val hitCount: Int?,
+        val create: Boolean,
     ) : DebugIntent
 
     /** Set the visit number on a line breakpoint. Null clears an existing count. */

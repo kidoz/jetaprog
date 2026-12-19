@@ -27,6 +27,7 @@ internal fun editorBindings(): ResolvedKeymap =
 
 /** The Code menu uses the active editor's handlers, including its current fold projection. */
 internal class EditorLineCommands {
+    var runToCursor: (() -> Unit)? by mutableStateOf(null)
     var toggleBreakpoint: (() -> Unit)? by mutableStateOf(null)
     var entries: List<MenuEntry> by mutableStateOf(emptyList())
 }
@@ -40,14 +41,17 @@ internal fun BindEditorLineCommands(
     comment: (() -> Unit)? = null,
     enabled: Boolean = true,
     toggleBreakpoint: (() -> Unit)? = null,
+    runToCursor: (() -> Unit)? = null,
 ) {
     val menu = LocalEditorLineCommands.current ?: return
     val currentDelete by rememberUpdatedState(delete)
     val currentDuplicate by rememberUpdatedState(duplicate)
     val currentComment by rememberUpdatedState(comment)
+    val currentRun by rememberUpdatedState(runToCursor)
     val currentToggle by rememberUpdatedState(toggleBreakpoint)
     val bindings = editorBindings()
-    DisposableEffect(bindings, menu, comment != null, enabled, toggleBreakpoint != null) {
+    DisposableEffect(bindings, menu, comment != null, enabled, toggleBreakpoint != null, runToCursor != null) {
+        if (enabled && runToCursor != null) menu.runToCursor = { currentRun?.invoke() }
         if (enabled && toggleBreakpoint != null) menu.toggleBreakpoint = { currentToggle?.invoke() }
         menu.entries =
             buildList {
@@ -70,6 +74,7 @@ internal fun BindEditorLineCommands(
         onDispose {
             menu.entries = emptyList()
             menu.toggleBreakpoint = null
+            menu.runToCursor = null
         }
     }
 }

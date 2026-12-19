@@ -30,6 +30,46 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugInspectionTest {
     @Test
+    fun cursorRestoresDisabledMarkerOnFailedResumeAndRejectsAnUnverifiedLine() =
+        runTest {
+            val client = mockk<DapClient>(relaxed = true)
+            val events = MutableSharedFlow<DapEvent>()
+            every { client.events } returns events
+            every { client.adapterCapabilities } returns null
+            val file = "/src/Main.kt"
+            val disabled = UserBreakpoint(file, 9, enabled = false)
+            val session = DebugSession("test", mockk(), client, backgroundScope, initialBreakpoints = listOf(disabled))
+            val requests = mutableListOf<List<Int>>()
+            coEvery { client.setBreakpoints(any(), any()) } coAnswers {
+                val lines = secondArg<List<DapSourceBreakpoint>>().map { it.line }
+                requests += lines
+                Result.success(lines.map { DapBreakpoint(verified = it == 9, line = it) })
+            }
+            coEvery { client.threads() } returns Result.success(emptyList())
+            coEvery { client.stackTrace(1) } returns Result.success(emptyList())
+            coEvery { client.continueExecution(1) } returns Result.failure(IllegalStateException("Resume failed"))
+            session.startEventListener()
+            runCurrent()
+            assertTrue(session.runToCursor(file, 9).isFailure)
+            assertTrue(requests.isEmpty())
+            events.emit(
+                DapEvent(1, event = "stopped", body = Json.parseToJsonElement("""{"reason":"step","threadId":1}""")),
+            )
+            runCurrent()
+            assertTrue(session.runToCursor(file, 10).isFailure)
+            assertEquals("Resume failed", session.runToCursor(file, 9).exceptionOrNull()?.message)
+            assertEquals(listOf(listOf(10), emptyList(), listOf(9), emptyList()), requests)
+            assertEquals(
+                disabled,
+                session.breakpointManager
+                    .getBreakpointsForFile(file)
+                    .single()
+                    .userBreakpoint,
+            )
+            session.dispose()
+        }
+
+    @Test
     fun temporaryStopsRespectAdapterIdsAndNeverConsumeOtherStopReasons() =
         runTest {
             val client = mockk<DapClient>()

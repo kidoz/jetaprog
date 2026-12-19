@@ -35,50 +35,56 @@ class TemporaryBreakpointTest {
     @Test
     fun thirdVisitStopsOnceEvenAfterRemovingAnotherBreakpoint() = withLoop(counted = true)
 
-    private fun withLoop(counted: Boolean) =
-        runBlocking<Unit> {
-            val root = createTempDirectory("temporary-stop").toFile()
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            try {
-                val source = compileLoop(root)
-                val temporary = UserBreakpoint(source.path, 6, temporaryId = "first")
-                val permanent = UserBreakpoint(source.path, 8)
-                val third = if (counted) UserBreakpoint(source.path, 5, hitCondition = "3") else null
-                val loopback = InetAddress.getLoopbackAddress()
-                val port = ServerSocket(0, 1, loopback).use { it.localPort }
-                ServerSocket(0, 1, loopback).use { server ->
-                    Socket(loopback, server.localPort).use { socket ->
-                        val peer = server.accept()
-                        thread(isDaemon = true) {
-                            peer.use {
-                                JvmDebugAdapter(DapServerConnection(it.getInputStream(), it.getOutputStream())).run()
-                            }
-                        }
-                        val client = DapClient(socket.getInputStream(), socket.getOutputStream(), scope)
-                        val markers = listOfNotNull(temporary, permanent, third)
-                        val config =
-                            RunConfiguration(
-                                ConfigurationId.generate(),
-                                "Loop",
-                                ConfigurationType.GRADLE,
-                                settings = ConfigurationSettings.Gradle(":run"),
-                            )
-                        val session = DebugSession("loop", config, client, scope, initialBreakpoints = markers)
-                        try {
-                            withTimeout(60_000) {
-                                runLoop(session, root, port, markers)
-                            }
-                        } finally {
-                            runCatching { client.disconnect(terminateDebuggee = true) }.onFailure { /* Best effort. */ }
-                            session.dispose()
+    @Test
+    fun runToCursorPreservesCountsAndCancelsAtAnEarlierStop() = withLoop(counted = true, runToCursor = true)
+
+    private fun withLoop(
+        counted: Boolean,
+        runToCursor: Boolean = false,
+    ) = runBlocking<Unit> {
+        val root = createTempDirectory("temporary-stop").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val source = compileLoop(root)
+            val temporary = UserBreakpoint(source.path, 6, temporaryId = "first")
+            val permanent = UserBreakpoint(source.path, 8)
+            val token = if (runToCursor) "third" else null
+            val third = if (counted) UserBreakpoint(source.path, 5, hitCondition = "3", temporaryId = token) else null
+            val loopback = InetAddress.getLoopbackAddress()
+            val port = ServerSocket(0, 1, loopback).use { it.localPort }
+            ServerSocket(0, 1, loopback).use { server ->
+                Socket(loopback, server.localPort).use { socket ->
+                    val peer = server.accept()
+                    thread(isDaemon = true) {
+                        peer.use {
+                            JvmDebugAdapter(DapServerConnection(it.getInputStream(), it.getOutputStream())).run()
                         }
                     }
+                    val client = DapClient(socket.getInputStream(), socket.getOutputStream(), scope)
+                    val markers = listOfNotNull(temporary, permanent, third)
+                    val config =
+                        RunConfiguration(
+                            ConfigurationId.generate(),
+                            "Loop",
+                            ConfigurationType.GRADLE,
+                            settings = ConfigurationSettings.Gradle(":run"),
+                        )
+                    val session = DebugSession("loop", config, client, scope, initialBreakpoints = markers)
+                    try {
+                        withTimeout(60_000) {
+                            runLoop(session, root, port, markers, runToCursor)
+                        }
+                    } finally {
+                        runCatching { client.disconnect(terminateDebuggee = true) }.onFailure { /* Best effort. */ }
+                        session.dispose()
+                    }
                 }
-            } finally {
-                scope.cancel()
-                root.deleteRecursively()
             }
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
         }
+    }
 
     private fun compileLoop(root: File): File {
         val source = root.resolve("Loop.java")
@@ -106,6 +112,7 @@ class TemporaryBreakpointTest {
         root: File,
         port: Int,
         markers: List<UserBreakpoint>,
+        runToCursor: Boolean,
     ) {
         val client = session.client
         client.start()
@@ -129,8 +136,19 @@ class TemporaryBreakpointTest {
         assertEquals(6, session.selectedFrame.first { it != null }?.line)
         val manager = session.breakpointManager
         assertTrue(manager.wasConsumed("first"))
-        assertEquals(markers.filter { it.temporaryId == null }.map { it.id }.toSet(), manager.breakpoints.value.keys)
-        if (markers.any { it.hitCondition != null }) {
+        assertEquals(markers.filter { it.temporaryId != "first" }.map { it.id }.toSet(), manager.breakpoints.value.keys)
+        if (runToCursor) {
+            val file = markers.first().filePath
+            assertTrue(session.runToCursor(file, 99).isFailure)
+            assertEquals(DebugState.PAUSED, session.state.value)
+            // Reach visit two despite the third-visit count, then run to the next statement.
+            assertEquals(5, resumeToLine(session) { session.runToCursor(file, 5) })
+            assertTrue(!manager.wasConsumed("third"))
+            assertEquals(6, resumeToLine(session) { session.runToCursor(file, 6) })
+            // Visit three interrupts the run to line 6. Continuing must now reach line 8.
+            assertEquals(5, resumeToLine(session) { session.runToCursor(file, 6) })
+            assertTrue(manager.wasConsumed("third"))
+        } else if (markers.any { it.hitCondition != null }) {
             assertEquals(5, resumeToLine(session))
             val variables = session.variables.first { rows -> rows.any { it.name == "i" } }
             assertEquals("2", variables.single { it.name == "i" }.value)
@@ -140,11 +158,14 @@ class TemporaryBreakpointTest {
         assertEquals(0, session.exitCode.first { it != null })
     }
 
-    private suspend fun resumeToLine(session: DebugSession): Int? {
+    private suspend fun resumeToLine(
+        session: DebugSession,
+        resume: suspend () -> Result<Unit> = session::continueExecution,
+    ): Int? {
         // The inspection ID changes before the previous frame is cleared. Wait for a newly decoded
         // frame, even when the adapter stops again on the same line and reuses the frame ID.
         val previous = assertNotNull(session.selectedFrame.value)
-        assertTrue(session.continueExecution().isSuccess)
+        resume().getOrThrow()
         return session.selectedFrame.first { it != null && it !== previous }?.line
     }
 }

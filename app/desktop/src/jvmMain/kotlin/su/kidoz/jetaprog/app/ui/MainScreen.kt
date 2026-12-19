@@ -717,6 +717,8 @@ private fun MainScreenContent(
             debugState.breakpoints,
             debugState.status,
             debugState.breakpointsMuted,
+            debugState.pendingCommand,
+            debugState.cursorTarget,
             shortcuts,
         ) {
             breakpointFile?.let { path ->
@@ -726,6 +728,8 @@ private fun MainScreenContent(
                     live = debugState.status != DebugStatus.TERMINATED,
                     muted = debugState.breakpointsMuted,
                     shortcut = shortcuts[RunActions.TOGGLE_BREAKPOINT],
+                    canRunToCursor = debugState.status == DebugStatus.PAUSED && debugState.pendingCommand == null,
+                    cursorLine = debugState.cursorTarget?.takeIf { it.path == path }?.line,
                     dispatch = { session.debugViewModel.dispatch(it) },
                     showAll = { showBreakpointsDialog = true },
                 )
@@ -1312,6 +1316,10 @@ private fun MainScreenContent(
 
             RunActions.DEBUG -> {
                 debugActiveConfiguration()
+            }
+
+            RunActions.RUN_TO_CURSOR -> {
+                lineCommands.runToCursor?.invoke()
             }
 
             RunActions.TOGGLE_BREAKPOINT -> {
@@ -2858,6 +2866,7 @@ private fun MainScreenContent(
                     shortcuts = shortcuts,
                     performIdeAction = performIdeAction,
                     canToggleBreakpoint = lineCommands.toggleBreakpoint != null,
+                    canRunToCursor = lineCommands.runToCursor != null,
                     viewModel = model,
                     notificationCenter = notificationCenter,
                 )
@@ -3411,6 +3420,11 @@ private fun IntelliJMenuBar(
                     MenuEntry("Run", keymapShortcut(RunActions.RUN), onClick = onRun),
                     MenuEntry("Start debugging", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
                     MenuEntry("Stop", keymapShortcut(RunActions.STOP), onClick = onStop),
+                    MenuEntry(
+                        "Run to Cursor",
+                        keymapShortcut(RunActions.RUN_TO_CURSOR),
+                        enabled = lineCommands.runToCursor != null,
+                    ) { lineCommands.runToCursor?.invoke() },
                     null,
                     MenuEntry(
                         "Toggle Line Breakpoint",

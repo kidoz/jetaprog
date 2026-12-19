@@ -84,11 +84,11 @@ public class JdiDebugTarget(
     private class FileBreakpoints(
         val path: String,
         val fileName: String,
-        var requested: List<DapSourceBreakpoint>,
+        var ids: Map<DapSourceBreakpoint, Int>,
         val packageName: String?,
     ) {
         val requests = mutableMapOf<Pair<DapSourceBreakpoint, Location>, BreakpointRequest>()
-        val verifiedLines: MutableSet<Int> = mutableSetOf()
+        val verified = mutableSetOf<DapSourceBreakpoint>()
     }
 
     private sealed interface VariableContainer {
@@ -122,6 +122,7 @@ public class JdiDebugTarget(
     private val fileNameToPath = mutableMapOf<String, String>()
     private val frames = mutableMapOf<Int, Pair<ThreadReference, Int>>()
     private val variableContainers = mutableMapOf<Int, VariableContainer>()
+    private var nextBreakpointId = 1
     private var nextFrameId = 1
     private var nextVariablesReference = 1
 
@@ -177,12 +178,13 @@ public class JdiDebugTarget(
             val valid = breakpoints.filter { it.hitCondition == null || it.hitCount() != null }
             val fileName = path.substringAfterLast('/')
             val existing = breakpointsByPath[path]
+            val assigned = valid.associateWith { existing?.ids?.get(it) ?: nextBreakpointId++ }
             val fileBreakpoints =
-                existing?.apply { requested = valid }
+                existing?.apply { ids = assigned }
                     ?: FileBreakpoints(
                         path = path,
                         fileName = fileName,
-                        requested = valid,
+                        ids = assigned,
                         packageName = parsePackageName(path),
                     ).also { breakpointsByPath[path] = it }
             fileNameToPath[fileName] = path
@@ -199,7 +201,8 @@ public class JdiDebugTarget(
             breakpoints.map { requested ->
                 val invalid = requested.hitCondition != null && requested.hitCount() == null
                 DapBreakpoint(
-                    verified = !invalid && requested.line in fileBreakpoints.verifiedLines,
+                    id = assigned[requested],
+                    verified = requested in fileBreakpoints.verified,
                     message = if (invalid) "Hit count must be a positive whole number." else null,
                     line = requested.line,
                     source = DapSource(name = fileName, path = path),
@@ -459,8 +462,12 @@ public class JdiDebugTarget(
                         is BreakpointEvent -> {
                             val message = event.request().getProperty(LOG_MESSAGE_PROPERTY) as? String
                             if (message == null) {
+                                // A counted breakpoint and Run to Cursor can match the same instruction.
+                                if (resumeSet) {
+                                    val hits = eventSet.mapNotNull { it.request()?.getProperty(BREAKPOINT_ID) as? Int }
+                                    handleStop(StoppedReason.BREAKPOINT, event.thread(), hits)
+                                }
                                 resumeSet = false
-                                handleStop(StoppedReason.BREAKPOINT, event.thread())
                             } else {
                                 emitLogpoint(event, message)
                             }
@@ -519,11 +526,13 @@ public class JdiDebugTarget(
     private fun handleStop(
         reason: StoppedReason,
         thread: ThreadReference,
+        hits: List<Int>? = null,
     ) {
         clearSuspendedState()
         listener.onStopped(
             StoppedEventBody(
                 reason = reason,
+                hitBreakpointIds = hits,
                 threadId = thread.uniqueID().toInt(),
                 allThreadsStopped = true,
             ),
@@ -537,11 +546,12 @@ public class JdiDebugTarget(
                 .filter { it.fileName == sourceName }
                 .forEach { fileBreakpoints ->
                     val newlyVerified = applyBreakpointsToClass(type, fileBreakpoints)
-                    newlyVerified.forEach { line ->
+                    newlyVerified.forEach { bp ->
                         listener.onBreakpointChanged(
                             DapBreakpoint(
+                                id = fileBreakpoints.ids[bp],
                                 verified = true,
-                                line = line,
+                                line = bp.line,
                                 source = DapSource(name = fileBreakpoints.fileName, path = fileBreakpoints.path),
                             ),
                         )
@@ -562,14 +572,12 @@ public class JdiDebugTarget(
         fileBreakpoints: FileBreakpoints,
     ) {
         val requestManager = machine.eventRequestManager()
-        val keep = fileBreakpoints.requested.toSet()
         fileBreakpoints.requests.entries.removeAll { (key, request) ->
-            if (key.first in keep) return@removeAll false
+            if (key.first in fileBreakpoints.ids) return@removeAll false
             runCatching { requestManager.deleteEventRequest(request) }.onFailure { /* Best effort cleanup. */ }
             true
         }
-        val keptLines = fileBreakpoints.requests.keys.mapTo(mutableSetOf()) { it.first.line }
-        fileBreakpoints.verifiedLines.retainAll(keptLines)
+        fileBreakpoints.verified.retainAll(fileBreakpoints.ids.keys)
     }
 
     private fun ensureClassPrepareRequest(
@@ -614,17 +622,17 @@ public class JdiDebugTarget(
     /**
      * Sets breakpoint requests for [fileBreakpoints] in [type].
      *
-     * @return Lines that became verified by this application.
+     * @return Requests that became verified by this application.
      */
     private fun applyBreakpointsToClass(
         type: ReferenceType,
         fileBreakpoints: FileBreakpoints,
-    ): List<Int> {
+    ): List<DapSourceBreakpoint> {
         val machine = vm ?: return emptyList()
         val requestManager = machine.eventRequestManager()
-        val newlyVerified = mutableListOf<Int>()
+        val newlyVerified = mutableListOf<DapSourceBreakpoint>()
 
-        fileBreakpoints.requested.forEach { requested ->
+        fileBreakpoints.ids.forEach { (requested, id) ->
             val locations =
                 try {
                     type.locationsOfLine(requested.line)
@@ -641,13 +649,12 @@ public class JdiDebugTarget(
                 request.putProperty(LOG_MESSAGE_PROPERTY, requested.logMessage)
                 request.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD)
             } else {
+                request.putProperty(BREAKPOINT_ID, id)
                 request.setSuspendPolicy(EventRequest.SUSPEND_ALL)
             }
             request.enable()
             fileBreakpoints.requests[key] = request
-            if (fileBreakpoints.verifiedLines.add(requested.line)) {
-                newlyVerified.add(requested.line)
-            }
+            if (fileBreakpoints.verified.add(requested)) newlyVerified.add(requested)
         }
 
         return newlyVerified
@@ -841,6 +848,7 @@ public class JdiDebugTarget(
         private const val ATTACH_RETRY_DELAY_MS = 500L
         private const val ATTACH_CONNECT_TIMEOUT_MS = 2_000L
         private const val MAX_ARRAY_CHILDREN = 100
+        private const val BREAKPOINT_ID = "jetaprog.breakpointId"
         private const val LOG_MESSAGE_PROPERTY = "jetaprog.logMessage"
         private val logPlaceholder = Regex("""\{\{|\}\}|\{([^{}]*)}""")
         private const val SOURCE_NAME_PROPERTY = "jetaprog.sourceName"

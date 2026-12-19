@@ -1205,10 +1205,11 @@ public fun CodeEditor(
 
                     val menuLine = markerMenu
                     if (menuLine != null && controls != null) {
+                        val anchor = anchorPopup(TextPosition(menuLine - 1, 0), markerEdit != null)
                         BreakpointMenu(
                             controls,
                             menuLine,
-                            offset = IntOffset(0, anchorPopup(TextPosition(menuLine - 1, 0), false).y),
+                            offset = IntOffset(0, anchor.y),
                             editing = markerEdit,
                             edit = {
                                 markerMenu = menuLine
@@ -1376,6 +1377,7 @@ public fun CodeEditor(
                         commentPrefix?.let { toggleLineComment },
                         enabled = preview == null && textFieldValue.composition == null,
                         toggleBreakpoint = controls?.let { { it.toggle(caretLine()) } },
+                        runToCursor = controls?.takeIf { it.canRunToCursor }?.let { { it.runToCursor(caretLine()) } },
                     )
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
@@ -1395,6 +1397,11 @@ public fun CodeEditor(
                                 },
                             insertSnippet = onInsertSnippet,
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
+                            lineAt = { point ->
+                                val offset = textLayout.value?.getOffsetForPosition(point)
+                                val mapping = liveViewport ?: liveProjection
+                                offset?.let { liveLines.lineOfOffset(mapping.transformedToOriginal(it)) + 1 }
+                            },
                             prepareSelection = { position, selectWord ->
                                 // A folded label represents one source range. Compose's word selection
                                 // would collapse it to a caret and reveal it as the menu opens.
@@ -1449,6 +1456,7 @@ public fun CodeEditor(
                                     state: ContextMenuState,
                                     content: @Composable () -> Unit,
                                 ) {
+                                    var clickedLine by remember(state) { mutableStateOf<Int?>(null) }
                                     Box(
                                         Modifier.contextMenuOpenDetector(key = state) { position ->
                                             if (preview != null) return@contextMenuOpenDetector
@@ -1456,6 +1464,7 @@ public fun CodeEditor(
                                             // selection it lands in, and otherwise selects the word
                                             // under the pointer. Past the end of a line there is no
                                             // word, and the selection stays as it was.
+                                            clickedLine = currentMenuActions.lineAt(position)
                                             currentMenuActions.prepareSelection(position) {
                                                 textManager.selectWordAtPositionIfNotAlreadySelected(position)
                                             }
@@ -1464,7 +1473,7 @@ public fun CodeEditor(
                                     ) {
                                         content()
                                         IdeContextMenuRepresentation.Representation(state) {
-                                            currentMenuActions.items(textManager)
+                                            currentMenuActions.items(textManager, clickedLine)
                                         }
                                     }
                                 }
@@ -1665,8 +1674,12 @@ public fun CodeEditor(
                                                 } else {
                                                     controls.shortcut?.matches(keyEvent) == true
                                                 }
-                                            if (keyEvent.type == KeyEventType.KeyDown && toggle) {
-                                                if (breakpointHeld != keyEvent.key) controls.toggle(caretLine())
+                                            val run = controls.canRunToCursor && action == RunActions.RUN_TO_CURSOR
+                                            if (keyEvent.type == KeyEventType.KeyDown && (toggle || run)) {
+                                                if (breakpointHeld != keyEvent.key) {
+                                                    val line = caretLine()
+                                                    if (run) controls.runToCursor(line) else controls.toggle(line)
+                                                }
                                                 breakpointHeld = keyEvent.key
                                                 return@onPreviewKeyEvent true
                                             }
@@ -2145,6 +2158,7 @@ private class EditorMenuActions(
     private val saveSelection: (() -> Unit)?,
     private val insertSnippet: (() -> Unit)?,
     private val caretPosition: () -> TextPosition,
+    val lineAt: (Offset) -> Int?,
     val prepareSelection: (Offset, () -> Unit) -> Unit,
     private val debug: EditorDebugInfo?,
     private val selectedText: () -> String,
@@ -2158,7 +2172,10 @@ private class EditorMenuActions(
     private val deleteLine: () -> Unit,
 ) {
     /** The menu rows: the text field's own actions, then the editor's. */
-    fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> {
+    fun items(
+        textManager: TextContextMenu.TextManager,
+        clickedLine: Int?,
+    ): List<ContextMenuItem> {
         val hasWatchActions = debug?.addWatch != null || debug?.addDisabledWatch != null || debug?.focusWatch != null
         val expression = if (hasWatchActions) selectedText().trim() else ""
         val watched = expression.isNotEmpty() && expression in debug?.watchedExpressions.orEmpty()
@@ -2198,6 +2215,14 @@ private class EditorMenuActions(
                     onClick = { add(expression) },
                     enabled = canAdd,
                     startsGroup = debug.quickEvaluate == null && debug.addWatch == null,
+                )
+            },
+            debug?.breakpoints?.takeIf { it.canRunToCursor }?.let { controls ->
+                actionItem(
+                    "Run to Cursor",
+                    bindings.label(RunActions.RUN_TO_CURSOR),
+                    { controls.runToCursor(clickedLine ?: (caretPosition().line + 1)) },
+                    startsGroup = true,
                 )
             },
             goToDeclaration?.let { action ->

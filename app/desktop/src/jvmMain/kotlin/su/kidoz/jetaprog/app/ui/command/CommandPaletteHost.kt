@@ -34,6 +34,7 @@ public fun CommandPaletteHost(
     shortcuts: Map<String, KeyboardShortcut>,
     performIdeAction: (String) -> Unit,
     canToggleBreakpoint: Boolean = false,
+    canRunToCursor: Boolean = false,
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -69,13 +70,14 @@ public fun CommandPaletteHost(
 
     // Keep plugin commands separate, even when a plugin uses a built-in action ID.
     val actions =
-        remember(canToggleBreakpoint) {
+        remember(canToggleBreakpoint, canRunToCursor) {
             val editorCommands =
                 buildSet {
                     add(NavigationActions.GOTO_SUPER)
                     add(NavigationActions.CALL_HIERARCHY)
                     add(NavigationActions.TYPE_HIERARCHY)
                     if (canToggleBreakpoint) add(RunActions.TOGGLE_BREAKPOINT)
+                    if (canRunToCursor) add(RunActions.RUN_TO_CURSOR)
                 }
             (IdeActions.ALL + editorCommands)
                 .filter {

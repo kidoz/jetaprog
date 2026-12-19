@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.dap.client.DapClient
 import su.kidoz.jetaprog.dap.protocol.DapBreakpoint
 import su.kidoz.jetaprog.dap.protocol.DapSource
@@ -60,6 +62,32 @@ public class BreakpointManager(
 ) {
     private val _breakpoints = MutableStateFlow(initial.associate { it.id to BreakpointState(it) })
 
+    // DAP replaces a whole source file at once. Keep the one-run target out of saved markers
+    // and include it in every replacement until the next stop, even during editor changes.
+    private val sourceLock = Mutex()
+    private val cursor = MutableStateFlow<UserBreakpoint?>(null)
+
+    internal suspend fun armCursor(target: UserBreakpoint): Result<Unit> {
+        if (!cursor.compareAndSet(null, target)) {
+            return Result.failure(IllegalStateException("Run to Cursor is already active."))
+        }
+        return syncBreakpointsForFile(target.filePath).mapCatching { bp ->
+            check(bp?.verified == true && (bp.line == null || bp.line == target.line)) {
+                bp?.message ?: "Cannot run to line ${target.line}. Choose an executable line in loaded code."
+            }
+        }
+    }
+
+    internal suspend fun clearCursor(owner: UserBreakpoint? = null) {
+        val target = cursor.value ?: return
+        if (owner != null && target !== owner) return
+        if (cursor.compareAndSet(target, null)) syncBreakpointsForFile(target.filePath)
+    }
+
+    internal fun forgetCursor() {
+        cursor.value = null
+    }
+
     // A hit can arrive before launch returns and the editor binds to this session.
     private val consumed = MutableStateFlow(emptySet<String>())
 
@@ -80,7 +108,7 @@ public class BreakpointManager(
             if (!ids.isNullOrEmpty()) {
                 candidates.filter { it.dapBreakpoint?.id in ids }
             } else {
-                // Some adapters (including JDI) report only a thread. Never use a selected caller frame.
+                // Some adapters report only a thread. Never use a selected caller frame.
                 val thread = stopped.threadId ?: return
                 val frames = client.stackTrace(thread, levels = 1).getOrNull() ?: return
                 val top = frames.firstOrNull() ?: return
@@ -91,6 +119,9 @@ public class BreakpointManager(
                         val line = state.dapBreakpoint?.line ?: state.userBreakpoint.line
                         state.verified && line == top.line && file.replace('\\', '/') == path.replace('\\', '/')
                     } ?: return
+                // Without IDs an unconditional cursor stop does not prove a separate filter matched.
+                val marker = hit.userBreakpoint
+                if (marker.id == cursor.value?.id && (marker.condition != null || marker.hitCondition != null)) return
                 listOf(hit)
             }
         val tokens = hits.mapNotNull { it.userBreakpoint.temporaryId }.toSet()
@@ -313,7 +344,10 @@ public class BreakpointManager(
     /**
      * Sync breakpoints for a specific file with the debug adapter.
      */
-    private suspend fun syncBreakpointsForFile(filePath: String) {
+    private suspend fun syncBreakpointsForFile(filePath: String): Result<DapBreakpoint?> =
+        sourceLock.withLock { sendBreakpoints(filePath) }
+
+    private suspend fun sendBreakpoints(filePath: String): Result<DapBreakpoint?> {
         val enabled = getBreakpointsForFile(filePath).filter { it.userBreakpoint.enabled }
         val capabilities = client.adapterCapabilities
         val unsupported = mutableMapOf<String, String>()
@@ -357,7 +391,7 @@ public class BreakpointManager(
             )
 
         val sourceBreakpoints =
-            fileBreakpoints.map { state ->
+            fileBreakpoints.mapTo(mutableListOf()) { state ->
                 DapSourceBreakpoint(
                     line = state.userBreakpoint.line,
                     condition = state.userBreakpoint.condition,
@@ -366,6 +400,8 @@ public class BreakpointManager(
                 )
             }
 
+        val target = cursor.value?.takeIf { it.filePath == filePath }?.let { DapSourceBreakpoint(line = it.line) }
+        if (target != null && target !in sourceBreakpoints) sourceBreakpoints.add(target)
         val result = client.setBreakpoints(source, sourceBreakpoints)
 
         result
@@ -407,6 +443,9 @@ public class BreakpointManager(
                     updated
                 }
             }
+        return result.map { replies ->
+            target?.let { replies.getOrNull(sourceBreakpoints.indexOf(it)) }
+        }
     }
 
     /**
@@ -421,6 +460,7 @@ public class BreakpointManager(
         val line = dapBreakpoint.line ?: return
 
         val id = "$path:$line"
+        if (cursor.value?.id == id && id !in _breakpoints.value) return
 
         when (reason) {
             "changed", "new" -> {

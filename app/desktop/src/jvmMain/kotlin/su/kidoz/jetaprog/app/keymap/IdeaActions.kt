@@ -55,6 +55,7 @@ internal val ideaActions =
         "Debug" to RunActions.DEBUG,
         "Stop" to RunActions.STOP,
         "ToggleLineBreakpoint" to RunActions.TOGGLE_BREAKPOINT,
+        "RunToCursor" to RunActions.RUN_TO_CURSOR,
         "CheckinProject" to VcsActions.COMMIT,
         "Vcs.Push" to VcsActions.PUSH,
         "Vcs.UpdateProject" to VcsActions.UPDATE,

@@ -249,6 +249,9 @@ public object RunActions {
     /** Toggles a line breakpoint at the active source editor's caret. */
     public const val TOGGLE_BREAKPOINT: String = "run.toggleLineBreakpoint"
 
+    /** Resume the paused debugger up to the source editor's caret. */
+    public const val RUN_TO_CURSOR: String = "run.runToCursor"
+
     /** Stops the running configuration. */
     public const val STOP: String = "run.stop"
 }
@@ -367,6 +370,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         RunActions.DEBUG to "Start debugging",
         RunActions.STOP to "Stop",
         RunActions.TOGGLE_BREAKPOINT to "Toggle Line Breakpoint",
+        RunActions.RUN_TO_CURSOR to "Run to Cursor",
         VcsActions.COMMIT to "Commit…",
         VcsActions.PUSH to "Push",
         VcsActions.UPDATE to "Update Project",
@@ -440,6 +444,7 @@ public object DefaultKeymap {
             RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
             RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),
             RunActions.TOGGLE_BREAKPOINT to KeyboardShortcut(Key.F8, ctrl = true),
+            RunActions.RUN_TO_CURSOR to KeyboardShortcut(Key.F9, alt = true),
             // Git / VCS actions (matching IntelliJ IDEA)
             VcsActions.COMMIT to KeyboardShortcut(Key.K, ctrl = true),
             VcsActions.PUSH to KeyboardShortcut(Key.K, ctrl = true, shift = true),

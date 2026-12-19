@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.dap.service
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import su.kidoz.jetaprog.common.Disposable
@@ -181,6 +183,29 @@ public class DebugSession(
                     handleEvent(event.event, event.body)
                 }
             }
+    }
+
+    /** Resume to an exact executable source line, respecting any intervening stops. */
+    public suspend fun runToCursor(
+        filePath: String,
+        line: Int,
+    ): Result<Unit> {
+        val version = inspectionId
+        if (_state.value != DebugState.PAUSED || filePath.isBlank() || line < 1) {
+            return Result.failure(IllegalStateException("Run to Cursor requires a paused session and a source line."))
+        }
+        val target = UserBreakpoint(filePath, line)
+        var resumed = false
+        try {
+            val result = breakpointManager.armCursor(target)
+            if (result.isFailure) return result
+            if (version != inspectionId || state.value != DebugState.PAUSED) {
+                return Result.failure(IllegalStateException("The selected frame changed."))
+            }
+            return continueExecution().also { resumed = it.isSuccess }
+        } finally {
+            if (!resumed) withContext(NonCancellable) { breakpointManager.clearCursor(target) }
+        }
     }
 
     /**
@@ -430,6 +455,7 @@ public class DebugSession(
                             null
                         }
                     if (conditionError == null) breakpointManager.consumeTemporary(stopped)
+                    breakpointManager.clearCursor()
                     // Adapters can reuse frame and variable IDs on consecutive stops.
                     clearInspection(DebugState.PAUSED)
                     _currentThread.value = stopped.threadId
@@ -499,6 +525,7 @@ public class DebugSession(
             }
 
             "exited" -> {
+                breakpointManager.forgetCursor()
                 body?.let {
                     val exited = json.decodeFromJsonElement<ExitedEventBody>(it)
                     _exitCode.value = exited.exitCode
@@ -506,6 +533,7 @@ public class DebugSession(
             }
 
             "terminated" -> {
+                breakpointManager.forgetCursor()
                 clearInspection(DebugState.STOPPED)
             }
         }
@@ -521,6 +549,7 @@ public class DebugSession(
     override fun dispose() {
         if (disposed) return
         disposed = true
+        breakpointManager.forgetCursor()
 
         eventJob?.cancel()
         stopJob?.cancel()

@@ -8,11 +8,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +40,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -41,10 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupPositionProvider
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
@@ -55,6 +66,7 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.description
 import su.kidoz.jetaprog.app.ui.debug.hitCountError
 import su.kidoz.jetaprog.app.ui.debug.mark
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -66,9 +78,15 @@ public class EditorBreakpoints(
     internal val muted: Boolean,
     internal val shortcut: KeyboardShortcut?,
     internal val dispatch: (DebugIntent) -> Unit,
+    internal val canRunToCursor: Boolean = false,
+    internal val cursorLine: Int? = null,
     internal val showAll: () -> Unit,
 ) {
     internal val shortcutLabel = shortcut?.toDisplayString(DefaultKeymap.isMac)
+
+    internal fun runToCursor(line: Int) {
+        if (canRunToCursor) dispatch(DebugIntent.RunToCursor(file, line))
+    }
 
     internal fun toggle(line: Int) = dispatch(DebugIntent.ToggleLineBreakpoint(file, line))
 }
@@ -101,7 +119,13 @@ internal fun BreakpointTarget(
             else -> "Remove breakpoint"
         }
     val label = "$action on line $line"
-    val status = bp?.description(mark)
+    val destination = controls?.cursorLine == line
+    val status =
+        if (destination) {
+            listOfNotNull("Run to Cursor target", bp?.description(mark)).joinToString(" · ")
+        } else {
+            bp?.description(mark)
+        }
     val hint = listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -121,7 +145,14 @@ internal fun BreakpointTarget(
                     ).clickable { toggle(line) },
             contentAlignment = Alignment.Center,
         ) {
-            if (hovered || mark != BreakpointMark.PREVIEW) {
+            if (destination) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(Dimensions.iconLg.dp),
+                    tint = LocalIntelliJColors.current.success,
+                )
+            } else if (hovered || mark != BreakpointMark.PREVIEW) {
                 BreakpointMarker(
                     mark,
                     bp?.condition != null,
@@ -155,7 +186,7 @@ internal class BreakpointTooltipPosition(
     }
 }
 
-internal enum class MarkerEdit { CONDITION, LOGPOINT, HIT_COUNT }
+internal enum class MarkerEdit { PROPERTIES, CONDITION, LOGPOINT, HIT_COUNT }
 
 @Composable
 internal fun BreakpointMenu(
@@ -169,23 +200,24 @@ internal fun BreakpointMenu(
     val bp = controls.byLine[line]
     val kind = if (bp?.logMessage != null) "Logpoint" else "Breakpoint"
     if (editing != null) {
-        MarkerEditor(bp, line, offset.y, editing, dismiss) {
-            val file = controls.file
-            val intent =
-                when (editing) {
-                    MarkerEdit.HIT_COUNT -> DebugIntent.SetBreakpointHitCount(file, line, it.trim().toIntOrNull())
-                    MarkerEdit.LOGPOINT -> DebugIntent.SetLogpoint(file, line, it)
-                    MarkerEdit.CONDITION -> DebugIntent.SetBreakpointCondition(file, line, it)
-                }
-            controls.dispatch(intent)
-            dismiss()
+        if (editing == MarkerEdit.LOGPOINT) {
+            LogpointEditor(bp, line, offset.y, dismiss) {
+                controls.dispatch(DebugIntent.SetLogpoint(controls.file, line, it))
+                dismiss()
+            }
+        } else {
+            BreakpointProperties(controls, line, offset.y, editing, dismiss)
         }
         return
     }
+    val runShortcut = editorBindings().label(RunActions.RUN_TO_CURSOR)
     IdeContextMenu(
         offset = offset,
         entries =
             buildList {
+                if (controls.canRunToCursor) {
+                    add(IdeContextMenuItem("Run to Cursor", { controls.runToCursor(line) }, shortcut = runShortcut))
+                }
                 if (bp == null) {
                     add(
                         IdeContextMenuItem(
@@ -203,6 +235,7 @@ internal fun BreakpointMenu(
                     )
                 }
                 if (bp?.logMessage == null) {
+                    add(IdeContextMenuItem("Breakpoint Properties…", { edit(MarkerEdit.PROPERTIES) }))
                     val label =
                         when {
                             bp == null -> "Add Temporary Breakpoint"
@@ -248,80 +281,173 @@ internal fun BreakpointMenu(
 }
 
 @Composable
-private fun MarkerEditor(
-    bp: BreakpointView?,
+private fun BreakpointProperties(
+    controls: EditorBreakpoints,
     line: Int,
     top: Int,
     editing: MarkerEdit,
     dismiss: () -> Unit,
+) {
+    val file = controls.file
+    val current = controls.byLine[line]
+    val initial = remember(file, line) { current }
+    if (initial?.id != current?.id || current?.logMessage != null || initial?.temporaryId != current?.temporaryId) {
+        // A live stop may consume the temporary breakpoint while this editor has focus.
+        LaunchedEffect(Unit) { dismiss() }
+        return
+    }
+    val marker = initial ?: BreakpointView(file, line, enabled = true, verified = false, condition = null)
+    var enabled by remember(marker) { mutableStateOf(marker.enabled) }
+    var temporary by remember(marker) { mutableStateOf(marker.temporary) }
+    var condition by remember(marker) { mutableStateOf(marker.condition.orEmpty()) }
+    var count by remember(marker) { mutableStateOf(marker.hitCount?.toString().orEmpty()) }
+    val error = count.hitCountError()
+    val required = editing == MarkerEdit.HIT_COUNT && marker.hitCount == null
+    val valid = error == null && (!required || count.isNotBlank())
+    val csharp = file.endsWith(".cs", ignoreCase = true)
+    val focusCount = !csharp || editing == MarkerEdit.HIT_COUNT
+    val focus = remember { FocusRequester() }
+
+    fun apply() {
+        if (!valid) return
+        controls.dispatch(
+            DebugIntent.SetBreakpointProperties(
+                file,
+                line,
+                enabled = enabled,
+                temporary = temporary,
+                condition = condition.trim().ifEmpty { null },
+                hitCount = count.trim().toIntOrNull(),
+                create = initial == null,
+            ),
+        )
+        dismiss()
+    }
+
+    PopupChromeMenu(
+        expanded = true,
+        onDismissRequest = dismiss,
+        offsetY = top,
+        modifier = Modifier.width(Dimensions.popupCompletionWidth.dp),
+    ) {
+        val colors = LocalIntelliJColors.current
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            ) {
+                BreakpointMarker(
+                    mark = if (enabled) BreakpointMark.ENABLED else BreakpointMark.DISABLED,
+                    conditional = condition.isNotBlank(),
+                    temporary = temporary,
+                    counted = count.isNotBlank() && error == null,
+                )
+                Text(
+                    marker.where,
+                    modifier = Modifier.weight(1f),
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IntelliJCheckbox(enabled, { enabled = it }, label = "Enabled")
+            }
+            HorizontalDivider(color = colors.border)
+            val input = Modifier.markerKeys(dismiss, ::apply)
+            if (csharp) {
+                IntelliJTextField(
+                    value = condition,
+                    onValueChange = { condition = it },
+                    label = "C# condition",
+                    placeholder = "No condition",
+                    inputModifier =
+                        input
+                            .semantics { contentDescription = "C# condition on line $line" }
+                            .then(if (focusCount) Modifier else Modifier.focusRequester(focus)),
+                )
+            }
+            IntelliJTextField(
+                value = count,
+                onValueChange = { count = it },
+                label = "Hit count",
+                placeholder = if (required) "Enter a positive whole number" else "Every matching hit",
+                error = error,
+                inputModifier =
+                    input
+                        .semantics { contentDescription = "Hit count on line $line" }
+                        .then(if (focusCount) Modifier.focusRequester(focus) else Modifier),
+            )
+            IntelliJCheckbox(
+                checked = temporary,
+                onCheckedChange = { temporary = it },
+                label = "Remove after first pause",
+            )
+            current?.message?.let { Text(it, color = colors.warning, style = MaterialTheme.typography.bodyMedium) }
+            HorizontalDivider(color = colors.border)
+            MarkerButtons(dismiss, valid, ::apply)
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+private fun Modifier.markerKeys(
+    dismiss: () -> Unit,
+    save: () -> Unit,
+): Modifier =
+    onPreviewKeyEvent {
+        if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (it.key) {
+            Key.Enter, Key.NumPadEnter -> save()
+            Key.Escape -> dismiss()
+            else -> return@onPreviewKeyEvent false
+        }
+        true
+    }
+
+@Composable
+private fun MarkerButtons(
+    dismiss: () -> Unit,
+    valid: Boolean,
+    apply: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+    ) {
+        IntelliJButton("Cancel", dismiss)
+        IntelliJButton("Apply", apply, style = ButtonStyle.PRIMARY, enabled = valid)
+    }
+}
+
+@Composable
+private fun LogpointEditor(
+    bp: BreakpointView?,
+    line: Int,
+    top: Int,
+    dismiss: () -> Unit,
     save: (String) -> Unit,
 ) {
-    val initial =
-        when (editing) {
-            MarkerEdit.LOGPOINT -> bp?.logMessage
-            MarkerEdit.CONDITION -> bp?.condition
-            MarkerEdit.HIT_COUNT -> bp?.hitCount?.toString()
-        }
-    var draft by remember(line, editing) { mutableStateOf(initial.orEmpty()) }
-    val error = if (editing == MarkerEdit.HIT_COUNT) draft.hitCountError() else null
-    val valid =
-        when (editing) {
-            MarkerEdit.LOGPOINT -> draft.isNotBlank()
-            MarkerEdit.CONDITION -> true
-            MarkerEdit.HIT_COUNT -> error == null && (draft.isNotBlank() || bp?.hitCount != null)
-        }
+    var draft by remember(line) { mutableStateOf(bp?.logMessage.orEmpty()) }
     val focus = remember { FocusRequester() }
+    val valid = draft.isNotBlank()
+    val apply = { if (valid) save(draft) }
     PopupChromeMenu(true, dismiss, offsetY = top) {
         val colors = LocalIntelliJColors.current
-        IntelliJTextField(
-            draft,
-            { draft = it },
-            label =
-                when (editing) {
-                    MarkerEdit.LOGPOINT -> "Log message on line $line"
-                    MarkerEdit.CONDITION -> "C# condition on line $line"
-                    MarkerEdit.HIT_COUNT -> "Hit count on line $line"
-                },
-            placeholder =
-                when (editing) {
-                    MarkerEdit.LOGPOINT -> "User {user.id}, count {count}"
-                    MarkerEdit.CONDITION -> "Stop on every hit"
-                    MarkerEdit.HIT_COUNT -> "e.g. 3"
-                },
-            error = error,
-            modifier = Modifier.padding(Spacing.sm.dp),
-            inputModifier =
-                Modifier.focusRequester(focus).onPreviewKeyEvent {
-                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (it.key) {
-                        Key.Enter, Key.NumPadEnter -> if (valid) save(draft)
-                        Key.Escape -> dismiss()
-                        else -> return@onPreviewKeyEvent false
-                    }
-                    true
-                },
-        )
-        val hint =
-            when {
-                editing == MarkerEdit.CONDITION -> null
-                editing == MarkerEdit.LOGPOINT -> "Print to Debug Console without pausing. Use {name} for values."
-                bp?.hitCount == null -> "Enter 3 to pause on the third visit."
-                else -> "Clear to remove the hit count."
-            }
-        if (hint != null) {
-            Text(
-                hint,
-                Modifier.padding(horizontal = Spacing.sm.dp),
-                color = colors.textSecondary,
+        Column(Modifier.padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            IntelliJTextField(
+                draft,
+                { draft = it },
+                label = "Log message on line $line",
+                placeholder = "User {user.id}, count {count}",
+                inputModifier = Modifier.focusRequester(focus).markerKeys(dismiss, apply),
             )
-        }
-        bp?.message?.let { Text(it, Modifier.padding(horizontal = Spacing.sm.dp), color = colors.textSecondary) }
-        Row(
-            Modifier.fillMaxWidth().padding(Spacing.sm.dp),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
-        ) {
-            IntelliJButton("Cancel", dismiss)
-            IntelliJButton("Apply", { save(draft) }, style = ButtonStyle.PRIMARY, enabled = valid)
+            Text("Print to Debug Console without pausing. Use {name} for values.", color = colors.textSecondary)
+            bp?.message?.let { Text(it, color = colors.textSecondary) }
+            MarkerButtons(dismiss, valid, apply)
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }
