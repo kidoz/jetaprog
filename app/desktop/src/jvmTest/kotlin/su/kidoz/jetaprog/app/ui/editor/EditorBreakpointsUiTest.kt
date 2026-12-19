@@ -156,12 +156,13 @@ class EditorBreakpointsUiTest {
                 }
             }
             onNode(hasSetTextAction()).requestFocus().performKeyInput {
-                withKeyDown(Key.CtrlLeft) {
+                val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+                withKeyDown(primary) {
                     keyDown(Key.F8)
                     advanceEventTime(900)
                     keyUp(Key.F8)
                 }
-                withKeyDown(Key.MetaLeft) { pressKey(Key.F8) }
+                withKeyDown(primary) { pressKey(Key.F8) }
             }
             val toggle = DebugIntent.ToggleLineBreakpoint(file, 1)
             runOnIdle { assertEquals(listOf<DebugIntent>(toggle, toggle), intents) }

@@ -1,12 +1,7 @@
 package su.kidoz.jetaprog.app
 
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -68,6 +63,7 @@ import su.kidoz.jetaprog.app.gradle.hasGradleBuild
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
 import su.kidoz.jetaprog.app.keymap.CommandActions
+import su.kidoz.jetaprog.app.keymap.DoubleShiftGesture
 import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
@@ -1383,10 +1379,7 @@ public class ProjectSession(
         sessionScope.launch { updateSymbolIndexes(path) }
     }
 
-    /**
-     * Timestamp of the last plain Shift release, for double-Shift detection.
-     */
-    private var lastShiftReleaseAtMillis = 0L
+    private val doubleShift = DoubleShiftGesture(keymapManager)
 
     private val _ideActionRequests = MutableSharedFlow<String>(extraBufferCapacity = IDE_ACTION_REQUEST_BUFFER)
 
@@ -1439,7 +1432,12 @@ public class ProjectSession(
             return true
         }
 
-        if (handleDoubleShift(event)) return true
+        if (doubleShift.onKeyEvent(event)) {
+            sessionScope.launch {
+                navigationViewModel.processIntent(NavigationIntent.ShowSearchPopup(SearchMode.ALL))
+            }
+            return true
+        }
 
         // Shell chords are consumed even while held: their auto-repeat must neither
         // run the action again nor reach the focused component on its own.
@@ -1492,27 +1490,6 @@ public class ProjectSession(
             scope = sessionScope,
             keymapManager = keymapManager,
         )
-    }
-
-    private fun handleDoubleShift(event: KeyEvent): Boolean {
-        val isShift = event.key == Key.ShiftLeft || event.key == Key.ShiftRight
-        val hasOtherModifiers = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
-        if (event.type == KeyEventType.KeyDown) {
-            // Any non-Shift key press breaks a pending double-Shift sequence.
-            if (!isShift) lastShiftReleaseAtMillis = 0L
-            return false
-        }
-        if (event.type != KeyEventType.KeyUp || !isShift || hasOtherModifiers) return false
-
-        val now = System.currentTimeMillis()
-        val isDouble = now - lastShiftReleaseAtMillis <= DOUBLE_SHIFT_INTERVAL_MILLIS
-        lastShiftReleaseAtMillis = if (isDouble) 0L else now
-        if (isDouble) {
-            sessionScope.launch {
-                navigationViewModel.processIntent(NavigationIntent.ShowSearchPopup(SearchMode.ALL))
-            }
-        }
-        return isDouble
     }
 
     /**
@@ -1924,9 +1901,6 @@ public class ProjectSession(
     }
 
     private companion object {
-        /** Two Shift releases within this window count as double-Shift (Search Everywhere). */
-        const val DOUBLE_SHIFT_INTERVAL_MILLIS = 300L
-
         /** Debounce for repository file events before refreshing Git state. */
         const val PROJECT_WATCH_REFRESH_DEBOUNCE_MS = 400L
 

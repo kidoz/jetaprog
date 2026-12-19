@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 public data class ShortcutSpec(
     /** The platform key code. */
     val keyCode: Long,
-    /** Whether Ctrl (or Cmd on macOS) is required. */
+    /** Whether the physical Control key is required. */
     val ctrl: Boolean = false,
     /** Whether Shift is required. */
     val shift: Boolean = false,
@@ -22,6 +22,19 @@ public data class ShortcutSpec(
     /** Whether Meta (Cmd on macOS, Win on Windows) is required. */
     val meta: Boolean = false,
 )
+
+/** Built-in desktop keymaps. The platform selects the appropriate modifier keys. */
+@Serializable
+public enum class KeymapPreset {
+    /** IntelliJ IDEA defaults for the current OS. */
+    INTELLIJ,
+
+    /** Visual Studio Code bindings for equivalent actions. */
+    VS_CODE,
+
+    /** The original JetaProg shortcuts. */
+    CLASSIC,
+}
 
 /**
  * User-customized keymap settings: per-action shortcut overrides on top of
@@ -33,7 +46,13 @@ public data class KeymapSettings(
      * Custom shortcuts keyed by action id (e.g. `navigation.gotoFile`).
      */
     val customShortcuts: Map<String, ShortcutSpec> = emptyMap(),
+    /** Null inherits from the lower settings scope, falling back to IntelliJ IDEA. */
+    val preset: KeymapPreset? = null,
 ) {
+    /** Resolve this scope on top of [parent], preserving unrelated bindings. */
+    public fun resolve(parent: KeymapSettings): KeymapSettings =
+        KeymapSettings(parent.customShortcuts + customShortcuts, preset ?: parent.preset)
+
     public companion object {
         /**
          * Default settings with no custom shortcuts.

@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.settings.model.CompletionProviderPreference
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
@@ -416,7 +417,12 @@ public sealed interface SettingsIntent : Intent {
         val allow: Boolean,
     ) : SettingsIntent
 
-    // Keymap
+    /** Select a base keymap at this scope, or inherit it when null. */
+    public data class SetKeymapPreset(
+        val preset: KeymapPreset?,
+    ) : SettingsIntent
+
+    /** Replace one action's shortcut. */
     public data class SetShortcut(
         val action: String,
         val spec: ShortcutSpec,

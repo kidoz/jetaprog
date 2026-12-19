@@ -90,7 +90,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
-import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
+import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuRepresentation
@@ -202,6 +205,7 @@ public fun CodeEditor(
     onInsertSnippet: (() -> Unit)? = null,
 ) {
     val palette = LocalIntelliJColors.current
+    val bindings = editorBindings()
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
     val viewports = rememberWorkspaceViewports()
     val uri = state.activeDocumentUri
@@ -1372,6 +1376,7 @@ public fun CodeEditor(
                     )
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
+                            bindings = bindings,
                             clipboardCommand = clipboardCommand,
                             saveSelection =
                                 onSaveSelection?.let { save ->
@@ -1684,14 +1689,17 @@ public fun CodeEditor(
                                             ctrlOrMeta && !keyEvent.isAltPressed && !keyEvent.isShiftPressed
 
                                         // Route shortcuts through the same preview check as the Edit menu.
-                                        if (plainCtrlOrMeta && (keyEvent.key == Key.F || keyEvent.key == Key.R)) {
-                                            onIntent(EditorIntent.OpenFindBar(withReplace = keyEvent.key == Key.R))
+                                        val action = bindings.findAction(keyEvent)
+                                        if (action == EditorActions.FIND || action == EditorActions.REPLACE) {
+                                            val replace = action == EditorActions.REPLACE
+                                            onIntent(EditorIntent.OpenFindBar(withReplace = replace))
                                             return@onPreviewKeyEvent true
                                         }
                                         val canStep = preview != null || state.findReplaceState.isVisible
-                                        if (keyEvent.key == Key.F3 && canStep) {
+                                        val previous = action == NavigationActions.PREV_HIGHLIGHTED
+                                        if (canStep && (previous || action == NavigationActions.NEXT_HIGHLIGHTED)) {
                                             val step =
-                                                if (keyEvent.isShiftPressed) {
+                                                if (previous) {
                                                     EditorIntent.FindPrevious
                                                 } else {
                                                     EditorIntent.FindNext
@@ -1701,11 +1709,11 @@ public fun CodeEditor(
                                         }
 
                                         val enter = keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter
-                                        if (enter && keyEvent.isAltPressed) {
+                                        if (action == EditorActions.QUICK_FIX) {
                                             onIntent(EditorIntent.RequestQuickFixes)
                                             return@onPreviewKeyEvent true
                                         }
-                                        if (ctrlOrMeta && keyEvent.isAltPressed && keyEvent.key == Key.L) {
+                                        if (action == EditorActions.FORMAT) {
                                             formatDocument()
                                             return@onPreviewKeyEvent true
                                         }
@@ -1722,11 +1730,13 @@ public fun CodeEditor(
                                                     true
                                                 }
 
+                                                action == EditorActions.UNDO -> {
+                                                    cancelPreview()
+                                                    true
+                                                }
+
                                                 ctrlOrMeta -> {
-                                                    when {
-                                                        keyEvent.key == Key.Z -> cancelPreview()
-                                                        keyEvent.key.isClipboardKey() -> clipboardCommand(keyEvent.key)
-                                                    }
+                                                    if (keyEvent.key.isClipboardKey()) clipboardCommand(keyEvent.key)
                                                     true
                                                 }
 
@@ -1737,6 +1747,26 @@ public fun CodeEditor(
                                         }
 
                                         when {
+                                            action == EditorActions.REDO -> {
+                                                history(EditorIntent.Redo)
+                                                true
+                                            }
+
+                                            action == EditorActions.UNDO -> {
+                                                history(EditorIntent.Undo)
+                                                true
+                                            }
+
+                                            action == EditorActions.COMMENT -> {
+                                                toggleLineComment()
+                                                true
+                                            }
+
+                                            action == EditorActions.MOVE_UP || action == EditorActions.MOVE_DOWN -> {
+                                                moveLines(up = action == EditorActions.MOVE_UP)
+                                                true
+                                            }
+
                                             ctrlOrMeta && keyEvent.isShiftPressed &&
                                                 keyEvent.key == Key.LeftBracket -> {
                                                 expandedByDocument[documentKey] = emptySet()
@@ -1760,18 +1790,6 @@ public fun CodeEditor(
 
                                             plainCtrlOrMeta && keyEvent.key.isClipboardKey() -> {
                                                 clipboardCommand(keyEvent.key)
-                                                true
-                                            }
-
-                                            // Redo: Ctrl+Shift+Z / Cmd+Shift+Z
-                                            ctrlOrMeta && keyEvent.isShiftPressed && keyEvent.key == Key.Z -> {
-                                                history(EditorIntent.Redo)
-                                                true
-                                            }
-
-                                            // Undo: Ctrl+Z / Cmd+Z
-                                            plainCtrlOrMeta && keyEvent.key == Key.Z -> {
-                                                history(EditorIntent.Undo)
                                                 true
                                             }
 
@@ -1800,24 +1818,17 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Duplicate line: Ctrl+D / Cmd+D
-                                            plainCtrlOrMeta && keyEvent.key == Key.D -> {
+                                            action == EditorActions.DUPLICATE -> {
                                                 duplicateLine()
                                                 true
                                             }
 
-                                            // Delete line: Ctrl+Y / Cmd+Y
-                                            plainCtrlOrMeta && keyEvent.key == Key.Y -> {
+                                            action == EditorActions.DELETE -> {
                                                 deleteLine()
                                                 true
                                             }
 
-                                            // Ctrl+Shift+Space - smart completion, narrowed to
-                                            // the type expected at the caret. Must precede the
-                                            // plain Ctrl+Space branch, which would swallow it.
-                                            ctrlOrMeta &&
-                                                keyEvent.isShiftPressed &&
-                                                keyEvent.key == Key.Spacebar -> {
+                                            action == EditorActions.SMART_COMPLETION -> {
                                                 onIntent(
                                                     EditorIntent.RequestCompletion(
                                                         triggerKind = CompletionTriggerKind.Invoked,
@@ -1832,8 +1843,7 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Ctrl+Space - manual completion trigger
-                                            keyEvent.isCtrlPressed && keyEvent.key == Key.Spacebar -> {
+                                            action == EditorActions.COMPLETION -> {
                                                 val prefix =
                                                     extractIdentifierPrefix(
                                                         textFieldValue.text,
@@ -1950,23 +1960,6 @@ public fun CodeEditor(
 
                                             keyEvent.key == Key.Tab -> {
                                                 changeIndent(outdent = keyEvent.isShiftPressed)
-                                                true
-                                            }
-
-                                            // Toggle line comment: Ctrl+/ or Cmd+/
-                                            plainCtrlOrMeta && keyEvent.key == Key.Slash -> {
-                                                toggleLineComment()
-                                                true
-                                            }
-
-                                            // Move lines up/down: Alt+Shift+Up / Alt+Shift+Down
-                                            keyEvent.isAltPressed &&
-                                                keyEvent.isShiftPressed &&
-                                                (
-                                                    keyEvent.key == Key.DirectionUp ||
-                                                        keyEvent.key == Key.DirectionDown
-                                                ) -> {
-                                                moveLines(up = keyEvent.key == Key.DirectionUp)
                                                 true
                                             }
 
@@ -2141,6 +2134,7 @@ private fun ProvideEditorTextField(
  */
 @OptIn(ExperimentalFoundationApi::class)
 private class EditorMenuActions(
+    private val bindings: ResolvedKeymap,
     private val clipboardCommand: (Key) -> Unit,
     private val saveSelection: (() -> Unit)?,
     private val insertSnippet: (() -> Unit)?,
@@ -2211,10 +2205,14 @@ private class EditorMenuActions(
             findUsages?.let { action ->
                 actionItem("Find Usages", findUsagesShortcut, onClick = { action(caretPosition()) })
             },
-            formatDocument?.let { action -> actionItem("Format Document", shortcutLabel(Key.L, alt = true), action) },
-            toggleLineComment?.let { action -> actionItem("Toggle Line Comment", shortcutLabel(Key.Slash), action) },
-            actionItem("Duplicate Line", shortcutLabel(Key.D), duplicateLine),
-            actionItem("Delete Line", shortcutLabel(Key.Y), deleteLine),
+            formatDocument?.let { action ->
+                actionItem("Format Document", bindings.label(EditorActions.FORMAT), action)
+            },
+            toggleLineComment?.let { action ->
+                actionItem("Toggle Line Comment", bindings.label(EditorActions.COMMENT), action)
+            },
+            actionItem("Duplicate Line", bindings.label(EditorActions.DUPLICATE), duplicateLine),
+            actionItem("Delete Line", bindings.label(EditorActions.DELETE), deleteLine),
         )
     }
 
@@ -2224,7 +2222,12 @@ private class EditorMenuActions(
         action: TextContextMenu.Action,
         execute: () -> Unit = action.execute,
     ): ContextMenuItem =
-        IdeContextMenuItem(label, onClick = execute, enabled = action.enabled, shortcut = shortcutLabel(key))
+        IdeContextMenuItem(
+            label,
+            onClick = execute,
+            enabled = action.enabled,
+            shortcut = primaryShortcut(key).toDisplayString(DefaultKeymap.isMac),
+        )
 
     /** An editor action; [startsGroup] puts its row below a separator. */
     private fun actionItem(
@@ -2234,12 +2237,6 @@ private class EditorMenuActions(
         startsGroup: Boolean = false,
     ): ContextMenuItem = IdeContextMenuItem(label, onClick = onClick, shortcut = shortcut, startsGroup = startsGroup)
 }
-
-/** A chord the text field or the editor handles itself, printed as the menus print shortcuts. */
-internal fun shortcutLabel(
-    key: Key,
-    alt: Boolean = false,
-): String = KeyboardShortcut(key, ctrl = true, alt = alt).toDisplayString(DefaultKeymap.isMac)
 
 private val IDENTIFIER_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 

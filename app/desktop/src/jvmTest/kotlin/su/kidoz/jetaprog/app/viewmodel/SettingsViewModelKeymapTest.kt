@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -89,6 +90,24 @@ class SettingsViewModelKeymapTest {
             val custom = viewModel.state.value.effectiveSettings.keymap.customShortcuts
             assertFalse(custom.containsKey(CommandActions.COMMAND_PALETTE))
             assertEquals(second, custom["navigation.rename"])
+            viewModel.dispose()
+        }
+
+    @Test
+    fun switchingPresetsKeepsOverridesPendingUntilApply() =
+        runTest {
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
+            val spec = KeyboardShortcut(Key.F4).toSpec()
+            viewModel.dispatch(SettingsIntent.SetShortcut(CommandActions.COMMAND_PALETTE, spec))
+            viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.VS_CODE))
+            val state = viewModel.state.value
+            assertTrue(state.hasUnsavedChanges)
+            assertEquals(null, state.keymap.preset)
+            assertEquals(KeymapPreset.VS_CODE, state.effectiveSettings.keymap.preset)
+            assertEquals(spec, state.effectiveSettings.keymap.customShortcuts[CommandActions.COMMAND_PALETTE])
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(null, viewModel.state.value.effectiveSettings.keymap.preset)
             viewModel.dispose()
         }
 

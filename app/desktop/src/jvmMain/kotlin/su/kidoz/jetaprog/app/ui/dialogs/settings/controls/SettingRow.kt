@@ -119,6 +119,7 @@ internal class SettingLayers(
     private val lower = state.otherLayers.filterKeys { it < state.activeScope }.toSortedMap()
     private val higher = state.otherLayers.filterKeys { it > state.activeScope }.toSortedMap()
     private val parent = lower.values.fold(AllSettings.DEFAULT) { base, layer -> SettingField.resolve(layer, base) }
+    val parentKeymap = lower.values.fold(AllSettings.DEFAULT.keymap) { base, layer -> layer.keymap.resolve(base) }
     val shown = SettingField.resolve(raw, parent)
 
     @Composable

@@ -284,12 +284,13 @@ internal fun rememberDiskMatches(
 // Do not advertise a binding owned by Find, difference navigation or normal typing.
 @Composable
 internal fun diskBackShortcut(multipleChanges: Boolean): KeyboardShortcut? {
-    val overrides =
+    val shortcuts =
         LocalKeymapManager.current
-            ?.customShortcuts
+            ?.bindings
             ?.collectAsState()
             ?.value
-    val back = overrides?.get(NavigationActions.BACK) ?: DefaultKeymap.shortcuts.getValue(NavigationActions.BACK)
+            ?.shortcuts ?: DefaultKeymap.shortcuts
+    val back = shortcuts[NavigationActions.BACK] ?: return null
     return back.takeIf {
         when {
             it.alt -> true

@@ -8,6 +8,7 @@ editing a small Kotlin file and checking the saved result.
 ## How-to guides
 
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
+- [Change keyboard shortcuts and presets](how-to/change-keymap.md)
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)

@@ -117,10 +117,9 @@ class MainLayoutTest {
     }
 
     @Test
-    fun cmdDigitSwitchesToTheGitToolWindowOnEveryPlatform() {
-        // Cmd+digit is the chord on macOS and a second chord on Windows and Linux.
+    fun platformDigitSwitchesToTheGitToolWindow() {
         platforms().forEach { platform ->
-            val action = platform.actions.onKeyEvent(keyDown(Key.Six, isMetaPressed = true))
+            val action = platform.actions.onKeyEvent(platform.stripeChord(Key.Six))
             val target = requireNotNull(toolWindowItemFor(requireNotNull(action) { platform.name }))
 
             assertEquals(ActivityBarItem.VCS, target, platform.name)

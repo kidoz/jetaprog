@@ -53,8 +53,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.Flow
-import su.kidoz.jetaprog.app.keymap.DefaultKeymap
-import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.plugin.PluginReport
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -81,6 +79,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
+import su.kidoz.jetaprog.settings.model.KeymapSettings
 
 // A focused panel with its own Find command takes precedence over Settings search.
 internal val LocalPanelFindFocus = staticCompositionLocalOf<MutableState<Boolean>?> { null }
@@ -93,7 +92,6 @@ public fun SettingsDialog(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
-    effectiveShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcuts,
     pluginReports: Flow<PluginReport>? = null,
     javaSettings: (@Composable () -> Unit)? = null,
 ) {
@@ -208,7 +206,6 @@ public fun SettingsDialog(
                                 SettingsPanel(
                                     state = state,
                                     onIntent = onIntent,
-                                    panelShortcuts = effectiveShortcuts,
                                     javaSettings = javaSettings,
                                     pluginReports = pluginReports,
                                     modifier =
@@ -418,7 +415,6 @@ private fun ScopeSelector(
 private fun SettingsPanel(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
-    panelShortcuts: Map<String, KeyboardShortcut>,
     javaSettings: (@Composable () -> Unit)?,
     pluginReports: Flow<PluginReport>?,
     modifier: Modifier = Modifier,
@@ -501,7 +497,7 @@ private fun SettingsPanel(
             SettingsCategory.KEYMAP -> {
                 KeymapPanel(
                     settings = state.effectiveSettings.keymap,
-                    shortcuts = panelShortcuts,
+                    parent = LocalSettingLayers.current?.parentKeymap ?: KeymapSettings.DEFAULT,
                     onIntent = onIntent,
                 )
             }

@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -106,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.CommandPopup
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
@@ -827,8 +829,12 @@ private enum class CopyTarget { VALUE, EXPRESSION }
 
 private val quickEvaluateShortcut = KeyboardShortcut(Key.F8, alt = true)
 private val quickEvaluateKeys = quickEvaluateShortcut.toDisplayString(DefaultKeymap.isMac)
-private val copyValueShortcut = KeyboardShortcut(Key.C, ctrl = true)
-private val copyExpressionShortcut = KeyboardShortcut(Key.C, ctrl = true, shift = true)
+
+private fun KeyboardShortcut.matchesCopy(event: KeyEvent): Boolean =
+    matches(event) || copy(ctrl = meta, meta = ctrl).matches(event)
+
+private val copyValueShortcut = primaryShortcut(Key.C)
+private val copyExpressionShortcut = primaryShortcut(Key.C, shift = true)
 private val copyValueKeys = copyValueShortcut.toDisplayString(DefaultKeymap.isMac)
 private val copyExpressionKeys = copyExpressionShortcut.toDisplayString(DefaultKeymap.isMac)
 
@@ -878,11 +884,11 @@ private fun DebugValueRow(
                             openQuickEvaluate(expression)
                         }
 
-                        value != null && copyValueShortcut.matches(event) -> {
+                        value != null && copyValueShortcut.matchesCopy(event) -> {
                             copy(CopyTarget.VALUE)
                         }
 
-                        expression != null && copyExpressionShortcut.matches(event) -> {
+                        expression != null && copyExpressionShortcut.matchesCopy(event) -> {
                             copy(CopyTarget.EXPRESSION)
                         }
 

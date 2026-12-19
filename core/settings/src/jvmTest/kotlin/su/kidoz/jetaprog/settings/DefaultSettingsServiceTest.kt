@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
@@ -129,7 +130,11 @@ class DefaultSettingsServiceTest {
             val storage = InMemorySettingsStorage()
             storage.store(
                 scope = SettingsScope.USER,
-                keymap = KeymapSettings(customShortcuts = mapOf(GOTO_DECLARATION to goToDeclaration, RUN to run)),
+                keymap =
+                    KeymapSettings(
+                        customShortcuts = mapOf(GOTO_DECLARATION to goToDeclaration, RUN to run),
+                        preset = KeymapPreset.VS_CODE,
+                    ),
             )
             storage.store(
                 scope = SettingsScope.WORKSPACE,
@@ -140,6 +145,7 @@ class DefaultSettingsServiceTest {
 
             service.initialize(PROJECT)
 
+            assertEquals(KeymapPreset.VS_CODE, service.getCurrentSettings().keymap.preset)
             assertEquals(
                 mapOf(GOTO_DECLARATION to goToDeclaration, RUN to projectRun),
                 service.getCurrentSettings().keymap.customShortcuts,

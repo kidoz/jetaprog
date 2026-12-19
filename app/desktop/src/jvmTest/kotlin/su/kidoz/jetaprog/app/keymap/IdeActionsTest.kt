@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.keymap
 
 import androidx.compose.ui.input.key.Key
+import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,7 +17,7 @@ import kotlin.test.assertTrue
 class IdeActionsTest {
     @Test
     fun fileMenuChordsTriggerTheirMenuActions() {
-        resolversPerPlatform().forEach { (platform, actions) ->
+        classicResolvers().forEach { (platform, actions) ->
             assertEquals(FileActions.SAVE, actions.tap(Key.S, isCtrlPressed = true), platform)
             assertEquals(FileActions.SAVE, actions.tap(Key.S, isMetaPressed = true), platform)
             assertEquals(
@@ -36,7 +38,7 @@ class IdeActionsTest {
 
     @Test
     fun runMenuChordsTriggerTheirMenuActions() {
-        resolversPerPlatform().forEach { (platform, actions) ->
+        classicResolvers().forEach { (platform, actions) ->
             assertEquals(RunActions.RUN, actions.tap(Key.F10, isShiftPressed = true), platform)
             assertEquals(RunActions.DEBUG, actions.tap(Key.F9, isShiftPressed = true), platform)
             assertEquals(RunActions.STOP, actions.tap(Key.F2, isCtrlPressed = true), platform)
@@ -46,14 +48,14 @@ class IdeActionsTest {
 
     @Test
     fun terminalTakesAltF12OnEveryPlatform() {
-        resolversPerPlatform().forEach { (platform, actions) ->
+        classicResolvers().forEach { (platform, actions) ->
             assertEquals(ToolWindowActions.TERMINAL, actions.tap(Key.F12, isAltPressed = true), platform)
         }
     }
 
     @Test
     fun agentSessionsCycleWithCtrlTabOnEveryPlatform() {
-        resolversPerPlatform().forEach { (platform, actions) ->
+        classicResolvers().forEach { (platform, actions) ->
             assertEquals(AgentActions.NEXT_SESSION, actions.tap(Key.Tab, isCtrlPressed = true), platform)
             assertEquals(
                 AgentActions.PREVIOUS_SESSION,
@@ -69,7 +71,7 @@ class IdeActionsTest {
 
     @Test
     fun nextUnseenAgentSessionTakesCtrlShiftGOnEveryPlatform() {
-        resolversPerPlatform().forEach { (platform, actions) ->
+        classicResolvers().forEach { (platform, actions) ->
             val expected = AgentActions.NEXT_UNSEEN
             assertEquals(expected, actions.tap(Key.G, isCtrlPressed = true, isShiftPressed = true), platform)
             assertEquals(expected, actions.tap(Key.G, isMetaPressed = true, isShiftPressed = true), platform)
@@ -81,8 +83,8 @@ class IdeActionsTest {
     }
 
     @Test
-    fun windowsAndLinuxToolWindowsTakeAltDigitsAndCtrlDigits() {
-        val actions = IdeActions(KeymapManager(mac = false))
+    fun classicToolWindowsTakeAltDigitsAndCtrlDigits() {
+        val actions = classicResolvers().last().second
 
         stripeKeys.forEach { (action, key) ->
             assertEquals(action, actions.tap(key, isAltPressed = true), "Alt+$key")
@@ -91,8 +93,8 @@ class IdeActionsTest {
     }
 
     @Test
-    fun macOSToolWindowsTakeCmdDigitsAndLeaveOptionForTyping() {
-        val actions = IdeActions(KeymapManager(mac = true))
+    fun classicMacOSToolWindowsTakeCmdDigitsAndLeaveOptionForTyping() {
+        val actions = classicResolvers().first().second
 
         stripeKeys.forEach { (action, key) ->
             assertNull(actions.tap(key, isAltPressed = true), "Option+$key must keep typing characters")
@@ -110,7 +112,7 @@ class IdeActionsTest {
         assertNull(actions.onKeyEvent(keyDown(Key.F10, isShiftPressed = true, isCtrlPressed = true)))
         assertNull(actions.onKeyEvent(keyDown(Key.One)))
         assertNull(actions.onKeyEvent(keyDown(Key.Three, isAltPressed = true)))
-        assertNull(actions.onKeyEvent(keyDown(Key.Five, isAltPressed = true)))
+        assertEquals(ToolWindowActions.DEBUG, actions.onKeyEvent(keyDown(Key.Five, isAltPressed = true)))
     }
 
     @Test
@@ -217,12 +219,13 @@ private val stripeKeys: Map<String, Key> =
         ToolWindowActions.AGENT to Key.Eight,
     )
 
-/** A resolver over the default keymap of each platform, paired with the platform's name. */
-private fun resolversPerPlatform(): List<Pair<String, IdeActions>> =
-    listOf(
-        "macOS" to IdeActions(KeymapManager(mac = true)),
-        "Windows/Linux" to IdeActions(KeymapManager(mac = false)),
-    )
+/** Classic retains the earlier menu keys and both primary modifier aliases. */
+private fun classicResolvers(): List<Pair<String, IdeActions>> =
+    listOf("macOS" to true, "Windows/Linux" to false).map { (platform, mac) ->
+        val manager = KeymapManager(mac)
+        manager.applyFromSettings(KeymapSettings(preset = KeymapPreset.CLASSIC))
+        platform to IdeActions(manager)
+    }
 
 /** Presses [key] with the given modifiers, releases it, and returns what the press resolved to. */
 private fun IdeActions.tap(

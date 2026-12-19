@@ -253,7 +253,7 @@ public class DefaultSettingsService(
             languages = mergeLanguages(defaults.languages, parent.languages, layer.languages),
             tools = mergeTools(defaults.tools, parent.tools, layer.tools),
             plugins = mergePlugins(defaults.plugins, parent.plugins, layer.plugins),
-            keymap = mergeKeymap(parent.keymap, layer.keymap),
+            keymap = layer.keymap.resolve(parent.keymap),
         )
     }
 
@@ -371,18 +371,5 @@ public class DefaultSettingsService(
                 },
             trustedSources = user.trustedSources + workspace.trustedSources,
             pluginSettings = user.pluginSettings + workspace.pluginSettings,
-        )
-
-    /**
-     * Merge keymap settings.
-     *
-     * Custom shortcuts are combined, with the workspace overriding the same action.
-     */
-    private fun mergeKeymap(
-        user: KeymapSettings,
-        workspace: KeymapSettings,
-    ): KeymapSettings =
-        KeymapSettings(
-            customShortcuts = user.customShortcuts + workspace.customShortcuts,
         )
 }

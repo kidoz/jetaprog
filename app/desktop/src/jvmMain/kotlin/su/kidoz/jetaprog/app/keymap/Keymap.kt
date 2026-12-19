@@ -13,7 +13,7 @@ import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 
@@ -29,7 +29,7 @@ public data class KeyboardShortcut(
      */
     val key: Key,
     /**
-     * Whether Ctrl (or Cmd on macOS) is required.
+     * Whether the physical Control key is required.
      */
     val ctrl: Boolean = false,
     /**
@@ -45,21 +45,11 @@ public data class KeyboardShortcut(
      */
     val meta: Boolean = false,
 ) {
-    /**
-     * Check if a key event matches this shortcut.
-     *
-     * When [ctrl] is required (and [meta] is not), either Ctrl or Cmd (macOS)
-     * is accepted as the primary modifier, matching the editor's Ctrl/Cmd handling.
-     */
-    public fun matches(event: KeyEvent): Boolean {
-        if (event.key != key) return false
-        if (event.isShiftPressed != shift || event.isAltPressed != alt) return false
-        return if (ctrl && !meta) {
-            event.isCtrlPressed || event.isMetaPressed
-        } else {
+    /** Match physical modifiers exactly. Double Shift is handled by the window's gesture tracker. */
+    public fun matches(event: KeyEvent): Boolean =
+        key != Key.ShiftLeft && event.key == key &&
+            event.isShiftPressed == shift && event.isAltPressed == alt &&
             event.isCtrlPressed == ctrl && event.isMetaPressed == meta
-        }
-    }
 
     /**
      * Get display string for the shortcut.
@@ -67,10 +57,10 @@ public data class KeyboardShortcut(
     public fun toDisplayString(isMac: Boolean = false): String =
         buildString {
             if (isMac) {
-                if (ctrl && meta) append("⌃")
+                if (ctrl) append("⌃")
                 if (alt) append("⌥")
                 if (shift) append("⇧")
-                if (meta || ctrl) append("⌘")
+                if (meta) append("⌘")
             } else {
                 if (ctrl) append("Ctrl+")
                 if (alt) append("Alt+")
@@ -134,6 +124,16 @@ private fun Key.toDisplayString(): String =
         Key.F10 -> "F10"
         Key.F11 -> "F11"
         Key.F12 -> "F12"
+        Key.ShiftLeft -> "Double Shift"
+        Key.Period -> "."
+        Key.Semicolon -> ";"
+        Key.Apostrophe -> "'"
+        Key.LeftBracket -> "["
+        Key.RightBracket -> "]"
+        Key.Minus -> "−"
+        Key.Equals -> "="
+        Key.Backslash -> "\\"
+        Key.Grave -> "`"
         Key.Comma -> ","
         Key.Slash -> "/"
         Key.Escape -> "Esc"
@@ -308,11 +308,23 @@ public object ToolWindowActions {
 }
 
 /**
- * Human-readable names for customizable actions, keyed by action id. Actions
- * missing here fall back to their raw id in the Keymap settings panel.
+ * Human-readable names for actions with desktop handlers, keyed by action id.
  */
 public val ACTION_DISPLAY_NAMES: Map<String, String> =
     mapOf(
+        EditorActions.UNDO to "Undo",
+        EditorActions.REDO to "Redo",
+        EditorActions.FIND to "Find",
+        EditorActions.REPLACE to "Replace",
+        EditorActions.DUPLICATE to "Duplicate Line",
+        EditorActions.DELETE to "Delete Line",
+        EditorActions.COMMENT to "Toggle Line Comment",
+        EditorActions.FORMAT to "Format Document",
+        EditorActions.QUICK_FIX to "Show Quick Fixes",
+        EditorActions.COMPLETION to "Code Completion",
+        EditorActions.SMART_COMPLETION to "Smart Completion",
+        EditorActions.MOVE_UP to "Move Line Up",
+        EditorActions.MOVE_DOWN to "Move Line Down",
         NavigationActions.GOTO_CLASS to "Go to Class",
         NavigationActions.GOTO_FILE to "Go to File",
         NavigationActions.GOTO_SYMBOL to "Go to Symbol",
@@ -320,23 +332,18 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         NavigationActions.GOTO_DECLARATION to "Go to Declaration",
         NavigationActions.GOTO_TYPE_DECLARATION to "Go to Type Declaration",
         NavigationActions.GOTO_IMPLEMENTATION to "Go to Implementation(s)",
-        NavigationActions.GOTO_SUPER to "Go to Super Method",
         NavigationActions.QUICK_DEFINITION to "Quick Definition",
         NavigationActions.FIND_USAGES to "Find Usages",
         NavigationActions.SHOW_USAGES to "Show Usages",
         NavigationActions.HIGHLIGHT_USAGES to "Highlight Usages in File",
-        NavigationActions.NEXT_HIGHLIGHTED to "Next Highlighted Usage",
-        NavigationActions.PREV_HIGHLIGHTED to "Previous Highlighted Usage",
+        NavigationActions.NEXT_HIGHLIGHTED to "Find Next / Next Highlighted Usage",
+        NavigationActions.PREV_HIGHLIGHTED to "Find Previous / Previous Highlighted Usage",
         NavigationActions.FILE_STRUCTURE to "File Structure",
-        NavigationActions.SELECT_IN to "Select In…",
-        NavigationActions.NAVIGATION_BAR to "Jump to Navigation Bar",
         NavigationActions.RECENT_FILES to "Recent Files",
         NavigationActions.RECENT_LOCATIONS to "Recent Locations",
         NavigationActions.BACK to "Back",
         NavigationActions.FORWARD to "Forward",
         NavigationActions.LAST_EDIT_LOCATION to "Last Edit Location",
-        NavigationActions.CALL_HIERARCHY to "Call Hierarchy",
-        NavigationActions.TYPE_HIERARCHY to "Type Hierarchy",
         NavigationActions.RENAME to "Rename",
         NavigationActions.NEXT_ERROR to "Next Highlighted Error",
         NavigationActions.PREV_ERROR to "Previous Highlighted Error",
@@ -372,9 +379,9 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
  */
 public object DefaultKeymap {
     /**
-     * The default shortcuts that are the same on every platform.
+     * Base layout before adapting primary modifiers and applying preset differences.
      */
-    private val platformShortcuts: Map<String, KeyboardShortcut> =
+    internal val platformShortcuts: Map<String, KeyboardShortcut> =
         mapOf(
             // Symbol Search
             NavigationActions.GOTO_CLASS to KeyboardShortcut(Key.N, ctrl = true),
@@ -385,7 +392,6 @@ public object DefaultKeymap {
             NavigationActions.GOTO_DECLARATION to KeyboardShortcut(Key.B, ctrl = true),
             NavigationActions.GOTO_TYPE_DECLARATION to KeyboardShortcut(Key.B, ctrl = true, shift = true),
             NavigationActions.GOTO_IMPLEMENTATION to KeyboardShortcut(Key.B, ctrl = true, alt = true),
-            NavigationActions.GOTO_SUPER to KeyboardShortcut(Key.U, ctrl = true),
             NavigationActions.QUICK_DEFINITION to KeyboardShortcut(Key.I, ctrl = true, shift = true),
             // Usage Navigation
             NavigationActions.FIND_USAGES to KeyboardShortcut(Key.F7, alt = true),
@@ -395,8 +401,6 @@ public object DefaultKeymap {
             NavigationActions.PREV_HIGHLIGHTED to KeyboardShortcut(Key.F3, shift = true),
             // Structure Navigation
             NavigationActions.FILE_STRUCTURE to KeyboardShortcut(Key.F12, ctrl = true),
-            NavigationActions.SELECT_IN to KeyboardShortcut(Key.F1, alt = true),
-            NavigationActions.NAVIGATION_BAR to KeyboardShortcut(Key.MoveHome, alt = true),
             // History Navigation
             NavigationActions.RECENT_FILES to KeyboardShortcut(Key.E, ctrl = true),
             NavigationActions.RECENT_LOCATIONS to KeyboardShortcut(Key.E, ctrl = true, shift = true),
@@ -405,9 +409,6 @@ public object DefaultKeymap {
             NavigationActions.LAST_EDIT_LOCATION to KeyboardShortcut(Key.Backspace, ctrl = true, shift = true),
             // Refactoring
             NavigationActions.RENAME to KeyboardShortcut(Key.F6, shift = true),
-            // Hierarchy
-            NavigationActions.CALL_HIERARCHY to KeyboardShortcut(Key.H, ctrl = true, alt = true),
-            NavigationActions.TYPE_HIERARCHY to KeyboardShortcut(Key.H, ctrl = true),
             // Editor Navigation
             NavigationActions.NEXT_ERROR to KeyboardShortcut(Key.F2),
             NavigationActions.PREV_ERROR to KeyboardShortcut(Key.F2, shift = true),
@@ -439,7 +440,7 @@ public object DefaultKeymap {
         )
 
     /** The left tool windows and the digit of their stripe key, in stripe order. */
-    private val toolWindowDigits: Map<String, Key> =
+    internal val toolWindowDigits: Map<String, Key> =
         mapOf(
             ToolWindowActions.PROJECT to Key.One,
             ToolWindowActions.FIND_IN_FILES to Key.Two,
@@ -457,45 +458,15 @@ public object DefaultKeymap {
      */
     public val shortcuts: Map<String, KeyboardShortcut> = shortcutsFor(isMac)
 
-    /**
-     * Second chords for actions that take more than one, for the running platform.
-     * They are not shown in the Keymap settings panel and stay active when a
-     * custom shortcut replaces the primary one.
-     */
+    /** Additional shortcuts on this platform. */
     public val alternateShortcuts: Map<String, KeyboardShortcut> = alternateShortcutsFor(isMac)
 
-    /**
-     * The default shortcuts of one platform.
-     *
-     * Option+digit types characters on macOS (™, £, • in every text field), so the
-     * tool windows there take the Ctrl/Cmd+digit chord instead and Alt+digit stays
-     * unbound. Windows and Linux keep the Alt+digit chords the View menu has always
-     * printed, with Ctrl+digit as a second chord ([alternateShortcutsFor]).
-     *
-     * @param mac True for the macOS defaults, false for the Windows and Linux ones.
-     */
-    public fun shortcutsFor(mac: Boolean): Map<String, KeyboardShortcut> =
-        platformShortcuts +
-            toolWindowDigits.mapValues { (_, key) ->
-                if (mac) {
-                    KeyboardShortcut(key, ctrl = true)
-                } else {
-                    KeyboardShortcut(key, alt = true)
-                }
-            }
+    /** IntelliJ IDEA defaults for the requested platform. */
+    public fun shortcutsFor(mac: Boolean): Map<String, KeyboardShortcut> = KeymapPreset.INTELLIJ.bindings(mac)
 
-    /**
-     * The second chords of one platform: Ctrl+digit for the Windows and Linux tool
-     * windows, none on macOS where that chord is the primary one.
-     *
-     * @param mac True for the macOS defaults, false for the Windows and Linux ones.
-     */
+    /** Alternate IntelliJ IDEA bindings for the requested platform. */
     public fun alternateShortcutsFor(mac: Boolean): Map<String, KeyboardShortcut> =
-        if (mac) {
-            emptyMap()
-        } else {
-            toolWindowDigits.mapValues { (_, key) -> KeyboardShortcut(key, ctrl = true) }
-        }
+        KeymapPreset.INTELLIJ.alternates(mac)
 
     /**
      * Get the shortcut for an action.
@@ -593,85 +564,152 @@ public class IdeActions(
     }
 }
 
-/**
- * Keymap manager that supports custom keymaps.
- *
- * Custom shortcuts are the single source of truth for overrides; the host
- * application seeds them from the persisted settings (see [applyFromSettings])
- * and the settings dialog writes changes back through [setShortcut] and
- * [removeCustomShortcut].
- *
- * @param mac The platform whose default shortcuts apply. Leave it at the running
- * platform outside tests, which use it to exercise the other one.
- */
-public class KeymapManager(
-    mac: Boolean = DefaultKeymap.isMac,
+/** Recognizes two plain Shift taps in one window, ignoring Shift used as a modifier. */
+internal class DoubleShiftGesture(
+    private val manager: KeymapManager,
 ) {
-    private val defaultShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.shortcutsFor(mac)
-    private val defaultAlternateShortcuts: Map<String, KeyboardShortcut> = DefaultKeymap.alternateShortcutsFor(mac)
+    private var pressed = false
+    private var releasedAt: Long? = null
+
+    fun onKeyEvent(
+        event: KeyEvent,
+        now: Long = System.nanoTime(),
+    ): Boolean {
+        val shift = event.key == Key.ShiftLeft || event.key == Key.ShiftRight
+        if (!shift || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed ||
+            manager.bindings.value.owner(doubleShift) != NavigationActions.SEARCH_EVERYWHERE
+        ) {
+            pressed = false
+            releasedAt = null
+            return false
+        }
+        if (event.type == KeyEventType.KeyDown) pressed = true
+        if (event.type != KeyEventType.KeyUp || !pressed) return false
+        pressed = false
+        val previous = releasedAt
+        val double = previous != null && now - previous <= 300_000_000L
+        releasedAt = if (double) null else now
+        return double
+    }
+}
+
+/** One resolved snapshot for settings previews, labels and dispatch. Overrides take priority. */
+internal class ResolvedKeymap(
+    val preset: KeymapPreset,
+    val custom: Map<String, KeyboardShortcut>,
+    mac: Boolean,
+) {
+    private val primary = preset.bindings(mac).mapValues { (action, chord) -> custom[action] ?: chord }
+    private val alternates = preset.alternates(mac)
+    private val owners =
+        buildMap {
+            // Unknown IDs from older settings must not steal a working shortcut.
+            custom.forEach { (action, chord) -> if (action in primary) putIfAbsent(chord, action) }
+            primary.forEach { (action, chord) -> putIfAbsent(chord, action) }
+            alternates.forEach { (action, chord) ->
+                if (action !in custom) putIfAbsent(chord, action)
+            }
+            if (preset == KeymapPreset.CLASSIC) {
+                // Classic accepted both Control and Command for primary shortcuts.
+                for ((chord, action) in toMap()) {
+                    if (action !in custom && chord.ctrl != chord.meta) {
+                        putIfAbsent(chord.copy(ctrl = chord.meta, meta = chord.ctrl), action)
+                    }
+                }
+            }
+        }
+
+    // A preset switch can bring a new default into conflict with an existing override.
+    // Keep that row editable, but never advertise a chord that will run another action.
+    val shortcuts = primary.filter { (action, chord) -> owners[chord] == action }
+
+    fun owner(chord: KeyboardShortcut): String? = owners[chord]
+
+    fun label(action: String): String? = shortcuts[action]?.toDisplayString(DefaultKeymap.isMac)
+
+    fun shortcutList(action: String): String {
+        val alternate = alternates[action]?.takeIf { owners[it] == action }
+        return listOfNotNull(label(action), alternate?.toDisplayString(DefaultKeymap.isMac))
+            .joinToString(" / ")
+            .ifEmpty { "Unassigned" }
+    }
+
+    fun findAction(event: KeyEvent): String? {
+        if (event.key == Key.ShiftLeft) return null
+        return owners[
+            KeyboardShortcut(
+                event.key,
+                event.isCtrlPressed,
+                event.isShiftPressed,
+                event.isAltPressed,
+                event.isMetaPressed,
+            ),
+        ]
+    }
+}
+
+internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap =
+    ResolvedKeymap(
+        preset ?: KeymapPreset.INTELLIJ,
+        customShortcuts.mapNotNull { (action, spec) -> spec.toKeyboardShortcut()?.let { action to it } }.toMap(),
+        mac,
+    )
+
+/** The live keymap shared by project windows. Only applied settings reach this manager. */
+public class KeymapManager(
+    private val mac: Boolean = DefaultKeymap.isMac,
+) {
+    private val mutableBindings = MutableStateFlow(KeymapSettings.DEFAULT.resolveBindings(mac))
+    internal val bindings = mutableBindings.asStateFlow()
     private val mutableCustomShortcuts = MutableStateFlow(emptyMap<String, KeyboardShortcut>())
 
     /** The current custom overrides, keyed by action id. */
     public val customShortcuts: StateFlow<Map<String, KeyboardShortcut>> = mutableCustomShortcuts.asStateFlow()
 
-    /**
-     * Get the effective shortcut for an action (custom override or default).
-     */
-    public fun getShortcut(action: String): KeyboardShortcut? =
-        mutableCustomShortcuts.value[action] ?: defaultShortcuts[action]
+    /** Get the effective shortcut, excluding bindings claimed by another action. */
+    public fun getShortcut(action: String): KeyboardShortcut? = bindings.value.shortcuts[action]
 
-    /**
-     * Set a custom shortcut for an action.
-     */
+    /** Replace all bindings for the given action with one custom shortcut. */
     public fun setShortcut(
         action: String,
         shortcut: KeyboardShortcut,
     ) {
-        mutableCustomShortcuts.update { it + (action to shortcut) }
+        val current = bindings.value
+        publish(ResolvedKeymap(current.preset, current.custom + (action to shortcut), mac))
     }
 
-    /**
-     * Remove a custom shortcut (revert to default).
-     */
+    /** Restore the selected preset's bindings for the given action. */
     public fun removeCustomShortcut(action: String) {
-        mutableCustomShortcuts.update { it - action }
+        val current = bindings.value
+        publish(ResolvedKeymap(current.preset, current.custom - action, mac))
     }
 
-    /**
-     * Replaces all custom overrides with the persisted [settings], dropping
-     * entries whose key code is not recognized.
-     */
+    /** Load a persisted preset and overrides, ignoring unknown key codes. */
     public fun applyFromSettings(settings: KeymapSettings) {
-        mutableCustomShortcuts.value =
-            settings.customShortcuts
-                .mapNotNull { (action, spec) ->
-                    spec.toKeyboardShortcut()?.let { action to it }
-                }.toMap()
+        publish(settings.resolveBindings(mac))
     }
 
-    /**
-     * The persisted form of the current overrides.
-     */
-    public fun toSettings(): KeymapSettings =
-        KeymapSettings(customShortcuts = mutableCustomShortcuts.value.mapValues { it.value.toSpec() })
+    private fun publish(next: ResolvedKeymap) {
+        val current = bindings.value
+        if (current.preset == next.preset && current.custom == next.custom) return
+        mutableBindings.value = next
+        mutableCustomShortcuts.value = next.custom
+    }
 
-    /**
-     * Find the action that matches a key event (custom overrides first).
-     */
-    public fun findAction(event: KeyEvent): String? =
-        mutableCustomShortcuts.value.actionFor(event)
-            ?: defaultShortcuts.actionFor(event)
-            ?: defaultAlternateShortcuts.actionFor(event)
+    /** The persisted form of the active preset and overrides. */
+    public fun toSettings(): KeymapSettings {
+        val current = bindings.value
+        return KeymapSettings(current.custom.mapValues { it.value.toSpec() }, current.preset)
+    }
 
-    /**
-     * Get all actions with their effective shortcuts.
-     */
-    public fun getAllShortcuts(): Map<String, KeyboardShortcut> = defaultShortcuts + mutableCustomShortcuts.value
+    /** Resolve a key press to its action. */
+    public fun findAction(event: KeyEvent): String? = bindings.value.findAction(event)
 
-    /**
-     * Whether [action] has a user-defined override.
-     */
-    public fun isCustomized(action: String): Boolean = mutableCustomShortcuts.value.containsKey(action)
+    /** Get all active primary shortcuts. */
+    public fun getAllShortcuts(): Map<String, KeyboardShortcut> = bindings.value.shortcuts
+
+    /** Whether [action] has a user-defined override. */
+    public fun isCustomized(action: String): Boolean = action in bindings.value.custom
 }
 
 /**
@@ -713,6 +751,16 @@ public val ASSIGNABLE_KEYS: List<Key> =
                 Key.PageUp,
                 Key.PageDown,
                 Key.Spacebar,
+                Key.Slash,
+                Key.Period,
+                Key.Semicolon,
+                Key.Apostrophe,
+                Key.LeftBracket,
+                Key.RightBracket,
+                Key.Minus,
+                Key.Equals,
+                Key.Backslash,
+                Key.Grave,
                 Key.Comma,
                 Key.DirectionUp,
                 Key.DirectionDown,

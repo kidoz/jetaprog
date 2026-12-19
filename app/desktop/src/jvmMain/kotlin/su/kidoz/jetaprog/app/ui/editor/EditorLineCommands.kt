@@ -2,13 +2,28 @@ package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.input.key.Key
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
 import su.kidoz.jetaprog.app.ui.components.MenuEntry
+import su.kidoz.jetaprog.settings.model.KeymapPreset
+
+// Standalone editor hosts without an IDE keymap retain the original editor controls.
+private val standaloneBindings by lazy { ResolvedKeymap(KeymapPreset.CLASSIC, emptyMap(), DefaultKeymap.isMac) }
+
+@Composable
+internal fun editorBindings(): ResolvedKeymap =
+    LocalKeymapManager.current
+        ?.bindings
+        ?.collectAsState()
+        ?.value ?: standaloneBindings
 
 /** The Code menu uses the active editor's handlers, including its current fold projection. */
 internal class EditorLineCommands {
@@ -31,15 +46,22 @@ internal fun BindEditorLineCommands(
     val currentDuplicate by rememberUpdatedState(duplicate)
     val currentComment by rememberUpdatedState(comment)
     val currentToggle by rememberUpdatedState(toggleBreakpoint)
-    DisposableEffect(menu, comment != null, enabled, toggleBreakpoint != null) {
+    val bindings = editorBindings()
+    DisposableEffect(bindings, menu, comment != null, enabled, toggleBreakpoint != null) {
         if (enabled && toggleBreakpoint != null) menu.toggleBreakpoint = { currentToggle?.invoke() }
         menu.entries =
             buildList {
-                add(MenuEntry("Delete Line", shortcutLabel(Key.Y), enabled) { currentDelete() })
-                add(MenuEntry("Duplicate Line", shortcutLabel(Key.D), enabled) { currentDuplicate() })
+                add(MenuEntry("Delete Line", bindings.label(EditorActions.DELETE), enabled) { currentDelete() })
+                add(
+                    MenuEntry(
+                        "Duplicate Line",
+                        bindings.label(EditorActions.DUPLICATE),
+                        enabled,
+                    ) { currentDuplicate() },
+                )
                 if (comment != null) {
                     add(
-                        MenuEntry("Toggle Line Comment", shortcutLabel(Key.Slash), enabled) {
+                        MenuEntry("Toggle Line Comment", bindings.label(EditorActions.COMMENT), enabled) {
                             currentComment?.invoke()
                         },
                     )

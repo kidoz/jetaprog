@@ -74,6 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
+import su.kidoz.jetaprog.app.keymap.CommandActions
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.plugin.BundledPluginCatalog
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.CommandPopup
@@ -919,27 +924,18 @@ private fun CustomizePane(
 // LEARN PANE
 // ============================================================
 
-/** One shortcut row in the Learn pane's keymap cheat-sheet. */
-private data class ShortcutTip(
-    val action: String,
-    val keys: String,
-)
-
 private val SHORTCUT_TIPS =
     listOf(
-        ShortcutTip("Search everywhere", "Double Shift"),
-        ShortcutTip("Go to class", "Ctrl+N"),
-        ShortcutTip("Go to file", "Ctrl+Shift+N"),
-        ShortcutTip("Recent files", "Ctrl+E"),
-        ShortcutTip("Go to declaration", "Ctrl+B"),
-        ShortcutTip("Rename", "Shift+F6"),
-        ShortcutTip("Command palette", "Ctrl+Shift+A"),
+        NavigationActions.SEARCH_EVERYWHERE,
+        NavigationActions.GOTO_CLASS,
+        NavigationActions.GOTO_FILE,
+        NavigationActions.RECENT_FILES,
+        NavigationActions.GOTO_DECLARATION,
+        NavigationActions.RENAME,
+        CommandActions.COMMAND_PALETTE,
     )
 
-/**
- * Getting-started cards and a keymap cheat-sheet built from the real default
- * keymap, so the hints never drift from the actual bindings.
- */
+/** Getting-started cards and shortcuts from the active keymap. */
 @Composable
 private fun LearnPane(
     onIntent: (WelcomeIntent) -> Unit,
@@ -984,11 +980,17 @@ private fun LearnPane(
             fontSize = 13.sp,
         )
         Spacer(Modifier.height(Spacing.sm.dp))
+        val shortcuts =
+            LocalKeymapManager.current
+                ?.bindings
+                ?.collectAsState()
+                ?.value
+                ?.shortcuts ?: DefaultKeymap.shortcuts
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(SHORTCUT_TIPS, key = { it.action }) { tip ->
+            items(SHORTCUT_TIPS.filter { it in shortcuts }, key = { it }) { action ->
                 Row(
                     modifier =
                         Modifier
@@ -999,13 +1001,13 @@ private fun LearnPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = tip.action,
+                        text = ACTION_DISPLAY_NAMES.getValue(action),
                         color = LocalIntelliJColors.current.textPrimary,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = tip.keys,
+                        text = shortcuts.getValue(action).toDisplayString(DefaultKeymap.isMac),
                         color = LocalIntelliJColors.current.accent,
                         fontSize = 12.sp,
                         fontFamily = JetaProgFonts.jetBrainsMono,

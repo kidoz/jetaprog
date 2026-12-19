@@ -313,7 +313,7 @@ class DiskReturnPositionUiTest {
         back().assertIsDisplayed()
     }
 
-    private fun ComposeUiTest.pressBack(modifier: Key = Key.CtrlLeft) {
+    private fun ComposeUiTest.pressBack(modifier: Key = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft) {
         onNodeWithContentDescription("Find in both panes").performKeyInput {
             withKeyDown(modifier) {
                 withKeyDown(Key.AltLeft) { pressKey(Key.DirectionLeft) }
@@ -337,12 +337,12 @@ class DiskReturnPositionUiTest {
         }
 
     @Test
-    fun commandBackFromFindKeepsDiskSelection() =
+    fun backFromFindKeepsDiskSelection() =
         runComposeUiTest {
             show(lower = true)
             jump()
             val field = onNodeWithContentDescription("Find in both panes").performClick()
-            pressBack(Key.MetaLeft)
+            pressBack()
             back().assertDoesNotExist()
             field.assertIsFocused()
             onNodeWithText("Show 12 unchanged lines").assertIsDisplayed()

@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.SettingField
@@ -37,6 +38,7 @@ class JvmSettingsStorageTest {
                         languages = LanguagesSettings(javaLevels = mapOf("api" to JavaLevelOverride(17, true))),
                         keymap =
                             KeymapSettings(
+                                preset = KeymapPreset.VS_CODE,
                                 customShortcuts =
                                     mapOf(
                                         "execution.run" to ShortcutSpec(keyCode = 82, shift = true),

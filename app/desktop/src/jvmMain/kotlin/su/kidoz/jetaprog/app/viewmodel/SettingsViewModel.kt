@@ -362,6 +362,10 @@ public class SettingsViewModel(
             }
 
             // Keymap
+            is SettingsIntent.SetKeymapPreset -> {
+                updateKeymap { copy(preset = intent.preset) }
+            }
+
             is SettingsIntent.SetShortcut -> {
                 updateKeymap { copy(customShortcuts = customShortcuts + (intent.action to intent.spec)) }
             }

@@ -81,6 +81,7 @@ import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.AgentActions
 import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
@@ -400,7 +401,6 @@ internal fun MainScreen(window: ProjectWindow) {
             SettingsDialog(
                 state = welcomeSettingsState,
                 onIntent = { intent -> app.settingsViewModel.dispatch(intent) },
-                effectiveShortcuts = app.keymapManager.getAllShortcuts(),
             )
             CloneRepositoryDialog(
                 viewModel = app.cloneRepositoryViewModel,
@@ -577,8 +577,8 @@ private fun MainScreenContent(
     coroutineScope: kotlinx.coroutines.CoroutineScope,
 ) {
     val app = window.app
-    val customBindings by app.keymapManager.customShortcuts.collectAsState()
-    val shortcuts = remember(app, customBindings) { app.keymapManager.getAllShortcuts() }
+    val bindings by app.keymapManager.bindings.collectAsState()
+    val shortcuts = bindings.shortcuts
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
     val restoredLayout = remember(session) { session.panelLayout.value }
@@ -2659,7 +2659,6 @@ private fun MainScreenContent(
                 )
             },
             onIntent = { intent -> app.settingsViewModel.dispatch(intent) },
-            effectiveShortcuts = app.keymapManager.getAllShortcuts(),
         )
 
         debugState.quickEvaluation?.let { evaluation ->
@@ -3100,10 +3099,10 @@ private fun IntelliJMenuBar(
         scope.launch { session.navigationViewModel.processIntent(intent) }
     }
 
-    fun keymapShortcut(action: String): String? =
-        app.keymapManager.getShortcut(action)?.toDisplayString(DefaultKeymap.isMac)
+    val menuBindings by app.keymapManager.bindings.collectAsState()
 
-    val editModifier = if (DefaultKeymap.isMac) "⌘" else "Ctrl+"
+    fun keymapShortcut(action: String): String? = menuBindings.label(action)
+
     MenuStrip(palette.toolWindowHeader, menuFocus.stripModifier) {
         FileMenu(
             modifier = menuFocus.fileModifier,
@@ -3124,17 +3123,23 @@ private fun IntelliJMenuBar(
             text = "Edit",
             entries =
                 listOf(
-                    MenuEntry("Undo", "${editModifier}Z") { session.editorViewModel.dispatch(EditorIntent.Undo) },
-                    MenuEntry("Redo", "${editModifier}Shift+Z") { session.editorViewModel.dispatch(EditorIntent.Redo) },
+                    MenuEntry("Undo", keymapShortcut(EditorActions.UNDO)) {
+                        session.editorViewModel.dispatch(EditorIntent.Undo)
+                    },
+                    MenuEntry("Redo", keymapShortcut(EditorActions.REDO)) {
+                        session.editorViewModel.dispatch(EditorIntent.Redo)
+                    },
                     null,
-                    MenuEntry("Find", "${editModifier}F") {
+                    MenuEntry("Find", keymapShortcut(EditorActions.FIND)) {
                         session.editorViewModel.dispatch(EditorIntent.OpenFindBar(withReplace = false))
                     },
-                    MenuEntry("Replace", "${editModifier}R") {
+                    MenuEntry("Replace", keymapShortcut(EditorActions.REPLACE)) {
                         session.editorViewModel.dispatch(EditorIntent.OpenFindBar(withReplace = true))
                     },
-                    MenuEntry("Find Next", "F3") { session.editorViewModel.dispatch(EditorIntent.FindNext) },
-                    MenuEntry("Find Previous", "Shift+F3") {
+                    MenuEntry("Find Next", keymapShortcut(NavigationActions.NEXT_HIGHLIGHTED)) {
+                        session.editorViewModel.dispatch(EditorIntent.FindNext)
+                    },
+                    MenuEntry("Find Previous", keymapShortcut(NavigationActions.PREV_HIGHLIGHTED)) {
                         session.editorViewModel.dispatch(EditorIntent.FindPrevious)
                     },
                 ),
