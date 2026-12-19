@@ -50,6 +50,8 @@ class McpSettingsUiTest {
                 SettingsDialog(state, { intent = it })
             }
         }
+        onNodeWithText("Compact MCP catalog and results").performScrollTo().performClick()
+        runOnIdle { assertEquals(SettingsIntent.CompactMcp(true), intent) }
         onNodeWithText("Inspection + Java").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.RestrictMcp(mcpActions + mcpResources), intent) }
         onNode(isRoot() and hasAnyDescendant(hasText("Inspection + Java"))).saveUiArtifacts("mcp-$theme")
@@ -72,6 +74,13 @@ class McpSettingsUiTest {
         onNodeWithText("Clear history").performClick()
         runOnIdle { assertEquals(SettingsIntent.ClearMcpHistory, intent) }
         onNodeWithText("Hide request history").performScrollTo().performClick()
+        onNodeWithText("Restart server…").performScrollTo().performClick()
+        onNodeWithText("Restart server").performScrollTo().performClick()
+        runOnIdle { assertEquals(SettingsIntent.RestartMcp, intent) }
+        onNodeWithText("Show individual tools and resources").performScrollTo().performClick()
+        onNodeWithText("Ask for write_file").performScrollTo().performClick()
+        runOnIdle { assertEquals(SettingsIntent.ReviewMcp(setOf("write_file")), intent) }
+        onNodeWithText("Show individual tools and resources").performScrollTo().performClick()
         onNodeWithText("Approve for this project").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.TrustMcp("local", server, true), intent) }
         onNode(isRoot() and hasAnyDescendant(hasText("Add argument"))).saveUiArtifacts("mcp-edit-$theme")

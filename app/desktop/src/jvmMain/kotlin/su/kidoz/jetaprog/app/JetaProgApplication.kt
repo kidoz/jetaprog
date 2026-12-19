@@ -176,6 +176,7 @@ public class JetaProgApplication(
             endpointStatus = { endpointStatus() },
             embeddedServer = { _session.value?.let { mcpServer } },
             retryMcp = { retryMcp() },
+            restartMcp = { retryMcp(restart = it) },
             shouldRetryMcp = { !mcpServer.running || clientConfig == null },
             newAgentChat = { _session.value?.agentSessionViewModel?.dispatch(AgentIntent.NewChat) },
         )
@@ -356,12 +357,21 @@ public class JetaProgApplication(
             else -> "Listening at ${mcpServer.endpoint} · ${clientConfig?.path}"
         }
 
-    private suspend fun retryMcp() {
+    private suspend fun retryMcp(restart: EmbeddedMcpServer? = null) {
         transitions.run {
             val session = _session.value ?: return@run
             val server = mcpServer
+            if (restart != null && restart !== server) return@run
             try {
                 withContext(Dispatchers.IO) {
+                    if (restart != null) {
+                        server.stop()
+                        val old = clientConfig
+                        clientConfig = null
+                        if (old != null && old.exists() && !old.delete()) {
+                            notificationCenter.warning(title = "Could not remove previous MCP configuration")
+                        }
+                    }
                     if (!server.running) server.start(useAvailablePort = true)
                     val endpoint = server.endpoint ?: return@withContext
                     clientConfig =
@@ -518,6 +528,8 @@ public class JetaProgApplication(
             server = server,
             fileSystem = fileSystem,
             currentSession = currentSession,
+            compact = { settingsService.getCurrentSettings().tools.compactMcp },
+            requireReview = { it in settingsService.getCurrentSettings().tools.reviewMcpTools },
             onDestructiveTool = { message ->
                 notificationCenter.info(title = "MCP agent action", message = message)
             },

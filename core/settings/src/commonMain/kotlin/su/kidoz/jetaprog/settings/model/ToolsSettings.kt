@@ -21,6 +21,10 @@ public data class ToolsSettings(
     val externalTools: List<ExternalToolConfig> = emptyList(),
     /** Hidden embedded tools and resource URIs. Restrictions combine across scopes. */
     val disabledMcpEntries: Set<String> = emptySet(),
+    /** Sensitive tools that must prompt even when automatic execution is enabled. */
+    val reviewMcpTools: Set<String> = emptySet(),
+    /** User preference for on-demand discovery and smaller MCP result pages. */
+    val compactMcp: Boolean = false,
 ) {
     public companion object {
         public val DEFAULT: ToolsSettings = ToolsSettings()

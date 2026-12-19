@@ -1,17 +1,28 @@
 package su.kidoz.jetaprog.app.mcp
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_PROTOCOL_VERSION
 import su.kidoz.jetaprog.settings.SettingsCategory
+import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -91,10 +102,81 @@ class McpEndpointTest {
                         .getValue("tools")
                         .jsonArray
                 assertTrue(tools.any { it.jsonObject["name"]?.jsonPrimitive?.content == "read_file" })
+
+                fun diagnostics(since: String) =
+                    Json
+                        .parseToJsonElement(
+                            call("tools/call", """{"name":"get_diagnostics","arguments":{"since":"$since"}}"""),
+                        ).jsonObject
+                        .getValue("result")
+                        .jsonObject
+                        .getValue("structuredContent")
+                        .jsonObject
+                val revision = diagnostics("start").getValue("revision").jsonPrimitive.content
+                val changes = diagnostics(revision)
+                assertEquals(revision, changes.getValue("revision").jsonPrimitive.content)
+                assertTrue(changes.getValue("added").jsonArray.isEmpty())
+                assertTrue(changes.getValue("removed").jsonArray.isEmpty())
+                assertFalse(history.value.toString().contains(revision))
                 assertTrue(
                     call("tools/call", """{"name":"read_file","arguments":{"path":"secret.txt"}}""").contains(text),
                 )
                 assertEquals("read_file", history.value.first().operation)
+
+                fun readSince(since: String): String =
+                    call("tools/call", """{"name":"read_file","arguments":{"path":"secret.txt","since":"$since"}}""")
+
+                fun String.fields() =
+                    Json
+                        .parseToJsonElement(this)
+                        .jsonObject
+                        .getValue("result")
+                        .jsonObject
+                        .getValue("structuredContent")
+                        .jsonObject
+                val lines = (1..400).map { "line $it\n" }
+                val original = lines.joinToString("")
+                val source = root.resolve("secret.txt")
+                source.writeText(original)
+                val snapshot = readSince("start")
+                assertEquals(
+                    original,
+                    snapshot
+                        .fields()
+                        .getValue("text")
+                        .jsonPrimitive.content,
+                )
+                val base =
+                    snapshot
+                        .fields()
+                        .getValue("revision")
+                        .jsonPrimitive.content
+                val unchanged = readSince(base)
+                assertTrue(
+                    unchanged
+                        .fields()
+                        .getValue("edits")
+                        .jsonArray
+                        .isEmpty(),
+                )
+                source.writeText(lines.toMutableList().apply { set(249, "$text\n") }.joinToString(""))
+                val delta = readSince(base)
+                val edit =
+                    delta
+                        .fields()
+                        .getValue("edits")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                assertEquals("250", edit.getValue("startLine").jsonPrimitive.content)
+                assertEquals("1", edit.getValue("deleteCount").jsonPrimitive.content)
+                assertEquals("$text\n", edit.getValue("text").jsonPrimitive.content)
+                assertFalse(delta.contains("line 249"))
+                assertFalse(history.value.toString().contains(base))
+                val sizes = listOf(snapshot, unchanged, delta).map { it.encodeToByteArray().size }
+                println("File sync response bytes $sizes")
+                assertTrue(sizes.last() * 5 < sizes.first())
+                verifyBatch(app, root, ::call)
                 call("tools/call", """{"name":"read_file","arguments":{"path":"missing"}}""")
                 assertTrue(history.value.first().toolError)
                 assertFalse(history.value.toString().contains("secret.txt"))
@@ -107,6 +189,12 @@ class McpEndpointTest {
                 vm.perform(SettingsIntent.ClearMcpHistory)
                 assertTrue(history.value.isEmpty())
                 call("ping")
+                val restarted = vm.perform(SettingsIntent.RestartMcp)
+                assertFalse(restarted.retryMcpAvailable)
+                assertTrue(history.value.isEmpty())
+                assertTrue(file.readText().contains(assertNotNull(app.mcpServer.endpoint)))
+                assertEquals("Authenticated ping succeeded.", app.mcpServer.testConnection())
+                assertEquals("ping", history.value.single().operation)
                 vm.perform(SettingsIntent.Hide)
                 app.closeProject()
                 assertTrue(history.value.isEmpty())
@@ -117,4 +205,67 @@ class McpEndpointTest {
                 root.deleteRecursively()
             }
         }
+
+    private suspend fun verifyBatch(
+        app: JetaProgApplication,
+        root: File,
+        call: (String, String) -> String,
+    ) = coroutineScope {
+        val files = listOf("first.txt", "second.txt").map { root.resolve(it).apply { writeText("old") } }
+        val editor = assertNotNull(app.session.value).editorViewModel
+        editor.perform(EditorIntent.OpenFile(files.first().path))
+
+        fun request(id: String? = null): String =
+            buildJsonObject {
+                put("name", "edit_files")
+                putJsonObject("arguments") {
+                    if (id == null) {
+                        putJsonArray("files") {
+                            for (file in files) {
+                                add(
+                                    buildJsonObject {
+                                        put("path", file.name)
+                                        put("expectedSha256", sourceSha256("old"))
+                                        putJsonArray("edits") { add(FileEdit(1, 1, "new").json()) }
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        put("action", "apply")
+                        put("previewId", id)
+                    }
+                }
+            }.toString()
+
+        fun invoke(id: String? = null) =
+            Json
+                .parseToJsonElement(call("tools/call", request(id)))
+                .jsonObject
+                .getValue("result")
+                .jsonObject
+                .getValue("structuredContent")
+                .jsonObject
+
+        val preview = invoke()
+        val id = assertNotNull(preview.sourceString("previewId"))
+        val result = async(Dispatchers.IO) { invoke(id) }
+        val decision =
+            withTimeout(5000) {
+                app.mcpApprovals.requests
+                    .filterNotNull()
+                    .first()
+            }
+        assertEquals(preview.sourceString("diff"), decision.message)
+        assertEquals(listOf("old", "old"), files.map { it.readText() })
+        decision.allow()
+        assertEquals("applied", result.await().sourceString("status"))
+        assertEquals(listOf("new", "new"), files.map { it.readText() })
+        assertEquals("new", editor.state.value.content)
+        assertFalse(
+            app.mcpServer.diagnostics.history.value
+                .toString()
+                .contains(id),
+        )
+    }
 }

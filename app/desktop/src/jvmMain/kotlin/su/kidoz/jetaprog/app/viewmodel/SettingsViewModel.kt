@@ -27,6 +27,7 @@ public class SettingsViewModel(
     private val connections: () -> McpConnections? = { null },
     private val endpointStatus: () -> String = { "No project open" },
     private val retryMcp: suspend () -> Unit = {},
+    private val restartMcp: suspend (EmbeddedMcpServer) -> Unit = {},
     private val shouldRetryMcp: () -> Boolean = { false },
     private val embeddedServer: () -> EmbeddedMcpServer? = { null },
     private val newAgentChat: () -> Unit = {},
@@ -233,6 +234,23 @@ public class SettingsViewModel(
                 embeddedServer()?.takeIf { it.diagnostics.history === currentState.mcpHistory }?.diagnostics?.clear()
             }
 
+            SettingsIntent.RestartMcp -> {
+                val server = embeddedServer() ?: return
+                if (currentState.mcpHistory !== server.diagnostics.history) return
+                probe?.cancel()
+                restartMcp(server)
+                refreshMcp()
+                updateState {
+                    val message =
+                        if (retryMcpAvailable) {
+                            "Restart incomplete. Retry the connection."
+                        } else {
+                            "Server restarted. Reload mcp.json or start a new agent chat."
+                        }
+                    copy(testingMcp = false, mcpCheck = message)
+                }
+            }
+
             SettingsIntent.RetryMcp -> {
                 retryMcp()
                 refreshMcp()
@@ -251,6 +269,16 @@ public class SettingsViewModel(
                     handleCancelEditingMcpServer()
                     refreshMcp()
                 }
+            }
+
+            is SettingsIntent.CompactMcp -> {
+                if (currentState.activeScope == SettingsScope.USER) {
+                    updateTools { copy(compactMcp = intent.enabled) }
+                }
+            }
+
+            is SettingsIntent.ReviewMcp -> {
+                updateTools { copy(reviewMcpTools = intent.names) }
             }
 
             is SettingsIntent.RestrictMcp -> {

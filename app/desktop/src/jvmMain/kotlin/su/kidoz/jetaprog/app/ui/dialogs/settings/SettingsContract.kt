@@ -289,11 +289,24 @@ public sealed interface SettingsIntent : Intent {
 
     // MCP Servers
 
+    /** Use on-demand discovery and smaller result pages for embedded clients. */
+    public data class CompactMcp(
+        val enabled: Boolean,
+    ) : SettingsIntent
+
+    /** Require individual approval for mutations by these tools. */
+    public data class ReviewMcp(
+        val names: Set<String>,
+    ) : SettingsIntent
+
     /** Send an authenticated ping to the embedded server. */
     public data object TestMcp : SettingsIntent
 
     /** Discard this project's completed requests. */
     public data object ClearMcpHistory : SettingsIntent
+
+    /** Cancel outstanding requests and bind the project server again. */
+    public data object RestartMcp : SettingsIntent
 
     /** Retry a failed bind on a free port or rebuild the private configuration. */
     public data object RetryMcp : SettingsIntent

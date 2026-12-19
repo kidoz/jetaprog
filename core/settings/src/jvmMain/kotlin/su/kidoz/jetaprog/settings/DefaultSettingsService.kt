@@ -236,6 +236,8 @@ public class DefaultSettingsService(
         resolvedSettingsState.value =
             merged.copy(
                 languages = merged.languages.copy(dotNet = tools),
+                // Workspace settings cannot opt clients into grouped read-only permissions.
+                tools = merged.tools.copy(compactMcp = userSettingsState.value?.tools?.compactMcp == true),
                 performance = merged.performance.normalized(),
                 explicitDefaults = emptySet(),
             )
@@ -340,6 +342,7 @@ public class DefaultSettingsService(
             // Merge maps: user as base, workspace overrides same keys
             mcpServers = user.mcpServers + workspace.mcpServers,
             disabledMcpEntries = user.disabledMcpEntries + workspace.disabledMcpEntries,
+            reviewMcpTools = user.reviewMcpTools + workspace.reviewMcpTools,
             externalTools = user.externalTools + workspace.externalTools,
         )
 

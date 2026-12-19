@@ -43,6 +43,7 @@ internal fun McpDiagnosticsPanel(
 ) {
     val history = state.mcpHistory ?: return
     var expanded by remember(history) { mutableStateOf(false) }
+    var restarting by remember(history) { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         IntelliJButton(
             text = if (state.testingMcp) "Testing…" else "Test connection",
@@ -53,6 +54,17 @@ internal fun McpDiagnosticsPanel(
             text = if (expanded) "Hide request history" else "Request history",
             onClick = { expanded = !expanded },
         )
+        IntelliJButton(text = "Restart server…", enabled = !state.testingMcp, onClick = { restarting = true })
+    }
+    if (restarting) {
+        McpNote("Restart cancels pending requests, clears history and changes the address. Running builds continue.")
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            IntelliJButton(text = "Keep running", onClick = { restarting = false })
+            IntelliJButton(text = "Restart server", onClick = {
+                restarting = false
+                onIntent(SettingsIntent.RestartMcp)
+            })
+        }
     }
     state.mcpCheck?.let { McpNote(it) }
     if (expanded) {
@@ -162,6 +174,10 @@ private fun McpRequest.hint(): String =
         status == 401 -> "Authentication failed. Reload the current project's private mcp.json."
         status == 403 -> "Browser origins are blocked. Use a local MCP client."
         status == 405 -> "Use POST. This endpoint does not provide an event stream."
+        status == 408 -> "Request body timed out. Check the client connection."
+        status == 413 -> "Request too large. Send a smaller payload."
+        status == 503 -> "Server busy. Wait for active calls to finish."
+        status == 504 -> "Request timed out. Check for changes before retrying."
         status == 429 -> "Rate limit reached. Try again in a minute."
         status == 400 -> "Send one valid JSON object per request."
         else -> "Server error. Test the connection and retry."

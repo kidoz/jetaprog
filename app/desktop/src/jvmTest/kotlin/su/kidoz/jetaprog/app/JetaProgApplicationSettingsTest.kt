@@ -120,6 +120,8 @@ class JetaProgApplicationSettingsTest {
             val server = McpServerConfig(name = "local", command = "helper", args = listOf("two words"))
             val tools = ToolsSettings(mcpServers = mapOf("local" to server), disabledMcpEntries = setOf("debug"))
             storage.documents[USER] = AllSettings.DEFAULT.copy(tools = tools)
+            storage.documents["workspace:${root.path}"] =
+                AllSettings.DEFAULT.copy(tools = ToolsSettings(compactMcp = true))
             val app = JetaProgApplication(settingsStorage = storage, mcpPort = 0)
             try {
                 app.openProject(root.path)
@@ -136,6 +138,11 @@ class JetaProgApplicationSettingsTest {
                         .single()
                         .name,
                 )
+                assertNull(app.mcpServer.tools.get("inspect"))
+                vm.perform(SettingsIntent.CompactMcp(true))
+                vm.perform(SettingsIntent.Apply)
+                assertNotNull(app.mcpServer.tools.get("inspect"))
+                assertTrue(requireNotNull(storage.documents[USER]).tools.compactMcp)
                 vm.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
                 vm.perform(SettingsIntent.RestrictMcp(setOf("write_file", "jetaprog://editor/active")))
                 vm.perform(SettingsIntent.Apply)
@@ -147,6 +154,7 @@ class JetaProgApplicationSettingsTest {
                 app.openProject(root.path)
                 val reopened = assertNotNull(app.session.value)
                 assertTrue(reopened.mcpConnections.resolve(false).isEmpty())
+                assertNotNull(app.mcpServer.tools.get("inspect"))
                 assertNull(app.mcpServer.tools.get("write_file"))
             } finally {
                 app.shutdown()

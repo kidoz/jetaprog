@@ -31,6 +31,7 @@ import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.mcp.mcpActions
 import su.kidoz.jetaprog.app.mcp.mcpEntries
 import su.kidoz.jetaprog.app.mcp.mcpJava
+import su.kidoz.jetaprog.app.mcp.mcpMandatoryReviews
 import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -44,6 +45,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.controls.SettingSection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.McpServerConfig
 import su.kidoz.jetaprog.settings.model.McpTransport
 import su.kidoz.jetaprog.settings.model.ToolsSettings
@@ -419,6 +421,14 @@ private fun EmbeddedMcpPanel(
             "Enabled across scopes · " + active.count { it !in mcpResources } + " tools and " +
                 active.count { it in mcpResources } + " resources. Refresh your client after applying changes.",
         )
+        if (state.activeScope == SettingsScope.USER) {
+            IntelliJCheckbox(
+                checked = settings.compactMcp,
+                onCheckedChange = { onIntent(SettingsIntent.CompactMcp(it)) },
+                label = "Compact MCP catalog and results",
+            )
+            McpNote("Load read-only tools through inspect on demand and return smaller pages. Actions stay separate.")
+        }
         if (restricted.isNotEmpty()) McpNote("Restricted by another scope · " + restricted.sorted().joinToString())
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             IntelliJButton(text = "Inspection", onClick = {
@@ -435,6 +445,24 @@ private fun EmbeddedMcpPanel(
             label = "Show individual tools and resources",
         )
         if (expanded) {
+            McpNote("Always ask before changes, even with full access")
+            val reviewed = settings.reviewMcpTools
+            val inherited =
+                state.otherLayers.values
+                    .flatMap { it.tools.reviewMcpTools }
+                    .toSet()
+            McpNote("Symbol renames and multi-file edits always require review.")
+            (mcpActions - mcpMandatoryReviews).forEach { name ->
+                IntelliJCheckbox(
+                    checked = name in reviewed,
+                    label = "Ask for $name",
+                    onCheckedChange = { enabled ->
+                        onIntent(SettingsIntent.ReviewMcp(if (enabled) reviewed + name else reviewed - name))
+                    },
+                )
+            }
+            if (inherited.isNotEmpty()) McpNote("Also required by another scope · " + inherited.sorted().joinToString())
+            McpNote("Enabled tools and resources")
             mcpEntries.forEach { name ->
                 IntelliJCheckbox(
                     checked = name !in disabled,
