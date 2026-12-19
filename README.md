@@ -185,13 +185,15 @@ adapter determines which members appear. For example, netcoredbg can show a
 `List<T>` with `Count` and an expandable backing array named `_items`.
 
 Open **Expression history** in the input field or press **Alt+Down**
-(**⌥↓** on macOS). Choose an expression with the arrow keys and **Enter**
-or click it to put it back in the field for editing. Press **Escape** to keep
-your draft. Recalling an expression does not run it.
+(**⌥↓** on macOS). Type in **Search history** to match any part of an
+expression, ignoring case. Use the arrow keys and **Enter** or click a match
+to put it back in the field for editing. Recalling an expression does not
+run it. Press **Escape** to keep your draft. Each time you open history,
+the search starts empty.
 
 History keeps the 20 most recent distinct submissions, including failed
-attempts, in memory for the current debug session. **Clear History** removes
-the list and leaves the current input and result intact.
+attempts, in memory for the current debug session. With the search empty,
+**Clear History** removes the list and leaves the current input and result intact.
 
 While paused in a .NET frame, click **Open in Quick Evaluate** (Σ) beside
 a variable or saved watch, or focus the row and press **Alt+F8** (**⌥F8**

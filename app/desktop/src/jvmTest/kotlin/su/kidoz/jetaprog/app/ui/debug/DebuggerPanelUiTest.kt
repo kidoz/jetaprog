@@ -198,14 +198,16 @@ class DebuggerPanelUiTest {
             val previous = onNodeWithText("data.Next")
             field.performTextReplacement("draft")
             field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
-            onNodeWithText("count + 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-            previous.assertIsFocused()
+            val search = onNodeWithContentDescription("Search history")
+            onNodeWithText("count + 1").assertIsSelected()
+            search.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            previous.assertIsSelected()
             popup.saveUiArtifacts("history-dark")
-            previous.performKeyInput { pressKey(Key.Escape) }
+            search.performKeyInput { pressKey(Key.Escape) }
             field.assertIsFocused().assertTextEquals("draft")
             assertEquals(emptyList<DebugIntent>(), commands)
             field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
-            onNodeWithText("count + 1").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            search.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
             field.assertIsFocused().assertTextEquals("count + 1")
             assertEquals(DebugIntent.OpenQuickEvaluate("count + 1"), commands.single())
             dark.value = false
@@ -218,6 +220,83 @@ class DebuggerPanelUiTest {
             field.performTextReplacement("data.Next + 1")
             field.performKeyInput { pressKey(Key.Enter) }
             assertEquals(DebugIntent.EvaluateExpression("data.Next + 1"), commands.last())
+        }
+
+    @Test
+    fun historySearchKeepsTheDraftAndFiltersInRecencyOrderWithoutRunningExpressions() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val history = listOf("counter", "data.Next + 1", "offset", "other.next + 2")
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(QuickEvaluation("draft"), commands::add, emptySet(), history) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("C# expression")
+            val button = onNodeWithContentDescription("Expression history")
+            val search = onNodeWithContentDescription("Search history")
+            val first = onNodeWithText("data.Next + 1")
+            val second = onNodeWithText("other.next + 2")
+            button.performClick()
+            search.assertIsFocused().performTextReplacement(".nExT +")
+            onNodeWithText("counter").assertDoesNotExist()
+            onNodeWithText("offset").assertDoesNotExist()
+            onNodeWithText("Clear History").assertDoesNotExist()
+            first.assertIsSelected()
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            second.assertIsSelected()
+            onNode(isRoot() and hasAnyDescendant(hasText("other.next + 2"))).saveUiArtifacts("history-search-dark")
+            search.assertIsFocused().performTextReplacement("no match")
+            search.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("No matching expressions").assertIsDisplayed()
+            onNodeWithText("Clear History").assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.Escape) }
+            field.assertIsFocused().assertTextEquals("draft")
+            assertEquals(emptyList<DebugIntent>(), commands)
+
+            dark.value = false
+            button.performClick()
+            onNodeWithText("counter").assertIsSelected()
+            search.performTextReplacement("NEXT")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            second.assertIsSelected()
+            search.performTextReplacement("next + 1")
+            first.assertIsSelected()
+            second.assertDoesNotExist()
+            onNode(isRoot() and hasAnyDescendant(hasText("data.Next + 1"))).saveUiArtifacts("history-search-light")
+            search.performKeyInput { pressKey(Key.NumPadEnter) }
+            field.assertIsFocused().assertTextEquals("data.Next + 1")
+            assertEquals(DebugIntent.OpenQuickEvaluate("data.Next + 1"), commands.single())
+        }
+
+    @Test
+    fun historySearchScrollsToTheSelectionAndSupportsPointerRecall() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val history = List(20) { "values[$it]" }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(QuickEvaluation("draft"), commands::add, emptySet(), history) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            onNodeWithContentDescription("Expression history").performClick()
+            val search = onNodeWithContentDescription("Search history")
+            search.performTextReplacement("values[")
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("values[19]").assertIsSelected().assertIsDisplayed()
+            search.assertIsFocused().performTextReplacement("[1")
+            onNodeWithText("values[1]").assertIsDisplayed().assertIsSelected()
+            search.performTextReplacement("")
+            onNodeWithText("values[0]").assertIsDisplayed().assertIsSelected()
+            search.performTextReplacement("[17]")
+            onNodeWithText("values[17]").performClick()
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("values[17]")
+            assertEquals(DebugIntent.OpenQuickEvaluate("values[17]"), commands.single())
         }
 
     @Test
@@ -245,8 +324,10 @@ class DebuggerPanelUiTest {
             button.assertIsNotEnabled()
             result.value = QuickEvaluation("count", result = "42")
             button.assertIsEnabled().requestFocus().performKeyInput { pressKey(Key.Enter) }
-            onNodeWithText("Clear History").performKeyInput { pressKey(Key.MoveEnd) }
-            onNodeWithText("Clear History").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            val search = onNodeWithContentDescription("Search history")
+            search.assertIsFocused().performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Clear History").assertIsSelected()
+            search.performKeyInput { pressKey(Key.Enter) }
             button.assertIsNotEnabled()
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
             onNodeWithText("42").assertIsDisplayed()

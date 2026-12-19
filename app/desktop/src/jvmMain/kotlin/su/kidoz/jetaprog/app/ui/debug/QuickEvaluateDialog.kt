@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,20 +39,25 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
-import su.kidoz.jetaprog.app.ui.components.CommandPopup
-import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -198,18 +207,108 @@ private fun QuickEvaluateInput(
             },
         )
         if (expanded) {
-            CommandPopup(
-                offset = IntOffset(0, size.height),
-                modifier = Modifier.width(with(LocalDensity.current) { size.width.toDp() }),
-                entries =
-                    history.map { expression -> IdeContextMenuItem(expression, { recall(expression) }) } +
-                        IdeContextMenuItem("Clear History", clear, startsGroup = true),
-                initialIndex = 0,
+            ExpressionHistoryPopup(
+                size = size,
+                history = history,
+                recall = recall,
+                clear = clear,
                 onDismiss = {
                     expanded = false
                     focus.requestFocus()
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun ExpressionHistoryPopup(
+    size: IntSize,
+    history: List<String>,
+    recall: (String) -> Unit,
+    clear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(history, query) { history.filter { it.contains(query, ignoreCase = true) } }
+    var selected by remember(history, query) { mutableIntStateOf(0) }
+    // Clear History is a separate command, never a search result.
+    val showClear = query.isEmpty()
+    val last = if (showClear) matches.size else matches.lastIndex
+
+    fun activate(index: Int) {
+        if (index !in 0..last) return
+        onDismiss()
+        if (index == matches.size) clear() else recall(matches[index])
+    }
+
+    Popup(
+        offset = IntOffset(0, size.height),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+        onPreviewKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) return@Popup false
+            when {
+                event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
+                event.key == Key.Enter || event.key == Key.NumPadEnter -> activate(selected)
+                event.key == Key.DirectionDown -> selected = if (selected < last) selected + 1 else 0
+                event.key == Key.DirectionUp -> selected = if (selected > 0) selected - 1 else last.coerceAtLeast(0)
+                showClear && event.key == Key.MoveHome -> selected = 0
+                showClear && event.key == Key.MoveEnd -> selected = last
+                else -> return@Popup false
+            }
+            true
+        },
+    ) {
+        val colors = LocalIntelliJColors.current
+        val search = remember { FocusRequester() }
+        val list = rememberLazyListState()
+        LaunchedEffect(search) { search.requestFocus() }
+        LaunchedEffect(query, selected) { list.revealSelection(selected) }
+        Column(
+            Modifier
+                .width(with(LocalDensity.current) { size.width.toDp() })
+                .popupChrome(Dimensions.cornerRadius.dp)
+                .heightIn(max = Dimensions.popupListMaxHeight.dp)
+                .padding(bottom = Spacing.xs.dp),
+        ) {
+            IntelliJTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search history",
+                inputModifier = Modifier.focusRequester(search).semantics { contentDescription = "Search history" },
+                modifier = Modifier.padding(Spacing.sm.dp),
+            )
+            LazyColumn(state = list) {
+                if (matches.isEmpty()) {
+                    item {
+                        Text(
+                            "No matching expressions",
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(Spacing.sm.dp),
+                        )
+                    }
+                }
+                itemsIndexed(matches, key = { _, expression -> expression }) { index, expression ->
+                    PopupListRow(selected = selected == index, onClick = { activate(index) }) {
+                        Text(
+                            expression,
+                            color = colors.textPrimary,
+                            fontFamily = JetaProgFonts.codeFont,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (showClear) {
+                    item {
+                        HorizontalDivider(Modifier.padding(vertical = Spacing.xs.dp), color = colors.divider)
+                        PopupListRow(selected = selected == matches.size, onClick = { activate(matches.size) }) {
+                            Text("Clear History", color = colors.textPrimary)
+                        }
+                    }
+                }
+            }
         }
     }
 }
