@@ -41,6 +41,7 @@ class JvmSettingsStorageTest {
                             KeymapSettings(
                                 preset = KeymapPreset.VS_CODE,
                                 activeProfile = "Laptop",
+                                disabledActions = setOf("editor.find"),
                                 profiles =
                                     mapOf(
                                         "Laptop" to KeymapProfile(KeymapPreset.INTELLIJ),

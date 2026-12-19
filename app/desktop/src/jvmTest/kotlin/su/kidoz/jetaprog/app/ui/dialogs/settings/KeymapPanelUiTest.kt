@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,8 +13,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -24,9 +27,12 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.KeymapFile
 import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.keymap.RunActions
+import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPresetControls
@@ -47,6 +53,181 @@ class KeymapPanelUiTest {
 
     @Test
     fun presetAndRebindPreviewInLightTheme() = checkPanel(dark = false)
+
+    @Test
+    fun lookupUsesPhysicalAlternativesAndRestoresTextAfterEscape() =
+        runComposeUiTest {
+            val findFocus = mutableStateOf(false)
+            var pending by mutableStateOf(KeymapSettings(preset = KeymapPreset.VS_CODE))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalPanelFindFocus provides findFocus) {
+                        KeymapPanel(
+                            settings = pending,
+                            modifier =
+                                Modifier
+                                    .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                                    .background(LocalIntelliJColors.current.background),
+                            onIntent = { error("Searching must not edit Settings") },
+                        )
+                    }
+                }
+            }
+            onNode(hasSetTextAction()).performTextReplacement("Go to File")
+            onNodeWithText("Find by Shortcut").performClick()
+            val capture = onNodeWithText("Press a shortcut", substring = true)
+            capture.assertIsFocused()
+            runOnIdle { assertEquals(true, findFocus.value) }
+            capture.performKeyInput { pressKey(Key.F1) }
+            onNodeWithText("Command Palette").assertIsDisplayed()
+            onNodeWithText("Go to Declaration").assertDoesNotExist()
+            onNodeWithText("Go to File").assertDoesNotExist()
+            onRoot().saveUiArtifacts("keymap-lookup-light")
+            val again = onNodeWithText("Press another shortcut", substring = true)
+            again.performKeyInput {
+                withKeyDown(if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft) { pressKey(Key.F) }
+            }
+            onNodeWithText("Find").assertIsDisplayed()
+            again.performKeyInput { pressKey(Key.F5) }
+            onNodeWithText("Start debugging").assertIsDisplayed()
+            runOnIdle { pending = pending.withShortcuts(RunActions.RUN, listOf(KeyboardShortcut(Key.F5).toSpec())) }
+            onNodeWithText("Run").assertIsDisplayed()
+            onNodeWithText("Start debugging").assertDoesNotExist()
+            again.performKeyInput { pressKey(Key.Escape) }
+            runOnIdle { assertEquals(false, findFocus.value) }
+            onNodeWithText("Find by Shortcut").assertIsDisplayed()
+            onNode(hasSetTextAction()).assertTextEquals("Go to File")
+            onNodeWithText("Modify").assertIsDisplayed()
+            onNodeWithText("Run").assertDoesNotExist()
+        }
+
+    @Test
+    fun lookupShowsSharedPrefixesAndNarrowsToOneContinuation() =
+        runComposeUiTest {
+            val prefix = KeyboardShortcut(Key.K, ctrl = true)
+            val one = prefix.copy(second = KeyboardShortcut(Key.A))
+            val two = prefix.copy(second = KeyboardShortcut(Key.B))
+            val parent =
+                KeymapSettings.DEFAULT
+                    .withShortcuts(RunActions.RUN, listOf(one.toSpec()))
+                    .withShortcuts(RunActions.DEBUG, listOf(two.toSpec()))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    KeymapPanel(
+                        settings = KeymapSettings.DEFAULT,
+                        parent = parent,
+                        modifier =
+                            Modifier
+                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                                .background(LocalIntelliJColors.current.background),
+                        onIntent = { error("Searching must not edit Settings") },
+                    )
+                }
+            }
+            onNodeWithText("Find by Shortcut").performClick()
+            onNodeWithText("Press a shortcut", substring = true).performKeyInput {
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.K) }
+            }
+            onNodeWithText("Run").assertIsDisplayed()
+            onNodeWithText("Start debugging").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-lookup-prefix-dark")
+            onNodeWithText("Press the second key", substring = true).performKeyInput { pressKey(Key.B) }
+            onNodeWithText("Start debugging").assertIsDisplayed()
+            onNodeWithText("Run").assertDoesNotExist()
+            val again = onNodeWithText("Press another shortcut", substring = true)
+            again.performKeyInput {
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.K) }
+                pressKey(Key.A)
+            }
+            onNodeWithText("Run").assertIsDisplayed()
+            onNodeWithText("Start debugging").assertDoesNotExist()
+            again.performKeyInput {
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.K) }
+                pressKey(Key.Z)
+            }
+            onNodeWithText("No action uses this shortcut").assertIsDisplayed()
+            again.performKeyInput {
+                pressKey(Key.ShiftLeft)
+                pressKey(Key.ShiftLeft)
+            }
+            onNodeWithText("Search Everywhere").assertIsDisplayed()
+            onNodeWithText("Clear").performClick()
+            onNodeWithText("Find by Shortcut").assertIsDisplayed()
+            onNodeWithText("Undo").assertIsDisplayed()
+        }
+
+    @Test
+    fun statusFiltersInLightTheme() = checkStatusFilters(dark = false)
+
+    @Test
+    fun statusFiltersInDarkTheme() = checkStatusFilters(dark = true)
+
+    private fun checkStatusFilters(dark: Boolean) =
+        runComposeUiTest {
+            val parent = KeymapSettings(preset = KeymapPreset.VS_CODE, disabledActions = setOf(EditorActions.FIND))
+            val shortcut = KeyboardShortcut(Key.F5).toSpec()
+            val local = KeymapSettings.DEFAULT.withShortcuts(NavigationActions.GOTO_FILE, listOf(shortcut))
+            var pending by mutableStateOf(local)
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    KeymapPanel(
+                        settings = pending,
+                        parent = parent,
+                        modifier =
+                            Modifier
+                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                                .background(LocalIntelliJColors.current.background),
+                        onIntent = {
+                            check(it is SettingsIntent.ResetShortcut)
+                            pending = pending.withShortcuts(it.action, emptyList())
+                        },
+                    )
+                }
+            }
+
+            fun select(
+                from: String,
+                to: String,
+            ) {
+                onNodeWithContentDescription("Filter actions, $from, collapsed").performClick()
+                onNodeWithText(to).performClick()
+            }
+
+            val theme = if (dark) "dark" else "light"
+            select("All actions", "Customized")
+            onNodeWithText("Go to File").assertIsDisplayed()
+            onNodeWithText("Find").assertIsDisplayed()
+            onNodeWithText("inherited").assertIsDisplayed()
+            onNodeWithText("Start debugging").assertDoesNotExist()
+            onNodeWithText("Reset").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-customized-$theme")
+            onNode(hasSetTextAction()).performTextReplacement("Go to")
+            onNodeWithText("Find").assertDoesNotExist()
+            select("Customized", "Unassigned")
+            onNodeWithText("No matching actions in Unassigned").assertIsDisplayed()
+            onNode(hasSetTextAction()).performTextReplacement("")
+            onNodeWithText("Go to File").assertDoesNotExist()
+            onNodeWithText("Start debugging").assertIsDisplayed()
+            onNodeWithText("Find").assertIsDisplayed()
+            select("Unassigned", "Conflicting")
+            onNodeWithText("Find").assertDoesNotExist()
+            onNodeWithText("F5 overrides Start debugging").assertIsDisplayed()
+            onNodeWithText("F5 is assigned to Go to File").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-conflicting-$theme")
+            onNodeWithText("Find by Shortcut").performClick()
+            onNodeWithText("Press a shortcut", substring = true).performKeyInput { pressKey(Key.F5) }
+            onNodeWithText("Start debugging").assertIsDisplayed()
+            onNodeWithText("Go to File").assertIsDisplayed()
+            onNodeWithText("Press another shortcut", substring = true).performKeyInput { pressKey(Key.F1) }
+            onNodeWithText("No matching actions in Conflicting").assertIsDisplayed()
+            onNodeWithText("Clear").performClick()
+            runOnIdle { assertEquals(local, pending) }
+            onNodeWithText("Reset").performClick()
+            onNodeWithText("No shortcut conflicts").assertIsDisplayed()
+            select("Conflicting", "All actions")
+            onNodeWithText("Undo").assertIsDisplayed()
+            runOnIdle { assertEquals(KeymapSettings.DEFAULT, pending) }
+        }
 
     @Test
     fun createDuplicateExportImportAndConfirmRemoval() =
@@ -142,6 +323,51 @@ class KeymapPanelUiTest {
             }
         }
 
+    @Test
+    fun confirmPrefixConflictMovesAllAffectedCustomKeysTogether() =
+        runComposeUiTest {
+            val prefix = KeyboardShortcut(Key.F4)
+            val one = prefix.copy(second = KeyboardShortcut(Key.A))
+            val two = prefix.copy(second = KeyboardShortcut(Key.B))
+            val alternative = KeyboardShortcut(Key.F6)
+            val original =
+                KeymapSettings.DEFAULT
+                    .withShortcuts(RunActions.RUN, listOf(one.toSpec(), alternative.toSpec()))
+                    .withShortcuts(RunActions.DEBUG, listOf(two.toSpec()))
+            var pending by mutableStateOf(original)
+            var edits = 0
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    KeymapPanel(
+                        settings = pending,
+                        onIntent = {
+                            check(it is SettingsIntent.SetShortcut)
+                            edits++
+                            pending = pending.withShortcuts(it.action, listOf(it.spec) + it.additional, it.displaced)
+                        },
+                    )
+                }
+            }
+            onNode(hasSetTextAction()).performTextReplacement("Go to File")
+            onNodeWithText("Add").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F4) }
+            onNodeWithText("Run (F4, A)", substring = true).assertIsDisplayed()
+            onNodeWithText("Start debugging (F4, B)", substring = true).assertIsDisplayed()
+            runOnIdle { assertEquals(original, pending) }
+            onNodeWithText("Reassign").performClick()
+            runOnIdle {
+                assertEquals(1, edits)
+                val bindings = pending.resolveBindings()
+                assertEquals(listOf(alternative), bindings.keys(RunActions.RUN))
+                assertEquals(emptyList(), bindings.keys(RunActions.DEBUG))
+                val target = NavigationActions.GOTO_FILE
+                assertEquals(original.resolveBindings().keys(target) + prefix, bindings.keys(target))
+            }
+            onNode(hasSetTextAction()).performTextReplacement("Start debugging")
+            onNodeWithText("Unassigned").assertIsDisplayed()
+            onNodeWithText("Reset").assertIsDisplayed()
+        }
+
     private fun checkPanel(dark: Boolean) =
         runComposeUiTest {
             var pending by mutableStateOf(KeymapSettings.DEFAULT)
@@ -169,7 +395,7 @@ class KeymapPanelUiTest {
                                     }
 
                                     is SettingsIntent.SetShortcut -> {
-                                        pending.withShortcuts(it.action, listOf(it.spec) + it.additional)
+                                        pending.withShortcuts(it.action, listOf(it.spec) + it.additional, it.displaced)
                                     }
 
                                     is SettingsIntent.ResetShortcut -> {
@@ -196,6 +422,30 @@ class KeymapPanelUiTest {
             onNodeWithText("Press keys", substring = true).assertIsFocused().performKeyInput {
                 pressKey(Key.F5)
             }
+            val conflict = onNodeWithText("Already used by Start debugging", substring = true)
+            conflict.assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-$theme-conflict")
+            runOnIdle { assertEquals(emptyMap(), pending.customShortcuts) }
+            conflict.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Reassign").assertDoesNotExist()
+            runOnIdle { assertEquals(emptyMap(), pending.customShortcuts) }
+            onNodeWithText("Modify").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F5) }
+            onNodeWithText("Reassign").performClick()
+            runOnIdle {
+                val bindings = pending.resolveBindings()
+                assertEquals(NavigationActions.GOTO_FILE, bindings.owner(KeyboardShortcut(Key.F5)))
+                assertEquals(emptyList(), bindings.keys(RunActions.DEBUG))
+            }
+            onNodeWithText("Add").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F5) }
+            onNodeWithText("This action already uses", substring = true).assertIsDisplayed()
+            onNodeWithText("Reassign").assertDoesNotExist()
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText("Reset").performClick()
+            runOnIdle { assertEquals(RunActions.DEBUG, pending.resolveBindings().owner(KeyboardShortcut(Key.F5))) }
+            onNodeWithText("Modify").performClick()
+            onNodeWithText("Press keys", substring = true).performKeyInput { pressKey(Key.F5) }
             onNodeWithText("Already used by", substring = true).performKeyInput {
                 withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.F4) } }
             }

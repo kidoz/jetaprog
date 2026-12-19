@@ -11,7 +11,9 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.keymap.CommandActions
+import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
@@ -148,6 +150,28 @@ class SettingsViewModelKeymapTest {
             )
             viewModel.dispatch(SettingsIntent.Cancel)
             assertTrue(pending().profiles.isEmpty())
+            viewModel.dispose()
+        }
+
+    @Test
+    fun reassignmentIsOnePendingEditAndCancelRestoresBothActions() =
+        runTest {
+            val viewModel = viewModelWith()
+            val key = KeyboardShortcut(Key.F4)
+            val original = AllSettings.DEFAULT.keymap.withShortcuts(EditorActions.FIND, listOf(key.toSpec()))
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings(keymap = original)))
+            val target = CommandActions.COMMAND_PALETTE
+            viewModel.dispatch(
+                SettingsIntent.SetShortcut(target, key.toSpec(), displaced = mapOf(EditorActions.FIND to emptyList())),
+            )
+            val state = viewModel.state.value
+            assertEquals(original, state.keymap)
+            assertTrue(state.hasUnsavedChanges)
+            val changed = state.effectiveSettings.keymap.resolveBindings()
+            assertEquals(target, changed.owner(key))
+            assertTrue(changed.keys(EditorActions.FIND).isEmpty())
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
             viewModel.dispose()
         }
 

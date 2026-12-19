@@ -579,10 +579,14 @@ public class IdeActions(
     }
 }
 
-/** Recognizes two plain Shift taps in one window, ignoring Shift used as a modifier. */
+/** Recognizes plain Shift taps. Shortcut lookup also needs to recognize the unassigned gesture. */
 internal class DoubleShiftGesture(
-    private val manager: KeymapManager,
+    private val enabled: () -> Boolean = { true },
 ) {
+    constructor(manager: KeymapManager) : this({
+        manager.bindings.value.owner(doubleShift) == NavigationActions.SEARCH_EVERYWHERE
+    })
+
     private var pressed = false
     private var releasedAt: Long? = null
 
@@ -591,9 +595,7 @@ internal class DoubleShiftGesture(
         now: Long = System.nanoTime(),
     ): Boolean {
         val shift = event.key == Key.ShiftLeft || event.key == Key.ShiftRight
-        if (!shift || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed ||
-            manager.bindings.value.owner(doubleShift) != NavigationActions.SEARCH_EVERYWHERE
-        ) {
+        if (!shift || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || !enabled()) {
             pressed = false
             releasedAt = null
             return false
@@ -608,6 +610,14 @@ internal class DoubleShiftGesture(
     }
 }
 
+/** A requested shortcut that lost to an exact binding or an incompatible sequence. */
+internal data class ShortcutConflict(
+    val blockedAction: String,
+    val blockedKey: KeyboardShortcut,
+    val activeAction: String,
+    val activeKey: KeyboardShortcut,
+)
+
 /** One resolved snapshot for settings previews, labels and dispatch. Overrides take priority. */
 internal class ResolvedKeymap(
     val preset: KeymapPreset,
@@ -616,6 +626,7 @@ internal class ResolvedKeymap(
 ) {
     private val owners = linkedMapOf<KeyboardShortcut, String>()
     private val prefixes = mutableSetOf<KeyboardShortcut>()
+    private val blocked = mutableListOf<Pair<String, KeyboardShortcut>>()
 
     init {
         val primary = preset.bindings(mac)
@@ -637,7 +648,10 @@ internal class ResolvedKeymap(
         key: KeyboardShortcut,
     ) {
         val first = key.copy(second = null)
-        if (key in owners || first in owners || (key.second == null && first in prefixes)) return
+        if (key in owners || first in owners || (key.second == null && first in prefixes)) {
+            blocked.add(action to key)
+            return
+        }
         owners[key] = action
         if (key.second != null) prefixes.add(first)
     }
@@ -652,15 +666,30 @@ internal class ResolvedKeymap(
     fun isPrefix(key: KeyboardShortcut): Boolean = key in prefixes
 
     // Two sequences may share their first press. A complete shortcut cannot also be a prefix.
-    fun conflict(
+    fun conflicts(
         candidate: KeyboardShortcut,
         replacing: KeyboardShortcut?,
-    ): String? =
-        owners.entries
-            .firstOrNull { (key, _) ->
-                key != replacing && key.copy(second = null) == candidate.copy(second = null) &&
-                    (key.second == null || candidate.second == null || key.second == candidate.second)
-            }?.value
+    ): Map<KeyboardShortcut, String> {
+        val first = candidate.copy(second = null)
+        return owners.filterKeys { key ->
+            key != replacing && key.copy(second = null) == first &&
+                (key.second == null || candidate.second == null || key.second == candidate.second)
+        }
+    }
+
+    // Resolve after all claims so a blocked prefix lists every active continuation.
+    fun bindingConflicts(): List<ShortcutConflict> =
+        blocked.flatMap { (action, key) ->
+            conflicts(key, null).mapNotNull { (activeKey, owner) ->
+                if (owner == action) null else ShortcutConflict(action, key, owner, activeKey)
+            }
+        }
+
+    // Built-in bindings yield automatically and return when the new override is reset.
+    fun displacedOverrides(conflicts: Map<KeyboardShortcut, String>): Map<String, List<ShortcutSpec>> =
+        custom.filterKeys { it in conflicts.values }.mapValues { (_, keys) ->
+            keys.filterNot { it in conflicts }.map { it.toSpec() }
+        }
 
     fun label(action: String): String? = shortcuts[action]?.toDisplayString(mac)
 
@@ -757,7 +786,7 @@ public class KeymapManager(
         }
         return settings.copy(
             customShortcuts = current.custom.filterValues { it.isNotEmpty() }.mapValues { it.value.first().toSpec() },
-            preset = current.preset,
+            disabledActions = current.custom.filterValues { it.isEmpty() }.keys,
             additionalShortcuts =
                 current.custom.filterValues { it.size > 1 }.mapValues { (_, keys) ->
                     keys.drop(1).map { it.toSpec() }

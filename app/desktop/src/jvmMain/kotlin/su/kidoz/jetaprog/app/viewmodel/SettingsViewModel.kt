@@ -379,7 +379,7 @@ public class SettingsViewModel(
             }
 
             is SettingsIntent.SetShortcut -> {
-                updateKeymap { withShortcuts(intent.action, listOf(intent.spec) + intent.additional) }
+                updateKeymap { withShortcuts(intent.action, listOf(intent.spec) + intent.additional, intent.displaced) }
             }
 
             is SettingsIntent.ResetShortcut -> {

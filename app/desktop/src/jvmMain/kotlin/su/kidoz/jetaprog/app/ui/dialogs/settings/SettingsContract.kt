@@ -444,6 +444,8 @@ public sealed interface SettingsIntent : Intent {
         val action: String,
         val spec: ShortcutSpec,
         val additional: List<ShortcutSpec> = emptyList(),
+        /** Remaining overrides for other actions after the user confirms reassignment. */
+        val displaced: Map<String, List<ShortcutSpec>> = emptyMap(),
     ) : SettingsIntent
 
     public data class ResetShortcut(

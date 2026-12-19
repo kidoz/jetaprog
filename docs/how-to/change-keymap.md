@@ -7,8 +7,9 @@
 3. Filter by action or shortcut. Select **Add** to keep the current shortcuts, or
    **Modify** beside the one you want to replace. Press a key combination or function key.
    For a sequence, check **Two steps** before pressing either combination.
-4. If a shortcut conflicts with an existing binding, press **Esc** and rebind the
-   conflicting action, or record a different shortcut.
+4. If a shortcut is already taken, review the affected actions and choose
+   **Reassign** to move it. You can also record a different shortcut or press
+   **Esc** to cancel without changing any bindings.
 5. Choose **Apply** to try your changes or **OK** to save and close Settings.
 
 The first shortcut appears in menus. **Remove** deletes one of several shortcuts.
@@ -18,6 +19,50 @@ shortcuts for that action.
 The three built-in layouts share your overrides. Switching to a named preset
 uses its own shortcuts. If a custom shortcut takes a key from a new layout,
 filter for **Unassigned** to find the action that needs a new key.
+
+## Filter actions by shortcut status
+
+Open **All actions** beside the search field to narrow the list.
+
+- **Customized** shows overridden actions, including inherited changes and
+  actions you explicitly disabled. Only local overrides have a **Reset** button.
+- **Unassigned** shows actions with no active shortcuts. Choose **Modify** to
+  assign a shortcut.
+- **Conflicting** shows both the action that owns a shortcut and the action it
+  blocks. An action can lose one shortcut and still have another. Two-step
+  shortcuts with different second keys can share a first key without conflict.
+
+For example, if **Go to File** takes **F5** in the VS Code preset, **Conflicting**
+shows both **Go to File** and **Start debugging**. **Unassigned** shows
+**Start debugging** if it has no other shortcuts. Reset the override or change
+one of the bindings to resolve the conflict.
+
+You can combine any status with text search or **Find by Shortcut**. A shortcut
+search in **Conflicting** also matches blocked keys. The list updates as you
+edit or switch presets. Choose **All actions** to remove the status filter.
+
+## Find an action by pressing its shortcut
+
+Choose **Find by Shortcut** beside the text filter and press a key combination
+or double-tap Shift. The list shows the action that owns that exact shortcut,
+including alternatives, inherited bindings and pending edits. Looking up a
+shortcut leaves the bindings unchanged and does not run the action.
+
+For a two-step shortcut, press the first combination to see every action that
+uses that prefix. Press the second combination to narrow the results. After a
+complete shortcut, you can press another one to search again. **Esc** returns
+to the previous text filter. **Clear** removes the search and keeps the selected status filter.
+
+## Resolve shortcut conflicts
+
+**Reassign** moves only the conflicting shortcuts. If you take an action's
+primary shortcut, its next alternative becomes the primary. An action with no
+remaining shortcuts appears as **Unassigned**. To undo the entire pending change,
+cancel Settings before applying. Workspace changes leave your user preset intact.
+
+If you reset the new owner, a displaced built-in shortcut becomes available again.
+For a previous owner with custom bindings, **Reset** restores its inherited
+bindings. To restore a specific custom shortcut after applying, record it again.
 
 ## Manage named presets
 
@@ -66,8 +111,10 @@ omitted JetaProg-only overrides.
 ## Two-step shortcuts
 
 For example, to add **Ctrl+K, Ctrl+C** to **Toggle Line Comment** on Windows or Linux,
-first rebind **Commit…** from **Ctrl+K**. Then choose **Add**, check **Two steps**,
-press **Ctrl+K**, release K and press **Ctrl+C**. Your original shortcut still works.
+choose **Add**, check **Two steps**, press **Ctrl+K**, release K and press
+**Ctrl+C**. Choose **Reassign** to take **Ctrl+K** from **Commit…**. The original
+comment shortcut still works. If you later assign **Ctrl+K** as a single shortcut,
+the preview lists every two-step shortcut that would be removed.
 
 Several sequences can start with the same combination. A single-step action cannot
 use that combination at the same time. During use, a prompt appears after the first

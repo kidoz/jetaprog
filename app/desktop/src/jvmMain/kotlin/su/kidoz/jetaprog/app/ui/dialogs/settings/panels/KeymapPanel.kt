@@ -12,10 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,12 +48,13 @@ import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.ASSIGNABLE_KEYS
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.ShortcutConflict
 import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.stroke
 import su.kidoz.jetaprog.app.keymap.toSpec
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
-import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.settings.LocalPanelFindFocus
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -63,6 +68,21 @@ private data class ShortcutEdit(
     val index: Int,
 )
 
+private data class Reassignment(
+    val candidate: KeyboardShortcut,
+    val conflicts: Map<KeyboardShortcut, String>,
+) {
+    fun prompt(target: String): String {
+        val mac = DefaultKeymap.isMac
+        val owners =
+            conflicts.entries.joinToString { (key, action) ->
+                val owner = ACTION_DISPLAY_NAMES[action] ?: action
+                if (candidate == key) owner else "$owner (${key.toDisplayString(mac)})"
+            }
+        return "${candidate.toDisplayString(mac)} · Already used by $owners\nReassign to $target?"
+    }
+}
+
 /** Preview pending changes against the inherited keymap before Apply or OK. */
 @Composable
 public fun KeymapPanel(
@@ -74,16 +94,46 @@ public fun KeymapPanel(
     val resolved = remember(settings, parent) { settings.resolve(parent) }
     val bindings = remember(resolved) { resolved.resolveBindings() }
     var recording by remember(settings, parent) { mutableStateOf<ShortcutEdit?>(null) }
-    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(KeymapFilter()) }
+    val conflictsByAction =
+        remember(bindings, filter.status) {
+            if (filter.status == KeymapStatus.CONFLICTING) {
+                bindings
+                    .bindingConflicts()
+                    .flatMap {
+                        listOf(it.activeAction to it, it.blockedAction to it)
+                    }.groupBy({ it.first }, { it.second })
+            } else {
+                emptyMap()
+            }
+        }
+    val results = rememberLazyListState()
+    LaunchedEffect(filter) { results.scrollToItem(0) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val panelFindFocus = LocalPanelFindFocus.current
+    val capturing = searchFocused || recording != null
+    DisposableEffect(panelFindFocus, capturing) {
+        if (capturing) panelFindFocus?.value = true
+        onDispose { if (capturing) panelFindFocus?.value = false }
+    }
     val colors = LocalIntelliJColors.current
-    val overrides = settings.selectedProfile?.shortcuts?.keys ?: settings.customShortcuts.keys
+    val overrides =
+        settings.selectedProfile?.shortcuts?.keys ?: (settings.customShortcuts.keys + settings.disabledActions)
 
     fun save(
         action: String,
         keys: List<KeyboardShortcut>,
+        conflicts: Map<KeyboardShortcut, String> = emptyMap(),
     ) {
         recording = null
-        onIntent(SettingsIntent.SetShortcut(action, keys.first().toSpec(), keys.drop(1).map { it.toSpec() }))
+        onIntent(
+            SettingsIntent.SetShortcut(
+                action,
+                keys.first().toSpec(),
+                keys.drop(1).map { it.toSpec() },
+                bindings.displacedOverrides(conflicts),
+            ),
+        )
     }
 
     Column(
@@ -99,33 +149,38 @@ public fun KeymapPanel(
                 onIntent(it)
             },
         )
-        IntelliJTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Filter by action or shortcut",
-            modifier = Modifier.fillMaxWidth(),
+        KeymapSearch(
+            filter = filter,
+            bindings = bindings,
+            onChange = { update -> filter = update(filter) },
+            onSearchFocus = {
+                searchFocused = it
+                if (it) recording = null
+            },
         )
         recording?.let { edit ->
             val keys = bindings.keys(edit.action)
             ShortcutRecorder(
                 edit = edit,
-                conflict = { bindings.conflict(it, keys.getOrNull(edit.index)) },
+                conflicts = { bindings.conflicts(it, keys.getOrNull(edit.index)) },
                 onCancel = { recording = null },
-                onRecorded = { shortcut ->
+                onRecorded = { shortcut, conflicts ->
                     val updated = keys.toMutableList()
                     if (edit.index == keys.size) updated.add(shortcut) else updated[edit.index] = shortcut
-                    save(edit.action, updated)
+                    save(edit.action, updated, conflicts)
                 },
             )
         }
         val rows =
             ACTION_DISPLAY_NAMES.mapNotNull { (action, name) ->
-                val label = bindings.shortcutList(action)
-                val filter = query.trim()
-                if (name.contains(filter, true) || label.contains(filter, true)) action to name else null
+                val conflicts = conflictsByAction[action].orEmpty()
+                if (filter.matches(bindings, action, name, conflicts)) action to name else null
             }
-        if (rows.isEmpty()) Text("No matching actions", color = colors.textMuted, fontSize = 12.sp)
+        if (rows.isEmpty()) {
+            Text(filter.emptyMessage(), color = colors.textMuted, fontSize = 12.sp)
+        }
         LazyColumn(
+            state = results,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
@@ -135,6 +190,7 @@ public fun KeymapPanel(
                     name = name,
                     keys = keys,
                     isCustom = action in overrides,
+                    inheritedOverride = action in bindings.custom && action !in overrides,
                     recordingIndex = recording?.takeIf { it.action == action }?.index,
                     onEdit = { index ->
                         val edit = ShortcutEdit(action, index)
@@ -146,31 +202,48 @@ public fun KeymapPanel(
                         onIntent(SettingsIntent.ResetShortcut(action))
                     },
                 )
+                for (conflict in conflictsByAction[action].orEmpty()) {
+                    Text(
+                        conflict.describe(action),
+                        color = colors.warning,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                    )
+                }
             }
         }
+    }
+}
+
+private fun ShortcutConflict.describe(action: String): String {
+    val active = activeKey.toDisplayString(DefaultKeymap.isMac)
+    val blocked = blockedKey.toDisplayString(DefaultKeymap.isMac)
+    val owner = ACTION_DISPLAY_NAMES.getValue(activeAction)
+    val other = ACTION_DISPLAY_NAMES.getValue(blockedAction)
+    return if (action == activeAction) {
+        if (active == blocked) "$active overrides $other" else "$active blocks $blocked for $other"
+    } else {
+        if (active == blocked) "$blocked is assigned to $owner" else "$blocked is blocked by $active for $owner"
     }
 }
 
 @Composable
 private fun ShortcutRecorder(
     edit: ShortcutEdit,
-    conflict: (KeyboardShortcut) -> String?,
+    conflicts: (KeyboardShortcut) -> Map<KeyboardShortcut, String>,
     onCancel: () -> Unit,
-    onRecorded: (KeyboardShortcut) -> Unit,
+    onRecorded: (KeyboardShortcut, Map<KeyboardShortcut, String>) -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    val panelFindFocus = LocalPanelFindFocus.current
     var warning by remember(edit) { mutableStateOf<String?>(null) }
+    var reassignment by remember(edit) { mutableStateOf<Reassignment?>(null) }
     var focused by remember { mutableStateOf(false) }
     var twoSteps by remember(edit) { mutableStateOf(false) }
     var first by remember(edit) { mutableStateOf<KeyboardShortcut?>(null) }
     var held by remember(edit) { mutableStateOf<Key?>(null) }
-    DisposableEffect(panelFindFocus) {
-        panelFindFocus?.value = true
-        onDispose { panelFindFocus?.value = false }
-    }
     LaunchedEffect(edit, twoSteps) { focus.requestFocus() }
-    val name = ACTION_DISPLAY_NAMES[edit.action]
+    val name = ACTION_DISPLAY_NAMES[edit.action] ?: edit.action
+    val pending = reassignment
     val prompt =
         first?.let { "${it.toDisplayString(DefaultKeymap.isMac)}  ·  Press the second key" }
             ?: if (twoSteps) "Press the first key for $name" else "Press keys for $name"
@@ -182,27 +255,30 @@ private fun ShortcutRecorder(
                 .onFocusChanged {
                     if (focused && !it.hasFocus) onCancel()
                     focused = it.hasFocus
+                }.onPreviewKeyEvent { event ->
+                    val cancel = event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                    if (cancel) onCancel()
+                    cancel
                 }.focusGroup(),
     ) {
         Text(
-            text = "${warning ?: prompt} · Esc to cancel",
+            text = "${pending?.prompt(name) ?: warning ?: prompt} · Esc to cancel",
             color = if (warning == null) LocalIntelliJColors.current.textLink else LocalIntelliJColors.current.error,
             fontSize = 12.sp,
             modifier =
                 Modifier
                     .weight(1f)
+                    .heightIn(max = (Dimensions.popupRowHeight * 4).dp)
+                    .verticalScroll(rememberScrollState())
                     .focusRequester(focus)
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyUp && held == event.key) held = null
                         if (event.type != KeyEventType.KeyDown || held == event.key) return@onPreviewKeyEvent true
-                        if (event.key == Key.Escape) {
-                            onCancel()
-                            return@onPreviewKeyEvent true
-                        }
                         val key = event.stroke()
                         if (key.key == Key.Tab && !key.ctrl && !key.alt && !key.meta) return@onPreviewKeyEvent false
                         if (key.key !in ASSIGNABLE_KEYS) return@onPreviewKeyEvent true
                         held = event.key
+                        reassignment = null
                         if (first == null && !key.ctrl && !key.meta && !key.alt &&
                             key.key.keyCode !in Key.F1.keyCode..Key.F12.keyCode
                         ) {
@@ -212,22 +288,40 @@ private fun ShortcutRecorder(
                             warning = null
                         } else {
                             val candidate = first?.copy(second = key) ?: key
-                            val owner = conflict(candidate)
-                            when (owner) {
-                                null -> onRecorded(candidate)
-                                edit.action -> warning = "This action already uses that shortcut or prefix"
-                                else -> warning = "Already used by ${ACTION_DISPLAY_NAMES[owner] ?: owner}"
+                            val taken = conflicts(candidate)
+                            warning = null
+                            when {
+                                taken.isEmpty() -> {
+                                    onRecorded(candidate, emptyMap())
+                                }
+
+                                edit.action in taken.values -> {
+                                    warning =
+                                        "This action already uses that shortcut or prefix"
+                                }
+
+                                else -> {
+                                    reassignment = Reassignment(candidate, taken)
+                                }
                             }
                             first = null
                         }
                         true
                     }.focusable(),
         )
+        if (pending != null) {
+            IntelliJButton(
+                "Reassign",
+                { onRecorded(pending.candidate, pending.conflicts) },
+                style = ButtonStyle.PRIMARY,
+            )
+        }
         IntelliJCheckbox(
             checked = twoSteps,
             label = "Two steps",
             onCheckedChange = {
                 twoSteps = it
+                reassignment = null
                 first = null
                 warning = null
                 held = null
@@ -241,6 +335,7 @@ private fun KeymapActionRow(
     name: String,
     keys: List<KeyboardShortcut>,
     isCustom: Boolean,
+    inheritedOverride: Boolean,
     recordingIndex: Int?,
     onEdit: (Int) -> Unit,
     onRemove: (Int) -> Unit,
@@ -274,9 +369,9 @@ private fun KeymapActionRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (isCustom) {
+        if (isCustom || inheritedOverride) {
             Text(
-                text = "custom",
+                text = if (inheritedOverride) "inherited" else "custom",
                 color = LocalIntelliJColors.current.textLink,
                 fontSize = 10.sp,
             )

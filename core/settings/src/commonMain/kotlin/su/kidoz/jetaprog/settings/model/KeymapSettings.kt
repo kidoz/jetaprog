@@ -65,6 +65,8 @@ public data class KeymapSettings(
     val profiles: Map<String, KeymapProfile> = emptyMap(),
     /** Active local profile. Null uses [preset] or inherits the lower scope. */
     val activeProfile: String? = null,
+    /** Local overrides that clear every binding, including any inherited alternatives. */
+    val disabledActions: Set<String> = emptySet(),
 ) {
     /** Selected named preset, if it still exists. */
     public val selectedProfile: KeymapProfile? get() = activeProfile?.let(profiles::get)
@@ -74,7 +76,8 @@ public data class KeymapSettings(
         selectedProfile ?: KeymapProfile(preset ?: KeymapPreset.INTELLIJ, overrides())
 
     private fun overrides(): Map<String, List<ShortcutSpec>> =
-        customShortcuts.mapValues { (action, first) -> listOf(first) + additionalShortcuts[action].orEmpty() }
+        disabledActions.associateWith { emptyList<ShortcutSpec>() } +
+            customShortcuts.mapValues { (action, first) -> listOf(first) + additionalShortcuts[action].orEmpty() }
 
     /** Resolve this scope on top of [parent], preserving unrelated bindings. */
     public fun resolve(parent: KeymapSettings): KeymapSettings {
@@ -89,10 +92,11 @@ public data class KeymapSettings(
                 catalog
             }
         return KeymapSettings(
-            customShortcuts = parent.customShortcuts + customShortcuts,
+            customShortcuts = (parent.customShortcuts - disabledActions) + customShortcuts,
+            disabledActions = (parent.disabledActions + disabledActions) - customShortcuts.keys,
             preset = preset ?: parent.preset,
             additionalShortcuts =
-                (parent.additionalShortcuts - customShortcuts.keys) +
+                (parent.additionalShortcuts - customShortcuts.keys - disabledActions) +
                     additionalShortcuts.filterKeys { it in customShortcuts },
             profiles = resolvedProfiles,
             activeProfile = if (selectedProfile != null) activeProfile else inherited,
@@ -113,24 +117,42 @@ public data class KeymapSettings(
     public fun removeProfile(name: String): KeymapSettings =
         copy(profiles = profiles - name, activeProfile = activeProfile?.takeUnless { it == name })
 
-    /** Replace a scope's complete binding list. An empty list restores inheritance. */
+    /**
+     * Replace [action]'s bindings, restoring inheritance when [shortcuts] is empty.
+     * [displaced] holds the remaining bindings of each confirmed previous owner.
+     * An empty remainder explicitly disables that owner at this scope.
+     */
     public fun withShortcuts(
         action: String,
         shortcuts: List<ShortcutSpec>,
+        displaced: Map<String, List<ShortcutSpec>> = emptyMap(),
+    ): KeymapSettings {
+        val updated =
+            displaced.entries.fold(this) { settings, (owner, remaining) ->
+                settings.replaceBindings(owner, remaining)
+            }
+        return updated.replaceBindings(action, shortcuts.ifEmpty { null })
+    }
+
+    private fun replaceBindings(
+        action: String,
+        shortcuts: List<ShortcutSpec>?,
     ): KeymapSettings {
         val name = activeProfile
         val profile = selectedProfile
         if (name != null && profile != null) {
             val keys =
-                if (shortcuts.isEmpty()) profile.shortcuts - action else profile.shortcuts + (action to shortcuts)
+                if (shortcuts == null) profile.shortcuts - action else profile.shortcuts + (action to shortcuts)
             return copy(profiles = profiles + (name to profile.copy(shortcuts = keys)))
         }
+        val first = shortcuts?.firstOrNull()
+        val others = shortcuts.orEmpty().drop(1)
         return copy(
-            customShortcuts =
-                if (shortcuts.isEmpty()) customShortcuts - action else customShortcuts + (action to shortcuts.first()),
+            disabledActions = if (shortcuts?.isEmpty() == true) disabledActions + action else disabledActions - action,
+            customShortcuts = if (first == null) customShortcuts - action else customShortcuts + (action to first),
             additionalShortcuts =
-                if (shortcuts.size > 1) {
-                    additionalShortcuts + (action to shortcuts.drop(1))
+                if (others.isNotEmpty()) {
+                    additionalShortcuts + (action to others)
                 } else {
                     additionalShortcuts - action
                 },
