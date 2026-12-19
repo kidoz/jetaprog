@@ -193,8 +193,17 @@ changes to whitespace visible.
 - Click **Find** or press **Ctrl+F** (**Command+F** on macOS) with the
   preview focused. Find searches file paths and the displayed text of
   added and removed lines across all files in the current view, including
-  rows off screen. It treats the query literally and ignores case unless
-  you select **Aa**. Type escaped line endings as shown in the preview.
+  rows off screen. By default, Find treats the query literally and
+  ignores case. Select **Aa** to match case or **W** to match whole words.
+  For example, **W** finds `port` in `port.kt` and skips `support` and
+  `port_id`.
+- Select **`.*`** for regular expressions. You can combine it with **Aa**
+  and **W**. For example, `true|false` finds either value. Each file path
+  and each added or removed line is searched separately, even if a long
+  line spans several preview rows. To find the displayed `\n`, enter
+  `\n` in literal mode or `\\n` in regex mode. Find skips zero-length
+  matches and reports invalid expressions. If a regex search exceeds
+  two seconds, simplify the pattern or narrow the preview.
 - Press **F3** or **Shift+F3** to move to the next or previous match.
   In the search field, **Enter** and **Shift+Enter** do the same.
   The underlined match is current. Changing the file or filter updates

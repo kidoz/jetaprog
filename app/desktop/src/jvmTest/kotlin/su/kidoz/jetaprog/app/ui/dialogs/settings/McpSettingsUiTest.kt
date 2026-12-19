@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyDescendant
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import su.kidoz.jetaprog.app.mcp.McpEdit
 import su.kidoz.jetaprog.app.mcp.McpEditPart
@@ -45,6 +47,7 @@ import su.kidoz.jetaprog.settings.model.McpServerConfig
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 @OptIn(ExperimentalTestApi::class)
 class McpSettingsUiTest {
@@ -108,6 +111,56 @@ class McpSettingsUiTest {
         assertEquals(1, findMergeMatches(files, TextSearchQuery("abc", caseSensitive = true)).count)
         assertEquals(0, findMergeMatches(files, TextSearchQuery("@@")).count)
         assertEquals(0, findMergeMatches(files, TextSearchQuery(".*")).count)
+    }
+
+    @Test
+    fun wholeWordsAndRegexUseTheCompleteLogicalTextAndActualMatchWidths() {
+        val lines = listOf("+ \"a b\"", "+ ↳ \"bbb cc\"", "- \"bb\"")
+        val files = listOf(McpMergeDiff("X.kt", lines))
+        val query = TextSearchQuery("a|b+|cc", regex = true, wholeWord = true)
+        val hits = findMergeMatches(files, query)
+        assertEquals(4, hits.count)
+        assertEquals(listOf(3, 5), hits.row(1)?.starts?.toList())
+        assertEquals(listOf(4, 6), hits.row(1)?.ends?.toList())
+        assertEquals(listOf(4, 9), hits.row(2)?.starts?.toList())
+        assertEquals(listOf(8, 11), hits.row(2)?.ends?.toList())
+        hits.move(1)
+        assertEquals(1, hits.target())
+        hits.move(1)
+        assertEquals(2, hits.target())
+        assertEquals(0, findMergeMatches(files, TextSearchQuery("b", wholeWord = true)).count)
+        assertEquals(0, findMergeMatches(files, query.copy(query = "B+", caseSensitive = true)).count)
+        assertEquals(2, findMergeMatches(files, query.copy(query = "B+")).count)
+    }
+
+    @Test
+    fun invalidPatternsAndEmptyMatchesHaveNoNavigationTargets() {
+        val files = listOf(McpMergeDiff("port.kt", listOf("+ \"support port PORT port_id\"")))
+        val words = TextSearchQuery("port", wholeWord = true)
+        assertEquals(3, findMergeMatches(files, words).count)
+        assertEquals(2, findMergeMatches(files, words.copy(caseSensitive = true)).count)
+        val invalid = findMergeMatches(files, TextSearchQuery("[", regex = true))
+        assertEquals("Invalid regular expression", invalid.error)
+        assertEquals(null, invalid.target())
+        assertEquals(null, findMergeMatches(files, TextSearchQuery("[")).error)
+        val empty = findMergeMatches(files, TextSearchQuery("^|(?=port)|$", regex = true))
+        assertEquals(null, empty.error)
+        assertEquals(0, empty.count)
+        assertEquals(null, empty.target())
+        val mixed = findMergeMatches(files, TextSearchQuery("^|PORT|$", regex = true, caseSensitive = true))
+        assertEquals(1, mixed.count)
+        assertEquals(1, mixed.target())
+    }
+
+    @Test
+    fun aLongRegexScanChecksCancellationInsideTheMatch() {
+        val files = listOf(McpMergeDiff("test.kt", listOf("+ " + "x".repeat(32_768))))
+        var checks = 0
+        assertFailsWith<CancellationException> {
+            findMergeMatches(files, TextSearchQuery("x+", regex = true)) {
+                if (++checks == 4) throw CancellationException("Query changed")
+            }
+        }
     }
 
     @Test
@@ -356,6 +409,25 @@ class McpSettingsUiTest {
         onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-find-$theme")
         find.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
         onNodeWithText("1 of 2").assertExists()
+        find.performTextReplacement("deb")
+        val words = onNodeWithContentDescription("Whole words")
+        val regex = onNodeWithContentDescription("Regular expression")
+        words.performClick().assertIsOn()
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty() }
+        find.performTextReplacement("[")
+        regex.performClick().assertIsOn()
+        waitUntil(
+            timeoutMillis = 5000,
+        ) { onAllNodesWithText("Invalid regular expression").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Next match (F3)").assertIsNotEnabled()
+        find.assertIsFocused().performTextReplacement("true|false")
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        find.performKeyInput { pressKey(Key.F3) }
+        onNodeWithText("2 of 2").assertExists()
+        val added = onNodeWithText("+ \"debug = false\"").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val selectedMatch = added.spanStyles.single { it.item.textDecoration == TextDecoration.Underline }
+        assertEquals("false", added.text.substring(selectedMatch.start, selectedMatch.end))
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-regex-$theme")
         find.performKeyInput { pressKey(Key.Escape) }
         find.assertDoesNotExist()
         next.performKeyInput { pressKey(Key.F7) }

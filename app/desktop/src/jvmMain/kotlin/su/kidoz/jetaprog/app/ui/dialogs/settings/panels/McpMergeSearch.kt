@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.mcp.McpMergeDiff
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -53,21 +54,23 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.search.TextSearchMatcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
+import java.util.regex.Matcher
 import java.util.stream.IntStream
+import kotlin.time.Duration.Companion.seconds
 
 // Store only the matching columns, even for a frequent single-character query.
 internal class MergeMatchRow(
     val item: Int,
     val first: Int,
     val starts: IntArray,
+    val ends: IntArray,
     val left: Int,
-    val right: Int,
 )
 
 internal class MergeMatches(
     private val rows: List<MergeMatchRow>,
     val count: Int,
-    val length: Int,
+    val error: String? = null,
 ) {
     var index by mutableIntStateOf(0)
         private set
@@ -92,26 +95,50 @@ internal class MergeMatches(
     }
 }
 
+// Let cancellation interrupt backtracking inside Matcher.find(), even on a single long line.
+private class RegexInput(
+    private val text: String,
+    private val checkActive: () -> Unit,
+) : CharSequence by text {
+    private var reads = 0
+
+    override fun get(index: Int): Char {
+        if (++reads % 4096 == 0) checkActive()
+        return text[index]
+    }
+
+    override fun toString(): String = text
+}
+
+// Like Find in Files, only count matches that can be highlighted.
+private fun Matcher.findNonEmpty(): Boolean {
+    while (find()) {
+        if (start() < end()) return true
+    }
+    return false
+}
+
 /** Search the displayed path and escaped text, skipping diff metadata and joining continued fragments. */
 internal fun findMergeMatches(
     files: List<McpMergeDiff>,
     query: TextSearchQuery,
     checkActive: () -> Unit = {},
 ): MergeMatches {
-    val matcher = TextSearchMatcher.compile(query)?.toPattern()?.matcher("")
+    if (query.query.isEmpty()) return MergeMatches(emptyList(), 0)
+    val matcher =
+        TextSearchMatcher.compile(query)?.toPattern()?.matcher("")
+            ?: return MergeMatches(emptyList(), 0, "Invalid regular expression")
     val rows = mutableListOf<MergeMatchRow>()
     var count = 0
     var item = 0
-    val length = query.query.length
 
     fun scan(
         text: String,
         parts: List<String>,
         path: Boolean = false,
     ) {
-        if (matcher == null) return
-        matcher.reset(text)
-        var found = matcher.find()
+        matcher.reset(if (query.regex) RegexInput(text, checkActive) else text)
+        var found = matcher.findNonEmpty()
         var start = 0
         for (part in parts) {
             checkActive()
@@ -120,14 +147,17 @@ internal fun findMergeMatches(
             val end = start + right - left
             val first = count
             if (found && matcher.start() < end) {
-                val columns = IntStream.builder()
+                val starts = IntStream.builder()
+                val ends = IntStream.builder()
                 while (found && matcher.start() < end) {
-                    columns.add(left + matcher.start() - start)
+                    // A continued match keeps its ordinal until its final fragment.
+                    starts.add(left + matcher.start() - start)
+                    ends.add(minOf(right, left + matcher.end() - start))
                     if (matcher.end() > end) break
                     count++
-                    found = matcher.find()
+                    found = matcher.findNonEmpty()
                 }
-                rows += MergeMatchRow(item, first, columns.build().toArray(), left, right)
+                rows += MergeMatchRow(item, first, starts.build().toArray(), ends.build().toArray(), left)
             }
             start = end
             item++
@@ -151,7 +181,7 @@ internal fun findMergeMatches(
             scan(text, parts)
         }
     }
-    return MergeMatches(rows, count, length)
+    return MergeMatches(rows, count)
 }
 
 internal class MergeSearch {
@@ -199,7 +229,16 @@ internal fun rememberMergeMatches(
     if (query == null || query.query.isEmpty()) return null
     var matches by remember(files, query) { mutableStateOf<MergeMatches?>(null) }
     LaunchedEffect(files, query) {
-        matches = withContext(Dispatchers.Default) { findMergeMatches(files, query) { ensureActive() } }
+        matches =
+            withContext(Dispatchers.Default) {
+                if (!query.regex) return@withContext findMergeMatches(files, query) { ensureActive() }
+                try {
+                    withTimeoutOrNull(2.seconds) { findMergeMatches(files, query) { ensureActive() } }
+                        ?: MergeMatches(emptyList(), 0, "Search timed out. Simplify the expression.")
+                } catch (_: StackOverflowError) {
+                    MergeMatches(emptyList(), 0, "Regular expression is too complex")
+                }
+            }
     }
     return matches
 }
@@ -215,7 +254,7 @@ internal fun MergeSearchBar(
     val count = results?.count ?: 0
     val status =
         when {
-            request.query.isEmpty() -> ""
+            request.query.isEmpty() || results?.error != null -> ""
             results == null -> "Searching…"
             count == 0 -> "No matches"
             else -> "${results.index + 1} of $count"
@@ -229,6 +268,7 @@ internal fun MergeSearchBar(
             value = request.query,
             onValueChange = { search.query = request.copy(query = it) },
             placeholder = "Find in preview",
+            error = results?.error,
             modifier = Modifier.weight(1f),
             inputModifier =
                 Modifier
@@ -246,6 +286,15 @@ internal fun MergeSearchBar(
         )
         SearchOptionToggle("Aa", "Match case", request.caseSensitive) {
             search.query = request.copy(caseSensitive = !request.caseSensitive)
+            search.field.requestFocus()
+        }
+        SearchOptionToggle("W", "Whole words", request.wholeWord) {
+            search.query = request.copy(wholeWord = !request.wholeWord)
+            search.field.requestFocus()
+        }
+        SearchOptionToggle(".*", "Regular expression", request.regex) {
+            search.query = request.copy(regex = !request.regex)
+            search.field.requestFocus()
         }
         ToolWindowButton(
             Icons.Filled.KeyboardArrowUp,
@@ -284,7 +333,7 @@ internal fun MergePreviewText(
                     )
                 row.starts.forEachIndexed { index, start ->
                     val style = if (index == active) current else found
-                    addStyle(style, maxOf(row.left, start), minOf(row.right, start + results.length))
+                    addStyle(style, maxOf(row.left, start), row.ends[index])
                 }
             }
         }
