@@ -45,6 +45,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -67,6 +68,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
@@ -81,6 +84,8 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+
+private const val COPY_FEEDBACK_MS = 2000L
 
 internal val foldPickerKey = KeyboardShortcut(Key.DirectionDown, alt = true)
 
@@ -130,9 +135,11 @@ internal fun FoldPickerTrigger(
 internal fun DiskFoldPicker(
     groups: DiskFoldNavigation,
     diff: DiskDiff,
+    filePath: String,
     backShortcut: KeyboardShortcut?,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    copyText: suspend (String) -> Boolean,
     locate: (Int) -> Unit,
 ) {
     var height by remember { mutableIntStateOf(0) }
@@ -141,7 +148,7 @@ internal fun DiskFoldPicker(
             locate(groups.move(it))
         }
         if (expanded) {
-            FoldMenu(groups, diff, height, { onExpandedChange(false) }) { index ->
+            FoldMenu(groups, diff, filePath, height, { onExpandedChange(false) }, copyText) { index ->
                 onExpandedChange(false)
                 locate(groups.choose(index))
             }
@@ -160,6 +167,7 @@ private class FoldChoices(
         List(groups.total) { groups.firstHit(it).foldPreview(diff, plain).text }
     }
     val inspection = FoldInspection()
+    val filterFocus = FocusRequester()
     private var filtered by mutableStateOf<List<Int>?>(null)
     var query by mutableStateOf("")
         private set
@@ -185,8 +193,10 @@ private class FoldChoices(
 private fun FoldMenu(
     groups: DiskFoldNavigation,
     diff: DiskDiff,
+    filePath: String,
     height: Int,
     dismiss: () -> Unit,
+    copyText: suspend (String) -> Boolean,
     choose: (Int) -> Unit,
 ) {
     val current = groups.position?.minus(1)
@@ -194,13 +204,32 @@ private fun FoldMenu(
     val inspection = choices.inspection
     inspection.TrackHover()
     val showing = if (inspection.pinned) choices[choices.cursor] else inspection.hovered
-    val hit = showing?.let(groups::firstHit)
+    val selected = showing ?: if (choices.size > 0) choices[choices.cursor] else null
+    val source =
+        remember(groups, diff, filePath, selected) {
+            selected?.let { FoldSource(filePath, diff, groups.firstHit(it)) }
+        }
     val line =
-        remember(diff, hit) {
-            hit?.let { FoldLine(it.sourceLine(diff), it) }
+        remember(source, showing) {
+            if (showing != null && source != null) FoldLine(source.text, source.hit) else null
         }
     val scroll = remember(line) { LazyListState(line?.initial ?: 0) }
     val scope = rememberCoroutineScope()
+    var feedback by remember(source, showing, choices.query) { mutableStateOf<CopyFeedback?>(null) }
+    var copyJob by remember { mutableStateOf<Job?>(null) }
+
+    fun copy(action: FoldCopy) {
+        if (source == null || choices.size == 0) return
+        val target = if (action == FoldCopy.DISK && source.editor == source.disk) FoldCopy.EDITOR else action
+        copyJob?.cancel()
+        copyJob =
+            scope.launch {
+                feedback = CopyFeedback(target, copyText(source.value(target)))
+                delay(COPY_FEEDBACK_MS)
+                feedback = null
+            }
+    }
+
     Popup(
         alignment = Alignment.TopEnd,
         offset = IntOffset(0, height),
@@ -210,6 +239,10 @@ private fun FoldMenu(
             if (event.type != KeyEventType.KeyDown) return@Popup false
             if (event.key == Key.Spacebar && choices.query.isNotEmpty()) return@Popup false
             val count = choices.size
+            FoldCopy.entries.firstOrNull { it.shortcut.matches(event) }?.let {
+                copy(it)
+                return@Popup true
+            }
             if (event.key == Key.F1 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
                 if (count > 0) inspection.toggle()
                 return@Popup true
@@ -222,7 +255,10 @@ private fun FoldMenu(
                 inspection.toggle()
                 return@Popup true
             }
-            inspection.clearHover()
+            // Modifier presses arrive before the copy chord. Keep the pointed line available.
+            if (!event.isCtrlPressed && !event.isMetaPressed && !event.isShiftPressed && !event.isAltPressed) {
+                inspection.clearHover()
+            }
             when (event.key) {
                 Key.Tab, Key.Escape -> dismiss()
                 Key.DirectionDown -> if (count > 0) choices.cursor = (choices.cursor + 1).mod(count)
@@ -263,6 +299,7 @@ private fun FoldMenu(
                                 current == index,
                                 choices.cursor == position,
                                 choices,
+                                if (showing == null && choices.cursor == position) feedback else null,
                             ) {
                                 choose(index)
                             }
@@ -276,8 +313,11 @@ private fun FoldMenu(
                     }
                 }
             }
-            if (showing != null && hit != null && line != null) {
-                FoldFullLine(showing, hit, diff, choices.query, line, scroll, inspection)
+            if (showing != null && source != null && line != null) {
+                FoldFullLine(showing, source, choices.query, line, scroll, inspection, feedback) {
+                    copy(it)
+                    choices.filterFocus.requestFocus()
+                }
             }
         }
     }
@@ -288,7 +328,7 @@ private fun FoldFilterField(
     choices: FoldChoices,
     total: Int,
 ) {
-    val focus = remember { FocusRequester() }
+    val focus = choices.filterFocus
     val label = "Filter fold previews"
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
@@ -363,6 +403,7 @@ private fun FoldChoice(
     current: Boolean,
     selected: Boolean,
     choices: FoldChoices,
+    feedback: CopyFeedback?,
     choose: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -403,7 +444,8 @@ private fun FoldChoice(
                 Text("Fold ${index + 1}", Modifier.weight(1f), style = style, color = colors.textPrimary)
                 Text(location, Modifier.weight(2f), style = style, color = colors.textPrimary)
                 Text(
-                    if (fold.count == 1) "1 match" else "${fold.count} matches",
+                    feedback?.status ?: if (fold.count == 1) "1 match" else "${fold.count} matches",
+                    modifier = Modifier.semantics { if (feedback != null) liveRegion = LiveRegionMode.Polite },
                     style = style,
                     color = if (selected) colors.textPrimary else colors.textSecondary,
                 )
@@ -450,7 +492,7 @@ private fun FoldPreviewText(
     }
 }
 
-private fun DiskHit.sourceLine(diff: DiskDiff): String = (if (disk) diff.disk else diff.editor)[row].text
+internal fun DiskHit.sourceLine(diff: DiskDiff): String = (if (disk) diff.disk else diff.editor)[row].text
 
 private const val PREVIEW_CONTEXT = 12
 internal const val PREVIEW_LIMIT = 96

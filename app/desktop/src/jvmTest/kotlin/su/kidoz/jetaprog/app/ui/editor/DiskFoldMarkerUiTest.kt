@@ -5,12 +5,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.asAwtTransferable
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -44,6 +49,7 @@ import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
@@ -52,13 +58,19 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.DiskChange
+import su.kidoz.jetaprog.editor.state.EditorTab
 import java.awt.Canvas
+import java.awt.datatransfer.DataFlavor
+import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import java.awt.event.KeyEvent as AwtKeyEvent
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class DiskFoldMarkerUiTest {
     private val current = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contains current match")
     private val policy =
@@ -99,7 +111,9 @@ class DiskFoldMarkerUiTest {
         val disk = policy.replace("minDelayMs = 50", "minDelayMs = 200")
         setContent {
             JetaProgTheme(darkTheme = !lower) {
-                DiskComparison("/atlas/src/RetryPolicy.kt", policy, disk, false, {}, {})
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    DiskComparison("/atlas/src/RetryPolicy.kt", policy, disk, false, {}, {})
+                }
             }
         }
         onNodeWithText("Collapse unchanged lines").performClick()
@@ -1078,7 +1092,9 @@ class DiskFoldMarkerUiTest {
         val disk = local.replace("retry.ms.11 = 100", "retry.ms.11 = 200")
         setContent {
             JetaProgTheme(darkTheme = true) {
-                DiskComparison("Retry.properties", local, disk, false, {}, {})
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    DiskComparison("Retry.properties", local, disk, false, {}, {})
+                }
             }
         }
         onNodeWithText("Collapse unchanged lines").performClick()
@@ -1218,5 +1234,324 @@ class DiskFoldMarkerUiTest {
             onNodeWithText("Fold 2").assertIsSelected()
             onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
             filterPopup().saveUiArtifacts("marker-line-start")
+        }
+
+    private val copied = mutableListOf<String>()
+    private var clipboardBusy = false
+    private val clipboard =
+        object : Clipboard {
+            @Deprecated("Use awtClipboard")
+            override val nativeClipboard: Any = java.awt.datatransfer.Clipboard("Fold picker")
+
+            override suspend fun getClipEntry(): ClipEntry? = null
+
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                check(!clipboardBusy)
+                copied += checkNotNull(clipEntry?.asAwtTransferable).getTransferData(DataFlavor.stringFlavor) as String
+            }
+        }
+
+    private val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+
+    private fun ComposeUiTest.copyLine() {
+        previewFilter().assertIsFocused().performKeyInput {
+            withKeyDown(primary) { withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } }
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun lineCopyIgnoresPlainCopyAndEmptyResults() =
+        runComposeUiTest {
+            openEndpoints()
+            val field = previewFilter().assertIsFocused()
+            field.performKeyInput { withKeyDown(primary) { pressKey(Key.C) } }
+            waitForIdle()
+            assertTrue(copied.isEmpty())
+            clipboardBusy = true
+            copyLine()
+            onNodeWithText("Clipboard busy").assertIsDisplayed()
+            mainClock.advanceTimeBy(2500)
+            onNodeWithText("Clipboard busy").assertDoesNotExist()
+            clipboardBusy = false
+            field.performTextInput("missing")
+            onNodeWithText("No matching previews").assertIsDisplayed()
+            copyLine()
+            assertTrue(copied.isEmpty())
+            onNodeWithText("Copied").assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-copy-empty")
+        }
+
+    @Test
+    fun lineCopyPreservesTheScrollPositionAndIncludesOffscreenText() =
+        runComposeUiTest {
+            val source = "\t  " + "section.".repeat(80) + "cache.lookup " + "fallback ".repeat(80) + "end-of-line   "
+            openEndpoints(source)
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("lookup")
+            field.performKeyInput { pressKey(Key.F1) }
+            repeat(6) {
+                field.performKeyInput { pressKey(Key.PageDown) }
+                waitForIdle()
+            }
+            onNodeWithText("end-of-line", substring = true).assertIsDisplayed()
+            copyLine()
+            assertEquals(listOf(source), copied)
+            onNodeWithText("Copied").assertIsDisplayed()
+            onNodeWithText("end-of-line", substring = true).assertIsDisplayed()
+            field.assertIsFocused().assert(hasText("lookup"))
+            filterPopup().saveUiArtifacts("marker-copy-end")
+            mainClock.advanceTimeBy(2500)
+            onNodeWithText("Copy line").assertIsDisplayed()
+        }
+
+    @Test
+    fun copyButtonPreservesTheOriginalLineAndRestoresFilterFocus() =
+        runComposeUiTest {
+            val source = "\t  $secondEndpoint&lang=日本語  \t"
+            openEndpoints(source)
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("policy")
+            field.performKeyInput { pressKey(Key.F1) }
+            filterPopup().saveUiArtifacts("marker-copy-ready")
+            onNodeWithText("Copy line").performMouseInput { click() }
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(source), copied)
+            fullLine(2).assertIsDisplayed()
+            field.assertIsFocused().assert(hasText("policy"))
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-copy-done")
+            field.performKeyInput { pressKey(Key.DirectionUp) }
+            fullLine(1).assertIsDisplayed()
+            onNodeWithText("Copied").assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-copy-next")
+            copyLine()
+            assertEquals(listOf(source, firstEndpoint), copied)
+            field.performKeyInput {
+                pressKey(Key.Escape)
+                pressKey(Key.Escape)
+            }
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            onNode(current).assertIsFocused()
+            capture("copy-return")
+        }
+
+    @Test
+    fun shortcutCopiesTheHoveredLineWithoutMovingTheSelectedRow() =
+        runComposeUiTest {
+            openEndpoints()
+            onNodeWithText("Fold 1").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(1).assertIsDisplayed()
+            copyLine()
+            assertEquals(listOf(firstEndpoint), copied)
+            onNodeWithText("Copied").assertIsDisplayed()
+            fullLine(1).assertIsDisplayed()
+            onNodeWithText("Fold 2").assertIsSelected()
+            filterPopup().saveUiArtifacts("marker-copy-hover")
+            previewFilter().performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(1).assertDoesNotExist()
+            copyLine()
+            assertEquals(listOf(firstEndpoint, secondEndpoint), copied)
+            fullLine(2).assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-copy-compact")
+        }
+
+    @Test
+    fun busyClipboardCanRetryTheFirstRemainingHitWithoutChangingTheDiskResult() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("expiry")
+            field.performKeyInput { pressKey(Key.F1) }
+            clipboardBusy = true
+            copyLine()
+            onNodeWithText("Retry copy").assertIsDisplayed()
+            assertTrue(copied.isEmpty())
+            filterPopup().saveUiArtifacts("marker-copy-busy")
+            clipboardBusy = false
+            onNodeWithText("Retry copy").performMouseInput { click() }
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf("const val cacheExpiry = 60"), copied)
+            field.assertIsFocused().assert(hasText("expiry"))
+            fullLine(2).assertIsDisplayed()
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-copy-retry")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNodeWithText("Reset section").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("copy-partial")
+        }
+
+    private val sourcePath = Path.of("/atlas/Client #1/100% 日本語/Retry.properties").toAbsolutePath().toString()
+
+    private fun ComposeUiTest.openLocations(
+        inserted: Boolean = true,
+        dark: Boolean = false,
+    ) {
+        val lines = List(25) { if (it == 2 || it == 20) "cache.$it = 30" else "retry.ms.$it = 100" }
+        val original = lines.joinToString("\n")
+        val changed = lines.toMutableList().apply { add(11, "timeout = 200") }.joinToString("\n")
+        val disk = if (inserted) changed else original
+        val local = if (inserted) original else changed
+        val tab = EditorTab(DocumentUri.file(sourcePath), "Retry.properties", diskChange = DiskChange(disk))
+        setContent {
+            JetaProgTheme(darkTheme = dark) {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    DiskChangeBar(tab, 1, local, {}, {})
+                }
+            }
+        }
+        onNodeWithText("Compare").performClick()
+        onNodeWithText("Compare · Retry.properties").assertIsDisplayed()
+        onNodeWithText("Collapse unchanged lines").performClick()
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+        nextFold().performClick()
+        openPicker()
+        previewFilter().performKeyInput { pressKey(Key.F1) }
+        fullLine(2).assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.copyLocation(disk: Boolean = false) {
+        previewFilter().assertIsFocused().performKeyInput {
+            withKeyDown(Key.AltLeft) {
+                withKeyDown(primary) {
+                    if (disk) withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } else pressKey(Key.C)
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun locationButtonsUseBothGuttersAndTheOriginalFilePath() =
+        runComposeUiTest {
+            openLocations()
+            filterPopup().saveUiArtifacts("marker-location-split")
+            onNodeWithText("Editor 21").performMouseInput { click() }
+            waitForIdle()
+            assertEquals(listOf("$sourcePath:21"), copied)
+            previewFilter().assertIsFocused()
+            filterPopup().saveUiArtifacts("marker-location-editor")
+            onNodeWithText("Disk 22").performMouseInput { click() }
+            waitForIdle()
+            assertEquals(listOf("$sourcePath:21", "$sourcePath:22"), copied)
+            previewFilter().assertIsFocused()
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-location-disk")
+            copyLine()
+            assertEquals("cache.20 = 30", copied.last())
+            onNodeWithText("Copied").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-location-line")
+        }
+
+    @Test
+    fun locationShortcutsFollowThePreviewAfterADeletion() =
+        runComposeUiTest {
+            openLocations(inserted = false, dark = true)
+            copyLocation(disk = true)
+            assertEquals(listOf("$sourcePath:21"), copied)
+            filterPopup().saveUiArtifacts("marker-location-deletion")
+            copyLocation()
+            assertEquals("$sourcePath:22", copied.last())
+            val field = previewFilter().assertIsFocused()
+            field.performKeyInput { pressKey(Key.DirectionUp) }
+            fullLine(1).assertIsDisplayed()
+            onNodeWithText("Copy location").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-location-same")
+            onNodeWithText("Copy location").performMouseInput { click() }
+            waitForIdle()
+            assertEquals("$sourcePath:3", copied.last())
+            field.assertIsFocused()
+            filterPopup().saveUiArtifacts("marker-location-copied")
+            field.performKeyInput { pressKey(Key.Escape) }
+            copyLocation()
+            assertEquals(listOf(21, 22, 3, 3).map { "$sourcePath:$it" }, copied)
+            fullLine(1).assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-location-compact")
+        }
+
+    @Test
+    fun locationRetryKeepsTheFilterAndPartialDiskFold() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("expiry")
+            field.performKeyInput { pressKey(Key.F1) }
+            clipboardBusy = true
+            copyLocation()
+            onNodeWithText("Retry copy").assertIsDisplayed()
+            onNodeWithText("Copy line").assertIsDisplayed()
+            assertTrue(copied.isEmpty())
+            filterPopup().saveUiArtifacts("marker-location-busy")
+            clipboardBusy = false
+            onNodeWithText("Retry copy").performMouseInput { click() }
+            waitForIdle()
+            assertEquals(listOf("/atlas/src/RetryPolicy.kt:21"), copied)
+            field.assertIsFocused().assert(hasText("expiry"))
+            filterPopup().saveUiArtifacts("marker-location-retry")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNodeWithText("Reset section").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("location-partial")
+        }
+
+    @Test
+    fun locationCopiesTheHoveredPreviewAndIgnoresEmptyResults() =
+        runComposeUiTest {
+            openEndpoints()
+            onNodeWithText("Fold 1").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(1).assertIsDisplayed()
+            copyLocation()
+            assertEquals(listOf("Retry.properties:3"), copied)
+            onNodeWithText("Fold 2").assertIsSelected()
+            onNodeWithText("Copied").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-location-hover")
+            val field = previewFilter().assertIsFocused()
+            field.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            copyLocation(disk = true)
+            onNodeWithText("Location copied").assertIsDisplayed()
+            assertEquals("Retry.properties:21", copied.last())
+            field.performTextInput("missing")
+            onNodeWithText("No matching previews").assertIsDisplayed()
+            copyLocation()
+            copyLocation(disk = true)
+            assertEquals(listOf("Retry.properties:3", "Retry.properties:21"), copied)
+            onNodeWithText("Location copied").assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-location-empty")
+        }
+
+    @Test
+    fun locationCopyKeepsTheLongLineScrolledAndReturnsToIdle() =
+        runComposeUiTest {
+            val source = "cache.lookup " + "section.".repeat(180) + "last-parameter"
+            openEndpoints(source)
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("lookup")
+            field.performKeyInput { pressKey(Key.F1) }
+            repeat(6) {
+                field.performKeyInput { pressKey(Key.PageDown) }
+                waitForIdle()
+            }
+            onNodeWithText("last-parameter", substring = true).assertIsDisplayed()
+            copyLocation(disk = true)
+            assertEquals(listOf("Retry.properties:21"), copied)
+            onNodeWithText("Copied").assertIsDisplayed()
+            onNodeWithText("last-parameter", substring = true).assertIsDisplayed()
+            field.assertIsFocused().assert(hasText("lookup"))
+            filterPopup().saveUiArtifacts("marker-location-long")
+            mainClock.advanceTimeBy(2500)
+            onNodeWithText("Copy location").assertIsDisplayed()
+            onNodeWithText("Copy line").assertIsDisplayed()
         }
 }

@@ -82,6 +82,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorTab
 import java.awt.datatransfer.StringSelection
@@ -132,6 +133,7 @@ internal fun DiskChangeBar(
         } else {
             DiskComparison(
                 name = tab.name,
+                filePath = tab.uri.value.filePath(),
                 local = local,
                 disk = change.content,
                 draft = tab.replacementPreview != null,
@@ -184,6 +186,7 @@ internal fun DiskComparison(
     reload: () -> Unit,
     keep: () -> Unit,
     saveCopy: (() -> Unit)? = null,
+    filePath: String = name,
 ) {
     val colors = LocalIntelliJColors.current
     val large = local.length.toLong() + disk.length > SYNC_COMPARISON_LIMIT
@@ -280,6 +283,16 @@ internal fun DiskComparison(
         }
     }
     val board = LocalClipboard.current
+
+    // Resolve the clipboard outside the dialog so both copy actions use the host's clipboard.
+    suspend fun copyText(text: String): Boolean =
+        try {
+            board.setClipEntry(ClipEntry(StringSelection(text)))
+            true
+        } catch (_: IllegalStateException) {
+            false
+        }
+
     var copyStatus by remember(local, disk) { mutableStateOf("Copy local text") }
     IntelliJDialog(
         onDismissRequest = keep,
@@ -342,7 +355,16 @@ internal fun DiskComparison(
                 if (search.query == null) {
                     IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
                 } else if (groups != null && result != null) {
-                    DiskFoldPicker(groups, result, activeBack, pickerOpen, { pickerOpen = it }, ::locate)
+                    DiskFoldPicker(
+                        groups,
+                        result,
+                        filePath,
+                        activeBack,
+                        pickerOpen,
+                        { pickerOpen = it },
+                        ::copyText,
+                        ::locate,
+                    )
                 }
             }
             DiskSearchBar(
@@ -472,13 +494,7 @@ internal fun DiskComparison(
                     copyStatus,
                     {
                         scope.launch {
-                            copyStatus =
-                                try {
-                                    board.setClipEntry(ClipEntry(StringSelection(local)))
-                                    "Copied"
-                                } catch (_: IllegalStateException) {
-                                    "Retry copy"
-                                }
+                            copyStatus = if (copyText(local)) "Copied" else "Retry copy"
                         }
                     },
                 )
