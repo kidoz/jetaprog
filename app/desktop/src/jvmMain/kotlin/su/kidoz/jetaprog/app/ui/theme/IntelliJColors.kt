@@ -336,6 +336,9 @@ public object IntelliJColors : IntelliJPalette {
     /** Filled breakpoint dot. */
     public override val breakpointRed: Color = Color(0xFFDB5C5C)
 
+    /** Non-stopping logpoint diamond. */
+    public override val logpointOrange: Color = findMatchStripe
+
     /** Full-width wash on the current execution line (warning at ~13% alpha). */
     public override val executionLineBackground: Color = Color(0x21DBA800)
 
@@ -977,6 +980,7 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val agentStopText: Color = Color(0xFFB23B3B)
 
     // Debugger (parity with IntelliJColors)
+    public override val logpointOrange: Color = findMatchStripe
     public override val breakpointRed: Color = Color(0xFFDB5C5C)
     public override val executionLineBackground: Color = Color(0x29B58800)
     public override val inlineValueText: Color = Color(0xFF3E603B)

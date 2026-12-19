@@ -454,8 +454,13 @@ public class JdiDebugTarget(
                 for (event in eventSet) {
                     when (event) {
                         is BreakpointEvent -> {
-                            resumeSet = false
-                            handleStop(StoppedReason.BREAKPOINT, event.thread())
+                            val message = event.request().getProperty(LOG_MESSAGE_PROPERTY) as? String
+                            if (message == null) {
+                                resumeSet = false
+                                handleStop(StoppedReason.BREAKPOINT, event.thread())
+                            } else {
+                                emitLogpoint(event, message)
+                            }
                         }
 
                         is StepEvent -> {
@@ -620,7 +625,12 @@ public class JdiDebugTarget(
             val location = locations.firstOrNull() ?: return@forEach
 
             val request = requestManager.createBreakpointRequest(location)
-            request.setSuspendPolicy(EventRequest.SUSPEND_ALL)
+            if (requested.logMessage != null) {
+                request.putProperty(LOG_MESSAGE_PROPERTY, requested.logMessage)
+                request.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD)
+            } else {
+                request.setSuspendPolicy(EventRequest.SUSPEND_ALL)
+            }
             request.enable()
             fileBreakpoints.requests.add(request)
             if (fileBreakpoints.verifiedLines.add(requested.line)) {
@@ -648,6 +658,61 @@ public class JdiDebugTarget(
             frames.clear()
             variableContainers.clear()
         }
+    }
+
+    /** Read fields directly without invoking debuggee code or allocating inspection handles. */
+    private fun logValue(
+        thread: ThreadReference,
+        expression: String,
+    ): String {
+        val frame = thread.frame(0)
+        val names = expression.split('.')
+        val name = names.first()
+        val local = runCatching { frame.visibleVariableByName(name) }.getOrNull()
+        var value =
+            when {
+                local != null -> frame.getValue(local)
+                name == "this" -> frame.thisObject()
+                else -> frame.thisObject().readField(name)
+            }
+        for (field in names.drop(1)) value = (value as? ObjectReference).readField(field)
+        return if (value is StringReference) value.value() else renderValue(value)
+    }
+
+    private fun ObjectReference?.readField(name: String): Value? {
+        val field = this?.referenceType()?.fieldByName(name) ?: error("Unknown field")
+        return getValue(field)
+    }
+
+    private fun emitLogpoint(
+        event: BreakpointEvent,
+        message: String,
+    ) {
+        val output =
+            logPlaceholder.replace(message) { match ->
+                when (match.value) {
+                    "{{" -> {
+                        "{"
+                    }
+
+                    "}}" -> {
+                        "}"
+                    }
+
+                    else -> {
+                        val expression = match.groupValues[1].trim()
+                        runCatching { logValue(event.thread(), expression) }.getOrElse { "<unavailable: $expression>" }
+                    }
+                }
+            }
+        val location = event.location()
+        listener.onOutput(
+            OutputEventBody(
+                output = "$output\n",
+                source = synchronized(lock) { sourceFor(location) },
+                line = location.lineNumber(),
+            ),
+        )
     }
 
     private fun sourceFor(location: Location): DapSource? {
@@ -764,6 +829,8 @@ public class JdiDebugTarget(
         private const val ATTACH_RETRY_DELAY_MS = 500L
         private const val ATTACH_CONNECT_TIMEOUT_MS = 2_000L
         private const val MAX_ARRAY_CHILDREN = 100
+        private const val LOG_MESSAGE_PROPERTY = "jetaprog.logMessage"
+        private val logPlaceholder = Regex("""\{\{|\}\}|\{([^{}]*)}""")
         private const val SOURCE_NAME_PROPERTY = "jetaprog.sourceName"
         private val packageRegex = Regex("""^\s*package\s+([\w.]+)""", RegexOption.MULTILINE)
     }

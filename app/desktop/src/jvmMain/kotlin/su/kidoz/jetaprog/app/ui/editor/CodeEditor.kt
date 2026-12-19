@@ -904,11 +904,11 @@ public fun CodeEditor(
 
     val controls = debug?.breakpoints?.takeIf { preview == null }
     var markerMenu by remember(documentKey, preview) { mutableStateOf<Int?>(null) }
-    var editCondition by remember(documentKey) { mutableStateOf(false) }
+    var markerEdit by remember(documentKey) { mutableStateOf<MarkerEdit?>(null) }
     var breakpointHeld by remember(documentKey) { mutableStateOf<Key?>(null) }
 
     fun openMarkerMenu(line: Int) {
-        editCondition = false
+        markerEdit = null
         markerMenu = line
     }
 
@@ -1209,10 +1209,10 @@ public fun CodeEditor(
                             controls,
                             menuLine,
                             offset = IntOffset(0, anchorPopup(TextPosition(menuLine - 1, 0), false).y),
-                            editing = editCondition,
+                            editing = markerEdit,
                             edit = {
                                 markerMenu = menuLine
-                                editCondition = true
+                                markerEdit = it
                             },
                             dismiss = {
                                 markerMenu = null

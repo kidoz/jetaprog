@@ -176,6 +176,9 @@ public interface IntelliJPalette {
     public val agentStopBorder: Color
     public val agentStopText: Color
     public val breakpointRed: Color
+
+    /** Orange marker for a non-stopping logpoint. */
+    public val logpointOrange: Color
     public val executionLineBackground: Color
     public val inlineValueText: Color
     public val debugPausedText: Color

@@ -11,19 +11,84 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.dap.client.DapClient
+import su.kidoz.jetaprog.dap.protocol.DapBreakpoint
 import su.kidoz.jetaprog.dap.protocol.DapEvent
 import su.kidoz.jetaprog.dap.protocol.DapScope
+import su.kidoz.jetaprog.dap.protocol.DapSource
+import su.kidoz.jetaprog.dap.protocol.DapSourceBreakpoint
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
 import su.kidoz.jetaprog.dap.protocol.EvaluateContext
 import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
+import su.kidoz.jetaprog.dap.protocol.StoppedEventBody
+import su.kidoz.jetaprog.dap.protocol.StoppedReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugInspectionTest {
+    @Test
+    fun temporaryStopsRespectAdapterIdsAndNeverConsumeOtherStopReasons() =
+        runTest {
+            val client = mockk<DapClient>()
+            every { client.adapterCapabilities } returns null
+            val requests = mutableListOf<List<Int>>()
+            coEvery { client.setBreakpoints(any(), any()) } coAnswers {
+                val lines = secondArg<List<DapSourceBreakpoint>>().map { it.line }
+                requests += lines
+                Result.success(lines.map { DapBreakpoint(id = it + 100, verified = true, line = it) })
+            }
+            val file = "/src/Main.kt"
+            val temporary = UserBreakpoint(file, 8, temporaryId = "once")
+            val permanent = UserBreakpoint(file, 9)
+            val manager = BreakpointManager(client, listOf(temporary, permanent))
+            manager.syncAllBreakpoints()
+            val hit = StoppedEventBody(StoppedReason.BREAKPOINT, threadId = 1, hitBreakpointIds = listOf(108))
+            manager.consumeTemporary(hit.copy(reason = StoppedReason.STEP))
+            manager.consumeTemporary(hit.copy(reason = StoppedReason.PAUSE))
+            manager.consumeTemporary(hit.copy(reason = StoppedReason.EXCEPTION))
+            manager.consumeTemporary(hit.copy(hitBreakpointIds = listOf(109)))
+            assertEquals(listOf(listOf(8, 9)), requests)
+            manager.consumeTemporary(hit)
+            manager.consumeTemporary(hit)
+            assertEquals(listOf(listOf(8, 9), listOf(9)), requests)
+            assertTrue(manager.wasConsumed("once"))
+            // A delayed editor update must not re-arm the old marker.
+            manager.replaceFileBreakpoints(file, listOf(temporary, permanent))
+            assertEquals(listOf(9), requests.last())
+            manager.addBreakpoint(file, 8, temporaryId = "another")
+            assertEquals(listOf(9, 8), requests.last())
+        }
+
+    @Test
+    fun fallbackRequiresTheStoppedThreadsExactLocationAndAnEnabledMarker() =
+        runTest {
+            val client = mockk<DapClient>()
+            val file = "/src/Main.kt"
+            val bp = UserBreakpoint(file, 8, temporaryId = "once")
+            val manager = BreakpointManager(client, listOf(bp))
+            every { client.adapterCapabilities } returns null
+            coEvery { client.setBreakpoints(any(), any()) } coAnswers {
+                val lines = secondArg<List<DapSourceBreakpoint>>()
+                Result.success(lines.map { DapBreakpoint(verified = true, line = 10) })
+            }
+            val hit = StoppedEventBody(StoppedReason.BREAKPOINT, threadId = 2)
+            var frame = DapStackFrame(1, "read", DapSource(path = "/other/Main.kt"), 10, 1)
+            coEvery { client.stackTrace(2, levels = 1) } coAnswers { Result.success(listOf(frame)) }
+            manager.syncAllBreakpoints()
+            manager.consumeTemporary(hit)
+            assertEquals(setOf(bp.id), manager.breakpoints.value.keys)
+            manager.setBreakpointEnabled(file, 8, false)
+            frame = frame.copy(source = DapSource(path = file))
+            manager.consumeTemporary(hit)
+            assertEquals(setOf(bp.id), manager.breakpoints.value.keys)
+            manager.setBreakpointEnabled(file, 8, true)
+            manager.consumeTemporary(hit)
+            assertTrue(manager.breakpoints.value.isEmpty())
+        }
+
     @Test
     fun newStopsAndThreadSwitchesReplaceTheStackAndIgnoreLateLocals() =
         runTest {

@@ -150,24 +150,79 @@ class DotNetHandshakeTest {
             handle.close()
         }
 
-    private fun exercise(block: suspend (DebugService, EarlyAdapter) -> Unit) =
-        runBlocking {
-            val adapter = EarlyAdapter()
-            val process = mockk<RunningProcess>(relaxed = true)
-            every { process.inputStream } returns adapter.input
-            every { process.outputStream } returns adapter
-            val executor = mockk<ProcessExecutor>()
-            coEvery { executor.start(any()) } returns Result.success(process)
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val service = DebugService(executor, scope)
-            try {
-                withTimeout(5000) { block(service, adapter) }
-            } finally {
-                service.dispose()
-                scope.cancel()
-                adapter.close()
-            }
+    @Test
+    fun unsupportedLogpointsNeverBecomeStoppingBreakpoints() =
+        exercise { service, adapter ->
+            val log = UserBreakpoint("/demo/Test.cs", 5, logMessage = "n={n}")
+            val stop = UserBreakpoint(log.filePath, 7)
+            val handle = service.attachDotNetTestHost(".", 123, listOf(log, stop)) { error("Stop") }
+            val sent = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("7", sent.getValue("line").jsonPrimitive.content)
+            val session =
+                service.sessions.value.values
+                    .single()
+            val states = session.breakpointManager.breakpoints.value
+            assertEquals("The adapter does not support logpoints.", states.getValue(log.id).errorMessage)
+            handle.close()
         }
+
+    @Test
+    fun adapterGetsLogMessageOnLaunchAndOnEdit() =
+        exercise { service, adapter ->
+            adapter.capabilities = """{"supportsLogPoints":true}"""
+            val log = UserBreakpoint("/demo/Test.cs", 5, logMessage = "n={n}")
+            val handle = service.attachDotNetTestHost(".", 123, listOf(log)) { error("Stop") }
+            val sent = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("n={n}", sent.getValue("logMessage").jsonPrimitive.content)
+            val session =
+                service.sessions.value.values
+                    .single()
+            session.breakpointManager.editBreakpoints(listOf(log.copy(logMessage = "updated")))
+            val edited = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("updated", edited.getValue("logMessage").jsonPrimitive.content)
+            handle.close()
+        }
+
+    @Test
+    fun jvmLaunchInstallsSavedLogpointsBeforeConfigurationDone() {
+        val log = UserBreakpoint("/demo/Main.java", 5, logMessage = "n={n}")
+        exercise(DotNetBreakpoints(lines = listOf(log))) { service, adapter ->
+            adapter.capabilities = """{"supportsLogPoints":true}"""
+            val target =
+                RunConfiguration(
+                    ConfigurationId.generate(),
+                    "JVM",
+                    ConfigurationType.GRADLE,
+                    settings = ConfigurationSettings.Gradle(":run"),
+                )
+            val session = service.startDebugSession(target, ".").getOrThrow()
+            assertEquals(session, service.getSession(session.id))
+            assertEquals(listOf("initialize", "launch", "setBreakpoints", "configurationDone"), adapter.commands)
+            val sent = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("n={n}", sent.getValue("logMessage").jsonPrimitive.content)
+        }
+    }
+
+    private fun exercise(
+        saved: DotNetBreakpoints = DotNetBreakpoints(),
+        block: suspend (DebugService, EarlyAdapter) -> Unit,
+    ) = runBlocking {
+        val adapter = EarlyAdapter()
+        val process = mockk<RunningProcess>(relaxed = true)
+        every { process.inputStream } returns adapter.input
+        every { process.outputStream } returns adapter
+        val executor = mockk<ProcessExecutor>()
+        coEvery { executor.start(any()) } returns Result.success(process)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val service = DebugService(executor, scope, dotNetBreakpoints = { saved })
+        try {
+            withTimeout(5000) { block(service, adapter) }
+        } finally {
+            service.dispose()
+            scope.cancel()
+            adapter.close()
+        }
+    }
 
     private class EarlyAdapter : ByteArrayOutputStream() {
         val input = PipedInputStream(8192)

@@ -25,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EditorBreakpointTrackingTest {
@@ -106,6 +107,59 @@ class EditorBreakpointTrackingTest {
             assertEquals(emptyList(), debug.state.value.breakpoints)
             editor.perform(EditorIntent.Redo)
             assertEquals(added.breakpoints, debug.state.value.breakpoints)
+        }
+
+    @Test
+    fun temporaryMarkerFollowsEditsAndOnlyPermanentBreakpointsReachDisk() =
+        withEditor { editor, debug, source ->
+            val file = source.path
+            val store = DebugPrefsStore(JvmFileSystem(), source.parent)
+            val regular = debug.perform(DebugIntent.SetBreakpointCondition(file, 2, "i > 0")).breakpoints.single()
+            assertEquals(listOf(regular), store.load().breakpoints)
+            val change = DebugIntent.SetTemporaryBreakpoint(file, 2, true)
+            val once = debug.perform(change).breakpoints.single()
+            val token = assertNotNull(once.temporaryId)
+            assertEquals(regular.copy(temporaryId = token), once)
+            assertEquals(emptyList(), store.load().breakpoints)
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            assertEquals(listOf(once.copy(line = 3)), debug.state.value.breakpoints)
+            val toggle = DebugIntent.ToggleLineBreakpoint(file, 3)
+            debug.perform(toggle)
+            val disabled = debug.dotNetBreakpoints().lines.single()
+            assertEquals(token, disabled.temporaryId)
+            assertEquals(false, disabled.enabled)
+            debug.perform(toggle)
+            editor.perform(EditorIntent.Undo)
+            assertEquals(listOf(once), debug.state.value.breakpoints)
+            debug.perform(change.copy(temporary = false))
+            assertEquals(listOf(regular), store.load().breakpoints)
+            debug.perform(DebugIntent.SetTemporaryBreakpoint(file, 3, true))
+            assertEquals(listOf(regular), store.load().breakpoints)
+        }
+
+    @Test
+    fun logpointKeepsItsMessageAcrossDisableEditMoveAndReload() =
+        withEditor { editor, debug, source ->
+            val add = DebugIntent.SetLogpoint(source.path, 2, "Count {count}")
+            val toggle = DebugIntent.ToggleLineBreakpoint(source.path, 2)
+            assertEquals(emptyList(), debug.perform(add.copy(message = "  ")).breakpoints)
+            val original = debug.perform(add).breakpoints.single()
+            assertEquals(original.copy(enabled = false), debug.perform(toggle).breakpoints.single())
+            val edited = debug.perform(add.copy(message = "Now {count}")).breakpoints.single()
+            assertEquals(original.copy(enabled = false, logMessage = "Now {count}"), edited)
+            debug.perform(toggle)
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val stored = DebugPrefsStore(JvmFileSystem(), source.parent).load()
+            val moved = edited.copy(line = 3, enabled = true)
+            assertEquals(listOf(moved), stored.breakpoints)
+            val settings = debug.dotNetBreakpoints()
+            assertEquals(moved.logMessage, settings.lines.single().logMessage)
+            debug.perform(DebugIntent.SetBreakpointsMuted(true))
+            val muted = debug.dotNetBreakpoints()
+            assertEquals(false, muted.lines.single().enabled)
+            debug.perform(DebugIntent.RemoveBreakpoint(moved.id))
+            assertEquals(emptyList(), debug.state.value.breakpoints)
         }
 
     @Test

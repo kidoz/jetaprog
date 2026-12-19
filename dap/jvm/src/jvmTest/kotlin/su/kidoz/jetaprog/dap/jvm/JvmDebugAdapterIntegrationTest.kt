@@ -16,6 +16,7 @@ import su.kidoz.jetaprog.dap.protocol.DapSource
 import su.kidoz.jetaprog.dap.protocol.DapSourceBreakpoint
 import su.kidoz.jetaprog.dap.protocol.InitializeRequestArguments
 import su.kidoz.jetaprog.dap.protocol.LaunchRequestArguments
+import su.kidoz.jetaprog.dap.protocol.OutputEventBody
 import su.kidoz.jetaprog.dap.protocol.StoppedEventBody
 import java.io.File
 import java.net.InetAddress
@@ -33,7 +34,7 @@ class JvmDebugAdapterIntegrationTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
-    fun breakpointStopsProgramAndExposesVariables() {
+    fun logpointPrintsWithoutStoppingThenBreakpointExposesVariables() {
         val programDir = compileTestProgram()
         val sourcePath = File(programDir, "TestProgram.java").absolutePath
         val jdwpPort = freePort()
@@ -63,7 +64,9 @@ class JvmDebugAdapterIntegrationTest {
 
         try {
             runBlocking {
-                assertNotNull(client.initialize(InitializeRequestArguments(adapterID = "jetaprog-jvm")).getOrThrow())
+                val init = InitializeRequestArguments(adapterID = "jetaprog-jvm")
+                val capabilities = client.initialize(init).getOrThrow()
+                assertTrue(capabilities.supportsLogPoints)
 
                 client
                     .launch(
@@ -85,17 +88,26 @@ class JvmDebugAdapterIntegrationTest {
 
                 awaitEvent(events, "initialized")
 
+                val log =
+                    DapSourceBreakpoint(
+                        line = BREAKPOINT_LINE - 1,
+                        logMessage = "id={user.id}, n={counter}, {{ok}} {missing}",
+                    )
                 assertTrue(
                     client
                         .setBreakpoints(
                             source = DapSource(name = "TestProgram.java", path = sourcePath),
-                            breakpoints = listOf(DapSourceBreakpoint(line = BREAKPOINT_LINE)),
+                            breakpoints = listOf(log, DapSourceBreakpoint(line = BREAKPOINT_LINE)),
                         ).getOrThrow()
                         .isNotEmpty(),
                 )
 
                 client.configurationDone().getOrThrow()
 
+                val output = awaitLogpoint(events)
+                assertEquals(sourcePath, output.source?.path)
+                assertEquals(log.line, output.line)
+                assertEquals("id=7, n=40, {ok} <unavailable: missing>\n", output.output)
                 val stopped = awaitEvent(events, "stopped")
                 val stoppedBody = json.decodeFromJsonElement<StoppedEventBody>(assertNotNull(stopped.body))
                 val threadId = assertNotNull(stoppedBody.threadId)
@@ -124,6 +136,17 @@ class JvmDebugAdapterIntegrationTest {
         }
     }
 
+    private suspend fun awaitLogpoint(events: Channel<DapEvent>): OutputEventBody =
+        withTimeout(EVENT_TIMEOUT_MS) {
+            for (event in events) {
+                check(event.event != "stopped") { "Logpoint stopped execution" }
+                if (event.event != "output") continue
+                val output = json.decodeFromJsonElement<OutputEventBody>(assertNotNull(event.body))
+                if (output.line != null) return@withTimeout output
+            }
+            error("Missing logpoint output")
+        }
+
     private suspend fun awaitEvent(
         events: Channel<DapEvent>,
         name: String,
@@ -144,10 +167,13 @@ class JvmDebugAdapterIntegrationTest {
             """
             public class TestProgram {
                 public static void main(String[] args) {
-                    int counter = 41;
+                    int counter = 40;
+                    TestProgram user = new TestProgram();
+                    counter++;
                     counter = counter + 1;
                     System.out.println("counter=" + counter);
                 }
+                int id = 7;
             }
             """.trimIndent(),
         )
@@ -172,7 +198,7 @@ class JvmDebugAdapterIntegrationTest {
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
     private companion object {
-        private const val BREAKPOINT_LINE = 4
+        private const val BREAKPOINT_LINE = 6
         private const val ATTACH_TIMEOUT_MS = 60_000L
         private const val EVENT_TIMEOUT_MS = 60_000L
     }

@@ -3,11 +3,14 @@ package su.kidoz.jetaprog.dap.service
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.dap.client.DapClient
 import su.kidoz.jetaprog.dap.protocol.DapBreakpoint
 import su.kidoz.jetaprog.dap.protocol.DapSource
 import su.kidoz.jetaprog.dap.protocol.DapSourceBreakpoint
+import su.kidoz.jetaprog.dap.protocol.StoppedEventBody
+import su.kidoz.jetaprog.dap.protocol.StoppedReason
 
 /**
  * A breakpoint set by the user.
@@ -25,6 +28,8 @@ public data class UserBreakpoint(
     val logMessage: String? = null,
     /** Whether the breakpoint is enabled. */
     val enabled: Boolean = true,
+    /** Unique lifetime of a temporary stop, retained when the source line moves. */
+    val temporaryId: String? = null,
 ) {
     /**
      * Unique identifier for this breakpoint.
@@ -55,6 +60,54 @@ public class BreakpointManager(
 ) {
     private val _breakpoints = MutableStateFlow(initial.associate { it.id to BreakpointState(it) })
 
+    // A hit can arrive before launch returns and the editor binds to this session.
+    private val consumed = MutableStateFlow(emptySet<String>())
+
+    /** True if this temporary marker has already stopped execution in this session. */
+    public fun wasConsumed(temporaryId: String): Boolean = temporaryId in consumed.value
+
+    /** Disarm the matched requests before Resume can run, leaving the current stop intact. */
+    internal suspend fun consumeTemporary(stopped: StoppedEventBody) {
+        if (stopped.reason != StoppedReason.BREAKPOINT) return
+        val candidates =
+            _breakpoints.value.values.filter {
+                val bp = it.userBreakpoint
+                bp.enabled && bp.logMessage == null
+            }
+        if (candidates.none { it.userBreakpoint.temporaryId != null }) return
+        val ids = stopped.hitBreakpointIds
+        val hits =
+            if (!ids.isNullOrEmpty()) {
+                candidates.filter { it.dapBreakpoint?.id in ids }
+            } else {
+                // Some adapters (including JDI) report only a thread. Never use a selected caller frame.
+                val thread = stopped.threadId ?: return
+                val frames = client.stackTrace(thread, levels = 1).getOrNull() ?: return
+                val top = frames.firstOrNull() ?: return
+                val path = top.source?.path ?: return
+                val hit =
+                    candidates.singleOrNull { state ->
+                        val file = state.dapBreakpoint?.source?.path ?: state.userBreakpoint.filePath
+                        val line = state.dapBreakpoint?.line ?: state.userBreakpoint.line
+                        state.verified && line == top.line && file.replace('\\', '/') == path.replace('\\', '/')
+                    } ?: return
+                listOf(hit)
+            }
+        val tokens = hits.mapNotNull { it.userBreakpoint.temporaryId }.toSet()
+        if (tokens.isEmpty()) return
+        consumed.update { it + tokens }
+        val removed =
+            _breakpoints.getAndUpdate { current ->
+                current.filterValues { it.userBreakpoint.temporaryId !in tokens }
+            }
+        removed.values
+            .map { it.userBreakpoint }
+            .filter { it.temporaryId in tokens }
+            .map { it.filePath }
+            .distinct()
+            .forEach { syncBreakpointsForFile(it) }
+    }
+
     /**
      * All breakpoints and their states.
      */
@@ -75,7 +128,7 @@ public class BreakpointManager(
         _breakpoints.update { current ->
             val otherFiles = current.filterValues { it.userBreakpoint.filePath != filePath }
             val replacements =
-                lines.associate { bp ->
+                lines.filterNot { it.temporaryId in consumed.value }.associate { bp ->
                     val same = current[bp.id]?.takeIf { it.userBreakpoint == bp }
                     bp.id to (same ?: BreakpointState(bp))
                 }
@@ -91,7 +144,13 @@ public class BreakpointManager(
             edits
                 .mapNotNull { edit ->
                     val previous = existing[edit.id]?.userBreakpoint ?: return@mapNotNull null
-                    val updated = previous.copy(enabled = edit.enabled, condition = edit.condition)
+                    val updated =
+                        previous.copy(
+                            enabled = edit.enabled,
+                            condition = edit.condition,
+                            logMessage = edit.logMessage,
+                            temporaryId = edit.temporaryId,
+                        )
                     updated.takeIf { it != previous }
                 }.associateBy { it.id }
         if (changed.isEmpty()) return
@@ -115,6 +174,7 @@ public class BreakpointManager(
      * @param hitCondition Optional hit condition.
      * @param logMessage Optional log message (logpoint).
      * @param enabled Whether the adapter should initially stop at this location.
+     * @param temporaryId Identity for removal on the first hit, or null for a permanent marker.
      * @return The created breakpoint.
      */
     public suspend fun addBreakpoint(
@@ -124,6 +184,7 @@ public class BreakpointManager(
         hitCondition: String? = null,
         logMessage: String? = null,
         enabled: Boolean = true,
+        temporaryId: String? = null,
     ): BreakpointState {
         val breakpoint =
             UserBreakpoint(
@@ -133,10 +194,14 @@ public class BreakpointManager(
                 hitCondition = hitCondition,
                 logMessage = logMessage,
                 enabled = enabled,
+                temporaryId = temporaryId,
             )
 
         val state = BreakpointState(userBreakpoint = breakpoint)
-        _breakpoints.update { it + (breakpoint.id to state) }
+        _breakpoints.update { current ->
+            if (temporaryId in consumed.value) return state
+            current + (breakpoint.id to state)
+        }
 
         // Sync with debug adapter
         syncBreakpointsForFile(filePath)
@@ -249,17 +314,33 @@ public class BreakpointManager(
      */
     private suspend fun syncBreakpointsForFile(filePath: String) {
         val enabled = getBreakpointsForFile(filePath).filter { it.userBreakpoint.enabled }
-        val conditions = client.adapterCapabilities?.supportsConditionalBreakpoints == true
-        val (fileBreakpoints, unsupported) = enabled.partition { it.userBreakpoint.condition == null || conditions }
+        val capabilities = client.adapterCapabilities
+        val unsupported = mutableMapOf<String, String>()
+        val fileBreakpoints =
+            enabled.filter { state ->
+                val bp = state.userBreakpoint
+                val reason =
+                    when {
+                        bp.logMessage != null && capabilities?.supportsLogPoints != true -> {
+                            "The adapter does not support logpoints."
+                        }
+
+                        bp.condition != null && capabilities?.supportsConditionalBreakpoints != true -> {
+                            "The adapter does not support conditions."
+                        }
+
+                        else -> {
+                            return@filter true
+                        }
+                    }
+                unsupported[bp.id] = reason
+                false
+            }
         if (unsupported.isNotEmpty()) {
-            val ids = unsupported.map { it.userBreakpoint.id }.toSet()
             _breakpoints.update { current ->
                 current.mapValues { (id, state) ->
-                    if (id in ids) {
-                        state.copy(verified = false, errorMessage = "The adapter does not support conditions.")
-                    } else {
-                        state
-                    }
+                    val reason = unsupported[id] ?: return@mapValues state
+                    BreakpointState(state.userBreakpoint, errorMessage = reason)
                 }
             }
         }

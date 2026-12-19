@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.debug
 
 import androidx.compose.runtime.Immutable
+import su.kidoz.jetaprog.dap.service.DebugOutput
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 
 /** High-level status of the debug session, as presented by the UI. */
@@ -128,7 +129,14 @@ public data class BreakpointView(
     val condition: String?,
     /** Adapter explanation when this breakpoint has not been verified. */
     val message: String? = null,
+    /** Template printed instead of stopping. Null denotes a regular breakpoint. */
+    val logMessage: String? = null,
+    /** Unique identity of this temporary stop, or null for a persistent marker. */
+    val temporaryId: String? = null,
 ) {
+    /** Whether a breakpoint hit will remove this marker. */
+    val temporary: Boolean get() = temporaryId != null
+
     /** Stable id. */
     val id: String get() = "$file:$line"
 
@@ -172,7 +180,7 @@ public data class SourceLocation(
  * @property selectedFrameId The selected frame, if any.
  * @property variables The (lazy, flattened) variable tree for the selected frame.
  * @property watches Watch expressions and their values.
- * @property breakpoints All user breakpoints (persisted; session-independent).
+ * @property breakpoints Project markers, including temporary stops kept only in memory.
  * @property stoppedAt The current execution location while paused.
  * @property variableValues Top-level locals (name → value) for inline editor hints.
  * @property showInlineValues Whether inline value hints are enabled.
@@ -213,6 +221,8 @@ public data class DebugUiState(
     val quickEvaluation: QuickEvaluation? = null,
     /** Explicitly submitted expressions, most recent first, for this debug session only. */
     val evaluationHistory: List<String> = emptyList(),
+    /** Recent output from the current or most recently finished debug session. */
+    val console: List<DebugOutput> = emptyList(),
 ) {
     /** Whether the adapter has a paused frame for on-demand watch evaluation. */
     public val canRefreshWatches: Boolean
@@ -340,6 +350,20 @@ public sealed interface DebugIntent {
     /** Remove an existing marker even if it is disabled or conditional. */
     public data class RemoveBreakpoint(
         val id: String,
+    ) : DebugIntent
+
+    /** Add a temporary stop or change an existing breakpoint's lifetime. */
+    public data class SetTemporaryBreakpoint(
+        val file: String,
+        val line: Int,
+        val temporary: Boolean,
+    ) : DebugIntent
+
+    /** Add or edit a non-stopping logpoint. Blank messages are ignored. */
+    public data class SetLogpoint(
+        val file: String,
+        val line: Int,
+        val message: String,
     ) : DebugIntent
 
     /** Create or edit a C# line breakpoint without changing other project settings. */

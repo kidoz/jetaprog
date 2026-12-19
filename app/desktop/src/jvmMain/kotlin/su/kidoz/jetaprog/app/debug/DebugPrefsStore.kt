@@ -29,6 +29,7 @@ private data class BreakpointDto(
     val line: Int,
     val enabled: Boolean = true,
     val condition: String? = null,
+    val logMessage: String? = null,
 )
 
 @Serializable
@@ -69,7 +70,14 @@ public class DebugPrefsStore(
         return DebugPrefs(
             breakpoints =
                 dto.breakpoints.map {
-                    BreakpointView(it.file, it.line, it.enabled, verified = false, condition = it.condition)
+                    BreakpointView(
+                        it.file,
+                        it.line,
+                        it.enabled,
+                        verified = false,
+                        condition = it.condition,
+                        logMessage = it.logMessage,
+                    )
                 },
             watches = dto.watches,
             disabledWatches = dto.disabledWatches,
@@ -85,7 +93,9 @@ public class DebugPrefsStore(
             val dto =
                 DebugPrefsDto(
                     breakpoints =
-                        prefs.breakpoints.map { BreakpointDto(it.file, it.line, it.enabled, it.condition) },
+                        prefs.breakpoints.filterNot { it.temporary }.map {
+                            BreakpointDto(it.file, it.line, it.enabled, it.condition, it.logMessage)
+                        },
                     watches = prefs.watches,
                     disabledWatches = prefs.disabledWatches,
                     showInlineValues = prefs.showInlineValues,

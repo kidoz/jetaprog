@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
@@ -125,6 +126,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.dap.service.DebugOutput
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 import java.awt.datatransfer.StringSelection
 
@@ -480,6 +482,12 @@ private fun BreakpointRow(
 ) {
     val colors = LocalIntelliJColors.current
     val action = if (bp.enabled) "Disable" else "Enable"
+    val kind =
+        when {
+            bp.logMessage != null -> "logpoint"
+            bp.temporary -> "temporary breakpoint"
+            else -> "breakpoint"
+        }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -489,11 +497,11 @@ private fun BreakpointRow(
             modifier =
                 Modifier
                     .size(Spacing.xl.dp)
-                    .semantics { contentDescription = "$action breakpoint at ${bp.where}" }
+                    .semantics { contentDescription = "$action $kind at ${bp.where}" }
                     .clickable { dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled)) },
             contentAlignment = Alignment.Center,
         ) {
-            BreakpointMarker(mark, bp.condition != null)
+            BreakpointMarker(mark, bp.condition != null, logpoint = bp.logMessage != null, temporary = bp.temporary)
         }
         val navigate =
             if (onOpenLocation != null) {
@@ -529,6 +537,10 @@ public fun DebugBottomContent(
     onWatchFocusHandled: () -> Unit = {},
     evaluationSeed: () -> String = { "" },
 ) {
+    var showConsole by remember { mutableStateOf(false) }
+    LaunchedEffect(watchFocusId) {
+        if (watchFocusId != null) showConsole = false
+    }
     var localFocusId by remember { mutableStateOf<String?>(null) }
     val watched = remember(state.watches) { state.watches.map { it.expr }.toSet() }
     val openQuickEvaluate: (String) -> Unit = { dispatch(DebugIntent.OpenQuickEvaluate(it)) }
@@ -544,7 +556,20 @@ public fun DebugBottomContent(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compact = maxHeight < (Dimensions.panelHeaderHeight * 4).dp
         Column(Modifier.fillMaxSize()) {
-            DebugToolbar(state, dispatch, onRestart, onShowBreakpoints, onOpenLocation, onStart, evaluationSeed)
+            DebugToolbar(
+                state,
+                dispatch,
+                onRestart,
+                onShowBreakpoints,
+                onOpenLocation,
+                onStart,
+                evaluationSeed,
+                showConsole,
+            ) { showConsole = !showConsole }
+            if (showConsole) {
+                DebugConsole(state.console, onOpenLocation)
+                return@Column
+            }
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     VariablesTree(state, dispatch, compact, actions)
@@ -569,6 +594,53 @@ public fun DebugBottomContent(
 }
 
 @Composable
+private fun DebugConsole(
+    lines: List<DebugOutput>,
+    onOpenLocation: ((SourceLocation) -> Unit)?,
+) {
+    val colors = LocalIntelliJColors.current
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = lines.lastIndex.coerceAtLeast(0))
+    var previousCount by remember { mutableStateOf(lines.size) }
+    LaunchedEffect(lines.size, lines.lastOrNull()) {
+        val visible = list.layoutInfo.visibleItemsInfo.lastOrNull()
+        val follow = visible == null || visible.index >= previousCount - 1
+        previousCount = lines.size
+        if (follow && lines.isNotEmpty()) list.scrollToItem(lines.lastIndex)
+    }
+    Column(Modifier.fillMaxSize().padding(Spacing.sm.dp)) {
+        Text("Debug Console", color = colors.textSecondary, fontSize = 12.sp)
+        if (lines.isEmpty()) {
+            Text("Logpoints and debugger output appear here.", color = colors.textMuted, fontSize = 12.sp)
+        }
+        SelectionContainer {
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+                items(lines) { entry ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        val path = entry.source
+                        val line = entry.line
+                        if (path != null && line != null && onOpenLocation != null) {
+                            val name = path.substringAfterLast('/').substringAfterLast('\\')
+                            Text(
+                                "$name:$line",
+                                Modifier.clickable { onOpenLocation(SourceLocation(path, line)) },
+                                color = colors.textLink,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Text(
+                            entry.output.trimEnd('\n', '\r'),
+                            fontFamily = JetaProgFonts.codeFont,
+                            fontSize = 12.sp,
+                            color = if (entry.category == "stderr") colors.error else colors.textPrimary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DebugToolbar(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
@@ -577,6 +649,8 @@ private fun DebugToolbar(
     onOpenLocation: ((SourceLocation) -> Unit)?,
     onStart: (() -> Unit)?,
     evaluationSeed: () -> String,
+    showConsole: Boolean,
+    toggleConsole: () -> Unit,
 ) {
     val paused = state.status == DebugStatus.PAUSED
     val running = state.status == DebugStatus.RUNNING
@@ -637,6 +711,13 @@ private fun DebugToolbar(
                 tint = LocalIntelliJColors.current.textSecondary,
             ) { onRestart() }
             ToolbarDivider()
+            ToolbarButton(
+                Icons.Default.Terminal,
+                if (showConsole) "Show variables and watches" else "Debug Console",
+                enabled = true,
+                tint = if (showConsole) colors.textLink else colors.iconDefault,
+                onClick = toggleConsole,
+            )
             ToolbarButton(
                 Icons.AutoMirrored.Filled.ArrowForward,
                 "Step over",
@@ -1533,7 +1614,18 @@ internal fun BreakpointEditor(
                             )
                         }
                     }
-                    if (bp.file.endsWith(".cs", true)) {
+                    if (bp.temporary) {
+                        Text("Temporary · Removed on first hit", color = colors.textSecondary, fontSize = 12.sp)
+                    }
+                    if (bp.logMessage != null) {
+                        IntelliJTextField(
+                            value = bp.logMessage,
+                            onValueChange = { edits = edits + (bp.id to bp.copy(logMessage = it)) },
+                            label = "Log message",
+                            error = if (bp.logMessage.isBlank()) "Enter a log message" else null,
+                            inputModifier = Modifier.semantics { contentDescription = "Log message for ${bp.where}" },
+                        )
+                    } else if (bp.file.endsWith(".cs", true)) {
                         IntelliJTextField(
                             value = bp.condition.orEmpty(),
                             onValueChange = { edits = edits + (bp.id to bp.copy(condition = it)) },
@@ -1559,6 +1651,7 @@ internal fun BreakpointEditor(
                     onDismiss()
                 },
                 style = ButtonStyle.PRIMARY,
+                enabled = edits.values.none { it.logMessage?.isBlank() == true },
             )
         }
     }

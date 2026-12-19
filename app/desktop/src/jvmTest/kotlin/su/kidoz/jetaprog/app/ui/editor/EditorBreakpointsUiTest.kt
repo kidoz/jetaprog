@@ -14,6 +14,7 @@ import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -141,6 +142,110 @@ class EditorBreakpointsUiTest {
             runOnIdle {
                 assertEquals(DebugIntent.SetBreakpointCondition(file, 3, "total > 50"), intents.single())
             }
+        }
+
+    @Test
+    fun temporaryBreakpointMenuAddsAndConvertsMarkersInBothThemes() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val once = BreakpointView(file, 2, true, true, null, temporaryId = "once")
+            val regular = once.copy(line = 3, temporaryId = null)
+            val markers = mapOf(2 to once, 3 to regular)
+            val controls = EditorBreakpoints(file, markers, true, false, null, intents::add) {}
+            val state = EditorState(content = "for (int i = 0; i < 2; i++)\n    Tick(i);\nFinish();")
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(540.dp, 200.dp).testTag("temporary")) {
+                        CodeEditor(
+                            state,
+                            onContentChange = { error("Unexpected edit") },
+                            debug =
+                                debug.copy(
+                                    breakpointLines = markers.keys,
+                                    breakpoints = controls,
+                                    executionLine = null,
+                                ),
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable temporary breakpoint on line 2")
+            assertEquals(
+                "Verified temporary breakpoint · Removed on first hit",
+                marker.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            onNodeWithTag("temporary").saveUiArtifacts("temporary-breakpoint-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("temporary").saveUiArtifacts("temporary-breakpoint-light")
+            onNodeWithContentDescription("Set breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Add Temporary Breakpoint").performClick()
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Make Permanent").performClick()
+            onNodeWithContentDescription("Remove breakpoint on line 3").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Make Temporary").performClick()
+            runOnIdle {
+                val expected =
+                    listOf<DebugIntent>(
+                        DebugIntent.SetTemporaryBreakpoint(file, 1, true),
+                        DebugIntent.SetTemporaryBreakpoint(file, 2, false),
+                        DebugIntent.SetTemporaryBreakpoint(file, 3, true),
+                    )
+                assertEquals(expected, intents)
+            }
+        }
+
+    @Test
+    fun logpointsHaveSeparateGutterActionsAndRequireANonemptyMessage() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val log = BreakpointView(file, 2, true, true, null, logMessage = "Count {count}")
+            val controls =
+                EditorBreakpoints(file, mapOf(2 to log), true, false, null, intents::add) {}
+            val state = EditorState(content = "var count = 0;\ncount++;\nreturn count;")
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(540.dp, 200.dp).testTag("logpoints")) {
+                        CodeEditor(
+                            state,
+                            onContentChange = { error("Unexpected edit") },
+                            debug = debug.copy(breakpoints = controls, executionLine = null),
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable logpoint on line 2")
+            assertEquals(
+                "Verified logpoint · Count {count}",
+                marker.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            onNodeWithTag("logpoints").saveUiArtifacts("logpoints-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("logpoints").saveUiArtifacts("logpoints-light")
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Edit Logpoint…").performClick()
+            val edit = onNodeWithContentDescription("Log message on line 2")
+            edit.assertTextEquals("Count {count}")
+            edit.performTextReplacement("  ")
+            onNodeWithText("Apply").assertIsNotEnabled()
+            edit.performKeyInput { pressKey(Key.Enter) }
+            edit.assertIsDisplayed()
+            edit.performKeyInput { pressKey(Key.Escape) }
+            runOnIdle { assertTrue(intents.isEmpty()) }
+            onNodeWithContentDescription("Set breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Add Logpoint…").performClick()
+            val field = onNodeWithContentDescription("Log message on line 1")
+            field.performTextReplacement("Before {count}")
+            field.performKeyInput { pressKey(Key.Enter) }
+            runOnIdle { assertEquals(DebugIntent.SetLogpoint(file, 1, "Before {count}"), intents.single()) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Remove Logpoint").performClick()
+            runOnIdle { assertEquals(DebugIntent.RemoveBreakpoint(log.id), intents.last()) }
         }
 
     @Test

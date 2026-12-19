@@ -212,6 +212,7 @@ class BuildDebugLifecycleTest {
             val sessions = MutableStateFlow(emptyMap<String, DebugSession>())
             val status = MutableStateFlow(DebugState.RUNNING)
             every { service.sessions } returns sessions
+            every { session.output } returns MutableStateFlow(emptyList())
             every { session.state } returns status
             every { session.stackFrames } returns MutableStateFlow(emptyList())
             every { session.selectedFrame } returns MutableStateFlow(null)

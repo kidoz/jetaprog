@@ -6,6 +6,7 @@ plugins {
 kotlin {
     sourceSets {
         jvmTest.dependencies {
+            implementation(project(":dap:jvm"))
             implementation(libs.mockk)
             implementation(libs.coroutines.test)
         }

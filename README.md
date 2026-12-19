@@ -63,6 +63,34 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Git integration: status, staging, commit, push/pull, branches, diffs,
   commit history, and per-gutter line-change markers
 
+#### Temporary breakpoints
+
+Right-click an empty breakpoint slot to the left of the line number and
+choose **Add Temporary Breakpoint**. A small clock marks the breakpoint.
+On the first hit, execution pauses and the marker disappears. Resume to
+continue past that line on later iterations.
+
+Choose **Make Temporary** on an existing breakpoint to keep its condition
+and enabled state. Choose **Make Permanent** to save it with the project.
+Unused temporary breakpoints last until you remove them or close the project.
+
+#### Logpoints
+
+Right-click an empty breakpoint slot to the left of the line number and
+choose **Add Logpoint…**. Enter a message such as `User {user.id}, count {count}`
+and press **Enter**. In the **Debugger** panel, choose **Debug Console**
+(the terminal icon) to see messages without pausing. Click a source link
+to return to the line.
+
+Click the orange diamond to disable or re-enable logging. Right-click it
+to edit or remove the logpoint. Messages are saved with project breakpoints
+and follow the code through edits and undo.
+
+The bundled JVM debugger reads locals and field paths without calling methods.
+Use `{{` and `}}` for literal braces. Missing values appear as `<unavailable: name>`.
+Other adapters supply their own expression support. If an adapter lacks
+logpoint support, the outlined diamond’s tooltip explains why logging is inactive.
+
 ### Build & tooling
 - Build/run integration: **Gradle, CMake, Cargo, Meson, Python (Poetry / uv), Java, Go, Node.js, and .NET**
 - Run-configuration system (JetBrains-style)

@@ -24,9 +24,12 @@ import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapThread
 import su.kidoz.jetaprog.dap.protocol.DapVariable
 import su.kidoz.jetaprog.dap.protocol.EvaluateResponseBody
+import su.kidoz.jetaprog.dap.service.BreakpointState
+import su.kidoz.jetaprog.dap.service.DebugOutput
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugSession
 import su.kidoz.jetaprog.dap.service.DebugState
+import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import kotlin.test.AfterTest
@@ -133,8 +136,12 @@ class DebugViewModelPerformTest {
     private val frame = MutableStateFlow(top)
     private val status = MutableStateFlow(DebugState.PAUSED)
 
+    private val output = MutableStateFlow(emptyList<DebugOutput>())
+    private val managed = MutableStateFlow(emptyMap<String, BreakpointState>())
+
     private fun pausedModel(): DebugViewModel {
         val service = mockk<DebugService>()
+        every { session.output } returns output
         every { session.state } returns status
         every { session.stackFrames } returns MutableStateFlow(listOf(top, caller))
         every { session.selectedFrame } returns frame
@@ -142,10 +149,61 @@ class DebugViewModelPerformTest {
         every { session.currentThread } returns MutableStateFlow(1)
         every { session.variables } returns
             MutableStateFlow(listOf(DapVariable("root", "List", variablesReference = 7)))
-        every { session.breakpointManager.breakpoints } returns MutableStateFlow(emptyMap())
+        every { session.breakpointManager.breakpoints } returns managed
         every { service.sessions } returns MutableStateFlow(mapOf("test" to session))
         return DebugViewModel(service, "/proj", mockk<FileSystem>(relaxed = true))
     }
+
+    @Test
+    fun consumedTemporaryMarkerDisappearsWhileTheDebuggerRemainsPaused() =
+        runTest {
+            val model = pausedModel()
+            try {
+                runCurrent()
+                val add = DebugIntent.SetTemporaryBreakpoint("/src/Main.kt", 23, true)
+                val marker = model.perform(add).breakpoints.single()
+                val token = checkNotNull(marker.temporaryId)
+                val bp = UserBreakpoint(add.file, add.line, temporaryId = token)
+                managed.value = mapOf(bp.id to BreakpointState(bp, verified = true))
+                runCurrent()
+                assertTrue(
+                    model.state.value.breakpoints
+                        .single()
+                        .verified,
+                )
+                every { session.breakpointManager.wasConsumed(token) } returns true
+                managed.value = emptyMap()
+                runCurrent()
+                assertTrue(
+                    model.state.value.breakpoints
+                        .isEmpty(),
+                )
+                assertEquals(DebugStatus.PAUSED, model.state.value.status)
+                val replacement = model.perform(add).breakpoints.single()
+                assertTrue(replacement.temporaryId != token)
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun consoleShowsEarlyAndLiveOutputWithoutChangingExecutionState() =
+        runTest {
+            val first = DebugOutput("console", "n=1", "/src/Main.kt", 2)
+            output.value = listOf(first)
+            status.value = DebugState.RUNNING
+            val model = pausedModel()
+            try {
+                runCurrent()
+                assertEquals(listOf(first), model.state.value.console)
+                output.value = listOf(first, first.copy(output = "n=2"))
+                runCurrent()
+                assertEquals(output.value, model.state.value.console)
+                assertEquals(DebugStatus.RUNNING, model.state.value.status)
+            } finally {
+                model.dispose()
+            }
+        }
 
     @Test
     fun quickEvaluationDropsLateRepliesOnFrameChangeOrDismissal() =

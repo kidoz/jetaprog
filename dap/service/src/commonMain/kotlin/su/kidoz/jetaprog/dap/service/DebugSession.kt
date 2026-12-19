@@ -429,6 +429,7 @@ public class DebugSession(
                         } else {
                             null
                         }
+                    if (conditionError == null) breakpointManager.consumeTemporary(stopped)
                     // Adapters can reuse frame and variable IDs on consecutive stops.
                     clearInspection(DebugState.PAUSED)
                     _currentThread.value = stopped.threadId
@@ -481,7 +482,9 @@ public class DebugSession(
                             source = output.source?.path,
                             line = output.line,
                         )
-                    _output.value = _output.value + debugOutput
+                    val previous = _output.value
+                    val start = (previous.size - MAX_OUTPUT_EVENTS + 1).coerceAtLeast(0)
+                    _output.value = previous.subList(start, previous.size) + debugOutput
                 }
             }
 
@@ -526,6 +529,8 @@ public class DebugSession(
     }
 
     public companion object {
+        private const val MAX_OUTPUT_EVENTS = 2000
+
         /**
          * Generate a unique session ID.
          */

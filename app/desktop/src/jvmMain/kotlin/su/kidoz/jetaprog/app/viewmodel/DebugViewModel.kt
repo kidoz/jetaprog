@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.dap.service.DebugState
 import su.kidoz.jetaprog.dap.service.DotNetBreakpoints
 import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
 private const val EVALUATION_HISTORY_LIMIT = 20
@@ -141,7 +142,14 @@ public class DebugViewModel internal constructor(
         DotNetBreakpoints(
             lines =
                 breakpoints.map {
-                    UserBreakpoint(it.file, it.line, it.condition, enabled = it.enabled && !breakpointsMuted)
+                    UserBreakpoint(
+                        it.file,
+                        it.line,
+                        it.condition,
+                        logMessage = it.logMessage,
+                        enabled = it.enabled && !breakpointsMuted,
+                        temporaryId = it.temporaryId,
+                    )
                 },
             exceptions = if (breakpointsMuted) emptySet() else dotNetExceptions,
         )
@@ -295,15 +303,48 @@ public class DebugViewModel internal constructor(
             is DebugIntent.ToggleLineBreakpoint -> {
                 val bp = state.value.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
                 when {
-                    bp == null -> addBreakpoint(intent.file, intent.line)
-                    !bp.enabled || bp.condition != null -> setBreakpointEnabled(bp.id, !bp.enabled)
-                    else -> removeBreakpoint(bp)
+                    bp == null -> {
+                        addBreakpoint(intent.file, intent.line)
+                    }
+
+                    !bp.enabled || bp.condition != null || bp.logMessage != null || bp.temporary -> {
+                        setBreakpointEnabled(bp.id, !bp.enabled)
+                    }
+
+                    else -> {
+                        removeBreakpoint(bp)
+                    }
                 }
             }
 
             is DebugIntent.RemoveBreakpoint -> {
                 val bp = state.value.breakpoints.firstOrNull { it.id == intent.id }
                 if (bp != null) removeBreakpoint(bp)
+            }
+
+            is DebugIntent.SetTemporaryBreakpoint -> {
+                val current = state.value
+                val bp = current.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
+                if (bp?.logMessage != null || bp?.temporary == intent.temporary) return
+                val token = if (intent.temporary) UUID.randomUUID().toString() else null
+                if (bp == null) {
+                    if (token != null) addBreakpoint(intent.file, intent.line, temporaryId = token)
+                } else {
+                    val edit = bp.copy(temporaryId = token)
+                    applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
+                }
+            }
+
+            is DebugIntent.SetLogpoint -> {
+                if (intent.message.isBlank()) return
+                val current = state.value
+                val bp = current.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
+                if (bp == null) {
+                    addBreakpoint(intent.file, intent.line, logMessage = intent.message)
+                } else {
+                    val edit = bp.copy(logMessage = intent.message, condition = null, temporaryId = null)
+                    applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
+                }
             }
 
             is DebugIntent.SetBreakpointCondition -> {
@@ -355,6 +396,7 @@ public class DebugViewModel internal constructor(
             it.copy(
                 status = DebugStatus.TERMINATED,
                 hasSession = session != null,
+                console = session?.output?.value ?: it.console,
                 dotNetSession = session?.isDotNet == true,
                 exceptionError = null,
                 pausedException = null,
@@ -385,13 +427,18 @@ public class DebugViewModel internal constructor(
                     bp.file,
                     bp.line,
                     bp.condition,
+                    logMessage = bp.logMessage,
                     enabled = bp.enabled && !_state.value.breakpointsMuted,
+                    temporaryId = bp.temporaryId,
                 )
             }
         }
 
         sessionJob =
             scope.launch {
+                launch {
+                    session.output.collect { lines -> _state.update { it.copy(console = lines) } }
+                }
                 launch {
                     session.threads.collect { ts ->
                         _state.update { st -> st.copy(threads = ts.map { ThreadView(it.id, it.name) }) }
@@ -413,7 +460,11 @@ public class DebugViewModel internal constructor(
                         _state.update { st ->
                             st.copy(
                                 breakpoints =
-                                    st.breakpoints.map { bp ->
+                                    st.breakpoints.mapNotNull { bp ->
+                                        val token = bp.temporaryId
+                                        if (token != null && session.breakpointManager.wasConsumed(token)) {
+                                            return@mapNotNull null
+                                        }
                                         val value = managed[bp.id]
                                         bp.copy(verified = value?.verified == true, message = value?.errorMessage)
                                     },
@@ -783,7 +834,13 @@ public class DebugViewModel internal constructor(
                 current.breakpoints.map { bp ->
                     val edit = edits[bp.id] ?: return@map bp
                     val condition = edit.condition?.trim()?.takeIf { it.isNotEmpty() }
-                    bp.copy(enabled = edit.enabled, condition = condition)
+                    val message = edit.logMessage?.takeIf { it.isNotBlank() } ?: bp.logMessage
+                    bp.copy(
+                        enabled = edit.enabled,
+                        condition = condition,
+                        logMessage = message,
+                        temporaryId = edit.temporaryId,
+                    )
                 }
             current.copy(breakpoints = lines, dotNetExceptions = intent.exceptions)
         }
@@ -810,10 +867,20 @@ public class DebugViewModel internal constructor(
         file: String,
         line: Int,
         condition: String? = null,
+        logMessage: String? = null,
+        temporaryId: String? = null,
     ) {
-        val bp = BreakpointView(file, line, enabled = true, verified = false, condition = condition)
+        val bp =
+            BreakpointView(file, line, true, false, condition, logMessage = logMessage, temporaryId = temporaryId)
         _state.update { it.copy(breakpoints = it.breakpoints + bp) }
-        active?.breakpointManager?.addBreakpoint(file, line, condition, enabled = !state.value.breakpointsMuted)
+        active?.breakpointManager?.addBreakpoint(
+            file,
+            line,
+            condition,
+            logMessage = logMessage,
+            enabled = !state.value.breakpointsMuted,
+            temporaryId = temporaryId,
+        )
         persist()
     }
 

@@ -46,6 +46,7 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.dap.service.DebugOutput
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 import java.awt.datatransfer.DataFlavor
 import kotlin.test.Test
@@ -83,6 +84,37 @@ class DebuggerPanelUiTest {
                     WatchView("next", "queue.first()", "Queue is empty", true),
                 ),
         )
+
+    @Test
+    fun debugConsoleShowsOutputAndOpensItsSourceInBothThemes() =
+        runComposeUiTest {
+            val output = DebugOutput("console", "Processed 42\n", source.path, source.line)
+            val dark = mutableStateOf(true)
+            val opened = mutableListOf<SourceLocation>()
+            val state = DebugUiState(console = listOf(output))
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(680.dp, 200.dp)
+                            .background(LocalIntelliJColors.current.toolWindowHeader)
+                            .testTag("console"),
+                    ) {
+                        DebugBottomContent(state, {}, {}, {}, onOpenLocation = opened::add)
+                    }
+                }
+            }
+            onNodeWithContentDescription("Debug Console").performClick()
+            onNodeWithTag("console").performMouseInput { moveTo(center) }
+            onNodeWithText("Processed 42").assertIsDisplayed()
+            onNodeWithTag("console").saveUiArtifacts("debug-console-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("console").saveUiArtifacts("debug-console-light")
+            onNodeWithText("Worker.kt:71").performClick()
+            runOnIdle { assertEquals(listOf(source), opened) }
+            onNodeWithContentDescription("Show variables and watches").performClick()
+            onNodeWithText("Processed 42").assertDoesNotExist()
+        }
 
     @Test
     fun openQuickEvaluateUsesTheFocusedDotNetRowWithoutExecutingOrExpandingIt() =
@@ -556,6 +588,46 @@ class DebuggerPanelUiTest {
             assertEquals(DebugIntent.ToggleEvaluationVariable(11), commands.last())
             onNodeWithContentDescription("C# expression").performTextReplacement("other")
             onNodeWithText("Values").assertDoesNotExist()
+        }
+
+    @Test
+    fun breakpointDialogLabelsTemporaryStopsAndPreservesTheirLifetime() =
+        runComposeUiTest {
+            val marker = BreakpointView("/demo/Main.kt", 4, true, false, null, temporaryId = "once")
+            val state = DebugUiState(breakpoints = listOf(marker))
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme {
+                    BreakpointEditor(state, commands::add, {}, dotNetWorkspace = false)
+                }
+            }
+            onNodeWithText("Temporary · Removed on first hit").assertIsDisplayed()
+            onNodeWithText("Main.kt:4").performClick()
+            onNodeWithText("Apply").performClick()
+            val expected = DebugIntent.ApplyBreakpoints(listOf(marker.copy(enabled = false)), emptySet())
+            assertEquals(expected, commands.single())
+        }
+
+    @Test
+    fun logMessageEditorShowsUnsupportedAdapterAndRejectsAnEmptyTemplate() =
+        runComposeUiTest {
+            val error = "The adapter does not support logpoints."
+            val log = BreakpointView("/demo/Main.kt", 10, true, false, null, error, "Count {count}")
+            val state = DebugUiState(status = DebugStatus.RUNNING, breakpoints = listOf(log))
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme {
+                    BreakpointEditor(state, commands::add, {}, dotNetWorkspace = false)
+                }
+            }
+            onNodeWithText(error).assertIsDisplayed()
+            val field = onNodeWithContentDescription("Log message for Main.kt:10")
+            field.performTextReplacement(" ")
+            onNodeWithText("Apply").assertIsNotEnabled()
+            field.performTextReplacement("Now {count}")
+            onNodeWithText("Apply").performClick()
+            val edited = log.copy(logMessage = "Now {count}")
+            assertEquals(DebugIntent.ApplyBreakpoints(listOf(edited), emptySet()), commands.single())
         }
 
     @Test

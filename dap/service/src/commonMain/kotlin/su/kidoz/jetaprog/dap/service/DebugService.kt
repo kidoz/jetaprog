@@ -49,7 +49,7 @@ public enum class DotNetExceptionFilter(
     USER_UNHANDLED("user-unhandled"),
 }
 
-/** Project breakpoint settings captured before starting or attaching to a .NET program. */
+/** Source markers for all adapters and optional exception filters for .NET sessions. */
 public data class DotNetBreakpoints(
     /** Source breakpoints, including disabled ones. */
     val lines: List<UserBreakpoint> = emptyList(),
@@ -125,12 +125,9 @@ public class DebugService(
                     IllegalArgumentException("No debug adapter available for this configuration type"),
                 )
 
-        val breakpoints =
-            host?.breakpoints ?: if (configuration.settings is ConfigurationSettings.DotNetDebug) {
-                dotNetBreakpoints()
-            } else {
-                DotNetBreakpoints()
-            }
+        // The adapter can start executing as soon as configurationDone is sent.
+        // Capture line settings before launch for every adapter, including the bundled JVM adapter.
+        val breakpoints = host?.breakpoints ?: dotNetBreakpoints()
 
         // Start the debug adapter process
         val processConfig =

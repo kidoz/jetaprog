@@ -92,6 +92,8 @@ internal fun BreakpointTarget(
     val action =
         when {
             mark == BreakpointMark.PREVIEW -> "Set breakpoint"
+            bp?.logMessage != null -> if (bp.enabled) "Disable logpoint" else "Enable logpoint"
+            bp?.temporary == true -> if (bp.enabled) "Disable temporary breakpoint" else "Enable temporary breakpoint"
             mark == BreakpointMark.DISABLED -> "Enable breakpoint"
             bp?.condition != null -> "Disable conditional breakpoint"
             else -> "Remove breakpoint"
@@ -117,7 +119,14 @@ internal fun BreakpointTarget(
                     ).clickable { toggle(line) },
             contentAlignment = Alignment.Center,
         ) {
-            if (hovered || mark != BreakpointMark.PREVIEW) BreakpointMarker(mark, bp?.condition != null)
+            if (hovered || mark != BreakpointMark.PREVIEW) {
+                BreakpointMarker(
+                    mark,
+                    bp?.condition != null,
+                    logpoint = bp?.logMessage != null,
+                    temporary = bp?.temporary == true,
+                )
+            }
         }
     }
 }
@@ -143,19 +152,27 @@ internal class BreakpointTooltipPosition(
     }
 }
 
+internal enum class MarkerEdit { CONDITION, LOGPOINT }
+
 @Composable
 internal fun BreakpointMenu(
     controls: EditorBreakpoints,
     line: Int,
     offset: IntOffset,
-    editing: Boolean,
-    edit: () -> Unit,
+    editing: MarkerEdit?,
+    edit: (MarkerEdit) -> Unit,
     dismiss: () -> Unit,
 ) {
     val bp = controls.byLine[line]
-    if (editing) {
-        ConditionEditor(bp, line, offset.y, dismiss) {
-            controls.dispatch(DebugIntent.SetBreakpointCondition(controls.file, line, it))
+    val kind = if (bp?.logMessage != null) "Logpoint" else "Breakpoint"
+    if (editing != null) {
+        MarkerEditor(bp, line, offset.y, editing, dismiss) {
+            val intent =
+                when (editing) {
+                    MarkerEdit.LOGPOINT -> DebugIntent.SetLogpoint(controls.file, line, it)
+                    MarkerEdit.CONDITION -> DebugIntent.SetBreakpointCondition(controls.file, line, it)
+                }
+            controls.dispatch(intent)
             dismiss()
         }
         return
@@ -175,19 +192,38 @@ internal fun BreakpointMenu(
                 } else {
                     val action = if (bp.enabled) "Disable" else "Enable"
                     add(
-                        IdeContextMenuItem("$action Breakpoint", {
+                        IdeContextMenuItem("$action $kind", {
                             controls.dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled))
                         }),
                     )
                 }
-                if (controls.file.endsWith(".cs", true)) {
+                if (bp?.logMessage == null) {
+                    val label =
+                        when {
+                            bp == null -> "Add Temporary Breakpoint"
+                            bp.temporary -> "Make Permanent"
+                            else -> "Make Temporary"
+                        }
+                    val intent = DebugIntent.SetTemporaryBreakpoint(controls.file, line, bp?.temporary != true)
+                    add(IdeContextMenuItem(label, { controls.dispatch(intent) }))
+                }
+                if (controls.file.endsWith(".cs", true) && bp?.logMessage == null) {
                     val label = if (bp == null) "Add Conditional Breakpoint…" else "Edit Condition…"
-                    add(IdeContextMenuItem(label, edit))
+                    add(IdeContextMenuItem(label, { edit(MarkerEdit.CONDITION) }))
+                }
+                if (bp?.condition == null && bp?.temporary != true) {
+                    val label =
+                        when {
+                            bp == null -> "Add Logpoint…"
+                            bp.logMessage != null -> "Edit Logpoint…"
+                            else -> "Convert to Logpoint…"
+                        }
+                    add(IdeContextMenuItem(label, { edit(MarkerEdit.LOGPOINT) }))
                 }
                 if (bp != null) {
                     add(
                         IdeContextMenuItem(
-                            "Remove Breakpoint",
+                            "Remove $kind",
                             { controls.dispatch(DebugIntent.RemoveBreakpoint(bp.id)) },
                             isDestructive = true,
                         ),
@@ -200,41 +236,52 @@ internal fun BreakpointMenu(
 }
 
 @Composable
-private fun ConditionEditor(
+private fun MarkerEditor(
     bp: BreakpointView?,
     line: Int,
     top: Int,
+    editing: MarkerEdit,
     dismiss: () -> Unit,
     save: (String) -> Unit,
 ) {
-    var draft by remember { mutableStateOf(bp?.condition.orEmpty()) }
+    val logpoint = editing == MarkerEdit.LOGPOINT
+    val initial = if (logpoint) bp?.logMessage else bp?.condition
+    var draft by remember(line, editing) { mutableStateOf(initial.orEmpty()) }
+    val valid = !logpoint || draft.isNotBlank()
     val focus = remember { FocusRequester() }
     PopupChromeMenu(true, dismiss, offsetY = top) {
         val colors = LocalIntelliJColors.current
         IntelliJTextField(
             draft,
             { draft = it },
-            label = "C# condition on line $line",
-            placeholder = "Stop on every hit",
+            label = if (logpoint) "Log message on line $line" else "C# condition on line $line",
+            placeholder = if (logpoint) "User {user.id}, count {count}" else "Stop on every hit",
             modifier = Modifier.padding(Spacing.sm.dp),
             inputModifier =
                 Modifier.focusRequester(focus).onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (it.key) {
-                        Key.Enter, Key.NumPadEnter -> save(draft)
+                        Key.Enter, Key.NumPadEnter -> if (valid) save(draft)
                         Key.Escape -> dismiss()
                         else -> return@onPreviewKeyEvent false
                     }
                     true
                 },
         )
+        if (logpoint) {
+            Text(
+                "Print to Debug Console without pausing. Use {name} for values.",
+                Modifier.padding(horizontal = Spacing.sm.dp),
+                color = colors.textSecondary,
+            )
+        }
         bp?.message?.let { Text(it, Modifier.padding(horizontal = Spacing.sm.dp), color = colors.textSecondary) }
         Row(
             Modifier.fillMaxWidth().padding(Spacing.sm.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
         ) {
             IntelliJButton("Cancel", dismiss)
-            IntelliJButton("Apply", { save(draft) }, style = ButtonStyle.PRIMARY)
+            IntelliJButton("Apply", { save(draft) }, style = ButtonStyle.PRIMARY, enabled = valid)
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }

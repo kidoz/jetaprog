@@ -72,6 +72,7 @@ public class JvmDebugAdapter(
                     DapCapabilities(
                         supportsConfigurationDoneRequest = true,
                         supportsEvaluateForHovers = true,
+                        supportsLogPoints = true,
                         supportTerminateDebuggee = true,
                         supportsTerminateRequest = true,
                     ),
