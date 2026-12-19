@@ -18,8 +18,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.FeatureLifecycleManager
+import su.kidoz.jetaprog.app.debug.BreakpointHistory
 import su.kidoz.jetaprog.app.debug.DebugPrefs
 import su.kidoz.jetaprog.app.debug.DebugPrefsStore
+import su.kidoz.jetaprog.app.debug.remapBreakpoints
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugStatus
@@ -70,6 +72,7 @@ public class DebugViewModel internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefsStore = DebugPrefsStore(fileSystem, projectPath)
     private val prefsMutex = Mutex()
+    private val relocationMutex = Mutex()
 
     private val _state = MutableStateFlow(saved ?: DebugUiState())
     internal val pending = MutableStateFlow(1)
@@ -376,6 +379,8 @@ public class DebugViewModel internal constructor(
         scope.launch {
             _state.value.breakpoints.forEach { bp ->
                 if (bp.id in session.breakpointManager.breakpoints.value) return@forEach
+                // A previous request may have suspended while this source was edited.
+                if (state.value.breakpoints.none { it.id == bp.id }) return@forEach
                 session.breakpointManager.addBreakpoint(
                     bp.file,
                     bp.line,
@@ -733,6 +738,43 @@ public class DebugViewModel internal constructor(
     // ------------------------------------------------------------------------
     // Breakpoints (project-level, persisted)
     // ------------------------------------------------------------------------
+
+    /** Apply committed buffer changes in order, even during startup preference restoration. */
+    internal fun sourceEdited(
+        file: String,
+        before: String,
+        after: String,
+        history: BreakpointHistory?,
+    ) {
+        if (!restore.isCompleted) {
+            scope.launch {
+                restore.join()
+                sourceEdited(file, before, after, history)
+            }
+            return
+        }
+        // Keep the next undo snapshot in sync even for edits performed outside the UI dispatcher.
+        _state.update { current ->
+            val moved = remapBreakpoints(file, before, after, current.breakpoints, history) ?: return
+            current.copy(breakpoints = moved)
+        }
+        pending.update { it + 1 }
+        scope.launch {
+            try {
+                relocationMutex.withLock {
+                    val session = active
+                    if (session != null) {
+                        val settings = state.value.breakpointSettings()
+                        val lines = settings.lines.filter { it.filePath == file }
+                        session.breakpointManager.replaceFileBreakpoints(file, lines)
+                    }
+                    persist()
+                }
+            } finally {
+                pending.update { it - 1 }
+            }
+        }
+    }
 
     private suspend fun applyBreakpoints(intent: DebugIntent.ApplyBreakpoints) {
         val edits = intent.lines.associateBy { it.id }

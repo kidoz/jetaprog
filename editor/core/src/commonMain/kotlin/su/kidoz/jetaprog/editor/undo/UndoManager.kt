@@ -2,6 +2,9 @@ package su.kidoz.jetaprog.editor.undo
 
 import su.kidoz.jetaprog.common.text.TextPosition
 
+/** Optional document annotations owned by the editor host and retained only for this undo step. */
+public interface EditMetadata
+
 /**
  * A document snapshot captured for undo/redo.
  */
@@ -16,6 +19,8 @@ public data class EditSnapshot(
     val cursor: TextPosition = TextPosition.Zero,
     /** Fixed end of a selection, including selections made backwards. */
     val anchor: TextPosition? = null,
+    /** Host annotations to reconcile when restoring this exact text. */
+    val metadata: EditMetadata? = null,
 )
 
 /**

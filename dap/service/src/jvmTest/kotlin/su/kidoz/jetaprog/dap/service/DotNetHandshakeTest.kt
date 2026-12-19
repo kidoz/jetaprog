@@ -102,6 +102,34 @@ class DotNetHandshakeTest {
         }
 
     @Test
+    fun replacingAdjacentBreakpointsSendsOneCompleteSourceAndCanClearTheLastStop() =
+        exercise { service, adapter ->
+            adapter.capabilities = """{"supportsConditionalBreakpoints":true}"""
+            val file = "/demo/Test.cs"
+            val first = UserBreakpoint(file, 5, condition = "x > 0")
+            val second = UserBreakpoint(file, 6, enabled = false)
+            val other = UserBreakpoint("/demo/Other.cs", 5)
+            val handle = service.attachDotNetTestHost(".", 123, listOf(first, second, other)) { error("Stop") }
+            val session =
+                service.sessions.value.values
+                    .single()
+            val manager = session.breakpointManager
+            val before = adapter.commands.size
+            val moved = listOf(first.copy(line = 6), second.copy(line = 7))
+            manager.replaceFileBreakpoints(file, moved)
+            assertEquals(listOf("setBreakpoints"), adapter.commands.drop(before))
+            assertEquals(moved, manager.getBreakpointsForFile(file).map { it.userBreakpoint })
+            val sent = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("6", sent.getValue("line").jsonPrimitive.content)
+            assertEquals("x > 0", sent.getValue("condition").jsonPrimitive.content)
+            manager.replaceFileBreakpoints(file, emptyList())
+            assertTrue(adapter.sourceBreakpoints().isEmpty())
+            val remaining = manager.breakpoints.value.values
+            assertEquals(other, remaining.single().userBreakpoint)
+            handle.close()
+        }
+
+    @Test
     fun unsupportedConditionsDoNotBecomeUnconditionalStops() =
         exercise { service, adapter ->
             val bp = UserBreakpoint("/demo/Test.cs", 5, condition = "false")
@@ -147,6 +175,12 @@ class DotNetHandshakeTest {
         private val replies = PipedOutputStream(input)
         val arguments = mutableMapOf<String, JsonObject>()
         var capabilities = "{}"
+
+        fun sourceBreakpoints() =
+            arguments
+                .getValue("setBreakpoints")
+                .getValue("breakpoints")
+                .jsonArray
 
         fun filters() =
             arguments

@@ -66,6 +66,24 @@ public class BreakpointManager(
     public fun getBreakpointsForFile(filePath: String): List<BreakpointState> =
         _breakpoints.value.values.filter { it.userBreakpoint.filePath == filePath }
 
+    /** Move or remove source lines together, including adjacent breakpoints whose old and new IDs overlap. */
+    public suspend fun replaceFileBreakpoints(
+        filePath: String,
+        lines: List<UserBreakpoint>,
+    ) {
+        require(lines.all { it.filePath == filePath })
+        _breakpoints.update { current ->
+            val otherFiles = current.filterValues { it.userBreakpoint.filePath != filePath }
+            val replacements =
+                lines.associate { bp ->
+                    val same = current[bp.id]?.takeIf { it.userBreakpoint == bp }
+                    bp.id to (same ?: BreakpointState(bp))
+                }
+            otherFiles + replacements
+        }
+        syncBreakpointsForFile(filePath)
+    }
+
     /** Apply enabled flags and conditions, synchronizing each changed source file once. */
     public suspend fun editBreakpoints(edits: List<UserBreakpoint>) {
         val existing = _breakpoints.value

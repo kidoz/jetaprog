@@ -149,6 +149,9 @@ Click to the left of a line number or use **Run → Toggle Line Breakpoint**
 (**Ctrl+F8**, **⌘F8** on macOS) at the caret. Click again to remove a plain
 breakpoint. The column stays available when line numbers are hidden.
 
+Breakpoints follow their lines as you edit. Deleting a marked line removes
+its breakpoint. Undo restores the line, the condition and the enabled state.
+
 Right-click the gutter and choose **Add Conditional Breakpoint…** or **Edit
 Condition…**. Enter a C# expression such as `count > 10` and choose **Apply**.
 Clear the field to stop on every hit. Clicking a conditional marker disables

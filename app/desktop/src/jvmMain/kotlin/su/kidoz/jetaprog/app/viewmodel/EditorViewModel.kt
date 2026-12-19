@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
+import su.kidoz.jetaprog.app.debug.BreakpointHistory
 import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.project.gitignorePathAt
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
@@ -136,6 +137,7 @@ private val logger = KotlinLogging.logger {}
  * @param javaLevel Resolves the effective language level for Java completion and quick fixes.
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
+ * @param breakpointModel Project debugger for a file edit or an undo that restores deleted markers.
  * @param workspacePath Root used to constrain file changes requested by language servers.
  * @param completionStatistics Shared history of accepted completion items, so that items the
  *   user chose before rank higher. Untracked when null; ranking still works without it.
@@ -153,6 +155,7 @@ public class EditorViewModel(
     private val workspacePath: String? = null,
     completionStatistics: CompletionStatistics? = null,
     private val formatters: FormatterRegistry = FormatterRegistry,
+    private val breakpointModel: ((file: String, restoring: Boolean) -> DebugViewModel?)? = null,
     private val javaLevel: (String) -> LanguageLevel? = { null },
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
     private val completionUsage = completionStatistics ?: CompletionStatistics()
@@ -1037,6 +1040,7 @@ public class EditorViewModel(
                 scrollLine = scroll.coerceIn(0, content.count { it == '\n' }),
                 lineChangeMarkers = emptyMap(),
             )
+        trackBreakpoints(uri, previous.content, content)
         documentSessions[uri.value] = refreshed
         if (active) {
             reloadActiveDocument(uri, refreshed)
@@ -1573,10 +1577,11 @@ public class EditorViewModel(
             return
         }
         undoManagerFor(uri.value).recordBeforeEdit(
-            before = EditSnapshot(session.content, session.cursor.position, session.cursor.anchor),
+            before = snapshot(uri, session.content, session.cursor),
             nowMs = System.currentTimeMillis(),
             coalesce = false,
         )
+        trackBreakpoints(uri, session.content, content)
         documentSessions[uri.value] = session.copy(content = content, version = session.version + 1)
         syncDocumentChanged(uri, session.languageId, content)
     }
@@ -2127,7 +2132,9 @@ public class EditorViewModel(
     private fun applyContent(
         content: String,
         newCursor: Cursor? = null,
+        restored: BreakpointHistory? = null,
     ) {
+        currentState.activeDocumentUri?.let { trackBreakpoints(it, currentState.content, content, restored) }
         // Provider edits and documentation belong to the previous buffer. Keep already
         // visible candidates for immediate local filtering on the next character.
         cancelCompletionRequests()
@@ -2217,21 +2224,54 @@ public class EditorViewModel(
 
     private fun undoManagerFor(uri: String): UndoManager = undoManagers.getOrPut(uri) { UndoManager() }
 
-    private fun currentSnapshot(): EditSnapshot =
-        with(currentState) {
-            EditSnapshot(content, cursor.position, cursor.anchor)
-        }
+    private fun snapshot(
+        uri: DocumentUri?,
+        content: String,
+        cursor: Cursor,
+    ): EditSnapshot {
+        val path = if (breakpointModel != null) uri?.toPath() else null
+        val markers =
+            path?.let { file ->
+                val debug = breakpointModel?.invoke(file, false) ?: return@let null
+                val lines = debug.state.value.breakpoints
+                if (lines.none { it.file == file }) return@let null
+                BreakpointHistory(file, lines.filter { it.file == file })
+            }
+        return EditSnapshot(content, cursor.position, cursor.anchor, markers)
+    }
+
+    private fun currentSnapshot(): EditSnapshot = with(currentState) { snapshot(activeDocumentUri, content, cursor) }
+
+    private fun trackBreakpoints(
+        uri: DocumentUri,
+        before: String,
+        after: String,
+        restored: BreakpointHistory? = null,
+    ) {
+        val provider = breakpointModel ?: return
+        val file = uri.toPath() ?: return
+        val history = restored?.takeIf { it.file == file }
+        provider(file, history != null)?.sourceEdited(file, before, after, history)
+    }
 
     private fun undo() {
         val uri = currentState.activeDocumentUri?.value ?: return
         val restored = undoManagers[uri]?.undo(currentSnapshot()) ?: return
-        applyContent(restored.content, newCursor = Cursor(restored.cursor, restored.anchor))
+        applyContent(
+            restored.content,
+            newCursor = Cursor(restored.cursor, restored.anchor),
+            restored = restored.metadata as? BreakpointHistory,
+        )
     }
 
     private fun redo() {
         val uri = currentState.activeDocumentUri?.value ?: return
         val restored = undoManagers[uri]?.redo(currentSnapshot()) ?: return
-        applyContent(restored.content, newCursor = Cursor(restored.cursor, restored.anchor))
+        applyContent(
+            restored.content,
+            newCursor = Cursor(restored.cursor, restored.anchor),
+            restored = restored.metadata as? BreakpointHistory,
+        )
     }
 
     private fun editLines(duplicate: Boolean) {
@@ -2905,7 +2945,7 @@ public class EditorViewModel(
     private fun applyOpenWorkspaceEdit(change: PreparedWorkspaceEdit) {
         val session = change.openSession ?: return
         undoManagerFor(change.uri.value).recordBeforeEdit(
-            before = EditSnapshot(change.originalContent, session.cursor.position, session.cursor.anchor),
+            before = snapshot(change.uri, change.originalContent, session.cursor),
             nowMs = System.currentTimeMillis(),
             coalesce = false,
         )
@@ -2913,6 +2953,7 @@ public class EditorViewModel(
             applyContent(change.updatedContent)
             return
         }
+        trackBreakpoints(change.uri, change.originalContent, change.updatedContent)
         documentSessions[change.uri.value] =
             session.copy(content = change.updatedContent, version = session.version + 1)
         updateState {

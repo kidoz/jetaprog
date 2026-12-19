@@ -856,6 +856,12 @@ public class ProjectSession(
             pluginEditorService = editorService,
             workspacePath = projectPath,
             completionStatistics = completionStatistics,
+            breakpointModel = { file, restoring ->
+                debugger.current.value ?: run {
+                    val saved = debugger.snapshot()?.breakpoints.orEmpty()
+                    if (restoring || saved.any { it.file == file }) debugger.activate() else null
+                }
+            },
         )
     }
 
