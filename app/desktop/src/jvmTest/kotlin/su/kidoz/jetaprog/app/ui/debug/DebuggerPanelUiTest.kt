@@ -85,6 +85,175 @@ class DebuggerPanelUiTest {
         )
 
     @Test
+    fun openQuickEvaluateUsesTheFocusedDotNetRowWithoutExecutingOrExpandingIt() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val local = paused.variables[0].copy(evaluateName = "batch")
+            val missing = paused.variables[2].copy(evaluateName = " ")
+            val root = local.copy(name = "order", evaluateName = null)
+            val child = paused.variables[1].copy(evaluateName = "order.Items[0].size")
+            val tree =
+                WatchView(
+                    "tree",
+                    "order",
+                    root.value,
+                    false,
+                    listOf(root, child),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            val manual = WatchView("manual", "data.Next", "—", false, enabled = false)
+            val state = mutableStateOf(paused.copy(variables = listOf(local, missing), watches = listOf(tree, manual)))
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(
+                        Modifier
+                            .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("open-row"),
+                    ) {
+                        DebugBottomContent(state.value, commands::add, {}, {})
+                    }
+                }
+            }
+            val action = onNodeWithContentDescription("Open in Quick Evaluate", substring = true)
+            action.assertDoesNotExist()
+            state.value = state.value.copy(dotNetSession = true)
+            onNodeWithTag("open-row").saveUiArtifacts("open-row-dark")
+            onNodeWithContentDescription("Open in Quick Evaluate · batch", substring = true).performClick()
+            onNodeWithText("size").requestFocus().performKeyInput {
+                withKeyDown(Key.AltLeft) { pressKey(Key.F8) }
+            }
+            dark.value = false
+            onNodeWithTag("open-row").saveUiArtifacts("open-row-light")
+            onNodeWithContentDescription("Open in Quick Evaluate · data.Next", substring = true).performClick()
+            onNodeWithContentDescription("Evaluate watch data.Next automatically").assertIsOff()
+            onNodeWithText("order").requestFocus().performKeyInput {
+                withKeyDown(Key.AltLeft) { pressKey(Key.F8) }
+            }
+            onNodeWithText("message").requestFocus().performKeyInput {
+                withKeyDown(Key.AltLeft) { pressKey(Key.F8) }
+            }
+            assertEquals(
+                listOf<DebugIntent>(
+                    DebugIntent.OpenQuickEvaluate("batch"),
+                    DebugIntent.OpenQuickEvaluate("order.Items[0].size"),
+                    DebugIntent.OpenQuickEvaluate("data.Next"),
+                    DebugIntent.OpenQuickEvaluate("order"),
+                ),
+                commands,
+            )
+            state.value = state.value.copy(pendingCommand = "Stepping…")
+            action.assertDoesNotExist()
+            state.value = state.value.copy(pendingCommand = null, selectedFrameId = null)
+            action.assertDoesNotExist()
+        }
+
+    @Test
+    fun openingAQuickEvaluateChildPrefillsTheSameDialogUntilExplicitEvaluation() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val root = VarView(8, "items", "{int[1]}", 0, true, true, VarKind.ARRAY)
+            val item = VarView(0, "[0]", "42", 1, false, false, VarKind.NUMBER, evaluateName = "items[0]")
+            val result = mutableStateOf(QuickEvaluation("items", result = root.value, variables = listOf(root, item)))
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.OpenQuickEvaluate) result.value = QuickEvaluation(intent.expression)
+            }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(result.value, dispatch, emptySet()) { error("Unexpected navigation") }
+                }
+            }
+            onNodeWithContentDescription("Open in Quick Evaluate", substring = true).performClick()
+            val field = onNodeWithContentDescription("C# expression")
+            field.assertIsFocused().assertTextEquals("items[0]")
+            onNodeWithText("42").assertDoesNotExist()
+            assertEquals(DebugIntent.OpenQuickEvaluate("items[0]"), commands.single())
+            field.performTextReplacement("items[0] + 1")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.EvaluateExpression("items[0] + 1"), commands.last())
+            assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun historyPreservesDraftOnEscapeAndRecallsWithoutEvaluating() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val history = listOf("count + 1", "data.Next", "missing")
+            val dark = mutableStateOf(true)
+            val result = mutableStateOf(QuickEvaluation("count + 1", result = "42"))
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.OpenQuickEvaluate) result.value = QuickEvaluation(intent.expression)
+            }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(result.value, dispatch, emptySet(), history) { error("Unexpected navigation") }
+                }
+            }
+            val field = onNodeWithContentDescription("C# expression")
+            val button = onNodeWithContentDescription("Expression history")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("Clear History")))
+            val previous = onNodeWithText("data.Next")
+            field.performTextReplacement("draft")
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("count + 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            previous.assertIsFocused()
+            popup.saveUiArtifacts("history-dark")
+            previous.performKeyInput { pressKey(Key.Escape) }
+            field.assertIsFocused().assertTextEquals("draft")
+            assertEquals(emptyList<DebugIntent>(), commands)
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("count + 1").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            field.assertIsFocused().assertTextEquals("count + 1")
+            assertEquals(DebugIntent.OpenQuickEvaluate("count + 1"), commands.single())
+            dark.value = false
+            button.performClick()
+            popup.saveUiArtifacts("history-light")
+            previous.performClick()
+            field.assertIsFocused().assertTextEquals("data.Next")
+            assertEquals(2, commands.size)
+            assertEquals(DebugIntent.OpenQuickEvaluate("data.Next"), commands.last())
+            field.performTextReplacement("data.Next + 1")
+            field.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.EvaluateExpression("data.Next + 1"), commands.last())
+        }
+
+    @Test
+    fun historyButtonAndKeyboardClearKeepTheResultWithoutReevaluation() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val history = mutableStateOf(emptyList<String>())
+            val result = mutableStateOf(QuickEvaluation("count", loading = true))
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent == DebugIntent.ClearEvaluationHistory) history.value = emptyList()
+            }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(
+                        result.value,
+                        dispatch,
+                        emptySet(),
+                        history.value,
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val button = onNodeWithContentDescription("Expression history")
+            history.value = listOf("count", "data.Next")
+            button.assertIsNotEnabled()
+            result.value = QuickEvaluation("count", result = "42")
+            button.assertIsEnabled().requestFocus().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Clear History").performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Clear History").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            button.assertIsNotEnabled()
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
+            onNodeWithText("42").assertIsDisplayed()
+            assertEquals(DebugIntent.ClearEvaluationHistory, commands.single())
+        }
+
+    @Test
     fun quickEvaluateUsesSelectionAndShowsErrorsAndResults() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -278,7 +447,7 @@ class DebuggerPanelUiTest {
                     root.copy(expanded = true),
                     array.copy(expanded = true),
                     VarView(0, "[0]", "20", 2, false, false, VarKind.NUMBER),
-                    VarView(0, "[1]", "22", 2, false, false, VarKind.NUMBER),
+                    VarView(0, "[1]", "22", 2, false, false, VarKind.NUMBER, evaluateName = "data.Values[1]"),
                 )
             onNodeWithText("[0]").assertIsDisplayed()
             onNodeWithText("22").assertIsDisplayed()
@@ -292,6 +461,14 @@ class DebuggerPanelUiTest {
             onNodeWithContentDescription("Copy value of [1]", substring = true).performClick()
             onNodeWithText("22").assertIsDisplayed()
             assertEquals(listOf(array.value, "20", "22"), clipboard.writes)
+            onNodeWithContentDescription("Copy expression data (", substring = true).performClick()
+            onNodeWithContentDescription("Copy expression [0]", substring = true).assertDoesNotExist()
+            onNodeWithText("[0]").requestFocus().performKeyInput {
+                withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } }
+            }
+            onNodeWithContentDescription("Copy expression data.Values[1]", substring = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(array.value, "20", "22", "data", "data.Values[1]"), clipboard.writes)
             assertEquals(2, commands.size)
             onNodeWithText("Values").requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
             assertEquals(3, commands.size)
@@ -750,6 +927,8 @@ class DebuggerPanelUiTest {
             onNodeWithContentDescription("Add message to Watches").assertDoesNotExist()
             onNodeWithContentDescription("Add size to Watches").assertDoesNotExist()
             onNodeWithContentDescription("Add batch.size to Watches").assertDoesNotExist()
+            onNodeWithContentDescription("Add watch options for batch.size").assertDoesNotExist()
+            onNodeWithContentDescription("Add watch options for message").assertDoesNotExist()
             onNodeWithTag("variable-actions").saveUiArtifacts("add-variable-dark")
             val add = onNodeWithContentDescription("Add batch to Watches")
             add.performClick()
@@ -765,9 +944,41 @@ class DebuggerPanelUiTest {
             onNodeWithText("batch.size").assertIsFocused()
             onNodeWithContentDescription("Evaluate watch batch.size automatically").assertIsOff()
             onNodeWithTag("variable-actions").saveUiArtifacts("add-variable-light")
+            val options = onNodeWithContentDescription("Add watch options for batch")
+            options.performClick()
+            onNodeWithText("Add Disabled Watch").performClick()
+            assertEquals(DebugIntent.AddVariableWatch(local, enabled = false), commands.last())
+            val childOptions = onNodeWithContentDescription("Add watch options for queue[0].size")
+            childOptions.requestFocus().performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Add Disabled Watch").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.AddVariableWatch(child, enabled = false), commands.last())
+            options.performClick()
             state.value = state.value.copy(pendingCommand = "Stepping…")
             add.assertIsNotEnabled()
-            assertEquals(2, commands.size)
+            options.assertIsNotEnabled()
+            childOptions.assertIsNotEnabled()
+            onNodeWithText("Add Disabled Watch").assertDoesNotExist()
+            assertEquals(4, commands.size)
+        }
+
+    @Test
+    fun replacingAVariableClosesItsWatchMenuWithoutSavingAnotherExpression() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val item = paused.variables[1].copy(evaluateName = "first.size")
+            val row = mutableStateOf(item)
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DebugBottomContent(paused.copy(variables = listOf(row.value)), commands::add, {}, {})
+                }
+            }
+            onNodeWithContentDescription("Add watch options for first.size").performClick()
+            val disabled = onNodeWithText("Add Disabled Watch")
+            disabled.assertIsDisplayed()
+            row.value = item.copy(evaluateName = "second.size")
+            onNodeWithContentDescription("Add watch options for second.size").assertIsEnabled()
+            disabled.assertDoesNotExist()
+            assertEquals(emptyList(), commands)
         }
 
     @Test
@@ -781,18 +992,23 @@ class DebuggerPanelUiTest {
             val evaluation = QuickEvaluation("items", result = root.value, variables = listOf(root, item))
             setContent {
                 JetaProgTheme(darkTheme = false) {
-                    QuickEvaluateDialog(evaluation, commands::add, watched.value, focused::add)
+                    QuickEvaluateDialog(evaluation, commands::add, watched.value, onFocusWatch = focused::add)
                 }
             }
             onNodeWithContentDescription("Add items to Watches").assertDoesNotExist()
             onNodeWithContentDescription("Add items[0] to Watches").performClick()
             assertEquals(DebugIntent.AddVariableWatch(item), commands.single())
+            val options = onNodeWithContentDescription("Add watch options for items[0]")
+            options.performClick()
+            onNodeWithText("Add Disabled Watch").performClick()
+            assertEquals(DebugIntent.AddVariableWatch(item, enabled = false), commands.last())
             watched.value = setOf("items[0]")
+            options.assertDoesNotExist()
             onNodeWithText("42").assertIsDisplayed()
             onNodeWithContentDescription("Focus existing watch items[0]").performClick()
             assertEquals(listOf("items[0]"), focused)
             assertEquals(DebugIntent.CloseQuickEvaluate, commands.last())
-            assertEquals(2, commands.size)
+            assertEquals(3, commands.size)
         }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -867,6 +1083,74 @@ class DebuggerPanelUiTest {
             }
             waitForIdle()
             assertEquals(listOf(text, "128", "17", batch.value, batch.value), clipboard.writes)
+            assertEquals(emptyList(), commands)
+        }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun copyExpressionUsesTheExactPathAndWorksWithoutAWatchResult() =
+        runComposeUiTest {
+            val clipboard = DebugClipboard(busy = true)
+            val commands = mutableListOf<DebugIntent>()
+            val local =
+                VarView(0, "City", "London", 0, false, false, VarKind.STRING, evaluateName = "customer.Address.City")
+            val group = local.copy(name = "Group", evaluateName = " ")
+            val root = VarView(11, "order", "{Order}", 0, true, true, VarKind.OBJECT)
+            val child = local.copy(depth = 1, value = "Paris", evaluateName = "order.Addresses[0].City")
+            val tree =
+                WatchView(
+                    "tree",
+                    "order",
+                    root.value,
+                    false,
+                    listOf(root, child),
+                    evaluation = WatchEvaluation.COMPLETE,
+                )
+            val manual = WatchView("manual", "data.Next", "—", false, enabled = false)
+            val failed = WatchView("failed", "missing()", "Unknown name", true, evaluation = WatchEvaluation.COMPLETE)
+            val state = paused.copy(variables = listOf(local, group), watches = listOf(tree, manual, failed))
+            val dark = mutableStateOf(true)
+            setContent {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    JetaProgTheme(darkTheme = dark.value) {
+                        Box(
+                            Modifier
+                                .size(Dimensions.dialogSettingsWidth.dp, Dimensions.popupListMaxHeight.dp)
+                                .background(LocalIntelliJColors.current.toolWindowBackground)
+                                .testTag("expressions"),
+                        ) {
+                            DebugBottomContent(state, commands::add, {}, {})
+                        }
+                    }
+                }
+            }
+            onNodeWithTag("expressions").saveUiArtifacts("copy-expression-dark")
+            onNodeWithContentDescription("Copy expression Group", substring = true).assertDoesNotExist()
+            val button = onNodeWithContentDescription("Copy expression customer.Address.City", substring = true)
+            button.performClick()
+            val retry = onNodeWithContentDescription("Clipboard busy. Retry copying expression customer.Address.City")
+            retry.assertIsDisplayed()
+            assertEquals(emptyList(), clipboard.writes)
+            clipboard.busy = false
+            retry.performClick()
+            button.assertIsDisplayed()
+            val property = onNode(hasText("City") and hasText("Paris"))
+            property.requestFocus().performKeyInput {
+                withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } }
+            }
+            property.assertIsFocused()
+            dark.value = false
+            onNodeWithTag("expressions").saveUiArtifacts("copy-expression-light")
+            onNodeWithText("data.Next").requestFocus().performKeyInput {
+                withKeyDown(Key.MetaLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.C) } }
+            }
+            onNodeWithContentDescription("Copy expression missing()", substring = true).performClick()
+            onNodeWithContentDescription("Copy watch value missing()", substring = true).assertIsNotEnabled()
+            onNodeWithContentDescription("Evaluate watch data.Next automatically").assertIsOff()
+            assertEquals(
+                listOf("customer.Address.City", "order.Addresses[0].City", "data.Next", "missing()"),
+                clipboard.writes,
+            )
             assertEquals(emptyList(), commands)
         }
 

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataArray
 import androidx.compose.material.icons.filled.DataObject
@@ -528,8 +529,14 @@ public fun DebugBottomContent(
 ) {
     var localFocusId by remember { mutableStateOf<String?>(null) }
     val watched = remember(state.watches) { state.watches.map { it.expr }.toSet() }
+    val openQuickEvaluate: (String) -> Unit = { dispatch(DebugIntent.OpenQuickEvaluate(it)) }
     val actions =
-        VariableWatchActions(watched, dispatch, state.canRefreshWatches) { expression ->
+        DebugRowActions(
+            watched,
+            dispatch,
+            canAdd = state.canRefreshWatches,
+            openQuickEvaluate = openQuickEvaluate.takeIf { state.canEvaluate },
+        ) { expression ->
             localFocusId = state.watches.firstOrNull { it.expr == expression }?.id
         }
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -752,7 +759,7 @@ private fun VariablesTree(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     compact: Boolean,
-    actions: VariableWatchActions,
+    actions: DebugRowActions,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (!compact) SectionLabel("VARIABLES")
@@ -791,10 +798,11 @@ private fun VariablesTree(
     }
 }
 
-internal class VariableWatchActions(
+internal class DebugRowActions(
     val watched: Set<String>,
     val dispatch: (DebugIntent) -> Unit,
     val canAdd: Boolean = true,
+    val openQuickEvaluate: ((String) -> Unit)?,
     val focus: (String) -> Unit,
 )
 
@@ -802,23 +810,35 @@ internal class VariableWatchActions(
 internal fun VariableList(
     rows: List<VarView>,
     modifier: Modifier,
-    actions: VariableWatchActions,
+    actions: DebugRowActions,
+    rootExpression: String? = null,
     onToggle: (Int) -> Unit,
 ) {
     // Different expanded objects can have identically named primitive children.
     LazyColumn(modifier = modifier) {
-        items(rows) { v -> VariableRow(v, actions, onToggle) }
+        items(rows) { v ->
+            val expression = rootExpression?.takeIf { v.depth == 0 } ?: v.evaluateName
+            VariableRow(v, actions, expression, onToggle)
+        }
     }
 }
 
+private enum class CopyTarget { VALUE, EXPRESSION }
+
+private val quickEvaluateShortcut = KeyboardShortcut(Key.F8, alt = true)
+private val quickEvaluateKeys = quickEvaluateShortcut.toDisplayString(DefaultKeymap.isMac)
 private val copyValueShortcut = KeyboardShortcut(Key.C, ctrl = true)
+private val copyExpressionShortcut = KeyboardShortcut(Key.C, ctrl = true, shift = true)
 private val copyValueKeys = copyValueShortcut.toDisplayString(DefaultKeymap.isMac)
+private val copyExpressionKeys = copyExpressionShortcut.toDisplayString(DefaultKeymap.isMac)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun CopyableValueRow(
+private fun DebugValueRow(
     name: String,
     value: String?,
+    expression: String?,
+    openQuickEvaluate: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     isWatch: Boolean = false,
     trailingActions: @Composable () -> Unit = {},
@@ -827,17 +847,21 @@ private fun CopyableValueRow(
     val colors = LocalIntelliJColors.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    var copyFailed by remember(name, value) { mutableStateOf(false) }
+    var failed by remember(name, value, expression) { mutableStateOf<CopyTarget?>(null) }
 
-    fun copyValue() {
-        if (value == null) return
+    fun copy(target: CopyTarget) {
+        val text =
+            when (target) {
+                CopyTarget.VALUE -> value
+                CopyTarget.EXPRESSION -> expression
+            } ?: return
         scope.launch {
-            copyFailed =
+            failed =
                 try {
-                    clipboard.setClipEntry(ClipEntry(StringSelection(value)))
-                    false
+                    clipboard.setClipEntry(ClipEntry(StringSelection(text)))
+                    null
                 } catch (_: IllegalStateException) {
-                    true
+                    target
                 }
         }
     }
@@ -848,18 +872,33 @@ private fun CopyableValueRow(
                 .fillMaxWidth()
                 .padding(end = Spacing.sm.dp)
                 .onPreviewKeyEvent { event ->
-                    if (value == null || event.type != KeyEventType.KeyDown || !copyValueShortcut.matches(event)) {
-                        return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when {
+                        expression != null && openQuickEvaluate != null && quickEvaluateShortcut.matches(event) -> {
+                            openQuickEvaluate(expression)
+                        }
+
+                        value != null && copyValueShortcut.matches(event) -> {
+                            copy(CopyTarget.VALUE)
+                        }
+
+                        expression != null && copyExpressionShortcut.matches(event) -> {
+                            copy(CopyTarget.EXPRESSION)
+                        }
+
+                        else -> {
+                            return@onPreviewKeyEvent false
+                        }
                     }
-                    copyValue()
                     true
                 },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         content()
+        val copyFailed = failed == CopyTarget.VALUE
         ToolWindowButton(
             if (copyFailed) Icons.Default.Error else Icons.Default.ContentCopy,
-            ::copyValue,
+            { copy(CopyTarget.VALUE) },
             when {
                 copyFailed -> "Clipboard busy. Retry copying $name"
                 isWatch -> "Copy watch value $name ($copyValueKeys)"
@@ -868,6 +907,26 @@ private fun CopyableValueRow(
             enabled = value != null,
             tint = if (copyFailed) colors.error else colors.iconDefault,
         )
+        if (expression != null) {
+            val retry = failed == CopyTarget.EXPRESSION
+            ToolWindowButton(
+                if (retry) Icons.Default.Error else Icons.Default.Code,
+                { copy(CopyTarget.EXPRESSION) },
+                if (retry) {
+                    "Clipboard busy. Retry copying expression $expression"
+                } else {
+                    "Copy expression $expression ($copyExpressionKeys)"
+                },
+                tint = if (retry) colors.error else colors.iconDefault,
+            )
+            if (openQuickEvaluate != null) {
+                ToolWindowButton(
+                    Icons.Default.Functions,
+                    { openQuickEvaluate(expression) },
+                    "Open in Quick Evaluate · $expression ($quickEvaluateKeys)",
+                )
+            }
+        }
         trailingActions()
     }
 }
@@ -875,12 +934,16 @@ private fun CopyableValueRow(
 @Composable
 internal fun VariableRow(
     v: VarView,
-    actions: VariableWatchActions?,
+    actions: DebugRowActions?,
+    copyExpression: String? = v.evaluateName,
     onToggle: (Int) -> Unit,
 ) {
-    CopyableValueRow(
+    DebugValueRow(
         name = v.name,
         value = v.value,
+        expression = copyExpression?.takeIf { it.isNotBlank() },
+        // The Quick Evaluate root is already open. Only adapter expressions can replace it.
+        openQuickEvaluate = actions?.openQuickEvaluate?.takeIf { !v.evaluateName.isNullOrBlank() },
         trailingActions = {
             val expression = v.evaluateName
             if (actions != null && !expression.isNullOrBlank()) {
@@ -891,12 +954,9 @@ internal fun VariableRow(
                         "Focus existing watch $expression",
                     )
                 } else {
-                    ToolWindowButton(
-                        Icons.Default.Add,
-                        { actions.dispatch(DebugIntent.AddVariableWatch(v)) },
-                        "Add $expression to Watches",
-                        enabled = actions.canAdd,
-                    )
+                    WatchAddActions(enabled = actions.canAdd, expression = expression) { enabled ->
+                        actions.dispatch(DebugIntent.AddVariableWatch(v, enabled = enabled))
+                    }
                 }
             }
         },
@@ -1064,7 +1124,7 @@ private fun WatchesPanel(
     state: DebugUiState,
     dispatch: (DebugIntent) -> Unit,
     compact: Boolean,
-    actions: VariableWatchActions,
+    actions: DebugRowActions,
     requestedFocusId: String?,
     onFocusHandled: () -> Unit,
 ) {
@@ -1192,17 +1252,24 @@ private fun DuplicateWatchNotice(onFocus: () -> Unit) {
 @Composable
 private fun WatchAddActions(
     enabled: Boolean,
+    expression: String? = null,
     submit: (Boolean) -> Unit,
 ) {
-    var initialIndex by remember(enabled) { mutableStateOf<Int?>(null) }
+    // A lazy row can be reused for a different expression while the menu is open.
+    var initialIndex by remember(enabled, expression) { mutableStateOf<Int?>(null) }
     var anchorHeight by remember { mutableStateOf(0) }
     Row {
-        ToolWindowButton(Icons.Default.Add, { submit(true) }, "Add watch", enabled = enabled)
+        ToolWindowButton(
+            Icons.Default.Add,
+            { submit(true) },
+            if (expression == null) "Add watch" else "Add $expression to Watches",
+            enabled = enabled,
+        )
         Box(Modifier.onSizeChanged { anchorHeight = it.height }) {
             ToolWindowButton(
                 Icons.Default.ExpandMore,
                 { initialIndex = 0 },
-                "Add watch options",
+                if (expression == null) "Add watch options" else "Add watch options for $expression",
                 enabled = enabled,
                 showTooltip = initialIndex == null,
                 modifier =
@@ -1221,8 +1288,8 @@ private fun WatchAddActions(
             )
             initialIndex?.let { index ->
                 CommandPopup(
-                    alignment = Alignment.BottomEnd,
-                    offset = IntOffset(0, -anchorHeight),
+                    alignment = if (expression == null) Alignment.BottomEnd else Alignment.TopEnd,
+                    offset = IntOffset(0, if (expression == null) -anchorHeight else anchorHeight),
                     entries =
                         listOf(
                             IdeContextMenuItem("Add Enabled Watch", { submit(true) }),
@@ -1246,12 +1313,15 @@ internal fun WatchRow(
     dispatch: (DebugIntent) -> Unit,
     canRefresh: Boolean,
     modifier: Modifier,
+    openQuickEvaluate: ((String) -> Unit)?,
     onEdit: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val root = w.variables.firstOrNull()
-    CopyableValueRow(
+    DebugValueRow(
         name = w.expr,
+        expression = w.expr,
+        openQuickEvaluate = openQuickEvaluate,
         value = w.value.takeIf { w.evaluation == WatchEvaluation.COMPLETE && !w.error },
         modifier = modifier,
         isWatch = true,

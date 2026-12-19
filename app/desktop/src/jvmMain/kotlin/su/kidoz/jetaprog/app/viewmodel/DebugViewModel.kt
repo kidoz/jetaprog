@@ -42,6 +42,8 @@ import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import kotlin.time.Duration.Companion.minutes
 
+private const val EVALUATION_HISTORY_LIMIT = 20
+
 /**
  * Drives the debugger UI from the live [DebugService].
  *
@@ -226,6 +228,10 @@ public class DebugViewModel internal constructor(
                 if (session != null) quickEvaluate(session, intent.expression.trim())
             }
 
+            DebugIntent.ClearEvaluationHistory -> {
+                _state.update { it.copy(evaluationHistory = emptyList()) }
+            }
+
             DebugIntent.CloseQuickEvaluate -> {
                 setEvaluation(null)
             }
@@ -240,7 +246,7 @@ public class DebugViewModel internal constructor(
                             snapshot.watches.any { row in it.variables }
                     )
                 ) {
-                    saveWatch(expression, source = row)
+                    saveWatch(expression, initiallyEnabled = intent.enabled, source = row)
                 }
             }
 
@@ -359,6 +365,7 @@ public class DebugViewModel internal constructor(
                 variableValues = emptyMap(),
                 variableTypes = emptyMap(),
                 quickEvaluation = null,
+                evaluationHistory = emptyList(),
                 stoppedAt = null,
                 commandError = null,
                 pendingCommand = null,
@@ -483,6 +490,7 @@ public class DebugViewModel internal constructor(
                     },
                 watches = if (changed) previous.resetWatches(selected != null) else previous.watches,
                 quickEvaluation = if (changed) null else previous.quickEvaluation,
+                evaluationHistory = if (status == DebugStatus.TERMINATED) emptyList() else previous.evaluationHistory,
                 pendingCommand = if (changed) null else previous.pendingCommand,
                 commandError = if (changed) null else previous.commandError,
             )
@@ -537,7 +545,12 @@ public class DebugViewModel internal constructor(
             return
         }
         val pending = QuickEvaluation(expression, loading = true)
-        setEvaluation(pending)
+        // Remember only requests sent to the adapter, including attempts the user may want to correct.
+        evaluationTree = null
+        _state.update { current ->
+            val recent = listOf(expression) + (current.evaluationHistory - expression)
+            current.copy(quickEvaluation = pending, evaluationHistory = recent.take(EVALUATION_HISTORY_LIMIT))
+        }
         val response = session.quickEvaluate(expression, frame)
         if (active !== session || inspection != session.inspectionId || state.value.quickEvaluation !== pending) return
         val body =
@@ -575,10 +588,11 @@ public class DebugViewModel internal constructor(
                 source == null && enabled && it.expression == trimmed && snapshot.canEvaluate &&
                     active?.inspectionId == inspectionId
             }
-        val value = source?.value ?: evaluation?.result ?: evaluation?.error
+        val cachedVariable = source?.takeIf { enabled }
+        val value = cachedVariable?.value ?: evaluation?.result ?: evaluation?.error
         val variables =
             when {
-                source?.expandable == true -> DebugVariables(source, trimmed)
+                cachedVariable?.expandable == true -> DebugVariables(cachedVariable, trimmed)
                 evaluation?.result != null -> evaluationTree?.collapsedCopy()
                 else -> null
             }

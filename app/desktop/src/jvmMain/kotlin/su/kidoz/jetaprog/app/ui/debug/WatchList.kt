@@ -79,7 +79,7 @@ internal fun WatchList(
     dispatch: (DebugIntent) -> Unit,
     modifier: Modifier,
     canRefresh: Boolean,
-    actions: VariableWatchActions? = null,
+    actions: DebugRowActions? = null,
     focusId: String? = null,
     onFocusHandled: () -> Unit = {},
 ) {
@@ -163,7 +163,13 @@ internal fun WatchList(
                                 onFocusHandled()
                             }
                         }
-                        WatchRow(watch, dispatch, canRefresh, Modifier.focusRequester(focus)) { editingId = watch.id }
+                        WatchRow(
+                            watch,
+                            dispatch,
+                            canRefresh,
+                            Modifier.focusRequester(focus),
+                            actions?.openQuickEvaluate,
+                        ) { editingId = watch.id }
                     }
                 }
             }

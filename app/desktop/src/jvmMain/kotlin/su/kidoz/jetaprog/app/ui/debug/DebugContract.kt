@@ -211,6 +211,8 @@ public data class DebugUiState(
     val variableTypes: Map<String, String> = emptyMap(),
     /** Open Quick Evaluate dialog, or null when closed. */
     val quickEvaluation: QuickEvaluation? = null,
+    /** Explicitly submitted expressions, most recent first, for this debug session only. */
+    val evaluationHistory: List<String> = emptyList(),
 ) {
     /** Whether the adapter has a paused frame for on-demand watch evaluation. */
     public val canRefreshWatches: Boolean
@@ -271,12 +273,16 @@ public sealed interface DebugIntent {
         val reference: Int,
     ) : DebugIntent
 
+    /** Forget the session's expressions without closing Quick Evaluate or changing its result. */
+    public data object ClearEvaluationHistory : DebugIntent
+
     /** Close Quick Evaluate and discard any pending reply. */
     public data object CloseQuickEvaluate : DebugIntent
 
-    /** Watch a visible variable using the adapter's expression and current value. */
+    /** Save the adapter expression for [variable]. Only an [enabled] watch reuses the current value. */
     public data class AddVariableWatch(
         val variable: VarView,
+        val enabled: Boolean = true,
     ) : DebugIntent
 
     /** Save [expr] with automatic evaluation controlled by [enabled] from the first frame. */

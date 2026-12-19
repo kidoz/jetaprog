@@ -181,18 +181,46 @@ use the right and left arrow keys to expand and collapse it. The debugger
 adapter determines which members appear. For example, netcoredbg can show a
 `List<T>` with `Count` and an expandable backing array named `_items`.
 
+Open **Expression history** in the input field or press **Alt+Down**
+(**⌥↓** on macOS). Choose an expression with the arrow keys and **Enter**
+or click it to put it back in the field for editing. Press **Escape** to keep
+your draft. Recalling an expression does not run it.
+
+History keeps the 20 most recent distinct submissions, including failed
+attempts, in memory for the current debug session. **Clear History** removes
+the list and leaves the current input and result intact.
+
+While paused in a .NET frame, click **Open in Quick Evaluate** (Σ) beside
+a variable or saved watch, or focus the row and press **Alt+F8** (**⌥F8**
+on macOS). You can also choose a child in Quick Evaluate to replace the
+current expression. Variable rows need an expression from the debugger.
+Opening the dialog fills in the expression without running it or changing
+the watch’s enabled state. Press **Enter** or **Evaluate** when ready.
+
 When the debugger provides a watch expression, use **+** beside the row in
 Variables, an expanded watch or Quick Evaluate. The tooltip shows the exact
 expression, such as `customer.Address.City` or `items[0]`. The new watch
 uses the current value without running the expression again. It evaluates
-automatically on later stops and frame changes. If the expression is already
-saved, the eye button focuses that watch and preserves its enabled state.
+automatically on later stops and frame changes.
+
+For manual evaluation, open the arrow beside **+** on that row and choose
+**Add Disabled Watch**. The watch starts without a value. Click **Refresh**
+to evaluate it once. The original row and its expanded children stay intact.
+If the expression is already saved, the eye button focuses that watch and
+preserves its enabled state.
 
 Use **Copy Value** beside a variable, parameter, property or array element
 in Variables, Watches or Quick Evaluate. You can also focus the row and
 press **Ctrl+C** (**⌘C** on macOS). This copies the full value the debugger
 already returned, including line breaks, without expanding the row or
 running the expression again.
+
+Choose **Copy Expression** (`<>`) or focus the row and press **Ctrl+Shift+C**
+(**⌘⇧C** on macOS) to copy the full expression, such as `customer.Address.City`
+or `items[0]`. Variable rows offer this action when the debugger supplies an
+expression. You can also copy the expression from a Quick Evaluate tree root
+or a saved watch, even when the watch is disabled or its evaluation failed.
+Copying never runs the expression.
 
 Expanding a row requests its children without evaluating the original
 expression again. Explicit evaluations and property getters can run code.

@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.debug
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -8,9 +9,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,16 +27,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -44,6 +60,7 @@ internal fun QuickEvaluateDialog(
     evaluation: QuickEvaluation,
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String>,
+    history: List<String> = emptyList(),
     onFocusWatch: (String) -> Unit,
 ) {
     IntelliJDialog(
@@ -51,7 +68,7 @@ internal fun QuickEvaluateDialog(
         minWidth = Dimensions.dialogMinWidth.dp,
         maxWidth = Dimensions.dialogNewProjectWidth.dp,
     ) {
-        QuickEvaluateContent(evaluation, dispatch, watchedExpressions, onFocusWatch)
+        QuickEvaluateContent(evaluation, dispatch, watchedExpressions, history, onFocusWatch)
     }
 }
 
@@ -60,6 +77,7 @@ internal fun QuickEvaluateContent(
     evaluation: QuickEvaluation,
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String> = emptySet(),
+    history: List<String> = emptyList(),
     onFocusWatch: (String) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -70,28 +88,28 @@ internal fun QuickEvaluateContent(
     val evaluate: () -> Unit = {
         if (ready) dispatch(DebugIntent.EvaluateExpression(expression))
     }
+    val prefill: (String) -> Unit = { next ->
+        input = next
+        focus.requestFocus()
+        dispatch(DebugIntent.OpenQuickEvaluate(next))
+    }
     val actions =
-        VariableWatchActions(watchedExpressions, dispatch) { existing ->
+        DebugRowActions(watchedExpressions, dispatch, openQuickEvaluate = prefill) { existing ->
             dispatch(DebugIntent.CloseQuickEvaluate)
             onFocusWatch(existing)
         }
     LaunchedEffect(focus) { focus.requestFocus() }
     Column(Modifier.fillMaxWidth().padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         Text("Quick Evaluate", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-        IntelliJTextField(
-            value = input,
+        QuickEvaluateInput(
+            input = input,
             onValueChange = { input = it },
-            label = "C# expression",
-            placeholder = "e.g. count + 1",
-            inputModifier =
-                Modifier.focusRequester(focus).onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-                        evaluate()
-                        true
-                    } else {
-                        false
-                    }
-                },
+            focus = focus,
+            history = history,
+            loading = evaluation.loading,
+            evaluate = evaluate,
+            recall = prefill,
+            clear = { dispatch(DebugIntent.ClearEvaluationHistory) },
         )
         if (evaluation.loading) {
             Text("Evaluating…", color = colors.textSecondary)
@@ -131,10 +149,75 @@ internal fun QuickEvaluateContent(
     }
 }
 
+private val historyShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
+
+@Composable
+private fun QuickEvaluateInput(
+    input: String,
+    onValueChange: (String) -> Unit,
+    focus: FocusRequester,
+    history: List<String>,
+    loading: Boolean,
+    evaluate: () -> Unit,
+    recall: (String) -> Unit,
+    clear: () -> Unit,
+) {
+    val available = history.isNotEmpty() && !loading
+    var expanded by remember(available) { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    Box(Modifier.onSizeChanged { size = it }) {
+        IntelliJTextField(
+            value = input,
+            onValueChange = onValueChange,
+            label = "C# expression",
+            placeholder = "e.g. count + 1",
+            inputModifier =
+                Modifier
+                    .focusRequester(focus)
+                    .onFocusChanged { fieldFocused = it.isFocused }
+                    .onPreviewKeyEvent { event ->
+                        if (!fieldFocused || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            available && historyShortcut.matches(event) -> expanded = true
+                            event.key == Key.Enter || event.key == Key.NumPadEnter -> evaluate()
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        true
+                    },
+            trailingContent = {
+                ToolWindowButton(
+                    Icons.Default.History,
+                    { expanded = true },
+                    "Expression history",
+                    enabled = available,
+                    showTooltip = !expanded,
+                    tooltipText = "Expression history (${historyShortcut.toDisplayString(DefaultKeymap.isMac)})",
+                    modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                )
+            },
+        )
+        if (expanded) {
+            CommandPopup(
+                offset = IntOffset(0, size.height),
+                modifier = Modifier.width(with(LocalDensity.current) { size.width.toDp() }),
+                entries =
+                    history.map { expression -> IdeContextMenuItem(expression, { recall(expression) }) } +
+                        IdeContextMenuItem("Clear History", clear, startsGroup = true),
+                initialIndex = 0,
+                onDismiss = {
+                    expanded = false
+                    focus.requestFocus()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun QuickEvaluateResult(
     evaluation: QuickEvaluation,
-    actions: VariableWatchActions,
+    actions: DebugRowActions,
 ) {
     val value = evaluation.error ?: evaluation.result ?: return
     val colors = LocalIntelliJColors.current
@@ -148,7 +231,7 @@ private fun QuickEvaluateResult(
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
         Text(title, color = colors.textSecondary)
         if (evaluation.variables.isNotEmpty()) {
-            VariableList(evaluation.variables, bounds, actions) {
+            VariableList(evaluation.variables, bounds, actions, rootExpression = evaluation.expression) {
                 actions.dispatch(DebugIntent.ToggleEvaluationVariable(it))
             }
         } else {

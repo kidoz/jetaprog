@@ -2663,7 +2663,13 @@ private fun MainScreenContent(
         )
 
         debugState.quickEvaluation?.let { evaluation ->
-            QuickEvaluateDialog(evaluation, dispatchDebug, watchedExpressions, focusWatch)
+            QuickEvaluateDialog(
+                evaluation,
+                dispatchDebug,
+                watchedExpressions,
+                history = debugState.evaluationHistory,
+                onFocusWatch = focusWatch,
+            )
         }
 
         if (showBreakpointsDialog) {
