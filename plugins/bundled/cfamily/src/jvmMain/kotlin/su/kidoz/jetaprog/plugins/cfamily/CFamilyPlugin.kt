@@ -1,19 +1,23 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.support.formatters.formatters
+import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
 /**
  * Shared activation logic for the C and C++ plugins.
  *
- * Both languages are served by one clangd process and one build system integration, so
+ * Both languages share one clangd process per project and a build integration, so
  * everything except the language identity lives here. [CPlugin] and [CppPlugin] stay
  * separate so a project can enable either on its own.
  *
@@ -24,6 +28,7 @@ private val logger = KotlinLogging.logger {}
  * @property cStandard C standard applied to CMake configuration and generated clangd config.
  * @property cppStandard C++ standard applied to CMake configuration and generated clangd config.
  * @property clangdExecutable Path or name of the clangd binary.
+ * @property clangdHost Optional session manager for separate project servers.
  * @property clangFormatExecutable Path or name of the clang-format binary.
  */
 public abstract class CFamilyPlugin(
@@ -36,10 +41,11 @@ public abstract class CFamilyPlugin(
     protected val cppStandard: CppStandard = CppStandard.LATEST,
     protected val clangdExecutable: String = ClangdOptions.DEFAULT_EXECUTABLE,
     protected val clangFormatExecutable: String = "clang-format",
+    private val clangdHost: ClangdHost? = null,
 ) : BasePlugin(manifest) {
     private val processExecutor = JvmProcessExecutor()
 
-    private var workspacePath: String? = null
+    private var standaloneRunning = false
 
     /**
      * Build system integration for this workspace, available after activation.
@@ -50,14 +56,13 @@ public abstract class CFamilyPlugin(
     /**
      * Whether clangd is running for this workspace.
      */
-    public var isLanguageServerRunning: Boolean = false
-        private set
+    public val isLanguageServerRunning: Boolean
+        get() = clangdHost?.isRunning(languageId) ?: standaloneRunning
 
     override suspend fun onActivate() {
         logger.info { "Activating ${manifest.name}" }
 
         val root = context.workspace.rootPath ?: return
-        workspacePath = root
 
         context.languages
             .registerLanguage(
@@ -68,17 +73,7 @@ public abstract class CFamilyPlugin(
                 ),
             ).also { context.subscriptions.add(it) }
 
-        val support =
-            CFamilyBuildSupport.detect(
-                workspace = context.workspace,
-                workspacePath = root,
-                processExecutor = processExecutor,
-                cStandard = cStandard,
-                cppStandard = cppStandard,
-            )
-        buildSupport = support
-        logger.info { "Detected ${support.kind} build system at $root" }
-
+        buildSupport = detect(root)
         context.subscriptions.add(
             context.formatters.register(
                 ClangFormatFormatter(
@@ -89,80 +84,103 @@ public abstract class CFamilyPlugin(
             ),
         )
 
-        isLanguageServerRunning =
-            ClangdCoordinator.acquire(
-                context = context,
-                workspacePath = root,
-                pluginId = manifest.id,
-                options =
-                    ClangdOptions(
-                        executable = clangdExecutable,
-                        compileCommandsDir = support.compileCommandsDirectory(),
-                        sysroot = ClangdOptions.detectMacosSysroot(),
-                    ),
-            )
-        if (!isLanguageServerRunning) {
-            logger.info { "clangd is not available; install it via LLVM or your distribution's clang tools" }
+        registerCommands()
+        if (clangdHost != null) {
+            clangdHost.attach(languageId)
+        } else if (context.editor.activeEditor
+                ?.document
+                ?.languageId == languageId
+        ) {
+            standaloneRunning =
+                ClangdCoordinator.acquire(
+                    context = context,
+                    workspacePath = root,
+                    pluginId = manifest.id,
+                    options =
+                        ClangdOptions(
+                            executable = clangdExecutable,
+                            compileCommandsDir = buildSupport?.compileCommandsDirectory(),
+                            sysroot = ClangdOptions.detectMacosSysroot(),
+                        ),
+                )
         }
-
-        registerCommands(support)
-
-        logger.info { "${manifest.name} activated" }
     }
 
-    private fun registerCommands(support: CFamilyBuildSupport) {
-        val root = workspacePath ?: return
+    private suspend fun detect(root: String): CFamilyBuildSupport =
+        CFamilyBuildSupport.detect(context.workspace, root, processExecutor, cStandard, cppStandard)
 
-        register("$commandPrefix.configure") {
-            logger.info { "Configuring ${support.kind} project" }
-            support.configure()
+    private suspend fun commandRoot(): String? {
+        val base = context.workspace.rootPath ?: return null
+        val uri =
+            context.editor.activeEditor
+                ?.document
+                ?.uri ?: return base
+        val file = File(uri.value.filePath())
+        if (!isProjectFile(file)) return base
+        val folder = File(base).absoluteFile.normalize()
+        if (!file.absoluteFile
+                .normalize()
+                .toPath()
+                .startsWith(folder.toPath())
+        ) {
+            return null
         }
+        return withContext(Dispatchers.IO) { CFamilyProject.resolve(base, file.path).root }
+    }
 
-        register("$commandPrefix.build") { args ->
-            val targets = args.filterIsInstance<String>().filter { !it.startsWith("-") }
-            logger.info { "Building targets: ${targets.ifEmpty { listOf("<default>") }}" }
-            support.build(targets)
+    private fun isProjectFile(file: File): Boolean {
+        val extension = ".${file.extension.lowercase()}"
+        return file.name in CFamilyProject.markers ||
+            extension in CFamilyFiles.C_EXTENSIONS || extension in CFamilyFiles.C_HEADER_EXTENSIONS ||
+            extension in CFamilyFiles.CPP_EXTENSIONS || extension in CFamilyFiles.CPP_HEADER_EXTENSIONS
+    }
+
+    private fun registerCommands() {
+        register("$commandPrefix.configure") { support, _ -> support.configure() }
+        register("$commandPrefix.build") { support, args ->
+            support.build(args.filterIsInstance<String>().filter { !it.startsWith("-") })
         }
-
-        register("$commandPrefix.test") { args ->
-            val filter = args.filterIsInstance<String>().firstOrNull { !it.startsWith("-") }
-            logger.info { "Running tests: ${filter ?: "all"}" }
-            support.test(filter)
+        register("$commandPrefix.test") { support, args ->
+            support.test(args.filterIsInstance<String>().firstOrNull { !it.startsWith("-") })
         }
-
-        register("$commandPrefix.clean") {
-            logger.info { "Cleaning build outputs" }
-            support.clean()
-        }
-
-        register("$commandPrefix.install") { args ->
-            val prefix =
-                args
-                    .filterIsInstance<String>()
-                    .firstOrNull { it.startsWith("--prefix=") }
-                    ?.substringAfter("=")
-            logger.info { "Installing${prefix?.let { " to $it" } ?: ""}" }
+        register("$commandPrefix.clean") { support, _ -> support.clean() }
+        register("$commandPrefix.install") { support, args ->
+            val prefix = args.filterIsInstance<String>().firstOrNull { it.startsWith("--prefix=") }?.substringAfter("=")
             support.install(prefix)
         }
-
-        register("$commandPrefix.writeClangdConfig") {
-            writeClangdConfig(root, cStandard, cppStandard)
-        }
+        context.commands
+            .registerCommand("$commandPrefix.writeClangdConfig") {
+                val root = commandRoot() ?: return@registerCommand OUTSIDE_PROJECT
+                withContext(Dispatchers.IO) { writeClangdConfig(root, cStandard, cppStandard) }
+            }.also { context.subscriptions.add(it) }
     }
 
     private fun register(
         id: String,
-        handler: suspend (args: List<Any?>) -> Any?,
+        handler: suspend (CFamilyBuildSupport, List<Any?>) -> String,
     ) {
-        context.commands.registerCommand(id, handler).also { context.subscriptions.add(it) }
+        context.commands
+            .registerCommand(id) { args ->
+                val root = commandRoot() ?: return@registerCommand OUTSIDE_PROJECT
+                val support = detect(root)
+                buildSupport = support
+                val result = handler(support, args)
+                // Generated build directories are excluded from the workspace watcher.
+                clangdHost?.refresh()
+                result
+            }.also { context.subscriptions.add(it) }
     }
 
     override suspend fun onDeactivate() {
         logger.info { "Deactivating ${manifest.name}" }
         buildSupport?.cancel()
         buildSupport = null
-        ClangdCoordinator.release(context.languages, manifest.id)
-        workspacePath = null
-        isLanguageServerRunning = false
+        clangdHost?.detach(languageId)
+        if (standaloneRunning) ClangdCoordinator.release(context.languages, manifest.id)
+        standaloneRunning = false
+    }
+
+    private companion object {
+        const val OUTSIDE_PROJECT = "Select a C or C++ file in the open project."
     }
 }

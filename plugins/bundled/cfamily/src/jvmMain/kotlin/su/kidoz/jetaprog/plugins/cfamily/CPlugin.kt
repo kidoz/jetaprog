@@ -16,10 +16,13 @@ import su.kidoz.jetaprog.plugins.api.PluginManifest
  * - C23 syntax highlighting via [su.kidoz.jetaprog.editor.syntax.c.CLexer]
  *
  * @param cStandard The C standard to configure builds and generated clangd config with.
+ * @param clangdHost Optional session manager for project-specific clangd processes.
  */
 public class CPlugin(
     cStandard: CStandard = CStandard.LATEST,
+    clangdHost: ClangdHost? = null,
 ) : CFamilyPlugin(
+        clangdHost = clangdHost,
         manifest = descriptor(),
         languageId = LanguageId.C,
         commandPrefix = "c",
@@ -35,13 +38,7 @@ public class CPlugin(
                 name = "C Language Support",
                 version = "1.0.0",
                 description = "C23 language support with clangd, clang-format and CMake/Meson integration",
-                activationEvents =
-                    listOf(
-                        "onLanguage:c",
-                        "workspaceContains:CMakeLists.txt",
-                        "workspaceContains:meson.build",
-                        "workspaceContains:compile_commands.json",
-                    ),
+                activationEvents = listOf("onLanguage:c"),
                 contributes =
                     Contributions(
                         languages =

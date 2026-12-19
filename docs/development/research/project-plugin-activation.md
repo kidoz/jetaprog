@@ -63,10 +63,10 @@ Opening or restoring a JavaScript or TypeScript source tab activates the
 plugin. This includes JSX, TSX, CommonJS and ECMAScript modules.
 
 [ProjectLanguageServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ProjectLanguageServers.kt)
-manages Python, frontend and Rust servers. It tracks open files by owning root,
+manages Python, frontend, Rust, Go and clangd servers. It tracks open files by project,
 routes unsaved buffers and starts an independent idle timer when the last
 source tab for a root closes. The **Plugins and Python tools** timeout in
-**Settings → Performance** applies to all three. **Settings → Plugins** shows the
+**Settings → Performance** applies to all of them. **Settings → Plugins** shows the
 project path, PID and available CPU time for each server.
 
 For each open frontend source, JetaProg walks up to the nearest directory
@@ -313,6 +313,7 @@ Run these optional tasks separately from other builds for less timing noise.
 ./gradlew :app:desktop:frontendServerTest --console=plain
 ./gradlew :app:desktop:rustServerTest --console=plain
 ./gradlew :app:desktop:goServerTest --console=plain
+./gradlew :app:desktop:clangdTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -366,6 +367,14 @@ set `GOBIN` or `GOPATH` for the isolated test home. It runs `go list` and
 and changes workspace membership with the source files still open. The
 `GO_SERVER` log shows process sharing, release, restart and shutdown.
 
+[ClangdLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/ClangdLiveTest.kt)
+requires CMake, Meson, Ninja, C and C++ compilers, `clangd` and `clang-format`.
+It configures a CMake project before any source opens, then configures a
+second project with Meson while its source is open. Symbols guarded by
+project-specific compiler definitions verify database selection. The test
+also checks formatting, disabling and re-enabling C, and independent process
+lifetimes using the `CLANGD_SERVER` log. All six tasks run separately from
+routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 
@@ -500,10 +509,8 @@ Detection should neither execute project code nor grant permission to run it.
    and runtime one source of manifest data. Replace the palette's
    `getPlugin(id)?.manifest` lookup with descriptor access. Store a per-session
    factory alongside each manifest and call it only after policy and dependency
-   checks. Keep [BuiltinLanguageDefinitions](../../../editor/core/src/commonMain/kotlin/su/kidoz/jetaprog/editor/language/BuiltinLanguageDefinitions.kt) available before activation. Apply
-   this pattern next to broad triggers such as `meson.build` matching C, C++ and
-   Vala, or `build.gradle.kts` matching Spring and Kotlin Multiplatform. Check the
-   actual project model before activating framework dependencies.
+   checks. Keep [BuiltinLanguageDefinitions](../../../editor/core/src/commonMain/kotlin/su/kidoz/jetaprog/editor/language/BuiltinLanguageDefinitions.kt) available before activation. C and C++ now activate on source demand.
+   Check the actual project model before activating framework dependencies.
 3. **Make activation repeatable.** Let the manager own the transition
    `Pending → Activating → Active → Deactivating → Pending`. Concurrent requests
    for one plugin await the same result. Avoid holding the manager-wide mutex

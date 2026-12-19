@@ -17,10 +17,13 @@ import su.kidoz.jetaprog.plugins.api.PluginManifest
  *   modules, coroutines, contracts and the reflection operators
  *
  * @param cppStandard The C++ standard to configure builds and generated clangd config with.
+ * @param clangdHost Optional session manager for project-specific clangd processes.
  */
 public class CppPlugin(
     cppStandard: CppStandard = CppStandard.LATEST,
+    clangdHost: ClangdHost? = null,
 ) : CFamilyPlugin(
+        clangdHost = clangdHost,
         manifest = descriptor(),
         languageId = LanguageId.CPP,
         commandPrefix = "cpp",
@@ -36,13 +39,7 @@ public class CppPlugin(
                 name = "C++ Language Support",
                 version = "1.0.0",
                 description = "C++26 language support with clangd, clang-format and CMake/Meson integration",
-                activationEvents =
-                    listOf(
-                        "onLanguage:cpp",
-                        "workspaceContains:CMakeLists.txt",
-                        "workspaceContains:meson.build",
-                        "workspaceContains:compile_commands.json",
-                    ),
+                activationEvents = listOf("onLanguage:cpp"),
                 contributes =
                     Contributions(
                         languages =

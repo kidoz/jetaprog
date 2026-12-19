@@ -64,19 +64,7 @@ public class CFamilyBuildSupport private constructor(
      * Absolute path of the directory containing `compile_commands.json`, or null when the
      * compilation database has not been generated yet.
      */
-    public fun compileCommandsDirectory(): String? {
-        cmake?.let { pair ->
-            pair.runner.compileCommandsDirectory(pair.project)?.let { return it }
-        }
-        meson?.let { pair ->
-            val buildDir =
-                File(pair.project.buildDir).takeIf { it.isAbsolute }
-                    ?: File(pair.project.rootPath, pair.project.buildDir)
-            if (File(buildDir, CFamilyFiles.COMPILE_COMMANDS).isFile) return buildDir.absolutePath
-        }
-        // A database committed to, or generated at, the workspace root.
-        return workspacePath.takeIf { File(it, CFamilyFiles.COMPILE_COMMANDS).isFile }
-    }
+    public fun compileCommandsDirectory(): String? = CFamilyProject.databaseDirectory(File(workspacePath))
 
     /**
      * Configures the build directory, generating the compilation database.

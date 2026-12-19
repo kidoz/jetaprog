@@ -22,6 +22,8 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageService
+import su.kidoz.jetaprog.plugins.cfamily.CPlugin
+import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
@@ -291,6 +293,16 @@ class ProjectPluginsTest {
                 root.resolve("tools/go.work").createNewFile()
                 root.resolve("tools/go.mod").createNewFile()
                 root.resolve("tools/main.go").createNewFile()
+                for (name in listOf(
+                    "CMakeLists.txt",
+                    "meson.build",
+                    "compile_commands.json",
+                    "lib.c",
+                    "app.cpp",
+                    "lib.h",
+                )) {
+                    root.resolve("tools/$name").createNewFile()
+                }
                 root.resolve("tools/package.json").createNewFile()
                 root.resolve("tools/tsconfig.json").createNewFile()
                 root.resolve("tools/index.tsx").createNewFile()
@@ -303,6 +315,8 @@ class ProjectPluginsTest {
                             DotNetPlugin.descriptor(),
                             RustPlugin.descriptor(),
                             GoPlugin.descriptor(),
+                            CPlugin.descriptor(),
+                            CppPlugin.descriptor(),
                             PythonPlugin.descriptor(),
                             JavaScriptTypeScriptPlugin.descriptor(),
                         ),

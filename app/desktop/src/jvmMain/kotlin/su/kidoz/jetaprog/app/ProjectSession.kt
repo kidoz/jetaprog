@@ -85,6 +85,7 @@ import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
 import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
+import su.kidoz.jetaprog.app.plugin.ClangdServers
 import su.kidoz.jetaprog.app.plugin.PYTHON_ID
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.plugin.ProjectFeatures
@@ -181,6 +182,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
@@ -728,8 +730,8 @@ public class ProjectSession(
                 )
             },
             BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
-            BundledPlugin(CPlugin.descriptor()) { CPlugin() },
-            BundledPlugin(CppPlugin.descriptor()) { CppPlugin() },
+            BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers) },
+            BundledPlugin(CppPlugin.descriptor()) { CppPlugin(clangdHost = clangdServers) },
             BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(dotNetTools) { dotNet.state.value } },
             BundledPlugin(EntityFrameworkPlugin.descriptor()) {
                 EntityFrameworkPlugin(dotNetTools) { dotNet.state.value.project(projectPath) }
@@ -1006,6 +1008,10 @@ public class ProjectSession(
 
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
+
+    private val clangdServers: ClangdServers by lazy {
+        ClangdServers(sessionScope, projectPath, languageRegistry, projectPlugins.idleMillis)
+    }
 
     private val goServers: ProjectLanguageServers<GoRoots> by lazy {
         goServers(projectPath, languageRegistry, projectPlugins.idleMillis)
@@ -1456,6 +1462,12 @@ public class ProjectSession(
             val changed = File(event.path)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
+            }
+            if (changed.name in CFamilyProject.markers &&
+                languageRegistry.openDocuments.value.values
+                    .any { it == "c" || it == "cpp" }
+            ) {
+                clangdServers.refresh()
             }
             if ((changed.name == "go.mod" || changed.name == "go.work") &&
                 "go" in languageRegistry.openDocuments.value.values

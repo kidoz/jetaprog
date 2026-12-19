@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -92,11 +93,12 @@ public class ClangFormatFormatter(
         ranges: List<Pair<Int, Int>>,
     ): String? =
         try {
+            val file = assumedFile(options)
             val command =
                 buildList {
                     add(clangFormatPath)
-                    add("--assume-filename=${assumedFileName()}")
-                    add(styleArgument(options))
+                    add("--assume-filename=${file.path}")
+                    add(styleArgument(options, file))
                     add("--fallback-style=$FALLBACK_STYLE")
                     ranges.forEach { (offset, length) ->
                         add("--offset=$offset")
@@ -106,8 +108,9 @@ public class ClangFormatFormatter(
 
             val process =
                 ProcessBuilder(command)
-                    .directory(File(workspacePath).takeIf { it.isDirectory })
-                    .start()
+                    .directory(
+                        file.parentFile.takeIf { it.isDirectory } ?: File(workspacePath).takeIf { it.isDirectory },
+                    ).start()
 
             // Feed stdin from a separate thread: clang-format streams its result while
             // reading, so writing and reading on one thread deadlocks on large files.
@@ -149,20 +152,24 @@ public class ClangFormatFormatter(
      * the source. Otherwise the editor's indentation settings are passed inline —
      * `--fallback-style` only accepts a named style, not inline YAML.
      */
-    private fun styleArgument(options: FormattingOptions): String =
-        if (hasProjectStyleFile()) "--style=file" else "--style=${inlineStyle(options)}"
+    private fun styleArgument(
+        options: FormattingOptions,
+        file: File,
+    ): String = if (hasProjectStyleFile(file)) "--style=file" else "--style=${inlineStyle(options)}"
 
-    private fun hasProjectStyleFile(): Boolean =
-        generateSequence(File(workspacePath).absoluteFile) { it.parentFile }
+    private fun hasProjectStyleFile(file: File): Boolean =
+        generateSequence(file.parentFile) { it.parentFile }
             .any { dir -> File(dir, ".clang-format").isFile || File(dir, "_clang-format").isFile }
 
     /**
      * A filename inside the workspace with an extension matching [languageId], so that
      * clang-format selects the right language and locates the project's `.clang-format`.
      */
-    private fun assumedFileName(): String {
+    private fun assumedFile(options: FormattingOptions): File {
+        val path = options.documentUri?.filePath()
+        if (path != null && File(path).isAbsolute) return File(path)
         val extension = if (languageId == LanguageId.C) "c" else "cpp"
-        return File(workspacePath, "jetaprog-format-probe.$extension").absolutePath
+        return File(workspacePath, "jetaprog-format-probe.$extension").absoluteFile
     }
 
     /**

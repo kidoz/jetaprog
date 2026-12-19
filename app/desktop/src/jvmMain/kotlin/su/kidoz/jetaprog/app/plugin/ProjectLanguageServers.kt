@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -36,6 +35,7 @@ internal class ProjectLanguageServers<T : Any>(
     private val configurations: (T) -> List<LspServerConfig>,
     // Several packages can share a server but require separate ownership lookups.
     private val lookupKey: (T) -> String = rootOf,
+    private val enabledLanguages: StateFlow<Set<String>> = MutableStateFlow(languages.toSet()),
 ) {
     private class Instance(
         val configurations: List<LspServerConfig>,
@@ -53,12 +53,15 @@ internal class ProjectLanguageServers<T : Any>(
 
     fun owner(path: String): T? = documents[fileUri(path)]
 
-    private fun relevant(open: Map<String, String>): Map<String, String> = open.filterValues { it in languages }
+    private fun relevant(
+        open: Map<String, String>,
+        enabled: Set<String>,
+    ): Map<String, String> = open.filterValues { it in enabled }
 
     /** The plugin cancels and joins this job before removing its providers. */
     fun start(scope: CoroutineScope): Job =
         scope.launch {
-            val files = registry.openDocuments.map(::relevant).distinctUntilChanged()
+            val files = registry.openDocuments.combine(enabledLanguages, ::relevant).distinctUntilChanged()
             var lastRevision = revision.value
             try {
                 coroutineScope {
@@ -66,18 +69,25 @@ internal class ProjectLanguageServers<T : Any>(
                     combine(files, revision, idleMillis, ::Triple).collect { (open, version, timeout) ->
                         val resolved = resolve(open.keys, version != lastRevision)
                         // A file may have closed during project discovery.
-                        if (open != relevant(registry.openDocuments.value) ||
+                        if (open != relevant(registry.openDocuments.value, enabledLanguages.value) ||
                             version != revision.value
                         ) {
                             return@collect
                         }
                         lastRevision = version
+                        // A disabled language can still have open tabs. Release its unshared
+                        // processes even when automatic idle unloading is turned off.
+                        val disabledRoots =
+                            documents
+                                .filterKeys { it !in open && it in registry.openDocuments.value }
+                                .values
+                                .mapTo(mutableSetOf(), rootOf)
                         documents = resolved
                         for (language in languages) {
                             val owned = resolved.filterKeys { open[it] == language }
                             registry.routeDocuments(language, owned.mapValues { rootOf(it.value) })
                         }
-                        pool.reconcile(resolved.values.associateBy(rootOf), timeout)
+                        pool.reconcile(resolved.values.associateBy(rootOf), timeout, disabledRoots)
                     }
                 }
             } finally {
@@ -98,7 +108,13 @@ internal class ProjectLanguageServers<T : Any>(
         suspend fun reconcile(
             active: Map<String, T>,
             timeout: Long,
+            disabledRoots: Set<String>,
         ) = lock.withLock {
+            for (root in disabledRoots - active.keys) {
+                val removed = instances.remove(root) ?: continue
+                removed.expiry?.cancel()
+                removed.server.cancelAndJoin()
+            }
             for ((root, instance) in instances) {
                 if (root in active || lastDelay != timeout) {
                     instance.expiry?.cancel()

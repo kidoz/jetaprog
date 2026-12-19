@@ -92,11 +92,56 @@ class CFamilyPluginTest {
     }
 
     @Test
-    fun bothPluginsActivateOnTheSharedBuildSystemMarkers() {
-        for (manifest in listOf(CPlugin().manifest, CppPlugin().manifest)) {
-            assertContains(manifest.activationEvents, "workspaceContains:CMakeLists.txt")
-            assertContains(manifest.activationEvents, "workspaceContains:meson.build")
-            assertContains(manifest.activationEvents, "workspaceContains:compile_commands.json")
+    fun buildMetadataDoesNotActivateEitherLanguage() {
+        assertEquals(listOf("onLanguage:c"), CPlugin.descriptor().activationEvents)
+        assertEquals(listOf("onLanguage:cpp"), CppPlugin.descriptor().activationEvents)
+    }
+
+    @Test
+    fun subdirectoriesInheritTheDatabaseWhileNestedProjectsOwnTheirCommands() {
+        val root = createTempDirectory("native projects").toFile()
+        try {
+            val nested = root.resolve("component").apply { mkdir() }
+            val source = nested.resolve("include/header.hpp")
+            val script = nested.resolve("CMakeLists.txt").apply { writeText("add_library(component lib.cpp)") }
+            val outer = root.resolve("build").apply { mkdir() }
+            outer.resolve("compile_commands.json").createNewFile()
+
+            fun project() = CFamilyProject.resolve(root.path, source.path)
+            assertEquals(CFamilyProject(root.path, outer.path), project())
+            script.writeText("cmake_minimum_required(VERSION 3.20)\n PROJECT (standalone)")
+            assertEquals(CFamilyProject(nested.path, null), project())
+            val generated = nested.resolve("build").apply { mkdir() }
+            val database = generated.resolve("compile_commands.json").apply { createNewFile() }
+            assertEquals(CFamilyProject(nested.path, generated.path), project())
+            assertEquals(project(), CFamilyProject.resolve(root.path, database.path))
+            database.delete()
+            assertEquals(CFamilyProject(nested.path, null), project())
+            script.delete()
+            assertEquals(CFamilyProject(root.path, outer.path), project())
+            assertEquals(CFamilyProject(nested.path, null), CFamilyProject.resolve(nested.path, source.path))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mesonPrefersItsOwnBuildDirectoryAndFallsBackToTheSourceTree() {
+        val root = createTempDirectory("meson project").toFile()
+        try {
+            root.resolve("meson.build").writeText("project('app', 'c')")
+            root.resolve("compile_commands.json").createNewFile()
+            val source = root.resolve("src/app.c")
+
+            fun project() = CFamilyProject.resolve(root.path, source.path)
+            assertEquals(CFamilyProject(root.path, root.path), project())
+            val build = root.resolve("builddir").apply { mkdir() }
+            build.resolve("compile_commands.json").createNewFile()
+            assertEquals(CFamilyProject(root.path, build.path), project())
+            val outside = root.parentFile.resolve("outside.c")
+            assertEquals(CFamilyProject(outside.parent, null), CFamilyProject.resolve(root.path, outside.path))
+        } finally {
+            root.deleteRecursively()
         }
     }
 

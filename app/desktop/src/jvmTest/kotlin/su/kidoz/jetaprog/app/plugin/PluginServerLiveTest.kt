@@ -183,7 +183,7 @@ class PluginServerLiveTest {
                 editor.perform(EditorIntent.OpenFile(python.path))
                 val second = session.awaitProcess("pyright · ${root.path}")
                 editor.perform(EditorIntent.OpenFile(c.path))
-                val clang = session.awaitProcess("clangd")
+                val clang = session.awaitProcess("clangd · ${root.path}")
                 assertTrue(second.isAlive && clang.isAlive)
                 app.closeProject()
                 awaitExit(second)

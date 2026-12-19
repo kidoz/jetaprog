@@ -46,7 +46,7 @@ private val pythonRoots =
         "src/__main__.py",
     )
 private val jvmBuilds = setOf("build.gradle", "build.gradle.kts", "pom.xml")
-private val sourcePatterns = setOf("*.java", "*.kt", "*.kts", "*.c", "*.cpp", "*.cc", "*.cxx", "*.vala", "*.vapi")
+private val sourcePatterns = setOf("*.java", "*.kt", "*.kts", "*.vala", "*.vapi")
 
 internal data class ProjectFeatures(
     val plugins: Set<String> = emptySet(),
@@ -132,8 +132,6 @@ internal class ProjectPluginScan(
         requireEvidence(KotlinMultiplatformPlugin.PLUGIN_ID) {
             multiplatform || build.hasDependency("org.jetbrains.kotlin.multiplatform")
         }
-        requireEvidence("su.kidoz.jetaprog.c") { "*.c" in matches }
-        requireEvidence("su.kidoz.jetaprog.cpp") { matches.any { it in setOf("*.cpp", "*.cc", "*.cxx") } }
         requireEvidence("su.kidoz.jetaprog.vala") { "*.vala" in matches || "*.vapi" in matches }
         return ProjectFeatures(
             plugins = wanted,
