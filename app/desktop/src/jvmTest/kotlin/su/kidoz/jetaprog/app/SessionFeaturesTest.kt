@@ -56,6 +56,60 @@ class SessionFeaturesTest {
         }
 
     @Test
+    fun findInFilesKeepsBothHistoriesAcrossUnusedAndActiveSessions() =
+        runBlocking {
+            val root = Files.createTempDirectory("session-search").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                val file = root.resolve("notes.txt").apply { writeText("originalText") }
+                root.resolve(".jetaprog").mkdir()
+                root.resolve(".jetaprog/workspace.json").writeText(
+                    """{"searchHistory":["previous"],"replaceHistory":["earlier"]}""",
+                )
+
+                app.openProject(root.path)
+                val unused = assertNotNull(app.session.value)
+                assertNull(unused.currentTextSearch)
+                app.closeProject()
+                assertNull(unused.currentTextSearch)
+
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                assertNull(session.currentTextSearch)
+                val search = session.textSearchViewModel
+                assertSame(search, session.currentTextSearch)
+                assertEquals(listOf("previous"), search.state.value.searchHistory)
+                assertEquals(listOf("earlier"), search.state.value.replaceHistory)
+                assertFalse(search.state.value.isSearching)
+                assertFalse(search.state.value.searched)
+
+                search.setQuery("originalText")
+                search.setReplacement("updatedText")
+                search.search()
+                withTimeout(5000) { search.state.first { it.searched } }
+                search.requestReplaceAll()
+                withTimeout(5000) { search.state.first { it.preview != null } }
+                search.confirmReplaceAll()
+                withTimeout(5000) { search.state.first { it.replaceSummary != null } }
+                assertEquals("updatedText", file.readText())
+                assertSame(search, session.textSearchViewModel)
+                app.closeProject()
+
+                app.openProject(root.path)
+                val reopened = assertNotNull(app.session.value)
+                assertNull(reopened.currentTextSearch)
+                val state = reopened.textSearchViewModel.state.value
+                assertEquals(listOf("originalText", "previous"), state.searchHistory)
+                assertEquals(listOf("updatedText", "earlier"), state.replaceHistory)
+                assertTrue(state.query.isEmpty())
+                assertTrue(state.results.isEmpty())
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun unusedTerminalStaysUninitializedThroughShutdown() {
         lateinit var closed: ProjectSession
         withProject({ createSolution(it) }) { session, _ ->

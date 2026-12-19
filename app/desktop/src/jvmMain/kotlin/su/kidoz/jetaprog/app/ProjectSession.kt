@@ -1034,11 +1034,24 @@ public class ProjectSession(
             scope = sessionScope,
         )
 
-    /**
-     * The project-wide full-text search ("Find in Files") view model.
-     */
-    public val textSearchViewModel: TextSearchViewModel =
-        TextSearchViewModel(projectPath = projectPath, fileSystem = fileSystem)
+    // Workspace restoration finishes before the session is published to the UI.
+    private var restoredSearchHistory = emptyList<String>()
+    private var restoredReplaceHistory = emptyList<String>()
+    private val textSearchDelegate =
+        lazy {
+            TextSearchViewModel(projectPath = projectPath, fileSystem = fileSystem).apply {
+                seedHistories(restoredSearchHistory, restoredReplaceHistory)
+                restoredSearchHistory = emptyList()
+                restoredReplaceHistory = emptyList()
+            }
+        }
+
+    /** Find in Files and Replace in Files share one model from first use until project shutdown. */
+    public val textSearchViewModel: TextSearchViewModel by textSearchDelegate
+
+    /** Inspect, save or dispose search without creating it in an unused project. */
+    internal val currentTextSearch: TextSearchViewModel?
+        get() = if (textSearchDelegate.isInitialized()) textSearchDelegate.value else null
 
     /**
      * The Git workflow view model (status, diff, stage/unstage, commit).
@@ -1682,7 +1695,8 @@ public class ProjectSession(
         panelLayout.value = state.panelLayout
         treeExpansion.value = state.expandedPaths
         navigationService.seedRecentFiles(state.recentFiles)
-        textSearchViewModel.seedHistories(state.searchHistory, state.replaceHistory)
+        restoredSearchHistory = state.searchHistory.take(WorkspaceState.MAX_HISTORY_SIZE)
+        restoredReplaceHistory = state.replaceHistory.take(WorkspaceState.MAX_HISTORY_SIZE)
         completionStatistics.restore(
             state.completionUsage.mapValues { (_, entry) ->
                 CompletionStatistics.StatEntry(count = entry.count, lastUsed = entry.lastUsed)
@@ -1734,7 +1748,7 @@ public class ProjectSession(
                     isDirty = tab.isDirty,
                 )
             }
-        val searchState = textSearchViewModel.state.value
+        val searchState = currentTextSearch?.state?.value
         projectDirectoryService.saveWorkspaceState(
             existing.copy(
                 openTabs = openTabs,
@@ -1742,8 +1756,8 @@ public class ProjectSession(
                 expandedPaths = treeExpansion.value,
                 panelLayout = panelLayout.value,
                 recentFiles = navigationService.getRecentFiles(WorkspaceState.MAX_RECENT_FILES).map { it.filePath },
-                searchHistory = searchState.searchHistory,
-                replaceHistory = searchState.replaceHistory,
+                searchHistory = searchState?.searchHistory ?: existing.searchHistory,
+                replaceHistory = searchState?.replaceHistory ?: existing.replaceHistory,
                 completionUsage =
                     completionStatistics.snapshot().mapValues { (_, entry) ->
                         CompletionUsageEntry(count = entry.count, lastUsed = entry.lastUsed)
@@ -1898,7 +1912,7 @@ public class ProjectSession(
         editorViewModel.dispose()
         palette.value?.dispose()
         currentTerminal?.dispose()
-        textSearchViewModel.dispose()
+        currentTextSearch?.dispose()
         gitViewModel.dispose()
         releaseTools?.cancel()
         tools.value?.dispose()
@@ -1913,6 +1927,7 @@ public class ProjectSession(
         keymapManager.sequence.reset()
         palette.value?.dispose()
         currentTerminal?.dispose()
+        currentTextSearch?.dispose()
         tests.dispose()
         packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()

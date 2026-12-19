@@ -217,6 +217,20 @@ checks hidden output with a simulated shell. The [model tests](../../../app/desk
 cover repeated opens and shutdown during shell startup. The startup benchmark
 checks that opening and closing an unused project leaves the model uninitialized.
 
+## Find in Files
+
+The [project session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+reads search and replacement histories as part of workspace restoration.
+Opening **Find in Files** creates the [search model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/TextSearchViewModel.kt)
+and restores both lists without running a search. The panel reuses that
+model until project shutdown. If the panel stays closed, saving the workspace
+preserves the histories on disk without creating the panel's searcher or replacer.
+
+The [session test](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/SessionFeaturesTest.kt)
+checks an unused session, an actual replacement and a subsequent reopen.
+The startup benchmark checks that opening and closing an idle project
+leaves the model uninitialized.
+
 ## Index monitoring on demand
 
 The [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
