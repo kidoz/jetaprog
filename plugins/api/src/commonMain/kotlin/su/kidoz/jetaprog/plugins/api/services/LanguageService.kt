@@ -361,6 +361,8 @@ public data class LanguageServerConfig(
     val pullDiagnostics: Boolean = false,
     /** Environment overrides for the language server process. */
     val environment: Map<String, String> = emptyMap(),
+    /** When set, only documents routed to this project scope are sent to the server. */
+    val documentScope: String? = null,
 )
 
 /**

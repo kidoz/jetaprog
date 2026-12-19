@@ -11,7 +11,6 @@ import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.state.EditorIntent
-import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
@@ -165,7 +164,7 @@ class PluginServerLiveTest {
                 app.openProject(solution.path)
                 val session = assertNotNull(app.session.value)
                 val initial = session.pluginReports.first()
-                assertEquals(listOf(DotNetPlugin.PLUGIN_ID), initial.plugins.filter { it.active }.map { it.id })
+                assertTrue(initial.plugins.none { it.active })
                 assertTrue(initial.servers.isEmpty())
                 val editor = session.editorViewModel
                 editor.perform(EditorIntent.OpenFile(python.path))

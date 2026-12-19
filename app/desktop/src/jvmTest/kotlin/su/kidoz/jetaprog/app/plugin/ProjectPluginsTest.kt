@@ -213,6 +213,55 @@ class ProjectPluginsTest {
     }
 
     @Test
+    fun dotNetCommandsAndCSharpTabsActivateIndependentlyOfProjectFiles() =
+        runTest {
+            val root = Files.createTempDirectory("dotnet commands").toFile()
+            val (manager, commands, languages) = commandFixture(root)
+            val manifest = DotNetPlugin.descriptor()
+            val bundle =
+                BundledPlugin(manifest) {
+                    DotNetPlugin({ error("No SDK lookup expected") }) { DotNetWorkspace() }
+                }
+            val host = ProjectPlugins(manager, listOf(bundle), idleMillis = 100)
+            val disabled = MutableStateFlow(emptySet<String>())
+            val documents = MutableStateFlow(mapOf("file:///App.csproj" to "msbuild"))
+            val ids = listOf("restore", "build", "run", "test", "publish", "pack", "info").map { "dotnet.$it" }
+            assertEquals(ids, manifest.contributes.commands.map { it.command })
+            assertEquals(listOf("onLanguage:csharp") + ids.map { "onCommand:$it" }, manifest.activationEvents)
+            try {
+                host.start(backgroundScope, documents, disabled, commands.runningCommands, emptySet())
+                runCurrent()
+                assertNull(manager.getPlugin(manifest.id))
+                assertTrue(commands.getCommands().containsAll(ids))
+                for (id in ids - "dotnet.info") {
+                    val output = commands.executeCommand(id).toString()
+                    assertTrue(output.startsWith("No .NET") || output.startsWith("Select a .NET"), output)
+                }
+                assertTrue(manager.isPluginActive(manifest.id))
+                advanceTimeBy(150)
+                assertNull(manager.getPlugin(manifest.id))
+                assertTrue(commands.getCommands().containsAll(ids))
+                documents.value += "file:///Demo.cs" to "csharp"
+                advanceTimeBy(150)
+                assertTrue(manager.isPluginActive(manifest.id))
+                disabled.value = setOf(manifest.id)
+                runCurrent()
+                assertTrue(commands.getCommands().none { it in ids })
+                disabled.value = emptySet()
+                runCurrent()
+                assertTrue(manager.isPluginActive(manifest.id))
+                documents.value -= "file:///Demo.cs"
+                advanceTimeBy(150)
+                assertNull(manager.getPlugin(manifest.id))
+                coVerify(exactly = 0) { languages.startLanguageServer(any()) }
+            } finally {
+                host.stop()
+                manager.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun efCommandsSurviveIdleReleaseAndRespectTheDotNetDependency() =
         runTest {
             val root = Files.createTempDirectory("EF commands").toFile()
@@ -228,7 +277,6 @@ class ProjectPluginsTest {
             val ids =
                 ef.manifest.contributes.commands
                     .map { it.command }
-            host.features.value = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
             try {
                 host.start(
                     backgroundScope,
@@ -239,7 +287,7 @@ class ProjectPluginsTest {
                 )
                 runCurrent()
                 repeat(2) {
-                    assertTrue(manager.isPluginActive(DotNetPlugin.PLUGIN_ID))
+                    assertNull(manager.getPlugin(DotNetPlugin.PLUGIN_ID))
                     assertNull(manager.getPlugin(EntityFrameworkPlugin.PLUGIN_ID))
                     assertTrue(commands.getCommands().containsAll(ids))
                     for (id in ids) {
@@ -248,7 +296,8 @@ class ProjectPluginsTest {
                         )
                     }
                     assertTrue(manager.isPluginActive(EntityFrameworkPlugin.PLUGIN_ID))
-                    advanceTimeBy(150)
+                    assertTrue(manager.isPluginActive(DotNetPlugin.PLUGIN_ID))
+                    advanceTimeBy(350)
                 }
                 for (id in listOf(EntityFrameworkPlugin.PLUGIN_ID, DotNetPlugin.PLUGIN_ID)) {
                     disabled.value = setOf(id)
@@ -496,15 +545,16 @@ class ProjectPluginsTest {
                 val project = root.resolve("App.csproj")
                 assertTrue(scan.relevant(project, contentOnly = false))
                 assertFalse(scan.relevant(project, contentOnly = true))
-                val onlyDotNet = ProjectFeatures(plugins = setOf(DotNetPlugin.PLUGIN_ID))
-                assertEquals(onlyDotNet, scan.detect(null))
+                var discoveries = 0
+                assertEquals(ProjectFeatures(), scan.detect(null) { discoveries++ })
+                assertEquals(1, discoveries)
                 root.resolve("pyproject.toml").createNewFile()
                 root.resolve("tools/Cargo.toml").createNewFile()
                 assertTrue(scan.detect(null).python)
                 root.resolve("tools/Cargo.lock").createNewFile()
                 root.resolve("tools/main.rs").createNewFile()
                 assertFalse(RustPlugin.descriptor().id in scan.detect(null).plugins)
-                assertEquals(onlyDotNet, scan.detect(DotNetWorkspace(entry = root.resolve("App.sln").path)))
+                assertEquals(ProjectFeatures(), scan.detect(DotNetWorkspace(entry = root.resolve("App.sln").path)))
                 root.resolve("pyproject.toml").delete()
                 assertFalse(scan.detect(null).python)
             } finally {

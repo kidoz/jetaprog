@@ -2,8 +2,13 @@ package su.kidoz.jetaprog.plugins.dotnet
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -17,6 +22,7 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
+import su.kidoz.jetaprog.plugins.api.CommandContribution
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
@@ -28,12 +34,8 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 private val logger = KotlinLogging.logger {}
 
 /**
- * .NET language and build support plugin for JetaProg.
- *
- * Provides:
- * - C# language registration
- * - Roslyn language server startup when available
- * - .NET CLI build, run, test, restore, publish, and pack commands
+ * C# and .NET command support. The desktop supplies a passive solution model and
+ * observes editor demand separately from CLI commands and dependent plugins.
  */
 public class DotNetPlugin(
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
@@ -41,14 +43,30 @@ public class DotNetPlugin(
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
-    private val processExecutor = JvmProcessExecutor()
-    private var _dotNetRunner: DotNetRunner? = null
+    /** Observe the selected workspace and open C# documents for the lifetime of this plugin. */
+    public constructor(
+        workspace: StateFlow<DotNetWorkspace>,
+        tools: () -> DotNetToolchain,
+        observeRoslyn: (DotNetPlugin) -> Job,
+    ) : this(tools, { workspace.value }) {
+        this.observeRoslyn = observeRoslyn
+    }
+
+    private var observeRoslyn: ((DotNetPlugin) -> Job)? = null
+    private var observation: Job? = null
+
+    @Volatile private var active = false
+    private var runner: DotNetRunner? = null
 
     /**
      * The .NET CLI runner for this workspace.
      */
     public val dotNetRunner: DotNetRunner
-        get() = _dotNetRunner ?: error(".NET plugin not activated")
+        get() =
+            synchronized(this) {
+                check(active) { ".NET plugin not activated" }
+                runner ?: JvmDotNetRunner(JvmProcessExecutor(), tools = tools).also { runner = it }
+            }
 
     /**
      * The detected .NET project for this workspace, if available.
@@ -64,20 +82,24 @@ public class DotNetPlugin(
     override suspend fun onActivate() {
         logger.info { "Activating .NET plugin" }
 
-        val workspacePath = context.workspace.rootPath ?: return
-        _dotNetRunner = JvmDotNetRunner(processExecutor, tools = tools)
-        if (selection == null) detected = detectProject(workspacePath)
-
-        registerLanguages()
-        selection?.invoke()?.let { synchronize(it) }
+        if (selection == null) detected = context.workspace.rootPath?.let { detectProject(it) }
+        if (observeRoslyn == null) registerLanguages()
+        active = true
         registerDotNetCommands()
+        observation = observeRoslyn?.invoke(this)
 
         logger.info { ".NET plugin activated" }
     }
 
     override suspend fun onDeactivate() {
-        _dotNetRunner?.cancel()
-        _dotNetRunner = null
+        synchronized(this) {
+            active = false
+            runner?.cancel()
+            runner = null
+        }
+        observation?.cancelAndJoin()
+        observation = null
+        detected = null
         serverLock.withLock { stopRoslyn() }
         logger.info { "Deactivating .NET plugin" }
     }
@@ -121,16 +143,24 @@ public class DotNetPlugin(
             ).also { context.subscriptions.add(it) }
     }
 
-    /** Load the trusted selection explicitly, keeping Roslyn out of unrelated projects. */
-    public suspend fun synchronize(workspace: DotNetWorkspace) {
+    /** Start Roslyn for a trusted selection with editor demand. Passing null releases it. */
+    public suspend fun synchronize(
+        workspace: DotNetWorkspace?,
+        documentScope: String? = null,
+    ) {
         serverLock.withLock {
-            if (_dotNetRunner == null) return
-            val file = workspace.entry
+            if (!active) return
+            val file = workspace?.entry
+            if (file == null || !workspace.evaluated || workspace.problem != null ||
+                file.substringAfterLast('.').lowercase() !in ROSLYN_ENTRIES
+            ) {
+                stopRoslyn()
+                return
+            }
             val host = tools()
-            val requested = file?.let { it to host }
-            if (opened != null && opened != requested) stopRoslyn()
-            if (file == null || !workspace.evaluated || requested == opened) return
-            if (!file.endsWith(".csproj", true) && !file.endsWith(".sln", true) && !file.endsWith(".slnx", true)) return
+            val requested = file to host
+            if (requested == opened) return
+            stopRoslyn()
             try {
                 val config =
                     LanguageServerConfig(
@@ -139,6 +169,7 @@ public class DotNetPlugin(
                         environment = host.environment,
                         args = listOf("--stdio"),
                         pullDiagnostics = true,
+                        documentScope = documentScope,
                         documentSelector = DocumentSelector(languages = listOf(LanguageId.CSHARP)),
                         workingDirectory = workspace.project(file)?.rootPath,
                     )
@@ -152,6 +183,7 @@ public class DotNetPlugin(
                 }
                 opened = requested
             } catch (cancelled: CancellationException) {
+                stopRoslyn()
                 throw cancelled
             } catch (error: Exception) {
                 logger.warn { "Roslyn unavailable. Check Languages & Frameworks → .NET in Settings. ${error.message}" }
@@ -161,9 +193,10 @@ public class DotNetPlugin(
     }
 
     private suspend fun stopRoslyn() {
-        client?.stop()
+        val previous = client ?: return
         client = null
         opened = null
+        withContext(NonCancellable) { previous.stop() }
     }
 
     private fun registerDotNetCommands() {
@@ -261,16 +294,10 @@ public class DotNetPlugin(
                 name = ".NET Language Support",
                 version = "1.0.0",
                 description = ".NET support with Roslyn LSP and dotnet CLI integration",
-                activationEvents =
-                    listOf(
-                        "onLanguage:csharp",
-                        "workspaceContains:*.sln",
-                        "workspaceContains:*.slnx",
-                        "workspaceContains:*.csproj",
-                        "workspaceContains:*.dplproj",
-                    ),
+                activationEvents = listOf("onLanguage:csharp") + COMMANDS.map { "onCommand:${it.command}" },
                 contributes =
                     Contributions(
+                        commands = COMMANDS,
                         languages =
                             listOf(
                                 LanguageContribution(
@@ -298,5 +325,17 @@ public class DotNetPlugin(
 
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet"
+
+        private val ROSLYN_ENTRIES = setOf("csproj", "sln", "slnx")
+        private val COMMANDS =
+            listOf(
+                CommandContribution("dotnet.restore", "Restore Packages", ".NET"),
+                CommandContribution("dotnet.build", "Build", ".NET"),
+                CommandContribution("dotnet.run", "Run", ".NET"),
+                CommandContribution("dotnet.test", "Test", ".NET"),
+                CommandContribution("dotnet.publish", "Publish", ".NET"),
+                CommandContribution("dotnet.pack", "Pack", ".NET"),
+                CommandContribution("dotnet.info", "Show SDK Information", ".NET"),
+            )
     }
 }

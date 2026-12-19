@@ -235,10 +235,33 @@ including a hidden or capitalized one. Only the interactive recipe picker
 needs to parse the recipe graph before running a command. Editing works
 without `just` installed, except for formatting.
 
+### .NET solutions, commands and C# editing
+
+Opening a solution populates the solution tree, project membership and
+startup candidates without activating the .NET plugin. Folder mode performs
+the same read-only discovery when it finds a .NET entry. The editor can
+recognize C# and MSBuild files and offer MSBuild completion using that
+model. Restored C# tabs count as open documents.
+
+The command palette offers restore, build, run, test, publish, pack and
+SDK information before activation. A C# tab, a .NET command or a dependent
+plugin can activate .NET. A CLI command creates its runner on first use.
+The command handlers read the current selection so a change of startup
+project takes effect without a restart.
+
+[RoslynDocuments](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/RoslynDocuments.kt)
+starts Roslyn only when the user has trusted MSBuild evaluation and a C#
+file in the evaluated build is open. Linked sources count even when they
+live outside the solution directory. Other open C# files stay outside
+that server. A build command or a sync with no matching document leaves
+Roslyn idle. Switching solutions releases the previous server. Closing
+the last matching tab starts the idle timer even if another .NET feature
+keeps the plugin active.
+
 ### Entity Framework Core commands
 
-Opening a solution that references EF Core loads the .NET plugin and leaves
-Entity Framework inactive. The command palette offers six EF commands for
+Opening a solution that references EF Core leaves both .NET and Entity
+Framework inactive until needed. The command palette offers six EF commands for
 migrations, database updates and DbContext inspection. Running one activates
 the plugin. Each invocation checks the current .NET model before creating a
 CLI runner or starting `dotnet ef`. No separate EF package search runs during
@@ -258,8 +281,8 @@ Entity Framework Core Support or .NET Language Support hides them.
 ### DotProlog project commands
 
 Opening a `.pl` source or `.dpli` contract uses the editor’s built-in language
-recognition, syntax highlighting and symbol extraction. A `.dplproj` file can
-activate the base .NET plugin for MSBuild support. DotProlog itself stays
+recognition, syntax highlighting and symbol extraction. A `.dplproj` file
+uses the built-in MSBuild support. DotProlog stays
 idle until you choose **List Projects**, **Build Project**, **Run Project**
 or **Test Project** in the command palette.
 
@@ -438,6 +461,7 @@ Run these optional tasks separately from other builds for less timing noise.
 ./gradlew :app:desktop:justTest --console=plain
 ./gradlew :app:desktop:entityFrameworkTest --console=plain
 ./gradlew :app:desktop:dotPrologTest --console=plain
+./gradlew :app:desktop:dotNetServerTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -445,8 +469,8 @@ creates one temporary `.slnx`, one C# project and one source file. Each
 `PLUGIN_SAMPLE` times `openProject` in a headless desktop instance, including
 MCP startup. Run 0 opens the solution for the first time in that worker.
 Runs 1–7 reopen it after closing the previous session. The test checks that
-only .NET activates, the loaded features list is empty, and Python tools and
-external servers stay idle.
+the solution model contains the expected project and that no plugin,
+optional feature or external server starts.
 It leaves the project unevaluated. JVM launch, rendering, trusted builds and
 Roslyn indexing are outside this measurement.
 
@@ -529,7 +553,13 @@ It opens a Prolog source, lists and builds the selected solution’s project,
 waits for idle release and runs the program while the source stays open.
 It also verifies that a sibling project outside the solution remains untouched.
 
-All eleven checks run separately from routine JVM tests.
+[DotNetServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/DotNetServerLiveTest.kt)
+requires the .NET 10 runtime, an SDK that can build `net10.0` and
+`roslyn-language-server` on PATH. The test creates a temporary solution,
+allows evaluation for that fixture, builds it and verifies symbol responses,
+document isolation, idle release, restart and shutdown.
+
+All twelve checks run separately from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 

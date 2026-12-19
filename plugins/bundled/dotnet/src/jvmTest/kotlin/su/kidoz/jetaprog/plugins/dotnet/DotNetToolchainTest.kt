@@ -26,9 +26,16 @@ class DotNetToolchainTest {
             coEvery { context.languages.startLanguageServer(capture(launches)) } returnsMany listOf(first, second)
             val project = DotNetWorkspace(entry = "/work/App.slnx")
             var tools = DotNetToolchain(roslyn = "/tools/roslyn", environment = mapOf("DOTNET_ROOT" to "/sdk"))
-            val plugin = DotNetPlugin({ tools }) { project }
+            var resolutions = 0
+            val plugin =
+                DotNetPlugin({
+                    resolutions++
+                    tools
+                }) { project.copy(evaluated = true) }
             plugin.activate(context)
             try {
+                plugin.synchronize(project)
+                assertEquals(0, resolutions)
                 assertTrue(launches.isEmpty())
                 val trusted = project.copy(evaluated = true)
                 plugin.synchronize(trusted)
@@ -41,6 +48,8 @@ class DotNetToolchainTest {
                 assertEquals(listOf(tools.roslyn), launches.last().command)
                 coVerify(exactly = 1) { first.stop() }
                 coVerify(exactly = 1) { second.sendNotification("solution/open", any()) }
+                plugin.synchronize(project)
+                coVerify(exactly = 1) { second.stop() }
             } finally {
                 plugin.deactivate()
             }

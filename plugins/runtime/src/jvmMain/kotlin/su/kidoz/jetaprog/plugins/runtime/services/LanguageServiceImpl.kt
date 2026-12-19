@@ -205,6 +205,7 @@ public class LanguageServiceImpl(
                 pullDiagnostics = config.pullDiagnostics,
                 initializationOptions = config.initializationOptions,
                 languageIds = languageIds,
+                documentScope = config.documentScope,
             )
 
         val rootUri = fileUri(workspacePath)

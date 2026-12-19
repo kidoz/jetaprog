@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
-import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -13,7 +12,6 @@ import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.storage.JvmSettingsStorage
 import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -47,7 +45,7 @@ class EntityFrameworkLiveTest {
                 val id = "dotnet.ef.dbcontext.list"
                 val pluginId = EntityFrameworkPlugin.PLUGIN_ID
                 val initial = session.pluginReports.first()
-                assertEquals(listOf(DotNetPlugin.PLUGIN_ID), initial.plugins.filter { it.active }.map { it.id })
+                assertTrue(initial.plugins.none { it.active })
                 repeat(2) {
                     assertTrue(session.commandService.hasCommand(id))
                     val output = withTimeout(90_000) { session.commandService.executeCommand(id).toString() }

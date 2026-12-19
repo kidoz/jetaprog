@@ -19,7 +19,6 @@ import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.services.BuildModelService
-import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEvent
 import su.kidoz.jetaprog.plugins.runtime.manager.BundledPlugin
@@ -82,7 +81,11 @@ internal class ProjectPluginScan(
         contentOnly: Boolean,
     ): Boolean {
         if (file.name in pythonInputs || file.name in jvmBuilds) return true
-        return !contentOnly && (file.name in patterns || file.extension in extensions || file.name in pythonRoots)
+        return !contentOnly &&
+            (
+                file.name.isDotNetEntry() || file.name in patterns || file.extension in extensions ||
+                    file.name in pythonRoots
+            )
     }
 
     suspend fun detect(
@@ -279,7 +282,6 @@ internal class ProjectPlugins(
         if (id == SpringPlugin.PLUGIN_ID && !hasSpringConfiguration(demand.documents)) return null
         return when (id) {
             SpringPlugin.PLUGIN_ID -> "Open Spring Boot configuration"
-            DotNetPlugin.PLUGIN_ID -> ".NET project or solution detected"
             else -> "Matching workspace files"
         }
     }

@@ -5,7 +5,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.JetaProgApplication
-import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -40,10 +39,20 @@ class PluginStartupBenchmark {
                 repeat(8) { index ->
                     val elapsed = measureTime { app.openProject(solution.path) }
                     val session = assertNotNull(app.session.value)
+                    assertEquals(solution.path, session.dotNet.state.value.entry)
+                    assertEquals(
+                        "App.csproj",
+                        File(
+                            session.dotNet.state.value.targets
+                                .single()
+                                .path,
+                        ).name,
+                    )
+                    assertFalse(session.dotNet.state.value.evaluated)
                     assertNull(session.pythonTools.value)
                     assertFalse(session.languageRegistry.hasLspServer("python"))
                     val report = session.pluginReports.first()
-                    assertEquals(listOf(DotNetPlugin.PLUGIN_ID), report.plugins.filter { it.active }.map { it.id })
+                    assertTrue(report.plugins.none { it.active })
                     assertTrue(report.servers.isEmpty())
                     assertTrue(report.loadedFeatures.isEmpty(), "Unexpected startup work: ${report.loadedFeatures}")
                     delay(500)

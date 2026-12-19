@@ -100,6 +100,7 @@ import su.kidoz.jetaprog.app.plugin.javaScriptServers
 import su.kidoz.jetaprog.app.plugin.javaServers
 import su.kidoz.jetaprog.app.plugin.jvmProjectMarkers
 import su.kidoz.jetaprog.app.plugin.kotlinServers
+import su.kidoz.jetaprog.app.plugin.observeRoslynDocuments
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.pythonInputs
 import su.kidoz.jetaprog.app.plugin.rustServers
@@ -740,7 +741,16 @@ public class ProjectSession(
             BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
             BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers) },
             BundledPlugin(CppPlugin.descriptor()) { CppPlugin(clangdHost = clangdServers) },
-            BundledPlugin(DotNetPlugin.descriptor()) { DotNetPlugin(dotNetTools) { dotNet.state.value } },
+            BundledPlugin(DotNetPlugin.descriptor()) {
+                DotNetPlugin(dotNet.state, dotNetTools) { plugin ->
+                    sessionScope.observeRoslynDocuments(
+                        plugin,
+                        languageRegistry,
+                        dotNet.state,
+                        projectPlugins.idleMillis,
+                    )
+                }
+            },
             BundledPlugin(EntityFrameworkPlugin.descriptor()) {
                 EntityFrameworkPlugin(dotNet.state, dotNetTools)
             },
@@ -788,7 +798,7 @@ public class ProjectSession(
         )
     }
 
-    private val projectPlugins by lazy { ProjectPlugins(pluginManager, bundles) }
+    private val projectPlugins: ProjectPlugins by lazy { ProjectPlugins(pluginManager, bundles) }
     internal val pluginReports by lazy {
         pluginReports(projectPlugins.diagnostics, languageServerManager, ::loadedFeatures)
     }
@@ -919,9 +929,8 @@ public class ProjectSession(
                 DotNetTestDebugger { pid, stop ->
                     debugger.withFeature { it.attachTestHost(pid, stop) }
                 },
-        ) { workspace ->
+        ) {
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
-            (pluginManager.getPlugin(DotNetPlugin.PLUGIN_ID) as? DotNetPlugin)?.synchronize(workspace)
             refreshPluginScope()
         }
     internal val tests = testExplorerFeature(sessionScope, dotNet)

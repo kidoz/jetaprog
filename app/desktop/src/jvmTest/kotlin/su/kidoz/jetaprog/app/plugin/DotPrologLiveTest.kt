@@ -7,7 +7,6 @@ import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.state.EditorIntent
-import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -43,7 +42,7 @@ class DotPrologLiveTest {
                     session.languageRegistry.openDocuments.first { it[fileUri(source.path)] == "dotprolog" }
                 }
                 val report = session.pluginReports.first()
-                assertEquals(listOf(DotNetPlugin.PLUGIN_ID), report.plugins.filter { it.active }.map { it.id })
+                assertTrue(report.plugins.none { it.active })
 
                 val commands = session.commandService
                 val list = "dotprolog.projects.list"

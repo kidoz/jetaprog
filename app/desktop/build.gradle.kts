@@ -116,6 +116,7 @@ tasks.named<Test>("jvmTest") {
         "**/JustLiveTest*",
         "**/EntityFrameworkLiveTest*",
         "**/DotPrologLiveTest*",
+        "**/DotNetServerLiveTest*",
     )
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
@@ -136,6 +137,7 @@ val externalChecks =
         "justTest" to "JustLiveTest",
         "entityFrameworkTest" to "EntityFrameworkLiveTest",
         "dotPrologTest" to "DotPrologLiveTest",
+        "dotNetServerTest" to "DotNetServerLiveTest",
     )
 externalChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
@@ -145,6 +147,7 @@ externalChecks.forEach { (task, suite) ->
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "dotNetServerTest" -> "Exercises passive solution discovery, .NET CLI commands and Roslyn on demand."
                 "dotPrologTest" -> "Builds and runs a temporary DotProlog project on demand."
                 "entityFrameworkTest" -> "Lists EF Core contexts on demand in a temporary solution."
                 "justTest" -> "Exercises Just recipe commands and formatting on demand."
