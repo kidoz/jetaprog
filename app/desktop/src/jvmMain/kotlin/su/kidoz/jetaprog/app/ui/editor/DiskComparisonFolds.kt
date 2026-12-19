@@ -134,6 +134,8 @@ internal class DiskFoldNavigation(
 
     operator fun get(index: Int): MatchingFold = groups[index]
 
+    fun firstHit(index: Int): DiskHit = matches.hits[groups[index].hits.first]
+
     fun choose(index: Int): Int {
         val hits = groups[index].hits
         // Re-selecting this section should preserve the current pane and occurrence.

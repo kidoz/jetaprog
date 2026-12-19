@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +48,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -59,6 +66,7 @@ import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
@@ -169,8 +177,7 @@ private fun FoldMenu(
         ) {
             LazyColumn(state = list) {
                 items(groups.total) { index ->
-                    val fold = groups[index]
-                    FoldChoice(index, fold.location(diff), fold.count, current == index, cursor == index) {
+                    FoldChoice(index, groups, diff, current == index, cursor == index) {
                         choose(index)
                     }
                 }
@@ -185,15 +192,27 @@ private fun FoldMenu(
 @Composable
 private fun FoldChoice(
     index: Int,
-    location: String,
-    count: Int,
+    groups: DiskFoldNavigation,
+    diff: DiskDiff,
     current: Boolean,
     selected: Boolean,
     choose: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val style = MaterialTheme.typography.bodyMedium
-    val height = if ('\n' in location) Dimensions.popupRowHeightCompact * 2 else Dimensions.popupRowHeight
+    val fold = groups[index]
+    val location = fold.location(diff)
+    val height = Dimensions.popupRowHeightCompact * if ('\n' in location) 3 else 2
+    val preview =
+        remember(groups, diff, index, colors, selected) {
+            val highlight =
+                SpanStyle(
+                    background = if (selected) colors.findMatchStripe else colors.accentSubtle,
+                    color = if (selected) colors.buttonPrimaryForeground else colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            groups.firstHit(index).foldPreview(diff, highlight)
+        }
     PopupListRow(
         selected = selected,
         onClick = choose,
@@ -204,13 +223,52 @@ private fun FoldChoice(
         Box(Modifier.size(Dimensions.iconMd.dp)) {
             if (current) Icon(Icons.Filled.Check, null, tint = colors.textPrimary)
         }
-        Text("Fold ${index + 1}", Modifier.weight(1f), style = style, color = colors.textPrimary)
-        Text(location, Modifier.weight(2f), style = style, color = colors.textPrimary)
-        Text(
-            if (count == 1) "1 match" else "$count matches",
-            modifier = Modifier.padding(end = Spacing.xs.dp),
-            style = style,
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-        )
+        Column(Modifier.weight(1f).padding(end = Spacing.xs.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Fold ${index + 1}", Modifier.weight(1f), style = style, color = colors.textPrimary)
+                Text(location, Modifier.weight(2f), style = style, color = colors.textPrimary)
+                Text(
+                    if (fold.count == 1) "1 match" else "${fold.count} matches",
+                    style = style,
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                )
+            }
+            Text(
+                preview,
+                fontFamily = JetaProgFonts.codeFont,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected) colors.textPrimary else colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private const val PREVIEW_CONTEXT = 12
+private const val PREVIEW_LIMIT = 96
+
+// Work on a small window around the original hit, even on a generated line with a very long prefix.
+internal fun DiskHit.foldPreview(
+    diff: DiskDiff,
+    highlight: SpanStyle,
+): AnnotatedString {
+    val text = (if (disk) diff.disk else diff.editor)[row].text
+    var start = if (match.start > PREVIEW_CONTEXT * 2) match.start - PREVIEW_CONTEXT else 0
+    var end = start + minOf(PREVIEW_LIMIT, text.length - start)
+    if (text.getOrNull(start)?.isLowSurrogate() == true) start++
+    if (text.getOrNull(end)?.isLowSurrogate() == true) end--
+    return buildAnnotatedString {
+        if (start > 0) append("…")
+        append(text.substring(start, match.start).trimStart().replace('\t', ' '))
+        withStyle(highlight) {
+            val found = text.substring(match.start, minOf(match.end, end))
+            if (found.isBlank()) append(AnnotatedString(found).withVisibleWhitespace()) else append(found)
+        }
+        if (match.end < end) append(text.substring(match.end, end).trimEnd().replace('\t', ' '))
+        if (end < text.length) append("…")
     }
 }

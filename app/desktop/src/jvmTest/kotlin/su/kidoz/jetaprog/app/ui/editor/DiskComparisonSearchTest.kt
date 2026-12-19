@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.ui.text.SpanStyle
 import su.kidoz.jetaprog.editor.search.FindMatcher
 import su.kidoz.jetaprog.editor.search.FindOptions
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
@@ -243,5 +244,48 @@ class DiskComparisonSearchTest {
         assertEquals(2, navigation[0].count)
         assertEquals(3, navigation.choose(0))
         assertEquals(4, results.index)
+    }
+
+    @Test
+    fun foldPreviewPreservesTheMatchedSpellingAndOnlyHighlightsTheFirstHit() {
+        val text = "prefix\n\t  val CacheKey = cache.id  \ncache.next"
+        val diff = compareDiskText(text, text)
+        val results = DiskMatches(findDiskMatches(diff, TextSearchQuery("cache")))
+        val groups = DiskFoldNavigation(results, listOf(DiskFold(0..2)))
+        results.move(-1)
+        val preview = groups.firstHit(0).foldPreview(diff, SpanStyle())
+        val span = preview.spanStyles.single()
+        assertEquals("val CacheKey = cache.id", preview.text)
+        assertEquals("Cache", preview.text.substring(span.start, span.end))
+        assertEquals(5, results.index)
+    }
+
+    @Test
+    fun foldPreviewShowsWhitespaceOnlyHitsWithoutTrimmingTheMatch() {
+        val text = "\t  value"
+        val diff = compareDiskText(text, text)
+        val first = findDiskMatches(diff, TextSearchQuery("\t  ")).first()
+        val preview = first.foldPreview(diff, SpanStyle())
+        assertEquals("→··value", preview.text)
+        assertEquals(0, preview.spanStyles.single().start)
+        assertEquals(3, preview.spanStyles.single().end)
+    }
+
+    @Test
+    fun foldPreviewBoundsLongMatchesAndAvoidsSplittingSurrogatePairsAtEitherEdge() {
+        val text = "x".repeat(200) + "😀".repeat(30) + " Cache!" + "😀".repeat(120)
+        val diff = compareDiskText(text, text)
+        val hit = findDiskMatches(diff, TextSearchQuery("Cache")).first()
+        val preview = hit.foldPreview(diff, SpanStyle())
+        assertTrue(preview.text.length < 110)
+        assertTrue(preview.text.startsWith("…"))
+        assertTrue(preview.text.endsWith("…"))
+        assertEquals(preview.text, preview.text.encodeToByteArray().decodeToString())
+        val span = preview.spanStyles.single()
+        assertEquals("Cache", preview.text.substring(span.start, span.end))
+        val longHit = findDiskMatches(diff, TextSearchQuery("x".repeat(200))).first()
+        val clipped = longHit.foldPreview(diff, SpanStyle())
+        assertTrue(clipped.text.endsWith("…"))
+        assertEquals(clipped.text.lastIndex, clipped.spanStyles.single().end)
     }
 }
