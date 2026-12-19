@@ -10,9 +10,13 @@ import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.mcp.testConnection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
+import su.kidoz.jetaprog.app.ui.dialogs.settings.KeymapHistory
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
+import su.kidoz.jetaprog.app.ui.dialogs.settings.editKeymap
+import su.kidoz.jetaprog.app.ui.dialogs.settings.redoKeymap
+import su.kidoz.jetaprog.app.ui.dialogs.settings.undoKeymap
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.settings.SettingsCategory
@@ -374,6 +378,19 @@ public class SettingsViewModel(
                 updateKeymap { addProfile(intent.name, intent.profile) }
             }
 
+            is SettingsIntent.RenameKeymapProfile -> {
+                val newName = intent.newName.trim()
+                val inherited =
+                    currentState.otherLayers.any { (scope, settings) ->
+                        scope < currentState.activeScope &&
+                            settings.keymap.profiles.keys
+                                .any { it.equals(newName, ignoreCase = true) }
+                    }
+                if (!inherited) {
+                    updateKeymap { if (activeProfile == intent.name) renameProfile(intent.name, newName) else this }
+                }
+            }
+
             is SettingsIntent.RemoveKeymapProfile -> {
                 updateKeymap { removeProfile(intent.name) }
             }
@@ -388,6 +405,18 @@ public class SettingsViewModel(
 
             is SettingsIntent.ResetShortcut -> {
                 updateKeymap { withShortcuts(intent.action, emptyList()) }
+            }
+
+            SettingsIntent.ResetAllShortcuts -> {
+                updateKeymap { resetAllShortcuts() }
+            }
+
+            SettingsIntent.UndoKeymap -> {
+                updateState { undoKeymap() }
+            }
+
+            SettingsIntent.RedoKeymap -> {
+                updateState { redoKeymap() }
             }
 
             // Actions
@@ -433,6 +462,7 @@ public class SettingsViewModel(
         updateState {
             copy(
                 isVisible = false,
+                keymapHistory = KeymapHistory(),
                 editingMcpServer = null,
                 mcpHistory = null,
                 mcpEdits = null,
@@ -459,6 +489,7 @@ public class SettingsViewModel(
         updateState {
             copy(
                 activeScope = scope,
+                keymapHistory = KeymapHistory(),
                 editingMcpServer = null,
                 // In-flight edits belong to the scope being edited; carrying them
                 // into the other scope would save them to the wrong layer.
@@ -555,12 +586,7 @@ public class SettingsViewModel(
         su.kidoz.jetaprog.settings.model.KeymapSettings,
     ) {
         updateState {
-            val currentSettings = pendingChanges ?: effectiveSettings
-            val newKeymap = currentSettings.keymap.update()
-            copy(
-                pendingChanges = currentSettings.copy(keymap = newKeymap),
-                hasUnsavedChanges = true,
-            )
+            editKeymap(effectiveSettings.keymap.update())
         }
     }
 
@@ -762,6 +788,7 @@ public class SettingsViewModel(
                         plugins = pending.plugins,
                         performance = pending.performance,
                         keymap = pending.keymap,
+                        keymapHistory = KeymapHistory(),
                         explicitDefaults = pending.explicitDefaults,
                         pendingChanges = null,
                         hasUnsavedChanges = false,
@@ -828,6 +855,7 @@ public class SettingsViewModel(
                 plugins = settings.plugins,
                 performance = settings.performance,
                 keymap = settings.keymap,
+                keymapHistory = KeymapHistory(),
                 explicitDefaults = settings.explicitDefaults,
                 pendingChanges = null,
                 hasUnsavedChanges = false,

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -40,7 +41,9 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import java.nio.file.Files
 import kotlin.test.Test
@@ -230,6 +233,207 @@ class KeymapPanelUiTest {
         }
 
     @Test
+    fun previewAndConfirmSharedShortcutReset() = checkResetPreview(dark = false, named = false)
+
+    @Test
+    fun previewAndConfirmNamedShortcutReset() = checkResetPreview(dark = true, named = true)
+
+    private fun checkResetPreview(
+        dark: Boolean,
+        named: Boolean,
+    ) = runComposeUiTest {
+        val action = NavigationActions.GOTO_FILE
+        val chord = KeyboardShortcut(Key.F4, second = KeyboardShortcut(Key.X))
+        val keys = listOf(KeyboardShortcut(Key.F5).toSpec(), chord.toSpec())
+        val base = KeymapSettings(preset = KeymapPreset.VS_CODE)
+        val edited = base.withShortcuts(action, keys).unassign(EditorActions.FIND)
+        val original = if (named) base.addProfile("Travel", edited.snapshot()) else edited
+        var state by mutableStateOf(SettingsState(keymap = original))
+
+        fun pending() = state.effectiveSettings.keymap
+        var confirmations = 0
+        setContent {
+            JetaProgTheme(darkTheme = dark) {
+                KeymapPanel(
+                    settings = pending(),
+                    canUndo = state.keymapHistory.canUndo,
+                    canRedo = state.keymapHistory.canRedo,
+                    scope = SettingsScope.WORKSPACE,
+                    modifier =
+                        Modifier
+                            .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
+                            .background(LocalIntelliJColors.current.background),
+                    onIntent = {
+                        state =
+                            when (it) {
+                                SettingsIntent.ResetAllShortcuts -> {
+                                    confirmations++
+                                    state.editKeymap(pending().resetAllShortcuts())
+                                }
+
+                                SettingsIntent.UndoKeymap -> {
+                                    state.undoKeymap()
+                                }
+
+                                SettingsIntent.RedoKeymap -> {
+                                    state.redoKeymap()
+                                }
+
+                                else -> {
+                                    error("Unexpected keymap edit $it")
+                                }
+                            }
+                    },
+                )
+            }
+        }
+        onNode(hasSetTextAction()).performTextReplacement("Go to File")
+        val undo = onNodeWithContentDescription("Undo keymap change")
+        val redo = onNodeWithContentDescription("Redo keymap change")
+        undo.assertIsNotEnabled()
+        redo.assertIsNotEnabled()
+        val reset = onNodeWithText("Reset All Shortcuts…")
+        reset.performClick()
+        val message = if (named) "Only the “Travel” preset" else "Remove overrides shared"
+        onNodeWithText("Workspace · $message", substring = true).assertIsDisplayed()
+        onNodeWithText("3 affected actions", substring = true).assertIsDisplayed()
+        onNodeWithText("Go to File").assertIsDisplayed()
+        onNodeWithText("Start debugging").assertIsDisplayed()
+        onNodeWithText("Find").assertIsDisplayed()
+        onNodeWithText("F5 / F4, X").assertIsDisplayed()
+        onNodeWithText(base.resolveBindings().shortcutList(action)).assertIsDisplayed()
+        onNodeWithText("F5").assertIsDisplayed()
+        val theme = if (dark) "dark" else "light"
+        onRoot().saveUiArtifacts("keymap-reset-$theme")
+        onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        onNode(hasSetTextAction()).assertTextEquals("Go to File")
+        reset.performClick()
+        onNodeWithText("Cancel").performClick()
+        runOnIdle {
+            assertEquals(0, confirmations)
+            assertEquals(original, pending())
+        }
+        reset.performClick()
+        onNodeWithText("Reset All").performClick()
+        runOnIdle {
+            assertEquals(1, confirmations)
+            assertEquals(original.activeProfile, pending().activeProfile)
+            assertEquals(base.snapshot(), pending().snapshot())
+        }
+        reset.assertIsNotEnabled()
+        onNode(hasSetTextAction()).assertTextEquals("Go to File")
+        undo.assertIsEnabled()
+        redo.assertIsNotEnabled()
+        val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+        onRoot().performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+        runOnIdle { assertEquals(original, pending()) }
+        undo.assertIsNotEnabled()
+        redo.assertIsEnabled()
+        onRoot().saveUiArtifacts("keymap-history-$theme")
+        onRoot().performKeyInput { withKeyDown(primary) { withKeyDown(Key.ShiftLeft) { pressKey(Key.Z) } } }
+        reset.assertIsNotEnabled()
+        undo.performClick()
+        runOnIdle { assertEquals(original, pending()) }
+        redo.performClick()
+        reset.assertIsNotEnabled()
+
+        onNodeWithText("Duplicate").performClick()
+        undo.assertIsNotEnabled()
+        onRoot().performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+        onNodeWithText("Cancel").performClick()
+        undo.assertIsEnabled()
+        val filter = onNode(hasSetTextAction())
+        filter.performClick().performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+        reset.assertIsNotEnabled()
+        filter.performTextReplacement("Go to File")
+        onNodeWithText("Modify").performClick()
+        onNodeWithText("Press keys", substring = true).performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+        onNodeWithText("Already used by Undo", substring = true).assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Find by Shortcut").performClick()
+        onNodeWithText(
+            "Press a shortcut",
+            substring = true,
+        ).performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+        onNodeWithText("Undo").assertIsDisplayed()
+        reset.assertIsNotEnabled()
+    }
+
+    @Test
+    fun renamePresetInDarkTheme() = checkRename(dark = true)
+
+    @Test
+    fun renamePresetInLightTheme() = checkRename(dark = false)
+
+    private fun checkRename(dark: Boolean) =
+        runComposeUiTest {
+            val profile = KeymapProfile(KeymapPreset.CLASSIC, mapOf(EditorActions.FIND to emptyList()))
+            val parent = KeymapSettings.DEFAULT.addProfile("Home", profile)
+            val original = KeymapSettings.DEFAULT.addProfile("Travel", profile).addProfile("Work", profile)
+            var pending by mutableStateOf(KeymapSettings.DEFAULT)
+            val theme = if (dark) "dark" else "light"
+            val width = if (dark) Dimensions.settingsTreeBreakpoint else Dimensions.dialogSettingsWidth
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    Column(
+                        Modifier
+                            .width((width - Dimensions.dialogSettingsNavWidth).dp)
+                            .background(LocalIntelliJColors.current.background),
+                    ) {
+                        KeymapPresetControls(
+                            settings = pending,
+                            parent = parent,
+                            resolved = pending.resolve(parent),
+                            onIntent = {
+                                check(it is SettingsIntent.RenameKeymapProfile)
+                                pending = pending.renameProfile(it.name, it.newName)
+                            },
+                            onPreviewReset = { error("Unexpected reset") },
+                        )
+                    }
+                }
+            }
+            val open = onNodeWithText("Rename…")
+            onNodeWithText("Home").assertIsDisplayed()
+            open.assertDoesNotExist()
+            runOnIdle { pending = KeymapSettings(preset = KeymapPreset.INTELLIJ) }
+            open.assertDoesNotExist()
+            runOnIdle { pending = original }
+            onNodeWithText("Work").assertIsDisplayed()
+            onNodeWithText("Reset All Shortcuts…").assertIsDisplayed()
+            open.assertIsDisplayed().performClick()
+            val field = onNode(hasSetTextAction())
+            val save = onNodeWithText("Rename")
+            field.assertIsFocused().assertTextEquals("Work")
+            save.assertIsNotEnabled()
+            field.performTextReplacement("    ")
+            save.assertIsNotEnabled()
+            for (taken in listOf("travel", " HOME ", "VS Code")) {
+                field.performTextReplacement(taken)
+                onNodeWithText("This preset name is already in use.").assertIsDisplayed()
+                save.assertIsNotEnabled()
+                field.performKeyInput { pressKey(Key.Enter) }
+            }
+            field.performTextReplacement("Office")
+            field.performKeyInput { pressKey(Key.Escape) }
+            runOnIdle { assertEquals(original, pending) }
+            open.performClick()
+            field.assertTextEquals("Work").performTextReplacement("WORK")
+            save.assertIsEnabled().performClick()
+            onNodeWithText("WORK").assertIsDisplayed()
+            open.performClick()
+            field.performTextReplacement("  Office  ")
+            onRoot().saveUiArtifacts("keymap-rename-$theme")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Office").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-renamed-$theme")
+            runOnIdle {
+                assertEquals(listOf("Travel", "Office"), pending.profiles.keys.toList())
+                assertEquals(profile, pending.selectedProfile)
+            }
+        }
+
+    @Test
     fun createDuplicateExportImportAndConfirmRemoval() =
         runComposeUiTest {
             val root = Files.createTempDirectory("keymap-controls")
@@ -266,6 +470,7 @@ class KeymapPanelUiTest {
                                             }
                                         }
                                 },
+                                onPreviewReset = { error("Unexpected reset") },
                                 chooseFile = { if (it?.endsWith(".xml") == true) xml else selection },
                             )
                         }

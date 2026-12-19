@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +50,7 @@ import su.kidoz.jetaprog.app.keymap.ASSIGNABLE_KEYS
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.ShortcutConflict
+import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.stroke
 import su.kidoz.jetaprog.app.keymap.toSpec
@@ -61,7 +63,11 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.KeymapSettings
+
+internal val undoKeymapShortcut = primaryShortcut(Key.Z)
+internal val redoKeymapShortcut = primaryShortcut(Key.Z, shift = true)
 
 private data class ShortcutEdit(
     val action: String,
@@ -90,6 +96,9 @@ public fun KeymapPanel(
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
     parent: KeymapSettings = KeymapSettings.DEFAULT,
+    scope: SettingsScope = SettingsScope.USER,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
 ) {
     val resolved = remember(settings, parent) { settings.resolve(parent) }
     val bindings = remember(resolved) { resolved.resolveBindings() }
@@ -117,20 +126,29 @@ public fun KeymapPanel(
         onDispose { if (capturing) panelFindFocus?.value = false }
     }
     val colors = LocalIntelliJColors.current
-    val overrides =
-        settings.selectedProfile?.shortcuts?.keys ?: (settings.customShortcuts.keys + settings.disabledActions)
+    val overrides = settings.localOverrideActions
+    var resetting by remember(settings, parent, scope) { mutableStateOf(false) }
+
+    val historyFocus = remember { FocusRequester() }
+    var controlsAvailable by remember { mutableStateOf(true) }
+    var filtering by remember { mutableStateOf(false) }
+
+    fun editKeymap(intent: SettingsIntent) {
+        recording = null
+        historyFocus.requestFocus()
+        onIntent(intent)
+    }
 
     fun save(
         action: String,
         keys: List<KeyboardShortcut>,
         conflicts: Map<KeyboardShortcut, String> = emptyMap(),
     ) {
-        recording = null
         if (keys.isEmpty()) {
-            onIntent(SettingsIntent.UnassignShortcut(action))
+            editKeymap(SettingsIntent.UnassignShortcut(action))
             return
         }
-        onIntent(
+        editKeymap(
             SettingsIntent.SetShortcut(
                 action,
                 keys.first().toSpec(),
@@ -141,22 +159,60 @@ public fun KeymapPanel(
     }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(Spacing.sm.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(Spacing.sm.dp)
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || event.key != Key.Z || capturing ||
+                        filtering || resetting || !controlsAvailable
+                    ) {
+                        return@onKeyEvent false
+                    }
+                    val stroke = event.stroke()
+                    when {
+                        canUndo && stroke == undoKeymapShortcut -> editKeymap(SettingsIntent.UndoKeymap)
+                        canRedo && stroke == redoKeymapShortcut -> editKeymap(SettingsIntent.RedoKeymap)
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }.focusRequester(historyFocus)
+                .focusable(),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
+        if (resetting) {
+            KeymapResetPreview(
+                settings = settings,
+                parent = parent,
+                scope = scope,
+                before = bindings,
+                onCancel = { resetting = false },
+                onConfirm = {
+                    resetting = false
+                    editKeymap(SettingsIntent.ResetAllShortcuts)
+                },
+            )
+            return@Column
+        }
         KeymapPresetControls(
             settings = settings,
+            onPreviewReset = {
+                recording = null
+                searchFocused = false
+                resetting = true
+            },
             resolved = resolved,
             parent = parent,
-            onIntent = {
-                recording = null
-                onIntent(it)
-            },
+            onIntent = ::editKeymap,
+            canUndo = canUndo,
+            canRedo = canRedo,
+            onAvailabilityChange = { controlsAvailable = it },
         )
         KeymapSearch(
             filter = filter,
             bindings = bindings,
             onChange = { update -> filter = update(filter) },
+            onFilterFocus = { filtering = it },
             onSearchFocus = {
                 searchFocused = it
                 if (it) recording = null
@@ -201,10 +257,7 @@ public fun KeymapPanel(
                         recording = if (recording == edit) null else edit
                     },
                     onRemove = { index -> save(action, keys.filterIndexed { i, _ -> i != index }) },
-                    onReset = {
-                        recording = null
-                        onIntent(SettingsIntent.ResetShortcut(action))
-                    },
+                    onReset = { editKeymap(SettingsIntent.ResetShortcut(action)) },
                 )
                 for (conflict in conflictsByAction[action].orEmpty()) {
                     Text(

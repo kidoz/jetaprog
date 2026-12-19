@@ -183,6 +183,67 @@ class DefaultSettingsServiceTest {
         }
 
     @Test
+    fun resetAllWorkspaceOverridesRestoresInheritedProfileAndPreservesLocalPresets() =
+        runTest {
+            val keys = listOf(ShortcutSpec(82, ctrl = true), ShortcutSpec(82, alt = true))
+            val profile = KeymapProfile(KeymapPreset.INTELLIJ, mapOf(RUN to keys))
+            val user = KeymapSettings.DEFAULT.addProfile("Work", profile)
+            val local = KeymapSettings(profiles = mapOf("Local" to profile))
+            val workspace = local.unassign(RUN).withShortcuts(GOTO_DECLARATION, keys)
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            service.updateSettings(SettingsScope.USER) { copy(keymap = user) }.getOrThrow()
+            service.updateSettings(SettingsScope.WORKSPACE) { copy(keymap = workspace) }.getOrThrow()
+            service.updateSettings(SettingsScope.WORKSPACE) { copy(keymap = keymap.resetAllShortcuts()) }.getOrThrow()
+            service.reload().getOrThrow()
+            assertEquals(local, service.getRawSettings(SettingsScope.WORKSPACE)?.keymap)
+            assertEquals(user, service.getRawSettings(SettingsScope.USER)?.keymap)
+            assertEquals(profile, service.getCurrentSettings().keymap.selectedProfile)
+        }
+
+    @Test
+    fun renamingPreservesPresetOrderAndWorkspaceBindingsAfterReload() =
+        runTest {
+            val first = ShortcutSpec(82, ctrl = true)
+            val chord = first.copy(second = ShortcutSpec(69))
+            val profile =
+                KeymapProfile(
+                    KeymapPreset.VS_CODE,
+                    mapOf(
+                        RUN to listOf(first, chord),
+                        GOTO_DECLARATION to emptyList(),
+                    ),
+                )
+            val user = KeymapSettings.DEFAULT.addProfile("Home", profile)
+            val local =
+                KeymapSettings(
+                    profiles = mapOf("Work" to profile, "Other" to KeymapProfile(KeymapPreset.CLASSIC)),
+                    activeProfile = "Work",
+                    disabledActions = setOf(RUN),
+                )
+            for (invalid in listOf(" ", "Other", " oTHER ", "VS code", "IntelliJ IDEA", "JetaProg Classic", "a\tb")) {
+                assertEquals(local, local.renameProfile("Work", invalid))
+            }
+            assertEquals(local, local.renameProfile("Missing", "Fresh"))
+            assertEquals("Work", local.renameProfile("Other", "Spare").activeProfile)
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            service.updateSettings(SettingsScope.USER) { copy(keymap = user) }.getOrThrow()
+            service.updateSettings(SettingsScope.WORKSPACE) { copy(keymap = local) }.getOrThrow()
+            service
+                .updateSettings(SettingsScope.WORKSPACE) {
+                    copy(keymap = keymap.renameProfile("Work", "  WORK  "))
+                }.getOrThrow()
+            service.reload().getOrThrow()
+            val saved = requireNotNull(service.getRawSettings(SettingsScope.WORKSPACE)).keymap
+            assertEquals(listOf("WORK", "Other"), saved.profiles.keys.toList())
+            assertEquals(local.disabledActions, saved.disabledActions)
+            assertEquals("WORK", service.getCurrentSettings().keymap.activeProfile)
+            assertEquals(profile, service.getCurrentSettings().keymap.selectedProfile)
+            assertEquals(user, service.getRawSettings(SettingsScope.USER)?.keymap)
+        }
+
+    @Test
     fun leavingTheProjectDropsTheWorkspaceLayer() =
         runTest {
             val storage = InMemorySettingsStorage()

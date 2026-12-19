@@ -127,13 +127,18 @@ public data class SettingsState(
     /** Last check for this dialog and project. */
     @Transient val mcpCheck: String? = null,
     val trustedMcp: Set<String> = emptySet(),
+    /** Pending keymap edits stay local to this dialog and scope. */
+    @Transient val keymapHistory: KeymapHistory = KeymapHistory(),
 ) : State {
     /**
      * Get the effective settings (pending changes or current).
      */
     val effectiveSettings: AllSettings
+        get() = pendingChanges ?: savedSettings
+
+    internal val savedSettings: AllSettings
         get() =
-            pendingChanges ?: AllSettings(
+            AllSettings(
                 appearance = appearance,
                 editor = editor,
                 languages = languages,
@@ -434,6 +439,12 @@ public sealed interface SettingsIntent : Intent {
         val profile: KeymapProfile,
     ) : SettingsIntent
 
+    /** Rename the selected local preset as one pending edit. */
+    public data class RenameKeymapProfile(
+        val name: String,
+        val newName: String,
+    ) : SettingsIntent
+
     /** Remove a confirmed local preset from the pending settings. */
     public data class RemoveKeymapProfile(
         val name: String,
@@ -457,6 +468,15 @@ public sealed interface SettingsIntent : Intent {
     public data class ResetShortcut(
         val action: String,
     ) : SettingsIntent
+
+    /** Confirm the previewed reset of local overrides for the current layout. */
+    public data object ResetAllShortcuts : SettingsIntent
+
+    /** Restore the previous pending keymap without touching other Settings panels. */
+    public data object UndoKeymap : SettingsIntent
+
+    /** Reapply the most recently undone keymap edit. */
+    public data object RedoKeymap : SettingsIntent
 
     // Actions
     public data object Apply : SettingsIntent

@@ -27,15 +27,18 @@ public data class ShortcutSpec(
 
 /** Built-in desktop keymaps. The platform selects the appropriate modifier keys. */
 @Serializable
-public enum class KeymapPreset {
+public enum class KeymapPreset(
+    /** Display name reserved for this built-in layout in the preset selector. */
+    public val label: String,
+) {
     /** IntelliJ IDEA defaults for the current OS. */
-    INTELLIJ,
+    INTELLIJ("IntelliJ IDEA"),
 
     /** Visual Studio Code bindings for equivalent actions. */
-    VS_CODE,
+    VS_CODE("VS Code"),
 
     /** The original JetaProg shortcuts. */
-    CLASSIC,
+    CLASSIC("JetaProg Classic"),
 }
 
 /** A named keymap starts from a platform-aware built-in layout and owns its override lists. */
@@ -70,6 +73,10 @@ public data class KeymapSettings(
 ) {
     /** Selected named preset, if it still exists. */
     public val selectedProfile: KeymapProfile? get() = activeProfile?.let(profiles::get)
+
+    /** Actions with local overrides in the selected preset or the shared built-in layouts. */
+    public val localOverrideActions: Set<String>
+        get() = selectedProfile?.shortcuts?.keys ?: (customShortcuts.keys + additionalShortcuts.keys + disabledActions)
 
     /** Snapshot of the displayed layout, including all alternatives and two-step shortcuts. */
     public fun snapshot(): KeymapProfile =
@@ -109,9 +116,31 @@ public data class KeymapSettings(
         profile: KeymapProfile,
     ): KeymapSettings {
         val key = name.trim()
-        if (key.isEmpty() || profiles.keys.any { it.equals(key, ignoreCase = true) }) return this
+        if (!availableProfileName(key)) return this
         return copy(profiles = profiles + (key to profile), activeProfile = key)
     }
+
+    /** Rename a local preset in place, preserving its shortcuts, position and selection. */
+    public fun renameProfile(
+        name: String,
+        newName: String,
+    ): KeymapSettings {
+        val key = newName.trim()
+        if (name !in profiles || name == key || !availableProfileName(key, except = name)) return this
+        return copy(
+            profiles = profiles.mapKeys { (existing, _) -> if (existing == name) key else existing },
+            activeProfile = if (activeProfile == name) key else activeProfile,
+        )
+    }
+
+    private fun availableProfileName(
+        key: String,
+        except: String? = null,
+    ): Boolean =
+        key.isNotEmpty() &&
+            key.none { it.isISOControl() } &&
+            KeymapPreset.entries.none { it.label.equals(key, ignoreCase = true) } &&
+            profiles.keys.none { it != except && it.equals(key, ignoreCase = true) }
 
     /** Delete a local preset, falling back to the previous built-in selection if necessary. */
     public fun removeProfile(name: String): KeymapSettings =
@@ -132,6 +161,16 @@ public data class KeymapSettings(
                 settings.replaceBindings(owner, remaining)
             }
         return updated.replaceBindings(action, shortcuts.ifEmpty { null })
+    }
+
+    /** Restore the current layout's inherited bindings, keeping the selection and other presets intact. */
+    public fun resetAllShortcuts(): KeymapSettings {
+        val name = activeProfile
+        val profile = selectedProfile
+        if (name != null && profile != null) {
+            return copy(profiles = profiles + (name to profile.copy(shortcuts = emptyMap())))
+        }
+        return copy(customShortcuts = emptyMap(), additionalShortcuts = emptyMap(), disabledActions = emptySet())
     }
 
     /** Leave [action] unassigned at this scope, even when the preset or parent provides shortcuts. */

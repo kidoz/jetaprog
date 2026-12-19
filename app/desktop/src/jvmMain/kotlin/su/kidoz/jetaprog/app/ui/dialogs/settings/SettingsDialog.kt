@@ -273,7 +273,7 @@ public fun SettingsDialog(
     }
 }
 
-private val SettingsScope.label: String
+internal val SettingsScope.label: String
     get() = if (this == SettingsScope.IDE) "IDE" else name.lowercase().replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -497,7 +497,10 @@ private fun SettingsPanel(
             SettingsCategory.KEYMAP -> {
                 KeymapPanel(
                     settings = state.effectiveSettings.keymap,
+                    canUndo = !state.isLoading && state.keymapHistory.canUndo,
+                    canRedo = !state.isLoading && state.keymapHistory.canRedo,
                     parent = LocalSettingLayers.current?.parentKeymap ?: KeymapSettings.DEFAULT,
+                    scope = state.activeScope,
                     onIntent = onIntent,
                 )
             }

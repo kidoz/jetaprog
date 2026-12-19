@@ -16,11 +16,45 @@ The first shortcut appears in menus. **Remove** deletes the selected shortcut.
 Removing the first promotes the next one. Removing the last leaves the action
 **Unassigned**, including after you save and reopen Settings. Choose **Modify**
 to assign a new shortcut or **Reset** to restore the preset or inherited bindings.
-To undo an unsaved removal and keep your previous custom binding, cancel Settings.
 
 The three built-in layouts share your overrides. Switching to a named preset
 uses its own shortcuts. If a custom shortcut takes a key from a new layout,
 filter for **Unassigned** to find the action that needs a new key.
+
+## Undo and redo pending changes
+
+Use the **Undo keymap change** and **Redo keymap change** arrows beside the
+preset selector. While the Keymap panel has focus, press **⌘Z** and **⇧⌘Z**
+on macOS or **Ctrl+Z** and **Ctrl+Shift+Z** on Windows and Linux. Text fields
+keep their own editing shortcuts. The recorder and **Find by Shortcut** still
+accept these combinations as input.
+
+Each reassignment or **Reset All** counts as one edit. You can also undo preset
+changes, including deleting a named preset. Other Settings panels keep their
+pending changes. A new keymap edit clears redo.
+
+History holds the last 100 edits in the current scope. Applying changes,
+closing Settings or switching scopes clears it. Undo does not change files
+you exported.
+
+## Reset all shortcuts
+
+Choose **Reset All Shortcuts…** beside the preset selector to compare the
+current shortcuts with the bindings that would replace them. The preview
+includes actions hidden by filters and actions that regain a shortcut when
+a conflict clears. The button is disabled if the selected layout has no
+overrides at this scope.
+
+- For a local named preset, reset clears only that preset’s overrides and keeps
+  its name and base layout.
+- For a built-in layout, reset clears the overrides shared by IntelliJ IDEA,
+  VS Code and JetaProg Classic at the current scope.
+- For an inherited preset, reset removes the local overrides shared with the
+  built-in layouts. The parent preset stays unchanged.
+
+Choose **Cancel** or press **Esc** to leave the preview without changes.
+Choose **Reset All** to review the result in Settings, then **Apply** or **OK**
+to save. Cancelling Settings discards the reset along with other pending edits.
 
 ## Filter actions by shortcut status
 
@@ -59,8 +93,8 @@ to the previous text filter. **Clear** removes the search and keeps the selected
 
 **Reassign** moves only the conflicting shortcuts. If you take an action's
 primary shortcut, its next alternative becomes the primary. An action with no
-remaining shortcuts appears as **Unassigned**. To undo the entire pending change,
-cancel Settings before applying. Workspace changes leave your user preset intact.
+remaining shortcuts appears as **Unassigned**. Choose **Undo keymap change** to reverse
+the entire reassignment before applying. Workspace changes leave your user preset intact.
 
 If you reset the new owner, a displaced built-in shortcut becomes available again.
 For a previous owner with custom bindings, **Reset** restores its inherited
@@ -73,6 +107,10 @@ bindings. To restore a specific custom shortcut after applying, record it again.
 - Choose **Duplicate** to copy the current layout, including unsaved edits,
   alternative shortcuts and two-step shortcuts. Give the copy a name and select
   **Create**. You can edit either preset independently.
+- To change a custom preset’s name, select it in the scope where you created
+  it and choose **Rename…**. Enter a unique name, then press **Enter** or
+  choose **Rename**. Press **Esc** to cancel. You can change capitalization
+  alone. The preset keeps its shortcuts and position in the list.
 - **Reset** on a named preset restores that action's built-in shortcuts.
   **Delete…** removes the selected local preset after confirmation.
 - Choose **Apply** or **OK** to save changes. Cancelling Settings discards

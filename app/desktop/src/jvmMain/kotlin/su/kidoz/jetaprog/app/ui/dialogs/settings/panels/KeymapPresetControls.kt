@@ -1,12 +1,19 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,12 +34,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeymapFile
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.model.KeymapPreset
@@ -43,20 +53,20 @@ import java.awt.Frame
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
 
-private val KeymapPreset.label: String
-    get() =
-        when (this) {
-            KeymapPreset.INTELLIJ -> "IntelliJ IDEA"
-            KeymapPreset.VS_CODE -> "VS Code"
-            KeymapPreset.CLASSIC -> "JetaProg Classic"
-        }
-
 private val builtIns = KeymapPreset.entries.associateBy { it.label }
 
-private val KeymapSettings.label: String
+internal val KeymapSettings.label: String
     get() = activeProfile ?: (preset ?: KeymapPreset.INTELLIJ).label
 
-private enum class Mode { NEW, COPY, IMPORT }
+private enum class Mode(
+    val operation: String,
+    val submit: String,
+) {
+    NEW("New", "Create"),
+    COPY("Duplicate", "Create"),
+    IMPORT("Import", "Import"),
+    RENAME("Rename", "Rename"),
+}
 
 private data class Draft(
     val mode: Mode,
@@ -77,6 +87,10 @@ internal fun KeymapPresetControls(
     resolved: KeymapSettings,
     parent: KeymapSettings,
     onIntent: (SettingsIntent) -> Unit,
+    onPreviewReset: () -> Unit,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onAvailabilityChange: (Boolean) -> Unit = {},
     chooseFile: (String?) -> Path? = ::chooseKeymapFile,
 ) {
     val scope = rememberCoroutineScope()
@@ -84,13 +98,16 @@ internal fun KeymapPresetControls(
     val current = resolved.snapshot()
     val names = builtIns.keys + settings.profiles.keys
     val reserved = names + parent.profiles.keys
-    val local = settings.activeProfile
+    val local = settings.activeProfile?.takeIf { it in settings.profiles }
     var draft by remember(settings) { mutableStateOf<Draft?>(null) }
     var deleting by remember(settings) { mutableStateOf(false) }
     var replace by remember(settings) { mutableStateOf<Path?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember(settings) { mutableStateOf<String?>(null) }
     var exported by remember(settings) { mutableStateOf<String?>(null) }
+
+    val available = !busy && draft == null && !deleting && replace == null
+    SideEffect { onAvailabilityChange(available) }
 
     fun transfer(
         extension: String? = null,
@@ -126,30 +143,53 @@ internal fun KeymapPresetControls(
         }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-    ) {
-        IntelliJDropdown(
-            selectedItem = resolved.label,
-            items = names.toList(),
-            onItemSelected = { name ->
-                val base = builtIns[name]
-                if (base != null) {
-                    onIntent(SettingsIntent.SetKeymapPreset(base))
-                } else {
-                    onIntent(SettingsIntent.SelectKeymapProfile(name))
-                }
-            },
-            enabled = !busy,
-            itemToString = { it },
-            accessibleLabel = "Keymap preset",
-            modifier = Modifier.weight(1f),
-        )
-        if (settings.preset != null || local != null) {
-            IntelliJButton("Inherit", { onIntent(SettingsIntent.SetKeymapPreset(null)) }, enabled = !busy)
-        }
-    }
+    PresetToolbar(
+        selection = {
+            IntelliJDropdown(
+                selectedItem = resolved.label,
+                items = names.toList(),
+                onItemSelected = { name ->
+                    val base = builtIns[name]
+                    if (base != null) {
+                        onIntent(SettingsIntent.SetKeymapPreset(base))
+                    } else {
+                        onIntent(SettingsIntent.SelectKeymapProfile(name))
+                    }
+                },
+                enabled = !busy,
+                itemToString = { it },
+                accessibleLabel = "Keymap preset",
+                modifier = Modifier.weight(1f),
+            )
+            if (local != null) {
+                IntelliJButton("Rename…", { draft = Draft(Mode.RENAME, local, current) }, enabled = available)
+            }
+            if (settings.preset != null || local != null) {
+                IntelliJButton("Inherit", { onIntent(SettingsIntent.SetKeymapPreset(null)) }, enabled = !busy)
+            }
+        },
+        history = {
+            ToolWindowButton(
+                Icons.AutoMirrored.Filled.Undo,
+                { onIntent(SettingsIntent.UndoKeymap) },
+                "Undo keymap change",
+                enabled = available && canUndo,
+                tooltipText = "Undo keymap change (${undoKeymapShortcut.toDisplayString(DefaultKeymap.isMac)})",
+            )
+            ToolWindowButton(
+                Icons.AutoMirrored.Filled.Redo,
+                { onIntent(SettingsIntent.RedoKeymap) },
+                "Redo keymap change",
+                enabled = available && canRedo,
+                tooltipText = "Redo keymap change (${redoKeymapShortcut.toDisplayString(DefaultKeymap.isMac)})",
+            )
+            IntelliJButton(
+                "Reset All Shortcuts…",
+                onPreviewReset,
+                enabled = available && settings.localOverrideActions.isNotEmpty(),
+            )
+        },
+    )
     val info =
         when {
             local != null -> "Based on ${current.base.label}. Shortcut changes stay in this preset."
@@ -163,11 +203,19 @@ internal fun KeymapPresetControls(
         editing != null -> {
             ProfileForm(
                 editing,
-                reserved,
+                if (editing.mode == Mode.RENAME) {
+                    builtIns.keys + (settings.profiles.keys - editing.name) + parent.profiles.keys
+                } else {
+                    reserved
+                },
                 onCancel = { draft = null },
                 onSave = { name, profile ->
                     draft = null
-                    onIntent(SettingsIntent.AddKeymapProfile(name, profile))
+                    if (editing.mode == Mode.RENAME) {
+                        onIntent(SettingsIntent.RenameKeymapProfile(editing.name, name))
+                    } else {
+                        onIntent(SettingsIntent.AddKeymapProfile(name, profile))
+                    }
                 },
             )
         }
@@ -206,6 +254,27 @@ internal fun KeymapPresetControls(
     }
 }
 
+/** Keep the selector usable beside the settings tree when the panel is narrow. */
+@Composable
+private fun PresetToolbar(
+    selection: @Composable RowScope.() -> Unit,
+    history: @Composable RowScope.() -> Unit,
+) {
+    val gap = Arrangement.spacedBy(Spacing.sm.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < Dimensions.settingsTreeBreakpoint.dp
+        Column(verticalArrangement = gap) {
+            Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                selection()
+                if (!compact) history()
+            }
+            if (compact) {
+                Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically, content = history)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ProfileForm(
     draft: Draft,
@@ -224,13 +293,13 @@ private fun ProfileForm(
             reserved.any { it.equals(trimmed, ignoreCase = true) } -> "This preset name is already in use."
             else -> null
         }
-    val valid = trimmed.isNotEmpty() && problem == null
+    val changed = draft.mode != Mode.RENAME || trimmed != draft.name
+    val valid = changed && trimmed.isNotEmpty() && problem == null
     if (draft.mode != Mode.NEW) {
         val count = profile.shortcuts.size
         val summary = if (count == 1) "1 customized action" else "$count customized actions"
-        val operation = if (draft.mode == Mode.IMPORT) "Import" else "Duplicate"
         Text(
-            "$operation · ${profile.base.label} · $summary",
+            "${draft.mode.operation} · ${profile.base.label} · $summary",
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 12.sp,
         )
@@ -269,7 +338,7 @@ private fun ProfileForm(
             )
         }
         IntelliJButton(
-            if (draft.mode == Mode.IMPORT) "Import" else "Create",
+            draft.mode.submit,
             { onSave(trimmed, profile) },
             style = ButtonStyle.PRIMARY,
             enabled = valid,

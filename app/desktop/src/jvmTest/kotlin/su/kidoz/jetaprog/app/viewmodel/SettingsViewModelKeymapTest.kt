@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import androidx.compose.ui.input.key.Key
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,8 @@ import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
+import su.kidoz.jetaprog.settings.SettingsCategory
+import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.KeymapPreset
@@ -170,7 +173,15 @@ class SettingsViewModelKeymapTest {
             val changed = state.effectiveSettings.keymap.resolveBindings()
             assertEquals(target, changed.owner(key))
             assertTrue(changed.keys(EditorActions.FIND).isEmpty())
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            assertEquals(null, viewModel.state.value.pendingChanges)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(state.effectiveSettings, viewModel.state.value.effectiveSettings)
             viewModel.dispatch(SettingsIntent.Cancel)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
             assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
             viewModel.dispose()
         }
@@ -200,6 +211,153 @@ class SettingsViewModelKeymapTest {
             viewModel.dispatch(SettingsIntent.UnassignShortcut(action))
             viewModel.dispatch(SettingsIntent.Cancel)
             assertEquals(original, pending())
+            viewModel.dispose()
+        }
+
+    @Test
+    fun resetAllOnlyChangesTheSelectedLayoutUntilApplied() =
+        runTest {
+            val viewModel = viewModelWith()
+            val key = KeyboardShortcut(Key.F4).toSpec()
+            val shared = AllSettings.DEFAULT.keymap.withShortcuts(EditorActions.FIND, listOf(key))
+            val profile = KeymapProfile(KeymapPreset.VS_CODE, mapOf(EditorActions.REPLACE to emptyList()))
+            val original = shared.addProfile("Travel", profile).addProfile("Work", profile)
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings(keymap = original)))
+            viewModel.dispatch(SettingsIntent.ResetAllShortcuts)
+            val state = viewModel.state.value
+            val pending = state.effectiveSettings.keymap
+            assertTrue(state.hasUnsavedChanges)
+            assertEquals(original, state.keymap)
+            assertEquals("Work", pending.activeProfile)
+            assertEquals(KeymapProfile(KeymapPreset.VS_CODE), pending.selectedProfile)
+            assertEquals(profile, pending.profiles["Travel"])
+            assertEquals(shared.customShortcuts, pending.customShortcuts)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(pending, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun historyPreservesOtherPanelsAndOnlyNewEditsDiscardRedo() =
+        runTest {
+            val viewModel = viewModelWith()
+            val profile = KeymapProfile(KeymapPreset.CLASSIC)
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
+            viewModel.dispatch(SettingsIntent.AddKeymapProfile("Work", profile))
+            val added = viewModel.state.value.effectiveSettings.keymap
+            viewModel.dispatch(SettingsIntent.RemoveKeymapProfile("Work"))
+            viewModel.dispatch(SettingsIntent.SelectCategory(SettingsCategory.APPEARANCE))
+            viewModel.dispatch(SettingsIntent.SetFontSize(19))
+            viewModel.dispatch(SettingsIntent.SelectCategory(SettingsCategory.KEYMAP))
+
+            fun settings() = viewModel.state.value.effectiveSettings
+
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertEquals(added, settings().keymap)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertEquals(AllSettings.DEFAULT.keymap, settings().keymap)
+            assertTrue(viewModel.state.value.hasUnsavedChanges)
+            assertEquals(19, settings().appearance.fontSize)
+            viewModel.dispatch(SettingsIntent.ResetAllShortcuts)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(added, settings().keymap)
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(EditorActions.FIND))
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(added.unassign(EditorActions.FIND), settings().keymap)
+            assertEquals(19, settings().appearance.fontSize)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun failedSaveKeepsHistoryAndSuccessfulApplyAndScopeSwitchClearIt() =
+        runTest {
+            coEvery { settingsService.updateSettings(any(), any()) } returns
+                Result.failure<Unit>(IllegalStateException("Save failed")) andThen Result.success(Unit)
+            coEvery { settingsService.getRawSettings(any()) } returns AllSettings.DEFAULT
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
+            viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.VS_CODE))
+            viewModel.dispatch(SettingsIntent.Apply)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(EditorActions.FIND))
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            viewModel.dispatch(SettingsIntent.Apply)
+            assertEquals(KeymapPreset.VS_CODE, viewModel.state.value.keymap.preset)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+
+            viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.CLASSIC))
+            viewModel.dispatch(SettingsIntent.UnassignShortcut(EditorActions.FIND))
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            viewModel.dispatch(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertEquals(AllSettings.DEFAULT.keymap, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun renameIsOnePendingChangeAndCannotOverwriteAnInheritedPreset() =
+        runTest {
+            val profile = KeymapProfile(KeymapPreset.VS_CODE, mapOf(EditorActions.FIND to emptyList()))
+            val parent = AllSettings.DEFAULT.keymap.addProfile("Laptop", profile)
+            val original = AllSettings.DEFAULT.keymap.addProfile("Work", profile)
+            coEvery { settingsService.getRawSettings(any()) } returns AllSettings.DEFAULT
+            coEvery { settingsService.getRawSettings(SettingsScope.USER) } returns AllSettings(keymap = parent)
+            coEvery { settingsService.getRawSettings(SettingsScope.WORKSPACE) } returns AllSettings(keymap = original)
+            coEvery { settingsService.updateSettings(SettingsScope.WORKSPACE, any()) } returns Result.success(Unit)
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            viewModel.dispatch(SettingsIntent.RenameKeymapProfile("Work", " laptop "))
+            viewModel.dispatch(SettingsIntent.RenameKeymapProfile("Laptop", "Other"))
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            assertFalse(viewModel.state.value.keymapHistory.canUndo)
+            viewModel.dispatch(SettingsIntent.RenameKeymapProfile("Work", "Office"))
+            val renamed = original.renameProfile("Work", "Office")
+            assertEquals(original, viewModel.state.value.keymap)
+            assertEquals(
+                renamed,
+                viewModel.state.value.pendingChanges
+                    ?.keymap,
+            )
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(renamed, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispatch(SettingsIntent.Apply)
+            assertEquals(renamed, viewModel.state.value.keymap)
+            viewModel.dispatch(SettingsIntent.RenameKeymapProfile("Office", "Travel"))
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(renamed, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispose()
+        }
+
+    @Test
+    fun onlyTheLastHundredChangesCanBeUndone() =
+        runTest {
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings()))
+            viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.CLASSIC))
+            repeat(50) {
+                viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.VS_CODE))
+                viewModel.dispatch(SettingsIntent.SetKeymapPreset(KeymapPreset.INTELLIJ))
+            }
+            repeat(100) { viewModel.dispatch(SettingsIntent.UndoKeymap) }
+            assertFalse(viewModel.state.value.keymapHistory.canUndo)
+            assertEquals(KeymapPreset.CLASSIC, viewModel.state.value.effectiveSettings.keymap.preset)
+            repeat(100) { viewModel.dispatch(SettingsIntent.RedoKeymap) }
+            assertFalse(viewModel.state.value.keymapHistory.canRedo)
+            assertEquals(KeymapPreset.INTELLIJ, viewModel.state.value.effectiveSettings.keymap.preset)
             viewModel.dispose()
         }
 

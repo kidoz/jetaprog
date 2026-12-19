@@ -100,6 +100,7 @@ internal fun KeymapSearch(
     bindings: ResolvedKeymap,
     onChange: ((KeymapFilter) -> KeymapFilter) -> Unit,
     onSearchFocus: (Boolean) -> Unit,
+    onFilterFocus: (Boolean) -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -118,6 +119,7 @@ internal fun KeymapSearch(
                 value = filter.query,
                 onValueChange = { text -> onChange { it.copy(query = text) } },
                 placeholder = "Filter by action or shortcut",
+                inputModifier = Modifier.onFocusChanged { onFilterFocus(it.isFocused) },
                 modifier = Modifier.weight(1f),
             )
             IntelliJButton("Find by Shortcut", { onChange { it.copy(byShortcut = true) } })
