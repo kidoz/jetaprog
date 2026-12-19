@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -37,7 +38,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,13 +53,20 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
-import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -112,6 +124,45 @@ internal class FoldInspection {
     var hovered by mutableStateOf<Int?>(null)
         private set
 
+    val filterFocus = FocusRequester()
+    private val buttons = FoldCopy.entries.associateWith { FocusRequester() }
+    var pickerBounds by mutableStateOf(IntRect.Zero)
+    var focused by mutableStateOf<FoldCopy?>(null)
+        private set
+    val actionFocused: Boolean get() = focused != null
+
+    fun buttonFocus(action: FoldCopy): Modifier =
+        Modifier.focusRequester(buttons.getValue(action)).onFocusChanged {
+            if (it.isFocused) {
+                focused = action
+            } else if (focused == action) {
+                focused = null
+            }
+        }
+
+    fun moveFocus(
+        split: Boolean,
+        reverse: Boolean,
+    ) {
+        // Skip the separate disk action when the two gutter numbers agree.
+        val stops =
+            buildList {
+                add(filterFocus)
+                add(buttons.getValue(FoldCopy.EDITOR))
+                if (split) add(buttons.getValue(FoldCopy.DISK))
+                add(buttons.getValue(FoldCopy.LINE))
+            }
+        val current = focused?.let(buttons::getValue) ?: filterFocus
+        val step = if (reverse) -1 else 1
+        stops[(stops.indexOf(current) + step).mod(stops.size)].requestFocus()
+    }
+
+    fun closePreview() {
+        filterFocus.requestFocus()
+        clearHover()
+        pinned = false
+    }
+
     fun clearHover() {
         pointer = null
         hovered = null
@@ -126,8 +177,9 @@ internal class FoldInspection {
     fun TrackHover() {
         val overPanel by panel.collectIsHoveredAsState()
         val target = pointer
-        LaunchedEffect(target, overPanel, pinned) {
-            if (pinned || overPanel) return@LaunchedEffect
+        val hold = pinned || overPanel || actionFocused
+        LaunchedEffect(target, hold) {
+            if (hold) return@LaunchedEffect
             // Give the pointer time to cross other rows on its way to the scrollbar.
             delay(if (target == null) LEAVE_DELAY_MS else HOVER_DELAY_MS)
             hovered = target
@@ -198,9 +250,77 @@ internal class CopyFeedback(
         }
 }
 
+// The selected row is above the buttons. Position the hint against the entire picker.
+internal class FoldLocationPosition(
+    private val picker: IntRect,
+    private val gap: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val width = popupContentSize.width
+        val height = popupContentSize.height
+        val maxX = (windowSize.width - width).coerceAtLeast(0)
+        val maxY = (windowSize.height - height).coerceAtLeast(0)
+        val left = picker.left - gap - width
+        val right = picker.right + gap
+        val besideY = (anchorBounds.center.y - height / 2).coerceIn(0, maxY)
+        if (left >= 0) return IntOffset(left, besideY)
+        if (right <= maxX) return IntOffset(right, besideY)
+
+        val x = (picker.center.x - width / 2).coerceIn(0, maxX)
+        val below = picker.bottom + gap
+        val above = picker.top - gap - height
+        // If neither edge has enough space, prefer the edge that keeps the buttons clear.
+        val y =
+            when {
+                below <= maxY -> below
+                above >= 0 -> above
+                maxY >= anchorBounds.bottom -> maxY
+                else -> 0
+            }
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun LocationHint(
+    picker: IntRect,
+    description: String,
+    reference: String,
+) {
+    val gap = with(LocalDensity.current) { Spacing.sm.dp.roundToPx() }
+    val position = remember(picker, gap) { FoldLocationPosition(picker, gap) }
+    val colors = LocalIntelliJColors.current
+    Popup(
+        popupPositionProvider = position,
+        properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false),
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = Dimensions.popupCompletionWidth.dp)
+                .popupChrome(Dimensions.cornerRadius.dp)
+                .padding(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Text(description, color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+            Text(
+                reference,
+                color = colors.textPrimary,
+                fontFamily = JetaProgFonts.codeFont,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
 @Composable
 private fun FoldCopyButton(
     action: FoldCopy,
+    inspection: FoldInspection,
     source: FoldSource,
     feedback: CopyFeedback?,
     copy: (FoldCopy) -> Unit,
@@ -233,9 +353,26 @@ private fun FoldCopyButton(
         }
     val description = "$name (${action.keys})"
     val hint = if (action == FoldCopy.LINE) description else "$description\n${source.value(action)}"
-    ToolWindowTooltip(hint, enabled = action != FoldCopy.LINE && result == null) {
+    Box {
+        if (action != FoldCopy.LINE) {
+            var dismissed by remember(source, hovered) { mutableStateOf(false) }
+            var ready by remember(source, hovered) { mutableStateOf(false) }
+            if (hovered && !dismissed) {
+                LaunchedEffect(source, result) {
+                    if (result != null) {
+                        dismissed = true
+                    } else {
+                        delay(HOVER_DELAY_MS)
+                        ready = true
+                    }
+                }
+            }
+            val active = inspection.focused == action || (ready && !dismissed && !inspection.actionFocused)
+            if (active && result == null) LocationHint(inspection.pickerBounds, description, source.value(action))
+        }
         Row(
-            Modifier
+            inspection
+                .buttonFocus(action)
                 .background(if (hovered) colors.buttonBackgroundHover else colors.surfaceElevated, shape)
                 .focusOutline()
                 .semantics {
@@ -302,9 +439,9 @@ internal fun FoldFullLine(
                     Text("PgUp / PgDn", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            FoldCopyButton(FoldCopy.EDITOR, source, feedback, copy)
-            if (split) FoldCopyButton(FoldCopy.DISK, source, feedback, copy)
-            FoldCopyButton(FoldCopy.LINE, source, feedback, copy)
+            FoldCopyButton(FoldCopy.EDITOR, inspection, source, feedback, copy)
+            if (split) FoldCopyButton(FoldCopy.DISK, inspection, source, feedback, copy)
+            FoldCopyButton(FoldCopy.LINE, inspection, source, feedback, copy)
         }
         Box(Modifier.heightIn(max = Dimensions.popupCompletionDocHeightMax.dp)) {
             LazyColumn(

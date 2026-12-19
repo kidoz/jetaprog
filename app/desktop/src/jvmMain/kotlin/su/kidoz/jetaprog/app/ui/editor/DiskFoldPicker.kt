@@ -49,7 +49,9 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +67,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Job
@@ -167,7 +171,6 @@ private class FoldChoices(
         List(groups.total) { groups.firstHit(it).foldPreview(diff, plain).text }
     }
     val inspection = FoldInspection()
-    val filterFocus = FocusRequester()
     private var filtered by mutableStateOf<List<Int>?>(null)
     var query by mutableStateOf("")
         private set
@@ -202,6 +205,7 @@ private fun FoldMenu(
     val current = groups.position?.minus(1)
     val choices = remember(groups, diff) { FoldChoices(groups, diff) }
     val inspection = choices.inspection
+    val filterFocus = inspection.filterFocus
     inspection.TrackHover()
     val showing = if (inspection.pinned) choices[choices.cursor] else inspection.hovered
     val selected = showing ?: if (choices.size > 0) choices[choices.cursor] else null
@@ -224,7 +228,9 @@ private fun FoldMenu(
         copyJob?.cancel()
         copyJob =
             scope.launch {
-                feedback = CopyFeedback(target, copyText(source.value(target)))
+                val copied = copyText(source.value(target))
+                feedback = CopyFeedback(target, copied)
+                if (copied) filterFocus.requestFocus()
                 delay(COPY_FEEDBACK_MS)
                 feedback = null
             }
@@ -237,28 +243,44 @@ private fun FoldMenu(
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
-            if (event.key == Key.Spacebar && choices.query.isNotEmpty()) return@Popup false
             val count = choices.size
+            if (event.key == Key.Tab && showing != null && source != null) {
+                if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return@Popup false
+                inspection.moveFocus(source.editor != source.disk, event.isShiftPressed)
+                return@Popup true
+            }
+            // Let the focused button consume both halves of a native keyboard click.
+            if (inspection.actionFocused) {
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter, Key.Spacebar -> return@Popup false
+                    Key.DirectionUp, Key.DirectionDown, Key.MoveHome, Key.MoveEnd -> filterFocus.requestFocus()
+                    else -> Unit
+                }
+            }
+            if (event.key == Key.Spacebar && choices.query.isNotEmpty()) return@Popup false
             FoldCopy.entries.firstOrNull { it.shortcut.matches(event) }?.let {
                 copy(it)
                 return@Popup true
             }
             if (event.key == Key.F1 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
-                if (count > 0) inspection.toggle()
+                if (inspection.actionFocused) {
+                    inspection.closePreview()
+                } else if (count > 0) {
+                    inspection.toggle()
+                }
                 return@Popup true
             }
             if (showing != null && (event.key == Key.PageDown || event.key == Key.PageUp)) {
                 scope.launch { scroll.pageLine(if (event.key == Key.PageDown) 1 else -1) }
                 return@Popup true
             }
-            if (event.key == Key.Escape && inspection.pinned) {
-                inspection.toggle()
+            if (event.key == Key.Escape && showing != null) {
+                inspection.closePreview()
                 return@Popup true
             }
-            // Modifier presses arrive before the copy chord. Keep the pointed line available.
-            if (!event.isCtrlPressed && !event.isMetaPressed && !event.isShiftPressed && !event.isAltPressed) {
-                inspection.clearHover()
-            }
+            // Keep the pointed line available during a copy chord or while its buttons have focus.
+            val modified = event.isCtrlPressed || event.isMetaPressed || event.isShiftPressed || event.isAltPressed
+            if (!modified && !inspection.actionFocused) inspection.clearHover()
             when (event.key) {
                 Key.Tab, Key.Escape -> dismiss()
                 Key.DirectionDown -> if (count > 0) choices.cursor = (choices.cursor + 1).mod(count)
@@ -274,6 +296,7 @@ private fun FoldMenu(
         Column(
             Modifier
                 .width(Dimensions.popupCompletionWidth.dp)
+                .onGloballyPositioned { inspection.pickerBounds = IntRect(it.positionInWindow().round(), it.size) }
                 .popupChrome(Dimensions.cornerRadius.dp)
                 .padding(vertical = Spacing.xs.dp),
         ) {
@@ -314,10 +337,7 @@ private fun FoldMenu(
                 }
             }
             if (showing != null && source != null && line != null) {
-                FoldFullLine(showing, source, choices.query, line, scroll, inspection, feedback) {
-                    copy(it)
-                    choices.filterFocus.requestFocus()
-                }
+                FoldFullLine(showing, source, choices.query, line, scroll, inspection, feedback) { copy(it) }
             }
         }
     }
@@ -328,7 +348,7 @@ private fun FoldFilterField(
     choices: FoldChoices,
     total: Int,
 ) {
-    val focus = choices.filterFocus
+    val focus = choices.inspection.filterFocus
     val label = "Filter fold previews"
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
