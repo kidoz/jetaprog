@@ -223,8 +223,10 @@ public data class DebugUiState(
     val variableTypes: Map<String, String> = emptyMap(),
     /** Open Quick Evaluate dialog, or null when closed. */
     val quickEvaluation: QuickEvaluation? = null,
-    /** Explicitly submitted expressions, most recent first, for this debug session only. */
+    /** Unpinned expressions for this debug session, most recent first. */
     val evaluationHistory: List<String> = emptyList(),
+    /** Expressions kept above recent history, most recently pinned first, for this session only. */
+    val pinnedEvaluationHistory: List<String> = emptyList(),
     /** Recent output from the current or most recently finished debug session. */
     val console: List<DebugOutput> = emptyList(),
 ) {
@@ -285,6 +287,12 @@ public sealed interface DebugIntent {
     /** Expand or collapse a row in the current Quick Evaluate result. */
     public data class ToggleEvaluationVariable(
         val reference: Int,
+    ) : DebugIntent
+
+    /** Move an existing expression between pinned and recent history without evaluating it. */
+    public data class SetEvaluationHistoryPinned(
+        val expression: String,
+        val pinned: Boolean,
     ) : DebugIntent
 
     /** Remove one exact expression from session history without changing the open evaluation. */

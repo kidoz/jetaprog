@@ -330,6 +330,79 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun pinnedHistorySurvivesRecentEvictionWithoutDuplicatesOrExtraEvaluations() =
+        runTest {
+            val model = evaluationModel()
+            coEvery { session.quickEvaluate(any(), 1) } returns Result.success(EvaluateResponseBody("42"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate())
+                val pin = DebugIntent.SetEvaluationHistoryPinned("count", true)
+                val initial = model.perform(DebugIntent.EvaluateExpression("count"))
+                assertEquals(initial, model.perform(pin.copy(expression = "unknown")))
+                val pinned = model.perform(pin)
+                assertEquals(
+                    initial.copy(evaluationHistory = emptyList(), pinnedEvaluationHistory = listOf("count")),
+                    pinned,
+                )
+                assertEquals(pinned, model.perform(pin))
+                model.perform(DebugIntent.EvaluateExpression("Count"))
+                model.perform(pin.copy(expression = "Count"))
+                repeat(22) { model.perform(DebugIntent.EvaluateExpression("expr$it")) }
+                val repeated = model.perform(DebugIntent.EvaluateExpression("count"))
+                assertEquals(listOf("Count", "count"), repeated.pinnedEvaluationHistory)
+                assertEquals((21 downTo 2).map { "expr$it" }, repeated.evaluationHistory)
+                val unpinned = model.perform(pin.copy(pinned = false))
+                assertEquals(listOf("Count"), unpinned.pinnedEvaluationHistory)
+                assertEquals(listOf("count") + (21 downTo 3).map { "expr$it" }, unpinned.evaluationHistory)
+                val removed = model.perform(DebugIntent.RemoveEvaluationHistoryEntry("Count"))
+                assertTrue(removed.pinnedEvaluationHistory.isEmpty())
+                assertEquals(unpinned.evaluationHistory, removed.evaluationHistory)
+                model.perform(pin)
+                val cleared = model.perform(DebugIntent.ClearEvaluationHistory)
+                assertTrue(cleared.pinnedEvaluationHistory.isEmpty())
+                assertTrue(cleared.evaluationHistory.isEmpty())
+                assertEquals(repeated.quickEvaluation, cleared.quickEvaluation)
+                coVerify(exactly = 25) { session.quickEvaluate(any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
+    fun pinsSurviveFrameChangesButNeverLeaveTheDebugSession() =
+        runTest {
+            val model = evaluationModel()
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate())
+                model.perform(DebugIntent.EvaluateExpression("data"))
+                val saved = model.perform(DebugIntent.AddWatch("data"))
+                val pinned = model.perform(DebugIntent.SetEvaluationHistoryPinned("data", true))
+                assertEquals(saved.watches, pinned.watches)
+                assertEquals(saved.quickEvaluation, pinned.quickEvaluation)
+                assertTrue(model.idleState().pinnedEvaluationHistory.isEmpty())
+                model.perform(DebugIntent.CloseQuickEvaluate)
+                model.perform(DebugIntent.RemoveWatch("data"))
+                frame.value = caller
+                runCurrent()
+                assertEquals(listOf("data"), model.state.value.pinnedEvaluationHistory)
+                status.value = DebugState.RUNNING
+                runCurrent()
+                assertEquals(listOf("data"), model.state.value.pinnedEvaluationHistory)
+                status.value = DebugState.STOPPED
+                runCurrent()
+                assertTrue(
+                    model.state.value.pinnedEvaluationHistory
+                        .isEmpty(),
+                )
+                coVerify(exactly = 1) { session.quickEvaluate(any(), any()) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun historyIsBoundedAndClearingItKeepsTheCurrentResult() =
         runTest {
             val model = evaluationModel()

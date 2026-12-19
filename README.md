@@ -233,11 +233,16 @@ to put it back in the field for editing. Recalling an expression does not
 run it. Press **Escape** to keep your draft. Each time you open history,
 the search starts empty.
 
-History keeps the 20 most recent distinct submissions, including failed
+Click the pin beside an expression or press **Ctrl+P** (**⌘P** on macOS)
+to pin or unpin the selected row. Pinned expressions appear first, including
+in search results. Unpinning moves an expression to the top of the recent list.
+Neither action runs the expression.
+
+History keeps pins and up to 20 recent unpinned expressions, including failed
 attempts, in memory for the current debug session. Click **Remove from history**
-beside an expression or press **Shift+Delete** on the selected row to remove
-just that entry. With the search empty, **Clear History** removes the whole
-list. Both actions leave the current input and result intact.
+or press **Shift+Delete** to remove one entry. With the search empty,
+**Clear History** removes all entries, including pins. Both actions leave the
+current input and result intact.
 
 While paused in a .NET frame, click **Open in Quick Evaluate** (Σ) beside
 a variable or saved watch, or focus the row and press **Alt+F8** (**⌥F8**

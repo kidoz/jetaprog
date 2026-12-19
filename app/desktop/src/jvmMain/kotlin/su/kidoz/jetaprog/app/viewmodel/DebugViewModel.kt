@@ -240,12 +240,21 @@ public class DebugViewModel internal constructor(
                 if (session != null) quickEvaluate(session, intent.expression.trim())
             }
 
+            is DebugIntent.SetEvaluationHistoryPinned -> {
+                _state.update { it.setHistoryPinned(intent.expression, intent.pinned) }
+            }
+
             is DebugIntent.RemoveEvaluationHistoryEntry -> {
-                _state.update { it.copy(evaluationHistory = it.evaluationHistory - intent.expression) }
+                _state.update {
+                    it.copy(
+                        evaluationHistory = it.evaluationHistory - intent.expression,
+                        pinnedEvaluationHistory = it.pinnedEvaluationHistory - intent.expression,
+                    )
+                }
             }
 
             DebugIntent.ClearEvaluationHistory -> {
-                _state.update { it.copy(evaluationHistory = emptyList()) }
+                _state.update { it.copy(evaluationHistory = emptyList(), pinnedEvaluationHistory = emptyList()) }
             }
 
             DebugIntent.CloseQuickEvaluate -> {
@@ -431,6 +440,7 @@ public class DebugViewModel internal constructor(
                 variableTypes = emptyMap(),
                 quickEvaluation = null,
                 evaluationHistory = emptyList(),
+                pinnedEvaluationHistory = emptyList(),
                 stoppedAt = null,
                 commandError = null,
                 pendingCommand = null,
@@ -568,6 +578,8 @@ public class DebugViewModel internal constructor(
                 watches = if (changed) previous.resetWatches(selected != null) else previous.watches,
                 quickEvaluation = if (changed) null else previous.quickEvaluation,
                 evaluationHistory = if (status == DebugStatus.TERMINATED) emptyList() else previous.evaluationHistory,
+                pinnedEvaluationHistory =
+                    if (status == DebugStatus.TERMINATED) emptyList() else previous.pinnedEvaluationHistory,
                 pendingCommand = if (changed) null else previous.pendingCommand,
                 commandError = if (changed) null else previous.commandError,
             )
@@ -609,6 +621,33 @@ public class DebugViewModel internal constructor(
         _state.update { it.copy(quickEvaluation = evaluation) }
     }
 
+    private fun DebugUiState.recentWith(expression: String): List<String> =
+        (listOf(expression) + (evaluationHistory - expression)).take(EVALUATION_HISTORY_LIMIT)
+
+    private fun DebugUiState.setHistoryPinned(
+        expression: String,
+        pinned: Boolean,
+    ): DebugUiState =
+        when {
+            pinned && expression in evaluationHistory -> {
+                copy(
+                    evaluationHistory = evaluationHistory - expression,
+                    pinnedEvaluationHistory = listOf(expression) + pinnedEvaluationHistory,
+                )
+            }
+
+            !pinned && expression in pinnedEvaluationHistory -> {
+                copy(
+                    evaluationHistory = recentWith(expression),
+                    pinnedEvaluationHistory = pinnedEvaluationHistory - expression,
+                )
+            }
+
+            else -> {
+                this
+            }
+        }
+
     private suspend fun quickEvaluate(
         session: DebugSession,
         expression: String,
@@ -625,8 +664,13 @@ public class DebugViewModel internal constructor(
         // Remember only requests sent to the adapter, including attempts the user may want to correct.
         evaluationTree = null
         _state.update { current ->
-            val recent = listOf(expression) + (current.evaluationHistory - expression)
-            current.copy(quickEvaluation = pending, evaluationHistory = recent.take(EVALUATION_HISTORY_LIMIT))
+            val recent =
+                if (expression in current.pinnedEvaluationHistory) {
+                    current.evaluationHistory
+                } else {
+                    current.recentWith(expression)
+                }
+            current.copy(quickEvaluation = pending, evaluationHistory = recent)
         }
         val response = session.quickEvaluate(expression, frame)
         if (active !== session || inspection != session.inspectionId || state.value.quickEvaluation !== pending) return

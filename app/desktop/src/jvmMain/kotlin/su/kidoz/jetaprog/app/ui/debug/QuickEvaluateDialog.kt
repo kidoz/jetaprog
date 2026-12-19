@@ -19,12 +19,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ internal fun QuickEvaluateDialog(
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String>,
     history: List<String> = emptyList(),
+    pins: List<String> = emptyList(),
     onFocusWatch: (String) -> Unit,
 ) {
     IntelliJDialog(
@@ -78,7 +80,7 @@ internal fun QuickEvaluateDialog(
         minWidth = Dimensions.dialogMinWidth.dp,
         maxWidth = Dimensions.dialogNewProjectWidth.dp,
     ) {
-        QuickEvaluateContent(evaluation, dispatch, watchedExpressions, history, onFocusWatch)
+        QuickEvaluateContent(evaluation, dispatch, watchedExpressions, history, pins, onFocusWatch)
     }
 }
 
@@ -88,6 +90,7 @@ internal fun QuickEvaluateContent(
     dispatch: (DebugIntent) -> Unit,
     watchedExpressions: Set<String> = emptySet(),
     history: List<String> = emptyList(),
+    pins: List<String> = emptyList(),
     onFocusWatch: (String) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -116,11 +119,11 @@ internal fun QuickEvaluateContent(
             onValueChange = { input = it },
             focus = focus,
             history = history,
+            pins = pins,
             loading = evaluation.loading,
             evaluate = evaluate,
             recall = prefill,
-            remove = { dispatch(DebugIntent.RemoveEvaluationHistoryEntry(it)) },
-            clear = { dispatch(DebugIntent.ClearEvaluationHistory) },
+            dispatch = dispatch,
         )
         if (evaluation.loading) {
             Text("Evaluating…", color = colors.textSecondary)
@@ -162,6 +165,7 @@ internal fun QuickEvaluateContent(
 
 private val historyShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
+private val pinHistoryShortcut = KeyboardShortcut(Key.P, ctrl = !DefaultKeymap.isMac, meta = DefaultKeymap.isMac)
 
 @Composable
 private fun QuickEvaluateInput(
@@ -169,13 +173,13 @@ private fun QuickEvaluateInput(
     onValueChange: (String) -> Unit,
     focus: FocusRequester,
     history: List<String>,
+    pins: List<String>,
     loading: Boolean,
     evaluate: () -> Unit,
     recall: (String) -> Unit,
-    remove: (String) -> Unit,
-    clear: () -> Unit,
+    dispatch: (DebugIntent) -> Unit,
 ) {
-    val available = history.isNotEmpty() && !loading
+    val available = (pins.isNotEmpty() || history.isNotEmpty()) && !loading
     var expanded by remember(available) { mutableStateOf(false) }
     var fieldFocused by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -214,9 +218,9 @@ private fun QuickEvaluateInput(
             ExpressionHistoryPopup(
                 size = size,
                 history = history,
+                pins = pins,
                 recall = recall,
-                remove = remove,
-                clear = clear,
+                dispatch = dispatch,
                 onDismiss = {
                     expanded = false
                     focus.requestFocus()
@@ -230,36 +234,48 @@ private fun QuickEvaluateInput(
 private fun ExpressionHistoryPopup(
     size: IntSize,
     history: List<String>,
+    pins: List<String>,
     recall: (String) -> Unit,
-    remove: (String) -> Unit,
-    clear: () -> Unit,
+    dispatch: (DebugIntent) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val matches = remember(history, query) { history.filter { it.contains(query, ignoreCase = true) } }
-    var selected by remember(query) { mutableIntStateOf(0) }
+    val matches = remember(history, pins, query) { (pins + history).filter { it.contains(query, ignoreCase = true) } }
+    // Track the expression across pin changes, even when it moves off screen.
+    var selection by remember(query) { mutableStateOf(matches.firstOrNull()) }
     val search = remember { FocusRequester() }
-    // Clear History is a separate command, never a search result.
     val showClear = query.isEmpty()
     val last = if (showClear) matches.size else matches.lastIndex
 
+    fun selectedIndex(): Int = if (selection == null && showClear) last else matches.indexOf(selection)
+
+    fun select(index: Int) {
+        selection = matches.getOrNull(index)
+    }
+
+    fun togglePin(expression: String) {
+        selection = expression
+        search.requestFocus()
+        dispatch(DebugIntent.SetEvaluationHistoryPinned(expression, expression !in pins))
+    }
+
     fun removeEntry(index: Int) {
         val expression = matches.getOrNull(index) ?: return
-        if (history.size == 1) {
+        if (history.size + pins.size == 1) {
             onDismiss()
         } else {
-            // Keep the same expression selected or choose its nearest neighbor, never Clear History.
-            val next = if (index < selected) selected - 1 else selected
-            selected = next.coerceAtMost((matches.lastIndex - 1).coerceAtLeast(0))
+            if (selection == expression || selection == null) {
+                selection = matches.getOrNull(index + 1) ?: matches.getOrNull(index - 1)
+            }
             search.requestFocus()
         }
-        remove(expression)
+        dispatch(DebugIntent.RemoveEvaluationHistoryEntry(expression))
     }
 
     fun activate(index: Int) {
         if (index !in 0..last) return
         onDismiss()
-        if (index == matches.size) clear() else recall(matches[index])
+        if (index == matches.size) dispatch(DebugIntent.ClearEvaluationHistory) else recall(matches[index])
     }
 
     Popup(
@@ -268,24 +284,28 @@ private fun ExpressionHistoryPopup(
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
+            val selected = selectedIndex()
             when {
+                pinHistoryShortcut.matches(event) -> selection?.let(::togglePin)
                 removeHistoryShortcut.matches(event) -> removeEntry(selected)
                 event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
                 event.key == Key.Enter || event.key == Key.NumPadEnter -> activate(selected)
-                event.key == Key.DirectionDown -> selected = if (selected < last) selected + 1 else 0
-                event.key == Key.DirectionUp -> selected = if (selected > 0) selected - 1 else last.coerceAtLeast(0)
-                showClear && event.key == Key.MoveHome -> selected = 0
-                showClear && event.key == Key.MoveEnd -> selected = last
+                event.key == Key.DirectionDown -> select(if (selected < last) selected + 1 else 0)
+                event.key == Key.DirectionUp -> select(if (selected > 0) selected - 1 else last)
+                showClear && event.key == Key.MoveHome -> selection = matches.firstOrNull()
+                showClear && event.key == Key.MoveEnd -> selection = null
                 else -> return@Popup false
             }
             true
         },
     ) {
         val colors = LocalIntelliJColors.current
+        val selected = selectedIndex()
         val list = rememberLazyListState()
         val shortcut = removeHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
+        val pinShortcut = pinHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         LaunchedEffect(search) { search.requestFocus() }
-        LaunchedEffect(matches, selected) { list.revealSelection(selected) }
+        LaunchedEffect(matches, selected) { if (selected >= 0) list.revealSelection(selected) }
         Column(
             Modifier
                 .width(with(LocalDensity.current) { size.width.toDp() })
@@ -319,6 +339,15 @@ private fun ExpressionHistoryPopup(
                             fontFamily = JetaProgFonts.codeFont,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        val pinned = expression in pins
+                        val action = if (pinned) "Unpin" else "Pin"
+                        ToolWindowButton(
+                            if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                            { togglePin(expression) },
+                            "$action $expression",
+                            tint = if (pinned) colors.accent else colors.iconDefault,
+                            tooltipText = "$action expression ($pinShortcut)",
                         )
                         ToolWindowButton(
                             Icons.Default.Close,

@@ -39,6 +39,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndex
 import su.kidoz.jetaprog.app.ui.editor.FoldProjection
 import su.kidoz.jetaprog.app.ui.editor.inlineDebugHints
@@ -329,6 +330,95 @@ class DebuggerPanelUiTest {
             onNodeWithText("values[17]").performClick()
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("values[17]")
             assertEquals(DebugIntent.OpenQuickEvaluate("values[17]"), commands.single())
+        }
+
+    @Test
+    fun pinningFilteredHistoryKeepsTheSelectionAndSearchWithoutChangingTheDraft() =
+        runComposeUiTest {
+            val history = mutableStateOf(listOf("other", "data.First", "data.Next"))
+            val pins = mutableStateOf(listOf("data.Count"))
+            val dark = mutableStateOf(true)
+            val modifier = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.SetEvaluationHistoryPinned) {
+                    if (intent.pinned) {
+                        pins.value = listOf(intent.expression) + pins.value
+                        history.value -= intent.expression
+                    } else {
+                        pins.value -= intent.expression
+                        history.value = listOf(intent.expression) + history.value
+                    }
+                }
+            }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(QuickEvaluation("draft"), dispatch, emptySet(), history.value, pins.value) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("data.Count")))
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("DATA")
+            onNodeWithText("data.Count").assertIsSelected()
+            onNodeWithContentDescription("Pin data.Next").performClick()
+            search.assertIsFocused().assertTextEquals("DATA")
+            onNodeWithContentDescription("Unpin data.Next").assertIsDisplayed()
+            onNodeWithText("data.Next").assertIsSelected()
+            popup.saveUiArtifacts("history-pins-dark")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("data.Count").assertIsSelected()
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { withKeyDown(modifier) { pressKey(Key.P) } }
+            search.assertIsFocused().assertTextEquals("DATA")
+            onNodeWithContentDescription("Pin data.Next").assertIsDisplayed()
+            onNodeWithText("data.Next").assertIsSelected()
+            dark.value = false
+            popup.saveUiArtifacts("history-pins-light")
+            search.performTextReplacement("missing")
+            search.performKeyInput { withKeyDown(modifier) { pressKey(Key.P) } }
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
+            assertEquals(
+                listOf<DebugIntent>(
+                    DebugIntent.SetEvaluationHistoryPinned("data.Next", true),
+                    DebugIntent.SetEvaluationHistoryPinned("data.Next", false),
+                ),
+                commands,
+            )
+        }
+
+    @Test
+    fun pinnedOnlyHistorySupportsRecallAndIgnoresPinShortcutOnClear() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val modifier = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        commands::add,
+                        emptySet(),
+                        pins = listOf("data.Next"),
+                    ) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            onNodeWithContentDescription("Expression history").assertIsEnabled().performClick()
+            val search = onNodeWithContentDescription("Search history")
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Clear History").assertIsSelected()
+            search.performKeyInput { withKeyDown(modifier) { pressKey(Key.P) } }
+            search.performKeyInput {
+                pressKey(Key.MoveHome)
+                pressKey(Key.Enter)
+            }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("data.Next")
+            assertEquals(DebugIntent.OpenQuickEvaluate("data.Next"), commands.single())
         }
 
     @Test

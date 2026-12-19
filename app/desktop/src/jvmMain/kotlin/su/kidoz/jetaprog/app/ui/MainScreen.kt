@@ -2728,6 +2728,7 @@ private fun MainScreenContent(
                 dispatchDebug,
                 watchedExpressions,
                 history = debugState.evaluationHistory,
+                pins = debugState.pinnedEvaluationHistory,
                 onFocusWatch = focusWatch,
             )
         }
