@@ -310,10 +310,22 @@ adapter determines which members appear. For example, netcoredbg can show a
 
 Open **Expression history** in the input field or press **Alt+Down**
 (**⌥↓** on macOS). Type in **Search history** to match any part of an
-expression, ignoring case. Use the arrow keys and **Enter** or click a match
-to put it back in the field for editing. Recalling an expression does not
+expression, ignoring case. Matches are highlighted in the list and the full
+preview. Long rows show the first match with nearby code, and the preview
+scrolls to that match when needed. Use the arrow keys and
+**Enter** or click a match to edit the original expression. Recalling it does not
 run it. Press **Escape** to keep your draft. Each time you open history,
 the search starts empty.
+
+Click the chevron beside a truncated expression or press **F1** on the
+selected row to read the full expression below the list. With a search active,
+press **F3** for the next match or **Shift+F3** for the previous one. The
+arrows beside the match count do the same. Navigation wraps within the
+previewed expression and keeps the current match in view.
+
+Scroll the preview or use **Page Up** and **Page Down**. Press **F1** or **Escape** to close
+the preview and keep searching. Previewing leaves your draft and result
+unchanged and never runs the expression.
 
 Choose **Copy Expression** (`<>`) beside a pinned or recent expression or press
 **Ctrl+Shift+C** (**⌘⇧C** on macOS) to copy the full selected expression.

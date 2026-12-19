@@ -1,7 +1,11 @@
 package su.kidoz.jetaprog.app.ui.debug
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,14 +27,20 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,10 +59,19 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -174,6 +194,9 @@ internal fun QuickEvaluateContent(
 private val historyUpShortcut = KeyboardShortcut(Key.DirectionUp, alt = true)
 private val historyDownShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
+private val previewShortcut = KeyboardShortcut(Key.F1)
+private val nextPreviewMatch = KeyboardShortcut(Key.F3)
+private val previousPreviewMatch = KeyboardShortcut(Key.F3, shift = true)
 private val watchShortcut = KeyboardShortcut(Key.Enter, shift = true)
 private val watchNumPadShortcut = watchShortcut.copy(key = Key.NumPadEnter)
 private val pinHistoryShortcut = KeyboardShortcut(Key.P, ctrl = !DefaultKeymap.isMac, meta = DefaultKeymap.isMac)
@@ -295,15 +318,39 @@ private fun ExpressionHistoryPopup(
     val rows = matches + actions
     // Keep the same expression selected when pinning moves it. Commands have their own identities.
     var selection by remember(query) { mutableStateOf<HistoryRow?>(matches.firstOrNull()) }
+    var preview by remember(query) { mutableStateOf<HistoryRow.Expression?>(null) }
+    val previewScroll = remember(preview) { ScrollState(0) }
+    // A step can reveal a single match again after manual scrolling.
+    var previewStep by remember(preview) { mutableIntStateOf(0) }
     val search = remember { FocusRequester() }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var failedCopy by remember(query) { mutableStateOf<String?>(null) }
     val dispatch = rowActions.dispatch
 
-    fun copyExpression(entry: HistoryRow.Expression) {
-        selection = entry
+    fun select(row: HistoryRow?) {
+        if (row != preview) preview = null
+        selection = row
         search.requestFocus()
+    }
+
+    fun togglePreview(entry: HistoryRow.Expression) {
+        select(entry)
+        preview = if (preview == entry) null else entry
+    }
+
+    fun moveMatch(direction: Int) {
+        if (preview == null || query.isEmpty()) return
+        previewStep += direction
+        search.requestFocus()
+    }
+
+    fun pagePreview(direction: Int) {
+        scope.launch { previewScroll.scrollBy(direction * previewScroll.viewportSize.toFloat()) }
+    }
+
+    fun copyExpression(entry: HistoryRow.Expression) {
+        select(entry)
         scope.launch {
             failedCopy = if (clipboard.copyDebugText(entry.text)) null else entry.text
         }
@@ -311,14 +358,12 @@ private fun ExpressionHistoryPopup(
 
     fun addDisabledWatch(entry: HistoryRow.Expression) {
         if (entry.text in rowActions.watched) return
-        selection = entry
-        search.requestFocus()
+        select(entry)
         dispatch(DebugIntent.AddWatch(entry.text, enabled = false))
     }
 
     fun togglePin(entry: HistoryRow.Expression) {
-        selection = entry
-        search.requestFocus()
+        select(entry)
         dispatch(DebugIntent.SetEvaluationHistoryPinned(entry.text, entry.text !in pins))
     }
 
@@ -327,8 +372,7 @@ private fun ExpressionHistoryPopup(
         target: Int,
     ) {
         if (index !in visiblePins.indices || target !in visiblePins.indices) return
-        selection = matches[index]
-        search.requestFocus()
+        select(matches[index])
         val earlier = visiblePins[minOf(index, target)]
         val later = visiblePins[maxOf(index, target)]
         dispatch(DebugIntent.SwapPinnedEvaluations(earlier, later))
@@ -340,9 +384,10 @@ private fun ExpressionHistoryPopup(
         } else {
             if (selection == entry || selection is HistoryRow.Action) {
                 val index = matches.indexOf(entry)
-                selection = matches.getOrNull(index + 1) ?: matches.getOrNull(index - 1)
+                select(matches.getOrNull(index + 1) ?: matches.getOrNull(index - 1))
+            } else {
+                search.requestFocus()
             }
-            search.requestFocus()
         }
         dispatch(DebugIntent.RemoveEvaluationHistoryEntry(entry.text))
     }
@@ -367,15 +412,21 @@ private fun ExpressionHistoryPopup(
                 historyUpShortcut.matches(event) -> movePin(selected, selected - 1)
                 historyDownShortcut.matches(event) -> movePin(selected, selected + 1)
                 watchShortcut.matches(event) || watchNumPadShortcut.matches(event) -> entry?.let(::addDisabledWatch)
+                previewShortcut.matches(event) -> entry?.let(::togglePreview)
+                nextPreviewMatch.matches(event) -> moveMatch(1)
+                previousPreviewMatch.matches(event) -> moveMatch(-1)
+                preview != null && event.key == Key.Escape -> preview = null
+                preview != null && event.key == Key.PageDown -> pagePreview(1)
+                preview != null && event.key == Key.PageUp -> pagePreview(-1)
                 event.isCopyExpressionShortcut() -> entry?.let(::copyExpression)
                 pinHistoryShortcut.matches(event) -> entry?.let(::togglePin)
                 removeHistoryShortcut.matches(event) -> entry?.let(::removeEntry)
                 event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
                 event.key == Key.Enter || event.key == Key.NumPadEnter -> selection?.let(::activate)
-                event.key == Key.DirectionDown -> selection = rows.getOrNull(selected + 1) ?: rows.firstOrNull()
-                event.key == Key.DirectionUp -> selection = rows.getOrNull(selected - 1) ?: rows.lastOrNull()
-                query.isEmpty() && event.key == Key.MoveHome -> selection = rows.firstOrNull()
-                query.isEmpty() && event.key == Key.MoveEnd -> selection = rows.lastOrNull()
+                event.key == Key.DirectionDown -> select(rows.getOrNull(selected + 1) ?: rows.firstOrNull())
+                event.key == Key.DirectionUp -> select(rows.getOrNull(selected - 1) ?: rows.lastOrNull())
+                query.isEmpty() && event.key == Key.MoveHome -> select(rows.firstOrNull())
+                query.isEmpty() && event.key == Key.MoveEnd -> select(rows.lastOrNull())
                 else -> return@Popup false
             }
             true
@@ -390,7 +441,7 @@ private fun ExpressionHistoryPopup(
         val watchTooltip = "Add as Disabled Watch (${watchShortcut.toDisplayString(DefaultKeymap.isMac)})"
         val pinShortcut = pinHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         LaunchedEffect(search) { search.requestFocus() }
-        LaunchedEffect(rows, selected) { if (selected >= 0) list.revealSelection(selected) }
+        LaunchedEffect(rows, selected, preview) { if (selected >= 0) list.revealSelection(selected) }
         Column(
             Modifier
                 .width(with(LocalDensity.current) { size.width.toDp() })
@@ -408,14 +459,13 @@ private fun ExpressionHistoryPopup(
             LazyColumn(
                 state = list,
                 modifier =
-                    Modifier.debugListDrag(
+                    Modifier.weight(1f, fill = false).debugListDrag(
                         list,
                         visiblePins,
                         lastDropIndex = visiblePins.lastIndex,
                         onDragSource = { draggedPin = it },
                     ) { source, target ->
-                        selection = HistoryRow.Expression(source)
-                        search.requestFocus()
+                        select(HistoryRow.Expression(source))
                         dispatch(DebugIntent.MovePinnedEvaluation(source, target, visiblePins))
                     },
             ) {
@@ -440,18 +490,26 @@ private fun ExpressionHistoryPopup(
                 ) { index, entry ->
                     val expression = entry.text
                     val pinned = index in visiblePins.indices
+                    val movable = pinned && visiblePins.size > 1
+                    var clipped by remember(size.width, movable) { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (pinned && visiblePins.size > 1) DebugDragHandle("Reorder pin $expression")
-                        PopupListRow(selected = highlighted == entry, onClick = { activate(entry) }) {
-                            Text(
-                                expression,
-                                modifier = Modifier.weight(1f),
-                                color = colors.textPrimary,
-                                fontFamily = JetaProgFonts.codeFont,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (pinned && visiblePins.size > 1) {
+                        if (movable) DebugDragHandle("Reorder pin $expression")
+                        val isSelected = highlighted == entry
+                        PopupListRow(selected = isSelected, onClick = { activate(entry) }) {
+                            HistoryLabel(
+                                historyText(expression, historyMatches(expression, query), isSelected),
+                                Modifier.weight(1f),
+                            ) { clipped = it }
+                            val expanded = preview == entry
+                            if (clipped || expanded) {
+                                ToolWindowButton(
+                                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    { togglePreview(entry) },
+                                    if (expanded) "Hide preview of $expression" else "Preview $expression",
+                                    tooltipText = if (expanded) "Hide preview (F1)" else "Preview expression (F1)",
+                                )
+                            }
+                            if (movable) {
                                 PinMoveButtons(expression, index, visiblePins.lastIndex, ::movePin)
                             }
                             CopyExpressionButton(expression, retry = failedCopy == expression) {
@@ -490,6 +548,170 @@ private fun ExpressionHistoryPopup(
                         Text(action.label, color = colors.textPrimary)
                     }
                 }
+            }
+            preview?.let { HistoryPreview(it.text, query, previewScroll, previewStep, ::moveMatch) }
+        }
+    }
+}
+
+@Composable
+private fun historyMatches(
+    expression: String,
+    query: String,
+): List<IntRange> =
+    remember(expression, query) {
+        buildList {
+            if (query.isEmpty()) return@buildList
+            var start = expression.indexOf(query, ignoreCase = true)
+            while (start >= 0) {
+                val end = start + query.length
+                add(start until end)
+                start = expression.indexOf(query, end, ignoreCase = true)
+            }
+        }
+    }
+
+@Composable
+private fun historyText(
+    expression: String,
+    matches: List<IntRange>,
+    selected: Boolean,
+    current: Int? = null,
+): AnnotatedString {
+    val colors = LocalIntelliJColors.current
+    return remember(expression, matches, selected, current, colors) {
+        if (matches.isEmpty()) return@remember AnnotatedString(expression)
+        val active =
+            SpanStyle(
+                background = colors.findMatchStripe,
+                color = colors.buttonPrimaryForeground,
+                fontWeight = FontWeight.Bold,
+            )
+        val other = active.copy(background = colors.accentSubtle, color = colors.textPrimary)
+        buildAnnotatedString {
+            append(expression)
+            matches.forEachIndexed { index, match ->
+                val style = if (selected && (current == null || current == index)) active else other
+                addStyle(style, match.first, match.last + 1)
+            }
+        }
+    }
+}
+
+private const val HISTORY_CONTEXT = 16
+
+// Keep the first match visible, retaining nearby code when the full prefix would be clipped.
+private fun AnnotatedString.historySnippet(fits: (AnnotatedString) -> Boolean): AnnotatedString {
+    val first = spanStyles.firstOrNull() ?: return this
+    if (first.start == 0) return this
+    val ellipsis = AnnotatedString("…")
+
+    fun showsMatch(start: Int): Boolean {
+        val prefix = if (start == 0) subSequence(0, first.end) else ellipsis + subSequence(start, first.end)
+        return fits(if (first.end == length) prefix else prefix + ellipsis)
+    }
+
+    val lineStart = text.lastIndexOf('\n', first.start) + 1
+    if (lineStart == 0 && showsMatch(0)) return this
+    var start = maxOf(lineStart, first.start - HISTORY_CONTEXT)
+    if (start > lineStart) {
+        // Prefer a complete member name and avoid cutting through a surrogate pair.
+        val dot = text.indexOf('.', start)
+        if (dot in start until first.start - 1) start = dot + 1
+        if (text[start].isLowSurrogate()) start++
+    }
+    if (start == 0 || !showsMatch(start)) start = first.start
+    return ellipsis + subSequence(start, length)
+}
+
+@Composable
+private fun HistoryLabel(
+    full: AnnotatedString,
+    modifier: Modifier,
+    onClipped: (Boolean) -> Unit,
+) {
+    val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont)
+    BoxWithConstraints(modifier) {
+        val label =
+            if (full.spanStyles.isEmpty()) {
+                full
+            } else {
+                val width = constraints.maxWidth
+                val measure = rememberTextMeasurer()
+                remember(full, width, style, measure) {
+                    full.historySnippet { measure.measure(it, style, softWrap = false).size.width <= width }
+                }
+            }
+        val shortened = label != full
+        Text(
+            label,
+            style = style,
+            color = LocalIntelliJColors.current.textPrimary,
+            modifier = if (shortened) Modifier.clearAndSetSemantics { text = full } else Modifier,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { onClipped(shortened || it.hasVisualOverflow || it.isLineEllipsized(0)) },
+        )
+    }
+}
+
+@Composable
+private fun HistoryPreview(
+    expression: String,
+    query: String,
+    scroll: ScrollState,
+    step: Int,
+    move: (Int) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val matches = historyMatches(expression, query)
+    val current = if (matches.isEmpty()) null else step.mod(matches.size)
+    val text = historyText(expression, matches, selected = true, current = current)
+    var layout by remember(scroll) { mutableStateOf<TextLayoutResult?>(null) }
+    LaunchedEffect(scroll, layout, step) {
+        val result = layout ?: return@LaunchedEffect
+        if (current == null) return@LaunchedEffect
+        val match = matches[current]
+        val top = result.getLineTop(result.getLineForOffset(match.first)).toInt()
+        val bottom = result.getLineBottom(result.getLineForOffset(match.last)).toInt()
+        if (top < scroll.value || bottom > scroll.value + scroll.viewportSize) scroll.scrollTo(top)
+    }
+    HorizontalDivider(color = colors.divider)
+    val scrollable = scroll.canScrollForward || scroll.canScrollBackward
+    Column(Modifier.fillMaxWidth().padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Full expression", color = colors.textSecondary)
+            Spacer(Modifier.weight(1f))
+            if (scrollable) Text("Page Up / Page Down", color = colors.textSecondary)
+            if (current != null) {
+                Text(
+                    "${current + 1} of ${matches.size}",
+                    color = colors.textPrimary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                ToolWindowButton(Icons.Default.KeyboardArrowUp, { move(-1) }, "Previous match (Shift+F3)")
+                ToolWindowButton(Icons.Default.KeyboardArrowDown, { move(1) }, "Next match (F3)")
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(max = Dimensions.popupCompletionDocHeightMax.dp)) {
+            Text(
+                text,
+                fontFamily = JetaProgFonts.codeFont,
+                color = colors.textPrimary,
+                onTextLayout = { layout = it },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(end = Spacing.md.dp)
+                        .verticalScroll(scroll)
+                        .semantics { contentDescription = "Expression preview" },
+            )
+            if (scrollable) {
+                VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd))
             }
         }
     }

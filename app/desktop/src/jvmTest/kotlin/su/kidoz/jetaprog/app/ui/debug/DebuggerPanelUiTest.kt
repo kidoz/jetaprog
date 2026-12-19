@@ -14,7 +14,9 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.asAwtTransferable
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -49,6 +51,7 @@ import su.kidoz.jetaprog.app.ui.editor.FoldProjection
 import su.kidoz.jetaprog.app.ui.editor.inlineDebugHints
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.dap.service.DebugOutput
@@ -57,6 +60,7 @@ import java.awt.datatransfer.DataFlavor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DebuggerPanelUiTest {
@@ -310,6 +314,142 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun historyHighlightsLiteralMatchesInRowsAndPreviewsAndRecallsTheOriginalExpression() =
+        runComposeUiTest {
+            val pinned = "items[0].Name + items[0].NAME"
+            val recent = "root." + "Parent.".repeat(80) + "items[0].name"
+            val commands = mutableListOf<DebugIntent>()
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        commands::add,
+                        emptySet(),
+                        history = listOf(recent),
+                        pins = listOf(pinned),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+
+            fun SemanticsNodeInteraction.matches(): List<String> {
+                val text = fetchSemanticsNode().config[SemanticsProperties.Text].single()
+                return text.spanStyles.map { text.text.substring(it.start, it.end) }
+            }
+
+            val search = onNodeWithContentDescription("Search history")
+            val preview = onNodeWithContentDescription("Expression preview")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText(pinned)))
+            val pin = onNodeWithText(pinned)
+            val row = onNodeWithText(recent)
+            val hits = listOf("[0].Name", "[0].NAME")
+            onNodeWithContentDescription("Expression history").performClick()
+            assertTrue(pin.matches().isEmpty())
+            search.performTextReplacement("[0].nAmE")
+            assertEquals(hits, pin.matches())
+            search.performTextReplacement("[0].NAME")
+            onNodeWithContentDescription("Preview $pinned").assertDoesNotExist()
+            assertEquals(listOf("[0].name"), row.matches())
+            search.performKeyInput { pressKey(Key.F1) }
+            assertEquals(hits, preview.matches())
+            popup.saveUiArtifacts("history-highlight-dark")
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            row.assertIsSelected()
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertTextEquals(recent)
+            assertEquals(listOf("[0].name"), preview.matches())
+            val range = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue(range.value() > 0f)
+            dark.value = false
+            popup.saveUiArtifacts("history-highlight-light")
+            search.performKeyInput { pressKey(Key.PageUp) }
+            assertTrue(range.value() < range.maxValue())
+            onNodeWithText("1 of 1").assertIsDisplayed()
+            search.performKeyInput { pressKey(Key.F3) }
+            preview.assertIsDisplayed()
+            assertEquals(range.maxValue(), range.value())
+            search.performTextReplacement("items")
+            assertEquals(listOf("items", "items"), pin.matches())
+            search.performTextReplacement("")
+            assertTrue(pin.matches().isEmpty())
+            search.performTextReplacement("[0].name")
+            row.performClick()
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals(recent)
+            assertEquals(DebugIntent.OpenQuickEvaluate(recent), commands.single())
+        }
+
+    @Test
+    fun previewMatchNavigationWrapsWithinOneExpressionAndKeepsSearchFocused() =
+        runComposeUiTest {
+            val path = ".Children[0]".repeat(55)
+            val pinned = "root.Name + root$path.NAME + root$path.name"
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("count", result = "42"),
+                        dispatch = { error("Unexpected command $it") },
+                        watchedExpressions = emptySet(),
+                        history = listOf("other.Name"),
+                        pins = listOf(pinned),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val preview = onNodeWithContentDescription("Expression preview")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("other.Name")))
+            val next = onNodeWithContentDescription("Next match (F3)")
+            val previous = onNodeWithContentDescription("Previous match (Shift+F3)")
+
+            fun assertCurrent(position: Int): Float {
+                search.assertIsFocused().assertTextEquals(".nAmE")
+                onNodeWithText("$position of 3").assertIsDisplayed()
+                val config = preview.assertTextEquals(pinned).fetchSemanticsNode().config
+                val spans = config[SemanticsProperties.Text].single().spanStyles
+                val current = spans.single { it.item.background == IntelliJColors.findMatchStripe }
+                assertEquals(position - 1, spans.indexOf(current))
+                return config[SemanticsProperties.VerticalScrollAxisRange].value()
+            }
+
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performKeyInput { pressKey(Key.F1) }
+            next.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.F3) }
+            preview.assertTextEquals(pinned)
+            search.performTextReplacement(".nAmE")
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.F3) }
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.F1) }
+            assertEquals(0f, assertCurrent(1))
+            search.performKeyInput { pressKey(Key.F3) }
+            val middle = assertCurrent(2)
+            assertTrue(middle > 0f)
+            popup.saveUiArtifacts("preview-navigation-dark")
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
+            assertEquals(0f, assertCurrent(1))
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
+            assertTrue(assertCurrent(3) > middle)
+            search.performKeyInput { pressKey(Key.F3) }
+            assertEquals(0f, assertCurrent(1))
+            previous.performClick()
+            assertTrue(assertCurrent(3) > middle)
+            next.performClick()
+            assertEquals(0f, assertCurrent(1))
+            next.performClick()
+            assertTrue(assertCurrent(2) > 0f)
+            dark.value = false
+            popup.saveUiArtifacts("preview-navigation-light")
+            search.performKeyInput { pressKey(Key.Escape) }
+            search.performKeyInput { pressKey(Key.F1) }
+            onNodeWithText("1 of 3").assertIsDisplayed()
+            search.performKeyInput { pressKey(Key.Escape) }
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
+            onNodeWithText("42").assertIsDisplayed()
+        }
+
+    @Test
     fun historySearchScrollsToTheSelectionAndSupportsPointerRecall() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -334,6 +474,102 @@ class DebuggerPanelUiTest {
             onNodeWithText("values[17]").performClick()
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("values[17]")
             assertEquals(DebugIntent.OpenQuickEvaluate("values[17]"), commands.single())
+        }
+
+    @Test
+    fun historyPreviewsClippedRowsWithoutRecallingOrRunningThem() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val recent = "data.Orders.Where(o => o.IsOpen).Select(o => o.Customer.Address.City).ToList()"
+            val pinned = "data.Items\n    .FirstOrDefault(item => item.Name == \"東京\")"
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("count", result = "42"),
+                        dispatch = { error("Unexpected command $it") },
+                        watchedExpressions = emptySet(),
+                        history = listOf(recent, "other"),
+                        pins = listOf(pinned, "data.Id"),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val preview = onNodeWithContentDescription("Expression preview")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("data.Id")))
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("DATA")
+            preview.assertDoesNotExist()
+            onNodeWithContentDescription("Preview data.Id").assertDoesNotExist()
+            onNodeWithContentDescription("Preview $pinned").assertIsDisplayed()
+            onNodeWithContentDescription("Preview $recent").performClick()
+            preview.assertIsDisplayed().assertTextEquals(recent)
+            search.assertIsFocused().assertTextEquals("DATA")
+            popup.saveUiArtifacts("history-preview-dark")
+            onNodeWithContentDescription("Hide preview of $recent").performClick()
+            preview.assertDoesNotExist()
+            onNodeWithText(recent).assertIsSelected()
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertTextEquals(recent)
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertTextEquals(pinned)
+            dark.value = false
+            popup.saveUiArtifacts("history-preview-light")
+            search.performKeyInput { pressKey(Key.Escape) }
+            preview.assertDoesNotExist()
+            search.assertIsFocused().assertTextEquals("DATA")
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("count")
+            onNodeWithText("42").assertIsDisplayed()
+        }
+
+    @Test
+    fun historyPreviewPagesLongExpressionsAndResetsWhenFiltering() =
+        runComposeUiTest {
+            val expression = "data" + ".Children[0]".repeat(90) + ".Name"
+            val history = List(19) { "data[$it]" } + expression
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        { error("Unexpected command $it") },
+                        emptySet(),
+                        history,
+                    ) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val preview = onNodeWithContentDescription("Expression preview")
+
+            fun offset() = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { pressKey(Key.F1) }
+            onNodeWithContentDescription("Hide preview of $expression").assertIsDisplayed()
+            preview.assertIsDisplayed().assertTextEquals(expression)
+            search.performKeyInput { pressKey(Key.PageDown) }
+            assertTrue(offset() > 0f)
+            search.performKeyInput { pressKey(Key.PageUp) }
+            assertEquals(0f, offset())
+            search.performKeyInput { pressKey(Key.PageDown) }
+            search.performTextReplacement("missing")
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertDoesNotExist()
+            search.performTextReplacement("Children")
+            search.performKeyInput { pressKey(Key.F1) }
+            assertEquals(0f, offset())
+            search.performKeyInput { pressKey(Key.F1) }
+            preview.assertDoesNotExist()
+            search.assertIsFocused().assertTextEquals("Children")
         }
 
     @OptIn(ExperimentalComposeUiApi::class)
