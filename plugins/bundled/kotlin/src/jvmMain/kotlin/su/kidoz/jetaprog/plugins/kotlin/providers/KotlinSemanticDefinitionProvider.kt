@@ -6,7 +6,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.plugins.api.language.Location
 import su.kidoz.jetaprog.plugins.api.services.DefinitionProvider
 import su.kidoz.jetaprog.plugins.api.services.TextDocument
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 
 /**
  * Resolution-based go-to-definition (Phase 3).
@@ -17,17 +17,17 @@ import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
  * symbol-index navigation provider.
  */
 public class KotlinSemanticDefinitionProvider(
-    private val analyzer: KotlinSemanticAnalyzer,
+    private val analyzer: KotlinSemanticAnalyzerProvider,
 ) : DefinitionProvider {
     override suspend fun provideDefinition(
         document: TextDocument,
         position: TextPosition,
     ): List<Location> {
         val filePath = document.uri.value.filePath()
-        if (!analyzer.isReady(filePath)) return emptyList()
+        val semantics = analyzer.forFile(filePath) ?: return emptyList()
         val text = document.getText()
         val offset = position.toOffset(text)
-        val location = analyzer.definition(text, offset, filePath) ?: return emptyList()
+        val location = semantics.definition(text, offset, filePath) ?: return emptyList()
         return listOf(
             Location(
                 uri = document.uri.value,

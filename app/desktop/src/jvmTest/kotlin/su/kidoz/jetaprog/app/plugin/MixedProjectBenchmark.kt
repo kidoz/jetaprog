@@ -131,6 +131,7 @@ class MixedProjectBenchmark {
             assertEquals(expected, report.activeIds(), source.path)
             report.checkServers(allowed)
             assertEquals(source.plugin == "kotlin", embeddedServerRegistry.hasActiveServer("kotlin"), source.path)
+            assertFalse(kotlinAnalyzerInitialized, source.path)
             if (source.plugin != "python") assertNull(pythonTools.value, source.path)
             val release =
                 measureTime {
@@ -152,6 +153,7 @@ class MixedProjectBenchmark {
         close(program)
         awaitPlugins(emptySet(), closing = "dotnet")
         assertFalse(embeddedServerRegistry.hasActiveServer("kotlin"))
+        assertFalse(kotlinAnalyzerInitialized)
         assertNull(pythonTools.value)
     }
 

@@ -16,7 +16,8 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinPsiAnalyzer
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
+import su.kidoz.jetaprog.plugins.kotlin.analysis.LazyKotlinSemanticAnalyzer
 import su.kidoz.jetaprog.plugins.kotlin.lint.KotlinSemanticLintProvider
 import su.kidoz.jetaprog.plugins.kotlin.lint.KotlinStyleProvider
 import su.kidoz.jetaprog.plugins.kotlin.lint.KotlinSyntaxLintProvider
@@ -42,7 +43,7 @@ private val logger = KotlinLogging.logger {}
  */
 public class KotlinPlugin(
     private val classpathProvider: () -> List<String> = { emptyList() },
-    private val sharedSemanticAnalyzer: KotlinSemanticAnalyzer? = null,
+    private val sharedSemanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
     private val sharedSymbolIndex: KotlinSymbolIndex? = null,
     private val startProjectServers: (() -> Job)? = null,
 ) : BasePlugin(
@@ -53,7 +54,7 @@ public class KotlinPlugin(
     private var kotlinFormatter: KotlinFormatter? = null
     private var kotlinLanguageClient: LanguageClient? = null
     private var psiAnalyzer: KotlinPsiAnalyzer? = null
-    private var semanticAnalyzer: KotlinSemanticAnalyzer? = null
+    private var ownedSemantics: LazyKotlinSemanticAnalyzer? = null
 
     override suspend fun onActivate() {
         logger.info { "Activating Kotlin plugin" }
@@ -83,8 +84,8 @@ public class KotlinPlugin(
         // Classpath-aware semantic analyzer (diagnostics + member completion).
         // A host-provided analyzer is shared with the embedded LSP server so the
         // expensive compiler environment exists only once per session.
-        val semantics = sharedSemanticAnalyzer ?: KotlinSemanticAnalyzer { classpathProvider() }
-        semanticAnalyzer = semantics
+        val semantics =
+            sharedSemanticAnalyzer ?: LazyKotlinSemanticAnalyzer { classpathProvider() }.also { ownedSemantics = it }
 
         // Register completion providers: project symbols from the index, and in-file
         // declarations plus keywords from PSI. The registry folds items sharing a label,
@@ -190,12 +191,12 @@ public class KotlinPlugin(
         kotlinLanguageClient?.stop()
         psiAnalyzer?.dispose()
         // A shared analyzer is owned (and disposed) by the host application.
-        if (sharedSemanticAnalyzer == null) semanticAnalyzer?.dispose()
+        ownedSemantics?.dispose()
         kotlinLanguageService = null
         kotlinFormatter = null
         kotlinLanguageClient = null
         psiAnalyzer = null
-        semanticAnalyzer = null
+        ownedSemantics = null
 
         logger.info { "Kotlin plugin deactivated" }
     }

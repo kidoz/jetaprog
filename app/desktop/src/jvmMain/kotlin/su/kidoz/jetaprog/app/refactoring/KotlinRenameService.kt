@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 
 internal const val UNSUPPORTED_RENAME_MESSAGE = "Rename is available for Kotlin and C# files."
 
@@ -92,7 +93,7 @@ public sealed interface RenameOutcome {
 public class KotlinRenameService internal constructor(
     private val fileSystem: FileSystem,
     private val symbolIndex: KotlinSymbolIndex,
-    private val semanticAnalyzer: KotlinSemanticAnalyzer,
+    private val semanticAnalyzer: KotlinSemanticAnalyzerProvider,
     private val workspacePath: String,
     projectSearch: Lazy<ProjectTextSearcher>,
 ) {
@@ -119,11 +120,11 @@ public class KotlinRenameService internal constructor(
         if (!isKotlinFile(filePath)) {
             return RenamePreparation.Unavailable(UNSUPPORTED_RENAME_MESSAGE)
         }
-        if (!semanticAnalyzer.isReady(filePath)) {
-            return RenamePreparation.Unavailable(
-                "Rename needs the project classpath, which is still being imported.",
-            )
-        }
+        val analyzer =
+            semanticAnalyzer.forFile(filePath)
+                ?: return RenamePreparation.Unavailable(
+                    "Rename needs the project classpath, which is still being imported.",
+                )
         val identifier =
             identifierAt(content, position)
                 ?: return RenamePreparation.Unavailable("Place the caret on a symbol to rename it.")
@@ -139,7 +140,7 @@ public class KotlinRenameService internal constructor(
         val references =
             withContext(Dispatchers.Default) {
                 runCatching {
-                    semanticAnalyzer.references(
+                    analyzer.references(
                         text = content,
                         offset = offset,
                         contextFiles = candidates,

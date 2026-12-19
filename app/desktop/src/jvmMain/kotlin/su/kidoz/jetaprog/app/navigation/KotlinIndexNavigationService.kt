@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.plugins.kotlin.SymbolKind
 import su.kidoz.jetaprog.plugins.kotlin.Visibility
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinReference
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 import java.io.File
 
 /**
@@ -56,7 +57,7 @@ public class KotlinIndexNavigationService internal constructor(
     private val fileSystem: FileSystem,
     private val workspacePath: String,
     projectSearch: Lazy<ProjectTextSearcher>,
-    private val semanticAnalyzer: KotlinSemanticAnalyzer? = null,
+    private val semanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
 ) : NavigationService {
@@ -255,11 +256,9 @@ public class KotlinIndexNavigationService internal constructor(
         identifier: String,
         candidateFiles: List<String>,
     ): List<UsageGroup>? {
-        val analyzer = semanticAnalyzer ?: return null
-        if (!analyzer.isReady(filePath)) return null
-
         val context = candidateFiles.filter { it != filePath }.distinct()
         if (context.size > MAX_SEMANTIC_CONTEXT_FILES) return null
+        val analyzer = semanticAnalyzer?.forFile(filePath) ?: return null
 
         val offset = position.toOffset(content)
         val references =

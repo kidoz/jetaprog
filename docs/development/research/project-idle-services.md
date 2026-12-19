@@ -246,6 +246,19 @@ rename request. C# rename continues to use Roslyn. The
 cover unsupported files and cross-file usage search without opening the
 Find in Files panel.
 
+## Kotlin quick fixes and auto-imports
+
+The [project session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+creates one [Kotlin quick-fix service](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/quickfix/KotlinQuickFixService.kt)
+when a user first requests a quick fix or needs a local completion import
+in a `.kt` or `.kts` file. Opening a file alone leaves the service idle.
+When a language server supplies additional edits, the editor applies them
+directly and skips the local import lookup.
+
+The [session tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/SessionFeaturesTest.kt)
+cover plain text, script imports, unused import removal and a completion
+that imports a class declared in another Kotlin file.
+
 ## Index monitoring on demand
 
 The [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)
@@ -258,11 +271,23 @@ The [index tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/
 use a virtual clock to check sampling across loads and releases, including
 the idle grace period for files written directly by the Kotlin server.
 
+## Kotlin semantic analysis
+
+The empty-project baseline contained a Kotlin semantic analyzer and its empty
+caches. The [project session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+now shares a [lazy analyzer provider](../../../plugins/bundled/kotlin/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/kotlin/analysis/KotlinSemanticAnalyzerProvider.kt)
+across diagnostics, member completion, navigation, rename and the embedded
+server. The first semantic request for a file with a classpath creates the
+analyzer. Each request checks that file's current module classpath, so
+Gradle import can enable analysis without reopening the file.
+
+While a module is waiting for import, navigation can use the symbol index
+and text search. Rename still requires semantic resolution. Unloading the
+Kotlin plugin clears existing compiler caches. Neither unloading nor project
+shutdown creates an analyzer.
+
 ## Other work that starts without an editor tab
 
-The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
-constructs Kotlin analysis objects. The empty-project histogram contained
-those objects but no Kotlin compiler environment.
 The [embedded MCP server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/JetaProgApplication.kt)
 starts by design so clients can connect before the first edit.
 

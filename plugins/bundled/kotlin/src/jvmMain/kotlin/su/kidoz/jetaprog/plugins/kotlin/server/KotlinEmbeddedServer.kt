@@ -53,7 +53,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinNavigationProvider
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbol
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.SymbolKind
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 import su.kidoz.jetaprog.plugins.support.toLspRange
 import su.kidoz.jetaprog.plugins.support.toTextPosition
 import java.io.File
@@ -61,7 +61,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Embedded LSP server for Kotlin backed by the local [KotlinSymbolIndex] and,
- * when available, the classpath-aware [KotlinSemanticAnalyzer].
+ * when available, the classpath-aware [KotlinSemanticAnalyzerProvider].
  *
  * Definitions are resolved semantically first: the current file is analyzed
  * together with index-nominated candidate files, so locals, parameters and
@@ -78,7 +78,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class KotlinEmbeddedServer(
     private val symbolIndex: KotlinSymbolIndex,
-    private val semanticAnalyzer: KotlinSemanticAnalyzer? = null,
+    private val semanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
 ) : EmbeddedLspServer {
     override val serverId: String = "kotlin-embedded"
     override val languageId: String = "kotlin"
@@ -217,8 +217,7 @@ public class KotlinEmbeddedServer(
         content: String,
         position: TextPosition,
     ): LspLocation? {
-        val analyzer = semanticAnalyzer ?: return null
-        if (!analyzer.isReady(path)) return null
+        val analyzer = semanticAnalyzer?.forFile(path) ?: return null
 
         val offset = position.toOffset(content)
         val identifier = identifierAt(content, position)

@@ -8,7 +8,7 @@ import su.kidoz.jetaprog.plugins.api.language.CompletionList
 import su.kidoz.jetaprog.plugins.api.services.CompletionContext
 import su.kidoz.jetaprog.plugins.api.services.CompletionProvider
 import su.kidoz.jetaprog.plugins.api.services.TextDocument
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSymbolKind
 
 /**
@@ -20,16 +20,13 @@ import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSymbolKind
  * parser-backed provider.
  */
 public class KotlinSemanticCompletionProvider(
-    private val analyzer: KotlinSemanticAnalyzer,
+    private val analyzer: KotlinSemanticAnalyzerProvider,
 ) : CompletionProvider {
     override suspend fun provideCompletionItems(
         document: TextDocument,
         position: TextPosition,
         context: CompletionContext,
     ): CompletionList {
-        val filePath = document.uri.value.filePath()
-        if (!analyzer.isReady(filePath)) return EMPTY
-
         val text = document.getText()
         val offset = position.toOffset(text)
         if (offset <= 0) return EMPTY
@@ -37,8 +34,10 @@ public class KotlinSemanticCompletionProvider(
         val (memberAccess, prefix) = memberAccessAndPrefix(text, offset) ?: return EMPTY
         if (!memberAccess) return EMPTY
 
+        val filePath = document.uri.value.filePath()
+        val semantics = analyzer.forFile(filePath) ?: return EMPTY
         val items =
-            analyzer
+            semantics
                 .memberCompletions(text, offset, filePath)
                 .filter { prefix.isEmpty() || it.name.startsWith(prefix) }
                 .map { declaration ->

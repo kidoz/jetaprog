@@ -174,6 +174,8 @@ import su.kidoz.jetaprog.editor.navigation.index.PrologSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SqlSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
 import su.kidoz.jetaprog.editor.navigation.index.TypeScriptSymbolExtractor
+import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
+import su.kidoz.jetaprog.editor.quickfix.QuickFixProvider
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.LineChangeMarker
@@ -205,7 +207,7 @@ import su.kidoz.jetaprog.plugins.just.JustPlugin
 import su.kidoz.jetaprog.plugins.just.JustSymbolExtractor
 import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.LazyKotlinSemanticAnalyzer
 import su.kidoz.jetaprog.plugins.kotlin.mpp.KotlinMultiplatformPlugin
 import su.kidoz.jetaprog.plugins.kotlin.server.KotlinEmbeddedServer
 import su.kidoz.jetaprog.plugins.meson.MesonPlugin
@@ -391,14 +393,9 @@ public class ProjectSession(
         return isCanonicalPathInside(root, file) && fileSystem.isFile(file)
     }
 
-    /**
-     * Classpath-aware Kotlin semantic analyzer shared between the Kotlin plugin
-     * (diagnostics, member completion) and the embedded language server
-     * (semantic go-to-definition), so the expensive compiler environment is
-     * built at most once per session. Owned and disposed by this session.
-     */
-    private val kotlinSemanticAnalyzer: KotlinSemanticAnalyzer =
-        KotlinSemanticAnalyzer(classpathProvider = { filePath -> kotlinClasspath(filePath) })
+    // Navigation, rename, plugin providers and the embedded server share one project-owned analyzer.
+    private val kotlinSemanticAnalyzer = LazyKotlinSemanticAnalyzer(::kotlinClasspath)
+    internal val kotlinAnalyzerInitialized: Boolean get() = kotlinSemanticAnalyzer.isInitialized
 
     /**
      * Generic workspace symbol index for languages that have a symbol extractor but no
@@ -554,8 +551,14 @@ public class ProjectSession(
     // Refactoring
     // ========================================================================
 
-    /** Quick fixes and auto-import, both backed by the Kotlin symbol index. */
-    private val kotlinQuickFixService: KotlinQuickFixService = KotlinQuickFixService(kotlinSymbolIndex)
+    private val kotlinQuickFixes = lazy { KotlinQuickFixService(kotlinSymbolIndex) }
+
+    /** Inspect the shared service without activating it. */
+    internal val currentKotlinQuickFixes: KotlinQuickFixService?
+        get() = if (kotlinQuickFixes.isInitialized()) kotlinQuickFixes.value else null
+
+    private fun kotlinQuickFixesFor(path: String): KotlinQuickFixService? =
+        if (isKotlinSource(path)) kotlinQuickFixes.value else null
 
     /** Create/rename/delete operations offered by the project tree. */
     public val projectFileActions: ProjectFileActions = ProjectFileActions(fileSystem)
@@ -868,9 +871,15 @@ public class ProjectSession(
             languageRegistry = languageRegistry,
             formatters = languageRegistry.formatters,
             lintService = lintService,
-            quickFixProvider = kotlinQuickFixService,
+            quickFixProvider =
+                QuickFixProvider { path, content, position ->
+                    kotlinQuickFixesFor(path)?.quickFixes(path, content, position).orEmpty()
+                },
             javaLevel = { path -> buildModelService.languageLevel(path, "java") },
-            autoImportProvider = kotlinQuickFixService,
+            autoImportProvider =
+                AutoImportProvider { path, content, name ->
+                    kotlinQuickFixesFor(path)?.importEditFor(path, content, name)
+                },
             pluginEditorService = editorService,
             workspacePath = projectPath,
             completionStatistics = completionStatistics,
@@ -1949,6 +1958,7 @@ public class ProjectSession(
         gradle.tools.dispose()
         debugger.dispose()
         sessionScope.cancel()
+        kotlinSemanticAnalyzer.dispose()
     }
 
     private companion object {

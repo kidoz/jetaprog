@@ -106,8 +106,13 @@ public data class KotlinSemanticDiagnostic(
 @OptIn(K1Deprecation::class)
 public class KotlinSemanticAnalyzer(
     private val classpathProvider: (String?) -> List<String> = { emptyList() },
-) : Disposable {
+) : Disposable,
+    KotlinSemanticAnalyzerProvider {
     private val lock = Any()
+
+    // A caller can retain a reference while it gathers context files on another dispatcher.
+    @Volatile
+    private var disposed = false
 
     /**
      * Compiler environments keyed by classpath hash. Classpaths are resolved per
@@ -130,7 +135,9 @@ public class KotlinSemanticAnalyzer(
      * Whether a classpath is available. Semantic analysis without a classpath
      * produces false "unresolved" errors, so callers should gate on this.
      */
-    public fun isReady(filePath: String? = null): Boolean = classpathProvider(filePath).isNotEmpty()
+    public fun isReady(filePath: String? = null): Boolean = !disposed && classpathProvider(filePath).isNotEmpty()
+
+    override fun forFile(filePath: String): KotlinSemanticAnalyzer? = takeIf { isReady(filePath) }
 
     /**
      * Analyzes [text] and returns its semantic diagnostics.
@@ -144,6 +151,7 @@ public class KotlinSemanticAnalyzer(
         contextFiles: List<String> = emptyList(),
     ): List<KotlinSemanticDiagnostic> =
         synchronized(lock) {
+            if (disposed) return@synchronized emptyList()
             diagnosticsCache.getOrPut("${contextFiles.hashCode()}:${cacheKey(text, filePath)}") {
                 withAnalysis(text, contextFiles, filePath) { file, _, bindingContext ->
                     bindingContext.diagnostics
@@ -165,6 +173,7 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): List<KotlinDeclaration> =
         synchronized(lock) {
+            if (disposed) return@synchronized emptyList()
             completionCache.getOrPut("$offset@${cacheKey(text, filePath)}") {
                 withAnalysis(text, filePath = filePath) { file, _, bindingContext ->
                     val receiver = findReceiver(file, offset) ?: return@withAnalysis emptyList()
@@ -334,6 +343,7 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
         block: (KtFile, List<KtFile>, BindingContext) -> R,
     ): R? {
+        if (disposed) return null
         val active = session(classpathProvider(filePath))
         val file = active.reparse(text) ?: return null
         val context = contextFiles.mapNotNull { active.loadFile(it) }.filter { it != file }
@@ -449,7 +459,10 @@ public class KotlinSemanticAnalyzer(
         filePath: String?,
     ): String = "${classpathProvider(filePath).hashCode()}:${text.hashCode()}:${text.length}"
 
-    override fun dispose(): Unit = clearCaches()
+    override fun dispose() {
+        disposed = true
+        clearCaches()
+    }
 
     /** Release compiler environments on idle unload. A later navigation request can rebuild them. */
     public fun clearCaches() {

@@ -11,12 +11,14 @@ import su.kidoz.jetaprog.lsp.protocol.TextDocumentPositionParams
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.LazyKotlinSemanticAnalyzer
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -160,14 +162,15 @@ class KotlinEmbeddedServerTest {
         }
 
     @Test
-    fun `semantic analyzer resolves local variable definition`() =
+    fun `local definition becomes available after classpath import without reopening the file`() =
         runBlocking {
             val stdlibPath =
                 File(
                     Unit::class.java.protectionDomain.codeSource.location
                         .toURI(),
                 ).absolutePath
-            val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(stdlibPath) })
+            var classpath = emptyList<String>()
+            val analyzer = LazyKotlinSemanticAnalyzer { classpath }
             val semanticServer = KotlinEmbeddedServer(symbolIndex, analyzer)
             try {
                 val uri = uriOf("Calc.kt")
@@ -184,17 +187,21 @@ class KotlinEmbeddedServerTest {
                 )
 
                 // Cursor on "answer" in `return answer + 1` — a local the index cannot resolve.
-                val locations =
-                    semanticServer.definition(
-                        TextDocumentPositionParams(
-                            textDocument = TextDocumentIdentifier(uri),
-                            position = LspPosition(2, 11),
-                        ),
+                val request =
+                    TextDocumentPositionParams(
+                        textDocument = TextDocumentIdentifier(uri),
+                        position = LspPosition(2, 11),
                     )
-
+                assertTrue(semanticServer.definition(request).isEmpty())
+                assertFalse(analyzer.isInitialized)
+                classpath = listOf(stdlibPath)
+                val locations = semanticServer.definition(request)
+                assertTrue(analyzer.isInitialized)
                 assertEquals(1, locations.size)
                 assertEquals(uri, locations.first().uri)
                 assertEquals(LspPosition(1, 8), locations.first().range.start)
+                analyzer.clearCaches()
+                assertEquals(locations, semanticServer.definition(request))
             } finally {
                 analyzer.dispose()
             }

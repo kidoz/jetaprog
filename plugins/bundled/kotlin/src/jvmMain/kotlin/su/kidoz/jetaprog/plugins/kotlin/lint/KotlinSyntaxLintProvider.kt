@@ -13,7 +13,7 @@ import su.kidoz.jetaprog.lint.provider.AbstractLintProvider
 import su.kidoz.jetaprog.plugins.kotlin.KotlinContextNominator
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinDiagnosticSeverity
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinPsiAnalyzer
-import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticDiagnostic
 
 /**
@@ -119,14 +119,14 @@ public class KotlinSyntaxLintProvider(
  * that set are dropped rather than shown as errors.
  */
 public class KotlinSemanticRule(
-    private val analyzer: KotlinSemanticAnalyzer,
+    private val analyzer: KotlinSemanticAnalyzerProvider,
     private val nominator: KotlinContextNominator? = null,
 ) : AbstractLintRule(DESCRIPTOR) {
     override suspend fun check(context: LintContext): List<LintResult> {
         val filePath = context.uri.filePath()
-        if (!analyzer.isReady(filePath)) return emptyList()
+        val semantics = analyzer.forFile(filePath) ?: return emptyList()
         val contextFiles = nominator?.nominate(context.content, filePath, MAX_CONTEXT_FILES).orEmpty()
-        return analyzer
+        return semantics
             .diagnostics(context.content, filePath, contextFiles)
             .filterNot { diagnostic -> isKnownProjectSymbol(diagnostic, context.content) }
             .map { diagnostic ->
@@ -182,7 +182,7 @@ public class KotlinSemanticRule(
  * Lint provider contributing classpath-aware Kotlin semantic diagnostics.
  */
 public class KotlinSemanticLintProvider(
-    analyzer: KotlinSemanticAnalyzer,
+    analyzer: KotlinSemanticAnalyzerProvider,
     nominator: KotlinContextNominator? = null,
 ) : AbstractLintProvider(
         id = "kotlin-semantic",

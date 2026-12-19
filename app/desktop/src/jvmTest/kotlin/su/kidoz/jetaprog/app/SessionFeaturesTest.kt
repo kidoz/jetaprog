@@ -1,11 +1,13 @@
 package su.kidoz.jetaprog.app
 
 import androidx.compose.ui.input.key.Key
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.keymap.CommandActions
@@ -15,7 +17,10 @@ import su.kidoz.jetaprog.app.keymap.keyUp
 import su.kidoz.jetaprog.app.plugin.createSolution
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.TextEditData
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import java.io.File
@@ -58,6 +63,70 @@ class SessionFeaturesTest {
         }
 
     @Test
+    fun plainTextFixesAndCompletionsLeaveKotlinAssistanceUnused() =
+        withProject({ root ->
+            root.resolve("notes.txt").writeText("Wid")
+            root
+        }) { session, root ->
+            val editor = session.editorViewModel
+            editor.perform(EditorIntent.OpenFile(root.resolve("notes.txt").path))
+            editor.perform(EditorIntent.RequestQuickFixes)
+            assertNull(session.currentKotlinQuickFixes)
+            editor.perform(EditorIntent.MoveCursor(TextPosition(0, 3)))
+            editor.perform(EditorIntent.ApplyCompletion(CompletionItem(label = "Widget")))
+            // Check after the editor's queued auto-import request.
+            withContext(Dispatchers.Main) {
+                assertEquals("Widget", editor.state.value.content)
+                assertNull(session.currentKotlinQuickFixes)
+                assertFalse(session.kotlinIndex.resident)
+            }
+        }
+
+    @Test
+    fun scriptQuickFixesStayLazyWhenTheServerSuppliesImports() =
+        withProject({ root ->
+            root.resolve("sample.kts").writeText("import java.io.File\n\nWid")
+            root
+        }) { session, root ->
+            val editor = session.editorViewModel
+            editor.perform(EditorIntent.OpenFile(root.resolve("sample.kts").path))
+            assertNull(session.currentKotlinQuickFixes)
+            editor.perform(EditorIntent.MoveCursor(TextPosition(2, 3)))
+            val edit = TextEditData(TextRange(TextPosition.Zero, TextPosition.Zero), "import example.Widget\n")
+            val item = CompletionItem(label = "Widget", additionalTextEdits = listOf(edit))
+            val completed = editor.perform(EditorIntent.ApplyCompletion(item))
+            assertEquals("import example.Widget\nimport java.io.File\n\nWidget", completed.content)
+            assertNull(session.currentKotlinQuickFixes)
+
+            editor.perform(EditorIntent.MoveCursor(TextPosition(1, 8)))
+            val menu = editor.perform(EditorIntent.RequestQuickFixes).quickFixState
+            assertNotNull(session.currentKotlinQuickFixes)
+            val index = menu.fixes.indexOfFirst { it.title == "Remove unused import java.io.File" }
+            assertTrue(index >= 0)
+            val fixed = editor.perform(EditorIntent.ApplyQuickFix(index))
+            assertEquals("import example.Widget\n\nWidget", fixed.content)
+        }
+
+    @Test
+    fun kotlinCompletionCreatesTheServiceAndQuickFixesReuseIt() =
+        withProject({ root ->
+            root.resolve("Widget.kt").writeText("package example\n\nclass Widget")
+            root.resolve("Main.kt").writeText("val item = Wid")
+            root
+        }) { session, root ->
+            val editor = session.editorViewModel
+            editor.perform(EditorIntent.OpenFile(root.resolve("Main.kt").path))
+            assertNull(session.currentKotlinQuickFixes)
+            editor.perform(EditorIntent.MoveCursor(TextPosition(0, 14)))
+            editor.perform(EditorIntent.ApplyCompletion(CompletionItem(label = "Widget")))
+            val imported = withTimeout(5000) { editor.state.first { "import example.Widget" in it.content } }
+            assertEquals("import example.Widget\n\nval item = Widget", imported.content)
+            val service = assertNotNull(session.currentKotlinQuickFixes)
+            editor.perform(EditorIntent.RequestQuickFixes)
+            assertSame(service, session.currentKotlinQuickFixes)
+        }
+
+    @Test
     fun unrelatedNavigationAndUnsupportedRenameSkipKotlinServices() =
         withProject({ root ->
             root.resolve("notes.txt").writeText("Sample")
@@ -86,6 +155,7 @@ class SessionFeaturesTest {
             val usages = assertNotNull(session.navigationService.findUsages(file, TextPosition(0, 6)))
             assertTrue(usages.groups.any { it.fileName == "Use.kt" })
             assertTrue(session.kotlinSearchInitialized)
+            assertFalse(session.kotlinAnalyzerInitialized)
             assertFalse(session.kotlinRenameInitialized)
             assertNull(session.currentTextSearch)
         }
@@ -103,6 +173,7 @@ class SessionFeaturesTest {
             val message = withTimeout(5000) { session.renameMessages.first() }
             assertTrue("classpath" in message, message)
             assertTrue(session.kotlinRenameInitialized)
+            assertFalse(session.kotlinAnalyzerInitialized)
             assertFalse(session.kotlinSearchInitialized)
         }
 
