@@ -103,9 +103,13 @@ internal class DiffNavigation(
     suspend fun move(step: Int) {
         if (blocks.isEmpty()) return
         val start = if (current < 0 && step < 0) 0 else current
-        val next = (start + step + blocks.size) % blocks.size
-        list.scrollToItem(blocks[next])
-        landing = list.firstVisibleItemIndex to next
+        select((start + step + blocks.size) % blocks.size)
+    }
+
+    /** Restore the same difference when a layout change moves its first visible row. */
+    suspend fun select(index: Int) {
+        list.scrollToItem(blocks[index])
+        landing = list.firstVisibleItemIndex to index
     }
 }
 

@@ -170,14 +170,37 @@ internal fun DiskComparison(
     var wrap by remember(name) { mutableStateOf(true) }
     val horizontal = remember(result, wrap, showWhitespace) { if (wrap) null else DiskComparisonScroll() }
     val blocks = if (showWhitespace) result?.whitespaceBlocks.orEmpty() else result?.blocks.orEmpty()
-    val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = blocks.firstOrNull() ?: 0) }
-    val matches = rememberDiskMatches(result, search, large, list, showWhitespace)
+    val matches = rememberDiskMatches(result, search, large, showWhitespace)
+    val target = matches?.target
+    val ranges = if (showWhitespace) result?.whitespaceFolds.orEmpty() else result?.folds.orEmpty()
+    var restoreDifference by remember(result, blocks) { mutableStateOf<Int?>(null) }
+    var collapse by remember(name) { mutableStateOf(false) }
+    var folds by remember(result, ranges, collapse) {
+        mutableStateOf(if (collapse) ranges.map(::DiskFold) else emptyList())
+    }
+    // A temporary search reveal leaves both manually expanded edges intact.
+    val reveal = target?.hit?.let { folds.sectionAt(it.row) }
+    val rows =
+        remember(result, folds, reveal) {
+            DiskRows(result?.editor?.size ?: 0, if (reveal == null) folds else folds - reveal)
+        }
+    val visibleBlocks = remember(blocks, rows) { rows.blockItems(blocks) }
+    val list = key(result) { rememberLazyListState(initialFirstVisibleItemIndex = visibleBlocks.firstOrNull() ?: 0) }
+    LaunchedEffect(target, list, collapse) {
+        val row = target?.hit?.row ?: return@LaunchedEffect
+        if (list.layoutInfo.visibleItemsInfo.none { it.key == row }) list.scrollToItem(rows.item(row))
+    }
     LaunchedEffect(result, showWhitespace) {
         if (showWhitespace && result?.lineEndingsOnly == true && matches?.target == null) {
-            list.scrollToItem(blocks.first())
+            list.scrollToItem(visibleBlocks.first())
         }
     }
-    val navigation = remember(list, blocks) { DiffNavigation(list, blocks) }
+    val navigation = remember(list, blocks, rows) { DiffNavigation(list, visibleBlocks) }
+    LaunchedEffect(navigation, restoreDifference, target) {
+        val index = restoreDifference ?: return@LaunchedEffect
+        if (target == null && index in blocks.indices) navigation.select(index)
+        restoreDifference = null
+    }
     val scope = rememberCoroutineScope()
     val move: (Int) -> Unit = { step ->
         scope.launch {
@@ -244,6 +267,13 @@ internal fun DiskComparison(
                     )
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
+                    if (ranges.isNotEmpty()) {
+                        IntelliJCheckbox(collapse, {
+                            restoreDifference = navigation.current
+                            collapse = it
+                            matches?.reveal()
+                        }, label = "Collapse unchanged lines")
+                    }
                     IntelliJCheckbox(wrap, {
                         wrap = it
                         matches?.reveal()
@@ -272,16 +302,25 @@ internal fun DiskComparison(
                                 .then(horizontal?.input() ?: Modifier),
                         state = list,
                     ) {
-                        items(result.editor.size) { index ->
-                            ComparisonRow(
-                                result,
-                                index,
-                                start >= 0 && index in start until end,
-                                gutter,
-                                showWhitespace,
-                                horizontal,
-                                matches,
-                            )
+                        items(rows.size, key = rows::key) { item ->
+                            val section = rows.header(item)
+                            if (section != null) {
+                                DiskFoldButton(section) { next ->
+                                    list.keepFoldVisible(item, section, next)
+                                    folds = folds.map { if (it == section) next else it }
+                                }
+                            } else {
+                                val index = rows.row(item)
+                                ComparisonRow(
+                                    result,
+                                    index,
+                                    start >= 0 && index in start until end,
+                                    gutter,
+                                    showWhitespace,
+                                    horizontal,
+                                    matches,
+                                )
+                            }
                         }
                     }
                     if (horizontal != null) ComparisonScrollBar(horizontal)

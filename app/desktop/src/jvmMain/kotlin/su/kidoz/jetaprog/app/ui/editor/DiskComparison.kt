@@ -14,6 +14,7 @@ internal class DiskDiff(
     val disk: List<DiffLine>,
     val editorEndings: List<String?>,
     val diskEndings: List<String?>,
+    checkActive: () -> Unit,
 ) {
     val blocks = changeBlockIndices(editor, disk)
     val hasEndingChanges = editor.indices.any(::endingChanged)
@@ -31,6 +32,9 @@ internal class DiskDiff(
             }
         }
     val lineEndingsOnly = blocks.isEmpty() && hasEndingChanges
+    val folds = foldRanges(blocks, showWhitespace = false, checkActive)
+    val whitespaceFolds =
+        if (hasEndingChanges) foldRanges(whitespaceBlocks, showWhitespace = true, checkActive) else folds
 
     /** Search and difference navigation include ending-only changes when their markers are visible. */
     fun isChanged(
@@ -81,6 +85,7 @@ internal fun compareDiskText(
         builder.disk,
         alignedEndings(local, builder.editor, checkActive),
         alignedEndings(disk, builder.disk, checkActive),
+        checkActive,
     )
 }
 

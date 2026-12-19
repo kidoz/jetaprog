@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -184,7 +183,6 @@ internal fun rememberDiskMatches(
     diff: DiskDiff?,
     search: DiskSearch,
     large: Boolean,
-    list: LazyListState,
     showWhitespace: Boolean,
 ): DiskMatches? {
     val query = search.query ?: return null
@@ -205,11 +203,6 @@ internal fun rememberDiskMatches(
                     DiskMatches(findDiskMatches(diff, query, scope) { ensureActive() })
                 }
         }
-    }
-    val target = matches?.target
-    LaunchedEffect(target, list) {
-        val row = target?.hit?.row ?: return@LaunchedEffect
-        if (list.layoutInfo.visibleItemsInfo.none { it.index == row }) list.scrollToItem(row)
     }
     return matches
 }
