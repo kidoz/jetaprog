@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.dap.service.DebugState
 import su.kidoz.jetaprog.dap.service.DotNetBreakpoints
 import su.kidoz.jetaprog.dap.service.UserBreakpoint
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.util.Collections
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
@@ -255,6 +256,17 @@ public class DebugViewModel internal constructor(
                 _state.update { it.setHistoryPinned(intent.expression, intent.pinned) }
             }
 
+            is DebugIntent.SwapPinnedEvaluations -> {
+                _state.update { current ->
+                    val pins = current.pinnedEvaluationHistory
+                    val from = pins.indexOf(intent.earlier)
+                    val to = pins.indexOf(intent.later)
+                    if (from < 0 || to <= from) return@update current
+                    val reordered = pins.toMutableList().apply { Collections.swap(this, from, to) }
+                    current.copy(pinnedEvaluationHistory = reordered)
+                }
+            }
+
             is DebugIntent.RemoveEvaluationHistoryEntry -> {
                 _state.update {
                     it.copy(
@@ -262,6 +274,10 @@ public class DebugViewModel internal constructor(
                         pinnedEvaluationHistory = it.pinnedEvaluationHistory - intent.expression,
                     )
                 }
+            }
+
+            DebugIntent.ClearUnpinnedEvaluationHistory -> {
+                _state.update { it.copy(evaluationHistory = emptyList()) }
             }
 
             DebugIntent.ClearEvaluationHistory -> {

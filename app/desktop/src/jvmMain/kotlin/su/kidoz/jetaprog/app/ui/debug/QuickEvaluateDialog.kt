@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PushPin
@@ -163,7 +165,8 @@ internal fun QuickEvaluateContent(
     }
 }
 
-private val historyShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
+private val historyUpShortcut = KeyboardShortcut(Key.DirectionUp, alt = true)
+private val historyDownShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
 private val pinHistoryShortcut = KeyboardShortcut(Key.P, ctrl = !DefaultKeymap.isMac, meta = DefaultKeymap.isMac)
 
@@ -196,7 +199,7 @@ private fun QuickEvaluateInput(
                     .onPreviewKeyEvent { event ->
                         if (!fieldFocused || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when {
-                            available && historyShortcut.matches(event) -> expanded = true
+                            available && historyDownShortcut.matches(event) -> expanded = true
                             event.key == Key.Enter || event.key == Key.NumPadEnter -> evaluate()
                             else -> return@onPreviewKeyEvent false
                         }
@@ -209,7 +212,7 @@ private fun QuickEvaluateInput(
                     "Expression history",
                     enabled = available,
                     showTooltip = !expanded,
-                    tooltipText = "Expression history (${historyShortcut.toDisplayString(DefaultKeymap.isMac)})",
+                    tooltipText = "Expression history (${historyDownShortcut.toDisplayString(DefaultKeymap.isMac)})",
                     modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
                 )
             },
@@ -230,6 +233,39 @@ private fun QuickEvaluateInput(
     }
 }
 
+private sealed interface HistoryRow {
+    data class Expression(
+        val text: String,
+    ) : HistoryRow
+
+    data class Action(
+        val label: String,
+        val intent: DebugIntent,
+    ) : HistoryRow
+}
+
+private fun historyActions(
+    query: String,
+    hasPins: Boolean,
+    hasRecent: Boolean,
+): List<HistoryRow.Action> =
+    when {
+        query.isNotEmpty() -> {
+            emptyList()
+        }
+
+        hasPins && hasRecent -> {
+            listOf(
+                HistoryRow.Action("Clear Unpinned History", DebugIntent.ClearUnpinnedEvaluationHistory),
+                HistoryRow.Action("Clear All History", DebugIntent.ClearEvaluationHistory),
+            )
+        }
+
+        else -> {
+            listOf(HistoryRow.Action("Clear History", DebugIntent.ClearEvaluationHistory))
+        }
+    }
+
 @Composable
 private fun ExpressionHistoryPopup(
     size: IntSize,
@@ -240,42 +276,55 @@ private fun ExpressionHistoryPopup(
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val matches = remember(history, pins, query) { (pins + history).filter { it.contains(query, ignoreCase = true) } }
-    // Track the expression across pin changes, even when it moves off screen.
-    var selection by remember(query) { mutableStateOf(matches.firstOrNull()) }
+    val visiblePins = remember(pins, query) { pins.filter { it.contains(query, ignoreCase = true) } }
+    val matches =
+        remember(history, visiblePins, query) {
+            val recent = history.filter { it.contains(query, ignoreCase = true) }
+            (visiblePins + recent).map { HistoryRow.Expression(it) }
+        }
+    val actions = historyActions(query, pins.isNotEmpty(), history.isNotEmpty())
+    val rows = matches + actions
+    // Keep the same expression selected when pinning moves it. Commands have their own identities.
+    var selection by remember(query) { mutableStateOf<HistoryRow?>(matches.firstOrNull()) }
     val search = remember { FocusRequester() }
-    val showClear = query.isEmpty()
-    val last = if (showClear) matches.size else matches.lastIndex
 
-    fun selectedIndex(): Int = if (selection == null && showClear) last else matches.indexOf(selection)
-
-    fun select(index: Int) {
-        selection = matches.getOrNull(index)
-    }
-
-    fun togglePin(expression: String) {
-        selection = expression
+    fun togglePin(entry: HistoryRow.Expression) {
+        selection = entry
         search.requestFocus()
-        dispatch(DebugIntent.SetEvaluationHistoryPinned(expression, expression !in pins))
+        dispatch(DebugIntent.SetEvaluationHistoryPinned(entry.text, entry.text !in pins))
     }
 
-    fun removeEntry(index: Int) {
-        val expression = matches.getOrNull(index) ?: return
+    fun movePin(
+        index: Int,
+        target: Int,
+    ) {
+        if (index !in visiblePins.indices || target !in visiblePins.indices) return
+        selection = matches[index]
+        search.requestFocus()
+        val earlier = visiblePins[minOf(index, target)]
+        val later = visiblePins[maxOf(index, target)]
+        dispatch(DebugIntent.SwapPinnedEvaluations(earlier, later))
+    }
+
+    fun removeEntry(entry: HistoryRow.Expression) {
         if (history.size + pins.size == 1) {
             onDismiss()
         } else {
-            if (selection == expression || selection == null) {
+            if (selection == entry || selection is HistoryRow.Action) {
+                val index = matches.indexOf(entry)
                 selection = matches.getOrNull(index + 1) ?: matches.getOrNull(index - 1)
             }
             search.requestFocus()
         }
-        dispatch(DebugIntent.RemoveEvaluationHistoryEntry(expression))
+        dispatch(DebugIntent.RemoveEvaluationHistoryEntry(entry.text))
     }
 
-    fun activate(index: Int) {
-        if (index !in 0..last) return
+    fun activate(row: HistoryRow) {
         onDismiss()
-        if (index == matches.size) dispatch(DebugIntent.ClearEvaluationHistory) else recall(matches[index])
+        when (row) {
+            is HistoryRow.Expression -> recall(row.text)
+            is HistoryRow.Action -> dispatch(row.intent)
+        }
     }
 
     Popup(
@@ -284,28 +333,31 @@ private fun ExpressionHistoryPopup(
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
-            val selected = selectedIndex()
+            val selected = rows.indexOf(selection)
+            val entry = selection as? HistoryRow.Expression
             when {
-                pinHistoryShortcut.matches(event) -> selection?.let(::togglePin)
-                removeHistoryShortcut.matches(event) -> removeEntry(selected)
+                historyUpShortcut.matches(event) -> movePin(selected, selected - 1)
+                historyDownShortcut.matches(event) -> movePin(selected, selected + 1)
+                pinHistoryShortcut.matches(event) -> entry?.let(::togglePin)
+                removeHistoryShortcut.matches(event) -> entry?.let(::removeEntry)
                 event.key == Key.Escape || event.key == Key.Tab -> onDismiss()
-                event.key == Key.Enter || event.key == Key.NumPadEnter -> activate(selected)
-                event.key == Key.DirectionDown -> select(if (selected < last) selected + 1 else 0)
-                event.key == Key.DirectionUp -> select(if (selected > 0) selected - 1 else last)
-                showClear && event.key == Key.MoveHome -> selection = matches.firstOrNull()
-                showClear && event.key == Key.MoveEnd -> selection = null
+                event.key == Key.Enter || event.key == Key.NumPadEnter -> selection?.let(::activate)
+                event.key == Key.DirectionDown -> selection = rows.getOrNull(selected + 1) ?: rows.firstOrNull()
+                event.key == Key.DirectionUp -> selection = rows.getOrNull(selected - 1) ?: rows.lastOrNull()
+                query.isEmpty() && event.key == Key.MoveHome -> selection = rows.firstOrNull()
+                query.isEmpty() && event.key == Key.MoveEnd -> selection = rows.lastOrNull()
                 else -> return@Popup false
             }
             true
         },
     ) {
         val colors = LocalIntelliJColors.current
-        val selected = selectedIndex()
+        val selected = rows.indexOf(selection)
         val list = rememberLazyListState()
         val shortcut = removeHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         val pinShortcut = pinHistoryShortcut.toDisplayString(DefaultKeymap.isMac)
         LaunchedEffect(search) { search.requestFocus() }
-        LaunchedEffect(matches, selected) { if (selected >= 0) list.revealSelection(selected) }
+        LaunchedEffect(rows, selected) { if (selected >= 0) list.revealSelection(selected) }
         Column(
             Modifier
                 .width(with(LocalDensity.current) { size.width.toDp() })
@@ -330,8 +382,9 @@ private fun ExpressionHistoryPopup(
                         )
                     }
                 }
-                itemsIndexed(matches, key = { _, expression -> expression }) { index, expression ->
-                    PopupListRow(selected = selected == index, onClick = { activate(index) }) {
+                itemsIndexed(matches, key = { _, entry -> entry.text }) { index, entry ->
+                    val expression = entry.text
+                    PopupListRow(selected = selection == entry, onClick = { activate(entry) }) {
                         Text(
                             expression,
                             modifier = Modifier.weight(1f),
@@ -340,34 +393,60 @@ private fun ExpressionHistoryPopup(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val pinned = expression in pins
+                        val pinned = index in visiblePins.indices
+                        if (pinned && visiblePins.size > 1) {
+                            PinMoveButtons(expression, index, visiblePins.lastIndex, ::movePin)
+                        }
                         val action = if (pinned) "Unpin" else "Pin"
                         ToolWindowButton(
                             if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
-                            { togglePin(expression) },
+                            { togglePin(entry) },
                             "$action $expression",
                             tint = if (pinned) colors.accent else colors.iconDefault,
                             tooltipText = "$action expression ($pinShortcut)",
                         )
                         ToolWindowButton(
                             Icons.Default.Close,
-                            { removeEntry(index) },
+                            { removeEntry(entry) },
                             "Remove $expression from history",
                             tooltipText = "Remove from history ($shortcut)",
                         )
                     }
                 }
-                if (showClear) {
-                    item {
+                itemsIndexed(actions) { index, action ->
+                    if (index == 0) {
                         HorizontalDivider(Modifier.padding(vertical = Spacing.xs.dp), color = colors.divider)
-                        PopupListRow(selected = selected == matches.size, onClick = { activate(matches.size) }) {
-                            Text("Clear History", color = colors.textPrimary)
-                        }
+                    }
+                    PopupListRow(selected = selection == action, onClick = { activate(action) }) {
+                        Text(action.label, color = colors.textPrimary)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PinMoveButtons(
+    expression: String,
+    index: Int,
+    lastIndex: Int,
+    move: (Int, Int) -> Unit,
+) {
+    ToolWindowButton(
+        Icons.Default.ArrowUpward,
+        { move(index, index - 1) },
+        "Move pin $expression up",
+        enabled = index > 0,
+        tooltipText = "Move pin up (${historyUpShortcut.toDisplayString(DefaultKeymap.isMac)})",
+    )
+    ToolWindowButton(
+        Icons.Default.ArrowDownward,
+        { move(index, index + 1) },
+        "Move pin $expression down",
+        enabled = index < lastIndex,
+        tooltipText = "Move pin down (${historyDownShortcut.toDisplayString(DefaultKeymap.isMac)})",
+    )
 }
 
 @Composable

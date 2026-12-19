@@ -260,11 +260,18 @@ to pin or unpin the selected row. Pinned expressions appear first, including
 in search results. Unpinning moves an expression to the top of the recent list.
 Neither action runs the expression.
 
+Use the arrows beside a pin or select it and press **Alt+Up** or **Alt+Down**
+(**⌥↑** or **⌥↓** on macOS) to swap it with the previous or next visible pin.
+When you filter the list, hidden pins keep their positions. The order lasts
+for the current debug session. Moving a pin never evaluates the expression.
+
 History keeps pins and up to 20 recent unpinned expressions, including failed
 attempts, in memory for the current debug session. Click **Remove from history**
-or press **Shift+Delete** to remove one entry. With the search empty,
-**Clear History** removes all entries, including pins. Both actions leave the
-current input and result intact.
+or press **Shift+Delete** to remove one entry. With the search empty and both
+pinned and unpinned expressions in the list, choose **Clear Unpinned History**
+to keep your pins or **Clear All History** to remove everything. If the list
+contains only one kind of entry, **Clear History** removes the entire list.
+These actions leave the current input and result intact.
 
 While paused in a .NET frame, click **Open in Quick Evaluate** (Σ) beside
 a variable or saved watch, or focus the row and press **Alt+F8** (**⌥F8**

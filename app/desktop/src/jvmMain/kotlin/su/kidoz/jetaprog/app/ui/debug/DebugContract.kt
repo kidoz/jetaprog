@@ -227,7 +227,7 @@ public data class DebugUiState(
     val quickEvaluation: QuickEvaluation? = null,
     /** Unpinned expressions for this debug session, most recent first. */
     val evaluationHistory: List<String> = emptyList(),
-    /** Expressions kept above recent history, most recently pinned first, for this session only. */
+    /** Expressions pinned above recent history in the chosen order for this session. */
     val pinnedEvaluationHistory: List<String> = emptyList(),
     /** Recent output from the current or most recently finished debug session. */
     val console: List<DebugOutput> = emptyList(),
@@ -303,12 +303,21 @@ public sealed interface DebugIntent {
         val pinned: Boolean,
     ) : DebugIntent
 
+    /** Swap two pins if [earlier] still precedes [later], leaving hidden entries in place. */
+    public data class SwapPinnedEvaluations(
+        val earlier: String,
+        val later: String,
+    ) : DebugIntent
+
     /** Remove one exact expression from session history without changing the open evaluation. */
     public data class RemoveEvaluationHistoryEntry(
         val expression: String,
     ) : DebugIntent
 
-    /** Forget the session's expressions without closing Quick Evaluate or changing its result. */
+    /** Forget recent expressions while keeping pins and the current evaluation intact. */
+    public data object ClearUnpinnedEvaluationHistory : DebugIntent
+
+    /** Forget all expressions, including pins, without changing the current evaluation. */
     public data object ClearEvaluationHistory : DebugIntent
 
     /** Close Quick Evaluate and discard any pending reply. */

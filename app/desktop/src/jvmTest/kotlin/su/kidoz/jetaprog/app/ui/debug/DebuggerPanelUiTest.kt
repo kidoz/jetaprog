@@ -392,6 +392,97 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun filteredPinMovesFollowTheExpressionAndSkipHiddenAndRecentRows() =
+        runComposeUiTest {
+            val original = listOf("data.First", "hidden", "data.Next")
+            val pins = mutableStateOf(original)
+            val dark = mutableStateOf(true)
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.SwapPinnedEvaluations) pins.value = pins.value.reversed()
+            }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft"),
+                        dispatch,
+                        emptySet(),
+                        history = listOf("data.Recent"),
+                        pins = pins.value,
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("data.Recent")))
+            val first = onNodeWithText("data.First")
+            val next = onNodeWithText("data.Next")
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performTextReplacement("DATA")
+            onNodeWithText("hidden").assertDoesNotExist()
+            onNodeWithContentDescription("Move pin data.Recent up").assertDoesNotExist()
+            onNodeWithContentDescription("Move pin data.First up").assertIsNotEnabled()
+            onNodeWithContentDescription("Move pin data.Next down").assertIsNotEnabled()
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            first.assertIsSelected()
+            onNodeWithContentDescription("Move pin data.Next up").assertIsEnabled().performClick()
+            assertEquals(DebugIntent.SwapPinnedEvaluations("data.First", "data.Next"), commands.single())
+            search.assertIsFocused().assertTextEquals("DATA")
+            next.assertIsSelected()
+            onNodeWithContentDescription("Move pin data.Next up").assertIsNotEnabled()
+            popup.saveUiArtifacts("history-order-dark")
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            next.assertIsSelected()
+            onNodeWithContentDescription("Move pin data.Next down").assertIsNotEnabled()
+            assertEquals(DebugIntent.SwapPinnedEvaluations("data.Next", "data.First"), commands.last())
+            dark.value = false
+            popup.saveUiArtifacts("history-order-light")
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            next.assertIsSelected()
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            onNodeWithText("data.Recent").assertIsSelected()
+            search.performTextReplacement("First")
+            onNodeWithContentDescription("Move pin data.First down").assertDoesNotExist()
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
+            assertEquals(2, commands.size)
+        }
+
+    @Test
+    fun movingAPinKeepsItVisibleAndLeavesHistoryCommandsAlone() =
+        runComposeUiTest {
+            val pins = mutableStateOf(List(20) { "item[$it]" })
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent is DebugIntent.SwapPinnedEvaluations) {
+                    pins.value = pins.value.dropLast(2) + listOf(intent.later, intent.earlier)
+                }
+            }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(QuickEvaluation("draft"), dispatch, emptySet(), pins = pins.value) {
+                        error("Unexpected navigation")
+                    }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            onNodeWithContentDescription("Expression history").performClick()
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            onNodeWithText("Clear History").assertIsSelected()
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            search.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            onNodeWithText("item[19]").assertIsSelected().assertIsDisplayed()
+            assertEquals(DebugIntent.SwapPinnedEvaluations("item[18]", "item[19]"), commands.single())
+            search.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("item[19]")
+            assertEquals(DebugIntent.OpenQuickEvaluate("item[19]"), commands.last())
+        }
+
+    @Test
     fun pinnedOnlyHistorySupportsRecallAndIgnoresPinShortcutOnClear() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()
@@ -496,6 +587,93 @@ class DebuggerPanelUiTest {
             button.assertIsNotEnabled()
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("three")
             onNodeWithText("42").assertIsDisplayed()
+        }
+
+    @Test
+    fun keyboardClearsOnlyUnpinnedExpressionsAndLeavesTheResultAndPinsAvailable() =
+        runComposeUiTest {
+            val history = mutableStateOf(List(20) { "items[$it]" })
+            val pins = listOf("data.Next", "count")
+            val result = QuickEvaluation("items[0]", result = "42")
+            val commands = mutableListOf<DebugIntent>()
+            val dispatch: (DebugIntent) -> Unit = { intent ->
+                commands.add(intent)
+                if (intent == DebugIntent.ClearUnpinnedEvaluationHistory) history.value = emptyList()
+            }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    QuickEvaluateDialog(
+                        result,
+                        dispatch,
+                        emptySet(),
+                        history.value,
+                        pins,
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val button = onNodeWithContentDescription("Expression history")
+            val search = onNodeWithContentDescription("Search history")
+            val clearUnpinned = onNodeWithText("Clear Unpinned History")
+            button.performClick()
+            search.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Clear All History").assertIsSelected().assertIsDisplayed()
+            search.performKeyInput { pressKey(Key.DirectionUp) }
+            clearUnpinned.assertIsSelected().assertIsDisplayed()
+            search.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+            search.performKeyInput { pressKey(Key.NumPadEnter) }
+            search.assertDoesNotExist()
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("items[0]")
+            onNodeWithText("42").assertIsDisplayed()
+            button.assertIsEnabled().performClick()
+            clearUnpinned.assertDoesNotExist()
+            onNodeWithText("Clear History").assertIsDisplayed()
+            onNodeWithText("data.Next").assertIsSelected()
+            onNodeWithText("count").assertIsDisplayed()
+            onNodeWithText("items[1]").assertDoesNotExist()
+            assertEquals(DebugIntent.ClearUnpinnedEvaluationHistory, commands.single())
+        }
+
+    @Test
+    fun mixedHistoryShowsDistinctClearActionsOnlyWithoutAFilterAndPreservesTheDraft() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val dark = mutableStateOf(true)
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("count"),
+                        commands::add,
+                        emptySet(),
+                        history = listOf("data.Next", "count"),
+                        pins = listOf("data.Total"),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val button = onNodeWithContentDescription("Expression history")
+            val field = onNodeWithContentDescription("C# expression")
+            val search = onNodeWithContentDescription("Search history")
+            val clearUnpinned = onNodeWithText("Clear Unpinned History")
+            val clearAll = onNodeWithText("Clear All History")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("Clear Unpinned History")))
+            field.performTextReplacement("draft")
+            button.performClick()
+            search.performTextReplacement("data")
+            clearUnpinned.assertDoesNotExist()
+            clearAll.assertDoesNotExist()
+            search.performTextReplacement("")
+            popup.saveUiArtifacts("history-clear-dark")
+            clearUnpinned.performClick()
+            field.assertIsFocused().assertTextEquals("draft")
+            assertEquals(DebugIntent.ClearUnpinnedEvaluationHistory, commands.single())
+            dark.value = false
+            button.performClick()
+            popup.saveUiArtifacts("history-clear-light")
+            clearAll.performClick()
+            field.assertIsFocused().assertTextEquals("draft")
+            assertEquals(
+                listOf<DebugIntent>(DebugIntent.ClearUnpinnedEvaluationHistory, DebugIntent.ClearEvaluationHistory),
+                commands,
+            )
         }
 
     @Test
