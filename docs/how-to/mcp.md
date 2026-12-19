@@ -215,16 +215,26 @@ changes to whitespace visible.
   count in each heading. **Removed** snippets show the saved line number
   and **Added** snippets show the line number in the merged result.
   **Path** matches have no line number.
+- When results span multiple files, type part of a filename or relative
+  path in **Filter by filename or path**. The filter ignores case and
+  accepts either path separator. For example, enter `tests/Config` to
+  narrow the list to files with that path fragment. The original Find
+  query and match numbers stay the same. Clear the filter with **×** or
+  **Escape**. Reopening the picker also clears it.
 - Click a file heading to collapse or expand its matches. With multiple
-  files, use **Collapse all** or **Expand all**. The picker remembers
-  collapsed files when reopened for the same results. Collapsing a file
-  leaves the match numbers, current preview and merge choices intact.
+  files, **Collapse all** and **Expand all** affect only files shown by
+  the filename filter. The picker remembers collapsed files when reopened
+  for the same results. Collapsing a file keeps the current preview and
+  merge choices intact.
 - Use **Up** and **Down** to move through matches and collapsed headings.
-  **Left** collapses the selected file and **Right** expands it. Hold
-  **Shift** with either key to apply it to all files. **Home** and **End**
-  move to the first and last entries. Click a match or press **Enter** to
+  While the filename filter contains text, **Left**, **Right**, **Home**
+  and **End** move the caret. With the filter empty, **Left** collapses
+  the selected file and **Right** expands it. Hold **Shift** with either
+  key to apply it to all files. **Home** and **End** move to the first
+  and last entries. Click a match or press **Enter** to
   jump to it. On a collapsed heading, **Enter** expands the file.
-  **Escape** dismisses the list without moving the current match.
+  With the filter empty, **Escape** closes the picker without moving
+  the current match.
 - Press **F3** or **Shift+F3** to move to the next or previous match.
   In the search field, **Enter** and **Shift+Enter** do the same.
   The underlined match is current. Changing the file or filter updates

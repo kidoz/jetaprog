@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
@@ -23,12 +24,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -36,7 +40,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -52,7 +59,9 @@ import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.editor.withVisibleWhitespace
@@ -66,7 +75,7 @@ private const val LEADING_CONTEXT = 16
 private const val SNIPPET_LIMIT = 96
 
 /** A nonempty range of matches. Headers never consume a match number. */
-internal class MergeResultGroup(
+internal data class MergeResultGroup(
     val path: String,
     val first: Int,
     val count: Int,
@@ -108,7 +117,7 @@ internal fun MergeResultsPicker(
 ) {
     val label = "Choose search result (${shortcut.toDisplayString(DefaultKeymap.isMac)})"
     var height by remember { mutableIntStateOf(0) }
-    var collapsed by remember(results) { mutableStateOf(emptySet<Int>()) }
+    var collapsed by remember(results) { mutableStateOf(emptySet<MergeResultGroup>()) }
     Box(Modifier.onSizeChanged { height = it.height }) {
         SearchOptionToggle("Results", label, search.expanded) { search.expanded = !search.expanded }
         if (search.expanded) {
@@ -123,26 +132,52 @@ internal fun MergeResultsPicker(
 
 // The cursor stays in match coordinates. A closed file occupies one keyboard stop.
 private class ResultCursor(
-    val groups: List<MergeResultGroup>,
+    val all: List<MergeResultGroup>,
     start: Int,
 ) {
+    var query by mutableStateOf("")
+        private set
+    var groups by mutableStateOf(all)
+        private set
     var position by mutableIntStateOf(start)
+        private set
+    private var preferred = start
     val file: Int get() = groups.binarySearch { if (it.first <= position) -1 else 1 }.inv() - 1
+    val current: MergeResultGroup get() = groups[file]
+
+    fun filter(value: String) {
+        query = value
+        val path = value.replace('\\', '/')
+        groups =
+            if (path.isEmpty()) all else all.filter { it.path.replace('\\', '/').contains(path, ignoreCase = true) }
+        // Keep the previous choice when clearing or broadening a temporary filter.
+        position =
+            if (groups.any { preferred in it.first until it.first + it.count }) {
+                preferred
+            } else {
+                groups.firstOrNull()?.first ?: preferred
+            }
+    }
+
+    fun select(index: Int) {
+        preferred = index
+        position = index
+    }
 
     fun move(
         step: Int,
-        collapsed: Set<Int>,
+        collapsed: Set<MergeResultGroup>,
     ) {
         val current = file
         val group = groups[current]
-        if (current !in collapsed && position + step in group.first until group.first + group.count) {
-            position += step
+        if (group !in collapsed && position + step in group.first until group.first + group.count) {
+            select(position + step)
             return
         }
         val next = (current + step).mod(groups.size)
-        if (next == current && current in collapsed) return
+        if (next == current && group in collapsed) return
         val destination = groups[next]
-        position = if (step > 0) destination.first else destination.first + destination.count - 1
+        select(if (step > 0) destination.first else destination.first + destination.count - 1)
     }
 }
 
@@ -150,19 +185,28 @@ private class ResultCursor(
 private fun ResultMenu(
     results: MergeMatches,
     height: Int,
-    collapsed: Set<Int>,
-    onCollapse: (Set<Int>) -> Unit,
+    collapsed: Set<MergeResultGroup>,
+    onCollapse: (Set<MergeResultGroup>) -> Unit,
     finish: (Int?) -> Unit,
 ) {
     val cursor = remember(results) { ResultCursor(results.resultGroups(), results.index) }
-    val groups = cursor.groups
+    val focus = remember { FocusRequester() }
+    val multiple = cursor.all.size > 1
 
-    fun toggle(file: Int) {
-        onCollapse(if (file in collapsed) collapsed - file else collapsed + file)
+    fun clear() {
+        cursor.filter("")
+        focus.requestFocus()
+    }
+
+    fun toggle(group: MergeResultGroup) {
+        onCollapse(if (group in collapsed) collapsed - group else collapsed + group)
+        if (multiple) focus.requestFocus()
     }
 
     fun setAll(close: Boolean) {
-        onCollapse(if (close) groups.indices.toSet() else emptySet())
+        val visible = cursor.groups.toSet()
+        onCollapse(if (close) collapsed + visible else collapsed - visible)
+        if (multiple) focus.requestFocus()
     }
 
     Popup(
@@ -172,37 +216,56 @@ private fun ResultMenu(
         properties = PopupProperties(focusable = true),
         onPreviewKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@Popup false
-            when (event.key) {
-                Key.DirectionDown -> {
-                    cursor.move(1, collapsed)
+            val filtering = cursor.query.isNotEmpty()
+            when {
+                event.key == Key.Escape && filtering -> {
+                    clear()
                 }
 
-                Key.DirectionUp -> {
-                    cursor.move(-1, collapsed)
-                }
-
-                Key.MoveHome -> {
-                    cursor.position = 0
-                }
-
-                Key.MoveEnd -> {
-                    cursor.position = results.count - 1
-                }
-
-                Key.DirectionLeft -> {
-                    if (event.isShiftPressed) setAll(true) else onCollapse(collapsed + cursor.file)
-                }
-
-                Key.DirectionRight -> {
-                    if (event.isShiftPressed) setAll(false) else onCollapse(collapsed - cursor.file)
-                }
-
-                Key.Escape, Key.Tab -> {
+                event.key == Key.Escape || event.key == Key.Tab -> {
                     finish(null)
                 }
 
-                Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                    if (cursor.file in collapsed) toggle(cursor.file) else finish(cursor.position)
+                event.key == Key.Spacebar && multiple -> {
+                    return@Popup false
+                }
+
+                cursor.groups.isEmpty() -> {
+                    return@Popup event.key == Key.Enter || event.key == Key.NumPadEnter ||
+                        event.key == Key.DirectionUp || event.key == Key.DirectionDown
+                }
+
+                event.key == Key.DirectionDown -> {
+                    cursor.move(1, collapsed)
+                }
+
+                event.key == Key.DirectionUp -> {
+                    cursor.move(-1, collapsed)
+                }
+
+                event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar -> {
+                    if (cursor.current in collapsed) toggle(cursor.current) else finish(cursor.position)
+                }
+
+                // Leave caret movement and selection to the text field while editing.
+                filtering -> {
+                    return@Popup false
+                }
+
+                event.key == Key.MoveHome -> {
+                    cursor.select(0)
+                }
+
+                event.key == Key.MoveEnd -> {
+                    cursor.select(results.count - 1)
+                }
+
+                event.key == Key.DirectionLeft -> {
+                    if (event.isShiftPressed) setAll(true) else onCollapse(collapsed + cursor.current)
+                }
+
+                event.key == Key.DirectionRight -> {
+                    if (event.isShiftPressed) setAll(false) else onCollapse(collapsed - cursor.current)
                 }
 
                 else -> {
@@ -219,24 +282,60 @@ private fun ResultMenu(
                 .heightIn(max = Dimensions.popupListMaxHeight.dp)
                 .padding(vertical = Spacing.xs.dp),
         ) {
-            if (groups.size > 1) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${groups.size} files · ${results.count} matches",
-                        Modifier.weight(1f),
-                        color = LocalIntelliJColors.current.textSecondary,
-                        fontSize = 12.sp,
-                    )
-                    IntelliJButton("Expand all", { setAll(false) }, enabled = collapsed.isNotEmpty())
-                    IntelliJButton("Collapse all", { setAll(true) }, enabled = collapsed.size < groups.size)
-                }
+            val groups = cursor.groups
+            if (multiple) ResultFileFilter(cursor, focus, collapsed, ::clear, ::setAll)
+            if (groups.isEmpty()) {
+                Text(
+                    "No files match this filter.",
+                    Modifier.padding(Spacing.md.dp),
+                    color = LocalIntelliJColors.current.textSecondary,
+                    fontSize = 12.sp,
+                )
+            } else {
+                key(groups) { ResultList(results, cursor, collapsed, ::toggle) { finish(it) } }
             }
-            ResultList(results, cursor, collapsed, ::toggle) { finish(it) }
         }
+    }
+}
+
+@Composable
+private fun ResultFileFilter(
+    cursor: ResultCursor,
+    focus: FocusRequester,
+    collapsed: Set<MergeResultGroup>,
+    clear: () -> Unit,
+    setAll: (Boolean) -> Unit,
+) {
+    val groups = cursor.groups
+    val count = groups.sumOf { it.count }
+    val files = if (cursor.query.isEmpty()) "${groups.size} files" else "${groups.size} of ${cursor.all.size} files"
+    val hits = if (count == 1) "1 match" else "$count matches"
+    LaunchedEffect(focus) { focus.requestFocus() }
+    IntelliJTextField(
+        value = cursor.query,
+        onValueChange = cursor::filter,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = "Filter files" },
+        placeholder = "Filter by filename or path",
+        trailingContent = {
+            if (cursor.query.isNotEmpty()) {
+                ToolWindowButton(Icons.Filled.Close, clear, "Clear file filter")
+            }
+        },
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$files · $hits",
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            color = LocalIntelliJColors.current.textSecondary,
+            fontSize = 12.sp,
+        )
+        IntelliJButton("Expand all", { setAll(false) }, enabled = groups.any { it in collapsed })
+        IntelliJButton("Collapse all", { setAll(true) }, enabled = groups.any { it !in collapsed })
     }
 }
 
@@ -244,8 +343,8 @@ private fun ResultMenu(
 private fun ResultList(
     results: MergeMatches,
     cursor: ResultCursor,
-    collapsed: Set<Int>,
-    toggle: (Int) -> Unit,
+    collapsed: Set<MergeResultGroup>,
+    toggle: (MergeResultGroup) -> Unit,
     choose: (Int) -> Unit,
 ) {
     val groups = cursor.groups
@@ -253,11 +352,11 @@ private fun ResultList(
     val offsets =
         remember(groups, collapsed) {
             groups.indices.runningFold(0) { start, file ->
-                start + 1 + if (file in collapsed) 0 else groups[file].count
+                start + 1 + if (groups[file] in collapsed) 0 else groups[file].count
             }
         }
     val file = cursor.file
-    val closed = file in collapsed
+    val closed = groups[file] in collapsed
     val item = offsets[file] + if (closed) 0 else 1 + cursor.position - groups[file].first
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (item - 1).coerceAtLeast(0))
     val headerHeight = with(LocalDensity.current) { Dimensions.popupRowHeight.dp.roundToPx() }
@@ -273,9 +372,9 @@ private fun ResultList(
     Box {
         LazyColumn(state = list) {
             groups.forEachIndexed { index, group ->
-                val folded = index in collapsed
+                val folded = group in collapsed
                 stickyHeader(key = -index - 1) {
-                    ResultHeader(group, folded, folded && index == cursor.file) { toggle(index) }
+                    ResultHeader(group, folded, folded && index == cursor.file) { toggle(group) }
                 }
                 if (!folded) {
                     items(group.count, key = { group.first + it }) { offset ->

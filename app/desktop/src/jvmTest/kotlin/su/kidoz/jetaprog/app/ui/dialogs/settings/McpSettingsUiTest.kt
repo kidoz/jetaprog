@@ -404,6 +404,12 @@ class McpSettingsUiTest {
             val row = onNode(hasText("Match 40") and hasText("Line 38")).assertIsSelected()
             assertTrue(row.fetchSemanticsNode().boundsInRoot.top >= heading.fetchSemanticsNode().boundsInRoot.bottom)
             popup.saveUiArtifacts("mcp-groups-scrolled")
+            val filter = onNodeWithContentDescription("Filter files")
+            filter.performTextReplacement("port.kt")
+            onNodeWithText("Path").assertIsSelected().assertIsDisplayed()
+            row.assertDoesNotExist()
+            onNodeWithContentDescription("Clear file filter").performClick()
+            row.assertIsSelected().assertIsDisplayed()
             popup.performKeyInput { pressKey(Key.DirectionLeft) }
             heading.assertIsSelected()
             row.assertDoesNotExist()
@@ -480,6 +486,64 @@ class McpSettingsUiTest {
             results.performClick()
             onNodeWithText("Expand all").assertIsNotEnabled()
             onNodeWithText("Match 1").assertIsSelected()
+        }
+
+    @Test
+    fun fileFilterNavigatesOriginalMatchNumbersAcrossNonAdjacentFiles() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("src/Config.kt", listOf("- flag", "+ flag")),
+                    McpMergeDiff("src/Other.kt", listOf("+ flag")),
+                    McpMergeDiff("tests/Config.kt", listOf("+ flag")),
+                    McpMergeDiff("docs/Quick Start.md", listOf("+ flag")),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            val find = onNodeWithContentDescription("Find in preview")
+            find.performTextReplacement("flag")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 5").fetchSemanticsNodes().isNotEmpty() }
+            val results = onNodeWithText("Results")
+            results.performClick()
+            val filter = onNodeWithContentDescription("Filter files")
+            filter.assertIsFocused().performTextReplacement("CONFIG.kt")
+            onNodeWithText("2 of 4 files · 3 matches").assertIsDisplayed()
+            onNodeWithText("Match 3").assertDoesNotExist()
+            filter.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Match 4").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Match 1").assertIsSelected()
+            filter.performTextReplacement("tests\\config")
+            onNodeWithText("1 of 4 files · 1 match").assertIsDisplayed()
+            filter.performKeyInput { pressKey(Key.Enter) }
+            find.assertIsFocused().assertTextEquals("flag")
+            onNodeWithText("4 of 5").assertExists()
+
+            results.performClick()
+            onNodeWithText("Match 4").assertIsSelected()
+            filter.performTextReplacement("Quick Start")
+            onNodeWithText("Match 5").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.DirectionLeft) }
+            onNodeWithText("Match 5").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.Escape) }
+            filter.assertIsFocused()
+            onNodeWithText("Match 4").assertIsSelected()
+            filter.performTextReplacement("flag")
+            onNodeWithText("0 of 4 files · 0 matches").assertIsDisplayed()
+            onNodeWithText("No files match this filter.").assertIsDisplayed()
+            onNodeWithText("Collapse all").assertIsNotEnabled()
+            onNodeWithText("Expand all").assertIsNotEnabled()
+            filter.performKeyInput {
+                pressKey(Key.DirectionUp)
+                pressKey(Key.DirectionDown)
+                pressKey(Key.Enter)
+            }
+            filter.assertIsFocused()
+            onNodeWithContentDescription("Clear file filter").performMouseInput { click() }
+            onNodeWithText("Match 4").assertIsSelected()
+            filter.performKeyInput { pressKey(Key.Escape) }
+            find.assertIsFocused().assertTextEquals("flag")
+            onNodeWithText("4 of 5").assertExists()
         }
 
     private fun checkPanel(
@@ -682,6 +746,19 @@ class McpSettingsUiTest {
         onNodeWithText("Match 1").assertDoesNotExist()
         onNodeWithText("Match 2").assertIsDisplayed()
         onNode(isPopup()).saveUiArtifacts("mcp-collapsed-$theme")
+        val fileFilter = onNodeWithContentDescription("Filter files")
+        fileFilter.assertIsFocused().performTextReplacement("config")
+        onNodeWithText("1 of 2 files · 2 matches").assertIsDisplayed()
+        onNode(hasText("src/Main.kt") and hasText("1 match")).assertDoesNotExist()
+        onNodeWithText("Match 2").assertIsSelected()
+        onNode(isPopup()).saveUiArtifacts("mcp-file-filter-$theme")
+        onNodeWithText("Expand all").assertIsNotEnabled()
+        onNodeWithText("Collapse all").performClick()
+        onNodeWithText("Match 2").assertDoesNotExist()
+        onNodeWithText("Expand all").performClick()
+        fileFilter.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        onNodeWithText("Match 1").assertDoesNotExist()
+        onNodeWithText("Match 2").assertIsDisplayed()
         onNodeWithText("Collapse all").performClick()
         onNodeWithText("Match 2").assertDoesNotExist()
         onNodeWithText("Expand all").performClick()
