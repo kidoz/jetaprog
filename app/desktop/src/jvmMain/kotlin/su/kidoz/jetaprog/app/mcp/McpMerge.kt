@@ -201,8 +201,7 @@ internal fun McpEdit.mergeFile(
     val blocks = mutableListOf<McpMergeBlock>()
     var shift = 0
     var index = 0
-    var line = 1
-    var cursor = 0
+    val lines = MergeLineCursor(base)
     while (index < ordered.size) {
         val first = index
         val start = ordered[index].start
@@ -213,16 +212,13 @@ internal fun McpEdit.mergeFile(
             end = maxOf(end, next.end)
             index++
         }
-        while (cursor < start) {
-            val char = base[cursor++]
-            if (char == '\n' || (char == '\r' && base.getOrNull(cursor) != '\n')) line++
-        }
         val (local, agent) = ordered.subList(first, index).partition { it.part == null }
         val expected = base.substring(start, end)
         val current = local.render(base, start, end)
         val proposed = agent.render(base, start, end)
         check(disk.startsWith(current, start + shift)) { "The saved text no longer matches the comparison." }
-        blocks += McpMergeBlock(line, expected, current, proposed, agent.mapNotNull { it.part }, start + shift)
+        blocks +=
+            McpMergeBlock(lines.at(start), expected, current, proposed, agent.mapNotNull { it.part }, start + shift)
         shift += current.length - expected.length
     }
     return McpMergeFile(change.path, paths[file], disk, blocks)
@@ -232,12 +228,68 @@ internal fun McpEdit.mergeFile(
 internal class McpMergeDiff(
     val relative: String,
     val lines: List<String>,
-)
+    // One-based source line at each display row, with zero for hunk headers.
+    private val numbers: List<Int> = emptyList(),
+) {
+    // A large replacement can contain several lines in one bounded, JSON-escaped row.
+    // Skip escaped backslashes so a literal "\n" never advances the source line.
+    fun lineNumber(
+        row: Int,
+        column: Int,
+    ): Int? {
+        val first = numbers.getOrNull(row)?.takeIf { it > 0 } ?: return null
+        val text = lines[row]
+        if (text.indexOf('\\') !in 0 until column) return first
+        return first +
+            escapedBreak
+                .findAll(text)
+                .takeWhile { it.range.last < column }
+                .count { it.value != "\\\\" }
+    }
+
+    fun only(prefix: String): McpMergeDiff? {
+        val visible = mutableListOf<String>()
+        val locations = mutableListOf<Int>()
+        var header: String? = null
+        lines.forEachIndexed { index, line ->
+            if (line.startsWith("@@")) header = line
+            if (line.startsWith(prefix)) {
+                header?.let {
+                    visible += it
+                    locations += 0
+                    header = null
+                }
+                visible += line
+                locations += numbers.getOrNull(index) ?: 0
+            }
+        }
+        return if (visible.isEmpty()) null else McpMergeDiff(relative, visible, locations)
+    }
+}
+
+private val escapedBreak = Regex("""\\\\|\\r\\n|\\[rn]""")
+
+// Block and fragment offsets are increasing, so each version needs only one pass.
+private class MergeLineCursor(
+    private val text: String,
+) {
+    private var offset = 0
+    private var line = 1
+
+    fun at(start: Int): Int {
+        while (offset < start) {
+            val char = text[offset++]
+            if (char == '\n' || (char == '\r' && text.getOrNull(offset) != '\n')) line++
+        }
+        return line
+    }
+}
 
 internal fun McpMergeReview.preview(results: McpMergeResults): List<McpMergeDiff> {
     require(results.error(conflicts) == null)
     return files.map { file ->
         val change = file.resolve(results)
+        val numbers = mutableListOf<Int>()
         val lines =
             buildList {
                 if (change.before == change.after) return@buildList
@@ -247,22 +299,32 @@ internal fun McpMergeReview.preview(results: McpMergeResults): List<McpMergeDiff
                 if (hunks == null || hunks.sumOf { it.previewSize() } > MAX_MERGE_CHARS) {
                     // Long lines and large edits can exceed the preview budget. Show the exact
                     // replacements in saved-file coordinates without building a quadratic table.
+                    val saved = MergeLineCursor(change.before)
+                    val merged = MergeLineCursor(change.after)
+                    var shift = 0
                     for (block in file.blocks) {
                         val replacement = results.replacement(block) ?: continue
                         if (replacement == block.current) continue
                         add("@@ Saved offset ${block.offset} · UTF-16 @@")
-                        addFragment("- ", block.current)
-                        addFragment("+ ", replacement)
+                        numbers += 0
+                        addFragment("- ", block.current) { numbers += saved.at(block.offset + it) }
+                        addFragment("+ ", replacement) { numbers += merged.at(block.offset + shift + it) }
+                        shift += replacement.length - block.current.length
                     }
                 } else {
                     for (hunk in hunks) {
                         add(hunk.header)
-                        hunk.oldLines.forEach { addFragment("- ", it) }
-                        hunk.newLines.forEach { addFragment("+ ", it) }
+                        numbers += 0
+                        hunk.oldLines.forEachIndexed { index, text ->
+                            addFragment("- ", text) { numbers += hunk.oldStart + index }
+                        }
+                        hunk.newLines.forEachIndexed { index, text ->
+                            addFragment("+ ", text) { numbers += hunk.newStart + index }
+                        }
                     }
                 }
             }
-        McpMergeDiff(file.relative, lines)
+        McpMergeDiff(file.relative, lines, numbers)
     }
 }
 
@@ -272,15 +334,17 @@ private fun ReviewHunk.previewSize(): Long =
 // Bound each lazy row even for minified files. Preserve surrogate pairs and CRLF across chunks.
 private const val PREVIEW_ROW_CHARS = 512
 
-private fun MutableList<String>.addFragment(
+private inline fun MutableList<String>.addFragment(
     prefix: String,
     text: String,
+    recordStart: (Int) -> Unit,
 ) {
     var start = 0
     while (start < text.length) {
         var end = minOf(text.length, start + PREVIEW_ROW_CHARS)
         if (end < text.length && (text[end].isLowSurrogate() || text.startsWith("\r\n", end - 1))) end--
         val marker = if (start == 0) prefix else "$prefix↳ "
+        recordStart(start)
         add(marker + JsonPrimitive(text.substring(start, end)))
         start = end
     }

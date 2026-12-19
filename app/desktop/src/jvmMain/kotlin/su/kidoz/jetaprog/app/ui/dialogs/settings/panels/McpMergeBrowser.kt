@@ -69,23 +69,6 @@ private enum class MergeFilter(
             ADDED -> files.mapNotNull { it.only("+ ") }
             REMOVED -> files.mapNotNull { it.only("- ") }
         }
-
-    // Only the renderer supplies prefixes. Source text is escaped inside each signed row.
-    private fun McpMergeDiff.only(prefix: String): McpMergeDiff? {
-        val visible =
-            buildList {
-                var header: String? = null
-                for (line in lines) {
-                    if (line.startsWith("@@")) header = line
-                    if (line.startsWith(prefix)) {
-                        header?.let { add(it) }
-                        header = null
-                        add(line)
-                    }
-                }
-            }
-        return if (visible.isEmpty()) null else McpMergeDiff(relative, visible)
-    }
 }
 
 private class MergeNavigation(

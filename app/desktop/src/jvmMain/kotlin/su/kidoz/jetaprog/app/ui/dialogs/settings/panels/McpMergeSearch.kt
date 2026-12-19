@@ -81,6 +81,7 @@ internal class MergeMatchRow(
         return MergeSearchResult(
             file.relative,
             file.lines.getOrNull(item - 1)?.firstOrNull(),
+            file.lineNumber(item - 1, starts[column]),
             source,
             start,
             end,
@@ -123,6 +124,12 @@ internal class MergeMatches(
     }
 
     fun countIn(file: McpMergeDiff): Int = hits[file]?.count ?: 0
+
+    fun resultGroups(): List<MergeResultGroup> =
+        files.mapIndexedNotNull { index, file ->
+            val total = groups[index].count
+            if (total == 0) null else MergeResultGroup(file.relative, ordinals[index], total)
+        }
 
     fun showing(files: List<McpMergeDiff>): MergeMatches {
         if (hits.isEmpty() || files.size == hits.size) return this
