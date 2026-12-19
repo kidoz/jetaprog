@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.mcp.McpActionAuthorizer
 import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
+import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.McpSensitiveAction
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.notification.NotificationCenter
@@ -110,6 +111,7 @@ public class JetaProgApplication(
         private set
 
     internal val gradleApprovals = McpApprovalRequests()
+    private var mcpEdits: McpEditHistory? = null
     private var clientConfig: File? = null
 
     /**
@@ -174,6 +176,7 @@ public class JetaProgApplication(
             settingsService,
             connections = { _session.value?.mcpConnections },
             endpointStatus = { endpointStatus() },
+            editHistory = { _session.value?.let { mcpEdits } },
             embeddedServer = { _session.value?.let { mcpServer } },
             retryMcp = { retryMcp() },
             restartMcp = { retryMcp(restart = it) },
@@ -392,6 +395,8 @@ public class JetaProgApplication(
     }
 
     private suspend fun stopMcp() {
+        mcpEdits?.clear()
+        mcpEdits = null
         withContext(Dispatchers.IO) {
             // The project owns these handlers even when startup fails before the transport binds.
             // Stop accepting requests before releasing the callbacks that capture the session.
@@ -524,7 +529,13 @@ public class JetaProgApplication(
         server: EmbeddedMcpServer,
         currentSession: () -> ProjectSession?,
     ) {
+        val edits =
+            McpEditHistory(fileSystem, currentSession) { message ->
+                notificationCenter.warning(title = "MCP undo", message = message)
+            }
+        mcpEdits = edits
         registerIdeTools(
+            editHistory = edits,
             server = server,
             fileSystem = fileSystem,
             currentSession = currentSession,

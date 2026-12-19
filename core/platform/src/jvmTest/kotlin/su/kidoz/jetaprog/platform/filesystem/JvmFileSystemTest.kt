@@ -82,6 +82,39 @@ class JvmFileSystemTest {
             }
         }
 
+    @Test
+    fun reviewedDeleteRechecksPermissionAndRequiresExactRegularFile() =
+        runTest {
+            val root = Files.createTempDirectory("reviewed-delete")
+            try {
+                val path = root.resolve("new.txt")
+                val content = "new\r\n"
+
+                suspend fun delete(
+                    target: Path,
+                    allowed: () -> Boolean = { true },
+                ) = fileSystem.deleteReviewedText(target.toString(), content, allowed).getOrThrow()
+
+                assertEquals(false, delete(root))
+                assertEquals(false, delete(path))
+                Files.writeString(path, "old\r\n")
+                assertEquals(false, delete(path))
+                Files.writeString(path, content)
+                var checks = 0
+                assertEquals(false, delete(path) { ++checks == 1 })
+                assertEquals(content, Files.readString(path))
+                val link = root.resolve("link")
+                if (runCatching { Files.createSymbolicLink(link, path) }.isSuccess) {
+                    assertEquals(false, delete(link))
+                    assertTrue(Files.isSymbolicLink(link))
+                }
+                assertTrue(delete(path))
+                assertTrue(Files.notExists(path))
+            } finally {
+                root.toFile().deleteRecursively()
+            }
+        }
+
     private fun entryNames(directory: Path): List<String> =
         Files.list(directory).use { paths ->
             paths.map { it.fileName.toString() }.sorted().toList()

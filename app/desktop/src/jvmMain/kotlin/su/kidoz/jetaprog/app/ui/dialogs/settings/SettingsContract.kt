@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import su.kidoz.jetaprog.app.mcp.McpEdit
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.State
@@ -108,6 +109,12 @@ public data class SettingsState(
     val mcpStatus: Map<String, String> = emptyMap(),
     /** Live server metadata, collected only while the diagnostics panel is expanded. */
     @Transient val mcpHistory: StateFlow<List<McpRequest>>? = null,
+    /** Reviews for this project opening only. */
+    @Transient val mcpEdits: StateFlow<List<McpEdit>>? = null,
+    /** Local undo in progress. */
+    @Transient val undoingMcpEdit: Boolean = false,
+    /** Failure associated with the selected edit. */
+    @Transient val mcpUndoError: Pair<String, String>? = null,
     /** Local connection check in progress. */
     @Transient val testingMcp: Boolean = false,
     /** Last check for this dialog and project. */
@@ -304,6 +311,15 @@ public sealed interface SettingsIntent : Intent {
 
     /** Discard this project's completed requests. */
     public data object ClearMcpHistory : SettingsIntent
+
+    /** Undo a reviewed change immediately, independently of pending settings. */
+    public data class UndoMcpEdit(
+        val id: String,
+        val selection: Set<Int>? = null,
+    ) : SettingsIntent
+
+    /** Discard local reviews and their undo data. */
+    public data object ClearMcpEdits : SettingsIntent
 
     /** Cancel outstanding requests and bind the project server again. */
     public data object RestartMcp : SettingsIntent

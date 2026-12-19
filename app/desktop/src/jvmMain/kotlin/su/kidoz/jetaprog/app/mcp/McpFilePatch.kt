@@ -43,6 +43,7 @@ internal data class McpFilePatch(
     val content: String,
     val preview: String,
     val count: Int,
+    val ranges: List<McpEditRange>,
 )
 
 private fun JsonObject.parseEdit(): FileEdit {
@@ -72,13 +73,15 @@ internal fun JsonObject.filePatch(before: String): McpFilePatch {
     val original = before.fileLines().iterator()
     val content = StringBuilder(before.length)
     val preview = StringBuilder()
+    val ranges = mutableListOf<McpEditRange>()
+    var consumed = 0
     var nextLine = 1
     var previousStart = 0
 
     fun consume(): String {
         require(original.hasNext()) { "Edit is outside the original file." }
         nextLine++
-        return original.next()
+        return original.next().also { consumed += it.length }
     }
 
     for (edit in edits) {
@@ -87,14 +90,25 @@ internal fun JsonObject.filePatch(before: String): McpFilePatch {
         }
         while (nextLine < edit.startLine) content.append(consume())
         previousStart = edit.startLine
+        val start = consumed
         preview.appendLine("@@ line ${edit.startLine}, delete ${edit.deleteCount} @@")
         repeat(edit.deleteCount) { preview.reviewLine("-", consume()) }
         edit.text.fileLines().forEach { preview.reviewLine("+", it) }
+        if (consumed - start != edit.text.length || !before.startsWith(edit.text, start)) {
+            ranges +=
+                McpEditRange(
+                    start,
+                    consumed,
+                    content.length,
+                    content.length + edit.text.length,
+                    "Line ${edit.startLine}",
+                )
+        }
         content.append(edit.text)
     }
     original.forEach { content.append(it) }
     require(!before.contentEquals(content)) { "Patch makes no changes." }
-    return McpFilePatch(content.toString(), preview.toString(), edits.size)
+    return McpFilePatch(content.toString(), preview.toString(), edits.size, ranges)
 }
 
 private fun StringBuilder.reviewLine(

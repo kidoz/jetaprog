@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.mcp
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,8 @@ import kotlin.test.assertTrue
 
 class McpFilePatchTest {
     private val session = mockk<ProjectSession>()
+    private val files = JvmFileSystem()
+    private val edits = McpEditHistory(files, { session }, { error(it) })
     private val editor = MutableStateFlow(EditorState())
     private var enabled = true
     private var review = false
@@ -54,12 +57,18 @@ class McpFilePatchTest {
             try {
                 every { session.projectPath } returns root.path
                 every { session.editorViewModel.state } returns editor
+                every { session.editorViewModel.openDocumentContent(any()) } returns null
+                every { session.reindexFile(any()) } returns Unit
+                coEvery { session.editorViewModel.commitReviewedFiles(any(), any()) } coAnswers {
+                    secondArg<suspend () -> Unit>().invoke()
+                }
                 registerIdeTools(
                     server,
-                    JvmFileSystem(),
+                    files,
                     { session },
                     requireReview = { review },
                     compact = { true },
+                    editHistory = edits,
                     approve = { action, message ->
                         decisions.add(action to message)
                         duringReview()
@@ -112,6 +121,146 @@ class McpFilePatchTest {
             assertEquals(1, decisions.size)
             assertIs<ToolResult.Success>(write(patch(FileEdit(4, 1, "last"), hash = data.sourceString("sourceSha256"))))
             assertEquals("zero\r\none\r\nthree\rlast", file.readText())
+        }
+
+    @Test
+    fun undoChecksTheExactVersionAndTheEditorBeforeRestoringLineEndings() =
+        workspace {
+            val original = "line\r\nend"
+            file.writeText(original)
+            val args = patch(FileEdit(2, 1, "changed"))
+            allow = false
+            assertIs<ToolResult.Error>(write(args))
+            assertTrue(edits.history.value.isEmpty())
+            allow = true
+            assertIs<ToolResult.Success>(write(args))
+            val first = edits.history.value.single()
+            assertEquals(listOf(file.name), first.paths)
+            assertContains(first.diff, "changed")
+            assertIs<ToolResult.Success>(write(patch(FileEdit(2, 1, "later"))))
+            val second = edits.history.value.first()
+            assertTrue(edits.undo(first.id) != null)
+            assertEquals("line\r\nlater", file.readText())
+            assertEquals(null, edits.undo(second.id))
+            val tab = EditorTab(DocumentUri.file(file.path), file.name, isDirty = true)
+            editor.value = EditorState(tabs = listOf(tab))
+            assertTrue(edits.undo(first.id) != null)
+            assertEquals("line\r\nchanged", file.readText())
+            editor.value = EditorState()
+            assertEquals(null, edits.undo(first.id))
+            assertEquals(original, file.readText())
+        }
+
+    @Test
+    fun restoresAdjacentDeletionsInsertionsAndReplacementsInAnyOrder() =
+        workspace {
+            val original = "a\r\nb\nc\rd\ne"
+            file.writeText(original)
+            val args =
+                patch(
+                    FileEdit(5, 1, "longer🌳"),
+                    FileEdit(2, 1, ""),
+                    FileEdit(1, 1, ""),
+                    FileEdit(3, 0, "insert\r"),
+                    FileEdit(4, 1, "d\n"),
+                )
+            assertIs<ToolResult.Success>(write(args))
+            val edit = edits.history.value.single()
+            assertEquals(4, edit.parts.size)
+            assertTrue(edits.undo(edit.id, emptySet()) != null)
+            assertTrue(edits.undo(edit.id, setOf(0, 4)) != null)
+            assertEquals("insert\rc\rd\nlonger🌳", file.readText())
+            assertEquals(null, edits.undo(edit.id, setOf(3, 1)))
+            assertEquals("b\ninsert\rc\rd\ne", file.readText())
+            assertTrue(edits.undo(edit.id, setOf(1, 2)) != null)
+            assertEquals(
+                setOf(1, 3),
+                edits.history.value
+                    .single()
+                    .restored,
+            )
+            file.writeText("external")
+            assertTrue(edits.undo(edit.id, setOf(0)) != null)
+            assertEquals("external", file.readText())
+            file.writeText("b\ninsert\rc\rd\ne")
+            assertEquals(null, edits.undo(edit.id, setOf(0)))
+            assertEquals("a\r\nb\ninsert\rc\rd\ne", file.readText())
+            assertEquals(null, edits.undo(edit.id))
+            assertEquals(original, file.readText())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+        }
+
+    @Test
+    fun wholeFileUndoGroupsSeparatedLinesAndPreservesFinalTerminators() =
+        workspace {
+            val original = "one\r\nkeep\nlast"
+            file.writeText(original)
+            val args =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("content", "longer\nkeep\nlast\r\n")
+                }
+            assertIs<ToolResult.Success>(write(args))
+            val edit = edits.history.value.single()
+            assertEquals(2, edit.parts.size)
+            assertEquals(null, edits.undo(edit.id, setOf(0)))
+            assertEquals("one\r\nkeep\nlast\r\n", file.readText())
+            assertEquals(null, edits.undo(edit.id))
+            assertEquals(original, file.readText())
+        }
+
+    @Test
+    fun undoCreationRequiresAnUnchangedClosedRegularFile() =
+        workspace {
+            val args =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("content", "created")
+                    put("expectedSha256", "missing")
+                }
+            assertIs<ToolResult.Success>(write(args))
+            val edit = edits.history.value.single()
+            assertTrue(edit.created)
+            every { session.editorViewModel.openDocumentContent(file.path) } returns "created"
+            assertTrue(edits.undo(edit.id) != null)
+            every { session.editorViewModel.openDocumentContent(file.path) } returns null
+            file.writeText("another")
+            assertTrue(edits.undo(edit.id) != null)
+            assertEquals("another", file.readText())
+            file.writeText("created")
+            assertEquals(null, edits.undo(edit.id))
+            assertFalse(file.exists())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
+        }
+
+    @Test
+    fun historyEvictsOldEditsAndDropsOversizedUndoData() =
+        workspace {
+            val change = ReviewedFileChange(file.path, "old", "new")
+            repeat(21) { edits.record("write_file", listOf(change), "diff $it") }
+            assertEquals(20, edits.history.value.size)
+            assertEquals(
+                "diff 1",
+                edits.history.value
+                    .last()
+                    .diff,
+            )
+            edits.record("write_file", listOf(change.copy(before = "x".repeat(12 * 1024 * 1024))), "large")
+            assertFalse(
+                edits.history.value
+                    .first()
+                    .undoable,
+            )
+            edits.clear()
+            assertTrue(edits.history.value.isEmpty())
         }
 
     @Test

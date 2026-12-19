@@ -76,6 +76,7 @@ public fun registerIdeTools(
     onDestructiveTool: (String) -> Unit = {},
     requireReview: (String) -> Boolean = { false },
     compact: () -> Boolean = { false },
+    editHistory: McpEditHistory? = null,
     approve: suspend (McpSensitiveAction, String) -> Boolean = { _, _ -> false },
 ) {
     server.tools.groupReadOnly(
@@ -247,6 +248,12 @@ public fun registerIdeTools(
             fileSystem.writeReviewedText(resolved, content, before, ::canCommit).fold(
                 onSuccess = { written ->
                     if (!written) return@Tool ToolResult.Error("Target or permission changed. Read the file again.")
+                    editHistory?.record(
+                        "write_file",
+                        listOf(ReviewedFileChange(resolved, before.orEmpty(), content, patch?.ranges.orEmpty())),
+                        diff,
+                        created = before == null,
+                    )
                     // Writes arrive from an external agent; make them visible rather than silent.
                     logger.info { "MCP write_file (${content.length} chars)" }
                     onDestructiveTool("Agent wrote ${File(resolved).name}")
@@ -567,6 +574,7 @@ public fun registerIdeTools(
                     server.tools.get("write_file") != null
             },
             onDestructiveTool,
+            editHistory,
         ) { message -> authorize("edit_files", McpSensitiveAction.REVIEW, message) }
     server.tools.register(batches.tool())
     server.tools.register(
@@ -578,6 +586,7 @@ public fun registerIdeTools(
                     server.tools.get("write_file") != null
             },
             onDestructiveTool,
+            editHistory,
         ) { message -> authorize("rename_symbol", McpSensitiveAction.REVIEW, message) },
     )
 

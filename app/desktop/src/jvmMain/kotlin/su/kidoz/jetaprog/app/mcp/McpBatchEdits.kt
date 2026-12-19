@@ -110,6 +110,7 @@ internal class McpBatchEdits(
     private val current: () -> ProjectSession?,
     private val enabled: () -> Boolean,
     private val notify: (String) -> Unit,
+    private val history: McpEditHistory? = null,
     private val review: suspend (String) -> Boolean,
 ) {
     private val pending = linkedMapOf<String, PendingBatch>()
@@ -150,10 +151,12 @@ internal class McpBatchEdits(
                     require(batch.fingerprint == saved.fingerprint) { "Batch changed. Preview again." }
                     if (!review(batch.diff)) return@Tool ToolResult.Error("Batch denied.")
                     val requests = batch.files.associate { it.change.path to it.requestedPath }
-                    session.commitReviewedChanges(files, batch.files.map { it.change }, notify) { change ->
+                    val changes = batch.files.map { it.change }
+                    session.commitReviewedChanges(files, changes, notify) { change ->
                         current() === session && enabled() &&
                             guard.resolve(requests.getValue(change.path)) == change.path
                     }
+                    history?.record("edit_files", changes, batch.diff)
                     notify("Agent edited ${batch.files.size} files")
                     batch.result()
                 }
@@ -208,7 +211,7 @@ internal class McpBatchEdits(
                 BatchFile(
                     path,
                     relative,
-                    ReviewedFileChange(resolved, before, patch.content),
+                    ReviewedFileChange(resolved, before, patch.content, patch.ranges),
                     patch.count,
                     sourceSha256(patch.content),
                 )

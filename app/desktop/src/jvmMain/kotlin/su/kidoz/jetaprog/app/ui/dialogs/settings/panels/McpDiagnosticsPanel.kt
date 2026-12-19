@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -41,23 +42,46 @@ internal fun McpDiagnosticsPanel(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
 ) {
-    val history = state.mcpHistory ?: return
+    val history = state.mcpHistory
+    if (history == null && state.mcpEdits == null) return
+    var showEdits by remember(state.mcpEdits) { mutableStateOf(false) }
     var expanded by remember(history) { mutableStateOf(false) }
     var restarting by remember(history) { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        IntelliJButton(
-            text = if (state.testingMcp) "Testing…" else "Test connection",
-            enabled = !state.testingMcp,
-            onClick = { onIntent(SettingsIntent.TestMcp) },
-        )
-        IntelliJButton(
-            text = if (expanded) "Hide request history" else "Request history",
-            onClick = { expanded = !expanded },
-        )
-        IntelliJButton(text = "Restart server…", enabled = !state.testingMcp, onClick = { restarting = true })
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        if (history != null) {
+            IntelliJButton(
+                text = if (state.testingMcp) "Testing…" else "Test connection",
+                enabled = !state.testingMcp,
+                onClick = { onIntent(SettingsIntent.TestMcp) },
+            )
+            IntelliJButton(
+                text = if (expanded) "Hide request history" else "Request history",
+                onClick = {
+                    expanded = !expanded
+                    showEdits = false
+                },
+            )
+        }
+        if (state.mcpEdits != null) {
+            IntelliJButton(
+                text = if (showEdits) "Hide edit history" else "Edit history",
+                onClick = {
+                    showEdits = !showEdits
+                    expanded = false
+                },
+            )
+        }
+        if (history != null) {
+            IntelliJButton(text = "Restart server…", enabled = !state.testingMcp, onClick = { restarting = true })
+        }
     }
     if (restarting) {
-        McpNote("Restart cancels pending requests, clears history and changes the address. Running builds continue.")
+        McpNote(
+            "Restart cancels pending requests, clears request history and changes the address. Running builds continue.",
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             IntelliJButton(text = "Keep running", onClick = { restarting = false })
             IntelliJButton(text = "Restart server", onClick = {
@@ -67,7 +91,8 @@ internal fun McpDiagnosticsPanel(
         }
     }
     state.mcpCheck?.let { McpNote(it) }
-    if (expanded) {
+    if (showEdits) McpEditHistoryPanel(state, onIntent)
+    if (expanded && history != null) {
         val records by history.collectAsState()
         RequestHistory(records) { onIntent(SettingsIntent.ClearMcpHistory) }
     }

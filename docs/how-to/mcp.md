@@ -77,7 +77,7 @@ For HTTP 401, check whether the client is using a previous project's token.
 For HTTP 429, wait a minute before retrying.
 
 If the server stops responding, choose **Restart server…** and confirm.
-This cancels pending requests, clears history and asks the OS for a free port.
+This cancels pending requests, clears request history and asks the OS for a free port.
 Reload the regenerated private configuration or start a new agent chat.
 The project token stays valid until the project closes. Reopening the
 project rotates it. The IDE never replays requests automatically.
@@ -96,7 +96,7 @@ Disconnecting a client cancels its pending request. A cancelled approval
 cannot approve the next action. Cancellation is cooperative. Blocking work
 may finish, and a committed change or dispatched build can outlive the request.
 
-History stays in memory until you click **Clear history** or close the project.
+Request history stays in memory until you click **Clear history** or close the project.
 It keeps recognized operation names, times, sizes and status codes. Arguments,
 paths, headers, request IDs, response bodies and raw error messages are omitted.
 An in-flight request can appear after clearing when it finishes.
@@ -107,6 +107,45 @@ uses temporary client homes and an isolated IDE server for discovery and
 health checks. It does not submit model prompts. The regular desktop test
 suite exercises the generated configuration and file reads in a temporary
 project without requiring either CLI.
+
+## Review and undo MCP edits
+
+Open **Settings → Tools → Embedded MCP server → Edit history**. Choose
+**Review** to see the paths and the changes made by a successful
+`write_file`, `edit_files` or `rename_symbol` call. Previews, failed calls
+and changes made by external programs such as builds are excluded.
+
+The first review selects all changes. To restore only part of an edit, click
+**Deselect all**, then check a file or individual changes under its name.
+The diff and line numbers refer to the original edit.
+
+- Line patches offer each operation separately, including adjacent edits.
+- Whole-file replacements group consecutive changed lines. Large comparisons
+  fall back to a single file choice.
+- Renames offer individual occurrences by line and column. Undoing only some
+  occurrences can leave unresolved references.
+- For a newly created file, close its editor first. Undo deletes the file
+  and leaves its parent directories in place.
+
+Choose **Undo…**, review the selection and click **Confirm undo**. This
+takes effect immediately, independently of **Apply**. The history marks
+restored changes as **Undone**. Select any remaining changes to undo them
+later, or use **Select all** to finish the edit.
+
+Undo checks all selected files together. A disk change anywhere in a
+selected file, unsaved edits or a pending replacement can block the operation.
+Changes in unselected files do not block it. You can undo a newer edit to
+the same file before an older one. A write failure during restoration
+triggers the same guarded rollback as a multi-file edit. Check any files
+flagged for manual recovery.
+
+Edit history contains source text and stays in IDE memory for this project
+session. MCP clients cannot query or undo it. JetaProg keeps up to 20 entries,
+with a shared limit of 12,582,912 characters for file contents and diffs.
+Older entries expire as space fills. A single oversized edit is marked as
+unavailable for undo. Restarting the server preserves edits. Closing the
+project or confirming **Clear edit history…** discards the history and undo
+data without changing any files.
 
 ## Send an external server to the agent
 

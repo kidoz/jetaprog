@@ -28,6 +28,7 @@ internal fun renameTool(
     current: () -> ProjectSession?,
     enabled: () -> Boolean,
     notify: (String) -> Unit,
+    history: McpEditHistory? = null,
     review: suspend (String) -> Boolean,
 ): Tool =
     Tool(
@@ -71,6 +72,7 @@ internal fun renameTool(
         session.commitReviewedChanges(files, preview.changes, notify) { change ->
             allowed() && guard.resolve(change.path) == change.path
         }
+        history?.record("rename_symbol", preview.changes, preview.diff)
         notify("Agent renamed ${preview.oldName} to $name in ${preview.changes.size} files")
         preview.result(true)
     }
@@ -154,7 +156,7 @@ private class SymbolRename(
                     .append('\u0000')
                     .append(sourceSha256(before))
                     .append(sourceSha256(after))
-                ReviewedFileChange(file, before, after)
+                ReviewedFileChange(file, before, after, renameRanges(before, edits, name))
             }
         return Preview(changes, old, name, plan.occurrenceCount, diff.toString(), sourceSha256(fingerprint.toString()))
     }

@@ -134,5 +134,5 @@ internal fun String.fileLines(): Sequence<String> =
         if (start < length) yield(substring(start))
     }
 
-private fun String.terminatedLines(): List<String>? =
+internal fun String.terminatedLines(): List<String>? =
     fileLines().take(MAX_FILE_LINES + 1).toList().takeIf { it.size <= MAX_FILE_LINES }

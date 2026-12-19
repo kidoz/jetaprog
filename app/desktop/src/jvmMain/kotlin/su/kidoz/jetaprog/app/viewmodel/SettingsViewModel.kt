@@ -1,9 +1,12 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.build.validPaths
 import su.kidoz.jetaprog.app.mcp.McpConnections
+import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.mcp.testConnection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.EditingMcpServer
@@ -30,6 +33,7 @@ public class SettingsViewModel(
     private val restartMcp: suspend (EmbeddedMcpServer) -> Unit = {},
     private val shouldRetryMcp: () -> Boolean = { false },
     private val embeddedServer: () -> EmbeddedMcpServer? = { null },
+    private val editHistory: () -> McpEditHistory? = { null },
     private val newAgentChat: () -> Unit = {},
 ) : MviViewModel<SettingsIntent, SettingsState, SettingsEffect>(SettingsState()) {
     private var probe: Job? = null
@@ -230,6 +234,22 @@ public class SettingsViewModel(
                 testMcp()
             }
 
+            is SettingsIntent.UndoMcpEdit -> {
+                val edits = activeEdits() ?: return
+                updateState { copy(undoingMcpEdit = true, mcpUndoError = null) }
+                try {
+                    val error = withContext(Dispatchers.IO) { edits.undo(intent.id, intent.selection) }
+                    updateState { copy(mcpUndoError = error?.let { intent.id to it }) }
+                } finally {
+                    updateState { copy(undoingMcpEdit = false) }
+                }
+            }
+
+            SettingsIntent.ClearMcpEdits -> {
+                activeEdits()?.clear()
+                updateState { copy(mcpUndoError = null) }
+            }
+
             SettingsIntent.ClearMcpHistory -> {
                 embeddedServer()?.takeIf { it.diagnostics.history === currentState.mcpHistory }?.diagnostics?.clear()
             }
@@ -387,6 +407,8 @@ public class SettingsViewModel(
                 isVisible = false,
                 editingMcpServer = null,
                 mcpHistory = null,
+                mcpEdits = null,
+                mcpUndoError = null,
                 testingMcp = false,
                 mcpCheck = null,
             )
@@ -529,13 +551,18 @@ public class SettingsViewModel(
             }
     }
 
+    private fun activeEdits(): McpEditHistory? = editHistory()?.takeIf { it.history === currentState.mcpEdits }
+
     private fun refreshMcp() {
+        val edits = editHistory()?.history
         val history = embeddedServer()?.takeIf { it.running }?.diagnostics?.history
         val active = connections()
         val entries = currentState.tools.mcpServers
         updateState {
             copy(
                 mcpHistory = history,
+                mcpEdits = edits,
+                mcpUndoError = mcpUndoError.takeIf { mcpEdits === edits },
                 testingMcp = testingMcp && mcpHistory === history,
                 mcpCheck = mcpCheck.takeIf { mcpHistory === history },
                 mcpEndpoint = endpointStatus(),

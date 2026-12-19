@@ -13,6 +13,7 @@ internal data class ReviewedFileChange(
     val path: String,
     val before: String,
     val after: String,
+    val ranges: List<McpEditRange> = emptyList(),
 )
 
 internal fun ProjectSession.matchesEditor(

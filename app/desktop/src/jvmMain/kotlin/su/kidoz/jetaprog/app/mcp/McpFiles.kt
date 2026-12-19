@@ -10,6 +10,8 @@ import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import java.io.File
 
+internal const val MAX_REVIEW_CELLS = 2_000_000L
+
 internal fun ProjectSession.dirtyEditor(path: String): Boolean =
     editorViewModel.state.value.tabs.any {
         (it.isDirty || it.replacementPreview != null) && it.uri.value.startsWith("file://") &&
@@ -97,7 +99,7 @@ internal fun writePreview(
 ): String {
     val old = before?.split('\n').orEmpty()
     val new = after.split('\n')
-    if (old.size.toLong() * new.size > 2_000_000L) {
+    if (old.size.toLong() * new.size > MAX_REVIEW_CELLS) {
         return old.joinToString("\n") { "- $it" } + "\n" + new.joinToString("\n") { "+ $it" }
     }
     val hunks = computeReviewHunks(old, new)

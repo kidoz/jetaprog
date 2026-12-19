@@ -17,6 +17,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
@@ -218,6 +219,35 @@ public class JvmFileSystem(
             // The store does not expose POSIX permissions after all; the content is still saved.
         }
     }
+
+    /** Delete only an unchanged, regular UTF-8 file under the same lock used for reviewed writes. */
+    public suspend fun deleteReviewedText(
+        path: String,
+        expected: String,
+        canCommit: () -> Boolean,
+    ): Result<Boolean> =
+        writeLock(path).withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = Paths.get(path)
+                    if (!canCommit() || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                        return@runCatching false
+                    }
+                    if (Files.size(target) != expected.toByteArray().size.toLong() ||
+                        Files.readString(target) != expected
+                    ) {
+                        return@runCatching false
+                    }
+                    if (!canCommit() ||
+                        !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                    ) {
+                        return@runCatching false
+                    }
+                    currentCoroutineContext().ensureActive()
+                    Files.deleteIfExists(target)
+                }
+            }
+        }
 
     override suspend fun delete(path: String): Result<Unit> =
         withContext(Dispatchers.IO) {

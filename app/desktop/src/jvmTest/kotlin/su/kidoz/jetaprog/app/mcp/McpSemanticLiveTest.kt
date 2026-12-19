@@ -10,8 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.JetaProgApplication
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.settings.SettingsCategory
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -88,6 +90,22 @@ class McpSemanticLiveTest {
                 assertTrue(source.readText().contains("return doubleValue(21)"))
                 assertContains(source.readText(), "// twice is unchanged")
                 assertEquals(source.readText(), session.editorViewModel.state.value.content)
+                val settings = app.settingsViewModel
+                settings.perform(SettingsIntent.Show)
+                val panel = settings.perform(SettingsIntent.SelectCategory(SettingsCategory.TOOLS))
+                val edits = assertNotNull(panel.mcpEdits)
+                val edit = edits.value.single()
+                assertEquals("rename_symbol", edit.tool)
+                assertEquals(2, edit.parts.size)
+                val callOnly = SettingsIntent.UndoMcpEdit(edit.id, setOf(1))
+                assertEquals(null, settings.perform(callOnly).mcpUndoError)
+                assertEquals(original.replace("int twice", "int doubleValue"), source.readText())
+                assertEquals(source.readText(), session.editorViewModel.state.value.content)
+                assertEquals(null, settings.perform(SettingsIntent.UndoMcpEdit(edit.id)).mcpUndoError)
+                assertEquals(original, source.readText())
+                assertEquals(original, session.editorViewModel.state.value.content)
+                settings.perform(SettingsIntent.ClearMcpEdits)
+                assertTrue(edits.value.isEmpty())
             } finally {
                 app.shutdown()
                 root.deleteRecursively()

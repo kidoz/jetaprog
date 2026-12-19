@@ -44,6 +44,7 @@ class McpBatchEditsTest {
     private var writing: (String, String) -> Unit = { _, _ -> }
     private lateinit var targets: List<File>
     private val disk = JvmFileSystem()
+    private val edits = McpEditHistory(disk, { current?.takeIf { it === session } }, notices::add)
     private val files =
         object : FileSystem by disk {
             override suspend fun writeReviewedText(
@@ -77,6 +78,7 @@ class McpBatchEditsTest {
                     { current },
                     onDestructiveTool = { notices.add(it) },
                     compact = { true },
+                    editHistory = edits,
                     approve = { action, message ->
                         assertEquals(McpSensitiveAction.REVIEW, action)
                         reviews.add(message)
@@ -123,6 +125,7 @@ class McpBatchEditsTest {
             val before = contents()
             val plan = preview().data()
             assertEquals(before, contents())
+            assertTrue(edits.history.value.isEmpty())
             assertTrue(reviews.isEmpty())
             val diff = assertNotNull(plan.sourceString("diff"))
             targets.forEach { assertContains(diff, "--- ${it.name}") }
@@ -138,6 +141,45 @@ class McpBatchEditsTest {
             }
             assertIs<ToolResult.Error>(apply(plan.id()))
             assertEquals(1, reviews.size)
+            val edit = edits.history.value.single()
+            assertEquals(diff, edit.diff)
+            current = null
+            assertNotNull(edits.undo(edit.id))
+            assertEquals(List(3) { "new\nkeep" }, contents())
+        }
+
+    @Test
+    fun selectiveUndoCombinesIndividualChangesAndFilesAndSkipsDirtyUnselectedEditors() =
+        workspace {
+            val (a, b, c) = targets
+            val operations = listOf(FileEdit(1, 1, "new\n"), FileEdit(2, 1, "replaced"))
+            val first = JsonObject(patch(a) + ("edits" to JsonArray(operations.map { it.json() })))
+            val plan = preview(listOf(first, patch(b), patch(c))).data()
+            apply(plan.id()).data()
+            val edit = edits.history.value.single()
+            assertEquals(listOf(0, 0, 1, 2), edit.parts.map { it.file })
+            indexed.clear()
+            editor.value = EditorState(tabs = listOf(EditorTab(DocumentUri.file(c.path), c.name, isDirty = true)))
+            assertNotNull(edits.undo(edit.id, setOf(1, 3)))
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .restored
+                    .isEmpty(),
+            )
+            assertEquals(listOf("new\nreplaced", "new\nkeep", "new\nkeep"), contents())
+            assertEquals(null, edits.undo(edit.id, setOf(1, 2)))
+            assertEquals(listOf("new\nkeep", "old\r\nkeep", "new\nkeep"), contents())
+            assertEquals(setOf(a.path, b.path), indexed)
+            editor.value = EditorState()
+            b.writeText("saved after undo")
+            assertEquals(null, edits.undo(edit.id))
+            assertEquals(listOf("old\r\nkeep", "saved after undo", "old\r\nkeep"), contents())
+            assertTrue(
+                edits.history.value
+                    .single()
+                    .undone,
+            )
         }
 
     @Test
@@ -203,6 +245,7 @@ class McpBatchEditsTest {
             }
             val failure = assertIs<ToolResult.Error>(apply(preview().data().id()))
             assertContains(failure.message, "Restored")
+            assertTrue(edits.history.value.isEmpty())
             assertEquals(listOf("A.kt", "B.kt", "C.kt", "B.kt", "A.kt"), writes)
             assertEquals(listOf("old\r\nkeep", "old\r\nkeep", "external"), contents())
             assertTrue(indexed.isEmpty())
