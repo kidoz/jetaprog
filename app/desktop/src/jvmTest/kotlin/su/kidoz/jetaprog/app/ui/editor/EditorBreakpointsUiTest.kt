@@ -145,6 +145,71 @@ class EditorBreakpointsUiTest {
         }
 
     @Test
+    fun hitCountCanBeAddedValidatedAndCleared() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val counted = BreakpointView(file, 2, true, true, null, hitCount = 3)
+            val regular = counted.copy(line = 3, hitCount = null)
+            val markers = mapOf(2 to counted, 3 to regular)
+            val controls = EditorBreakpoints(file, markers, true, false, null, intents::add) {}
+            val state = EditorState(content = "for (int i = 0; i < 5; i++)\n    Tick(i);\nFinish();")
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(540.dp, 200.dp).testTag("hit-count")) {
+                        CodeEditor(
+                            state,
+                            onContentChange = { error("Unexpected edit") },
+                            debug =
+                                debug.copy(
+                                    breakpointLines = markers.keys,
+                                    breakpoints = controls,
+                                    executionLine = null,
+                                ),
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable hit count breakpoint on line 2")
+            assertEquals(
+                "Verified · Hit count 3",
+                marker.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            onNodeWithTag("hit-count").saveUiArtifacts("hit-count-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("hit-count").saveUiArtifacts("hit-count-light")
+            onNodeWithContentDescription("Set breakpoint on line 1").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
+            onNodeWithText("Add Hit Count Breakpoint…").performClick()
+            val field = onNodeWithContentDescription("Hit count on line 1")
+            field.assertIsFocused()
+            onNodeWithText("Apply").assertIsNotEnabled()
+            for (invalid in listOf("0", "-1", "3.5", "abc", "2147483648")) {
+                field.performTextReplacement(invalid)
+                onNodeWithText("Apply").assertIsNotEnabled()
+                field.performKeyInput { pressKey(Key.Enter) }
+                field.assertIsDisplayed()
+            }
+            field.performTextReplacement("3")
+            field.performKeyInput { pressKey(Key.Enter) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Edit Hit Count…").performClick()
+            val edit = onNodeWithContentDescription("Hit count on line 2")
+            edit.assertTextEquals("3")
+            edit.performTextReplacement("")
+            onNodeWithText("Apply").performClick()
+            runOnIdle {
+                assertEquals(
+                    listOf<DebugIntent>(
+                        DebugIntent.SetBreakpointHitCount(file, 1, 3),
+                        DebugIntent.SetBreakpointHitCount(file, 2, null),
+                    ),
+                    intents,
+                )
+            }
+        }
+
+    @Test
     fun temporaryBreakpointMenuAddsAndConvertsMarkersInBothThemes() =
         runComposeUiTest {
             val dark = mutableStateOf(true)

@@ -30,14 +30,20 @@ import kotlin.test.assertTrue
 
 class TemporaryBreakpointTest {
     @Test
-    fun onlyFirstLoopIterationStopsBeforeThePermanentBreakpoint() =
+    fun onlyFirstLoopIterationStopsBeforeThePermanentBreakpoint() = withLoop(counted = false)
+
+    @Test
+    fun thirdVisitStopsOnceEvenAfterRemovingAnotherBreakpoint() = withLoop(counted = true)
+
+    private fun withLoop(counted: Boolean) =
         runBlocking<Unit> {
             val root = createTempDirectory("temporary-stop").toFile()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {
                 val source = compileLoop(root)
-                val temporary = UserBreakpoint(source.path, 5, temporaryId = "first")
-                val permanent = UserBreakpoint(source.path, 7)
+                val temporary = UserBreakpoint(source.path, 6, temporaryId = "first")
+                val permanent = UserBreakpoint(source.path, 8)
+                val third = if (counted) UserBreakpoint(source.path, 5, hitCondition = "3") else null
                 val loopback = InetAddress.getLoopbackAddress()
                 val port = ServerSocket(0, 1, loopback).use { it.localPort }
                 ServerSocket(0, 1, loopback).use { server ->
@@ -49,7 +55,7 @@ class TemporaryBreakpointTest {
                             }
                         }
                         val client = DapClient(socket.getInputStream(), socket.getOutputStream(), scope)
-                        val markers = listOf(temporary, permanent)
+                        val markers = listOfNotNull(temporary, permanent, third)
                         val config =
                             RunConfiguration(
                                 ConfigurationId.generate(),
@@ -60,7 +66,7 @@ class TemporaryBreakpointTest {
                         val session = DebugSession("loop", config, client, scope, initialBreakpoints = markers)
                         try {
                             withTimeout(60_000) {
-                                runLoop(session, root, port, permanent)
+                                runLoop(session, root, port, markers)
                             }
                         } finally {
                             runCatching { client.disconnect(terminateDebuggee = true) }.onFailure { /* Best effort. */ }
@@ -81,8 +87,9 @@ class TemporaryBreakpointTest {
             public class Loop {
                 public static void main(String[] args) {
                     int sum = 0;
-                    for (int i = 0; i < 2; i++) {
+                    for (int i = 0; i < 5; i++) {
                         sum += i;
+                        sum++;
                     }
                     System.out.println(sum);
                 }
@@ -98,7 +105,7 @@ class TemporaryBreakpointTest {
         session: DebugSession,
         root: File,
         port: Int,
-        permanent: UserBreakpoint,
+        markers: List<UserBreakpoint>,
     ) {
         val client = session.client
         client.start()
@@ -119,15 +126,25 @@ class TemporaryBreakpointTest {
                 sourceRoots = listOf(root.path),
             )
         assertTrue(client.launch(launch, session::startEventListener).isSuccess)
-        assertEquals(5, session.selectedFrame.first { it != null }?.line)
+        assertEquals(6, session.selectedFrame.first { it != null }?.line)
         val manager = session.breakpointManager
         assertTrue(manager.wasConsumed("first"))
-        assertEquals(setOf(permanent.id), manager.breakpoints.value.keys)
-        val firstStop = session.inspectionId
-        assertTrue(session.continueExecution().isSuccess)
-        val next = session.selectedFrame.first { it != null && session.inspectionId > firstStop }
-        assertEquals(7, next?.line)
+        assertEquals(markers.filter { it.temporaryId == null }.map { it.id }.toSet(), manager.breakpoints.value.keys)
+        if (markers.any { it.hitCondition != null }) {
+            assertEquals(5, resumeToLine(session))
+            val variables = session.variables.first { rows -> rows.any { it.name == "i" } }
+            assertEquals("2", variables.single { it.name == "i" }.value)
+        }
+        assertEquals(8, resumeToLine(session))
         assertTrue(session.continueExecution().isSuccess)
         assertEquals(0, session.exitCode.first { it != null })
+    }
+
+    private suspend fun resumeToLine(session: DebugSession): Int? {
+        // The inspection ID changes before the previous frame is cleared. Wait for a newly decoded
+        // frame, even when the adapter stops again on the same line and reuses the frame ID.
+        val previous = assertNotNull(session.selectedFrame.value)
+        assertTrue(session.continueExecution().isSuccess)
+        return session.selectedFrame.first { it != null && it !== previous }?.line
     }
 }

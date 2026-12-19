@@ -67,6 +67,7 @@ class JvmDebugAdapterIntegrationTest {
                 val init = InitializeRequestArguments(adapterID = "jetaprog-jvm")
                 val capabilities = client.initialize(init).getOrThrow()
                 assertTrue(capabilities.supportsLogPoints)
+                assertTrue(capabilities.supportsHitConditionalBreakpoints)
 
                 client
                     .launch(
@@ -93,14 +94,15 @@ class JvmDebugAdapterIntegrationTest {
                         line = BREAKPOINT_LINE - 1,
                         logMessage = "id={user.id}, n={counter}, {{ok}} {missing}",
                     )
-                assertTrue(
+                val invalid = DapSourceBreakpoint(line = BREAKPOINT_LINE - 2, hitCondition = "0")
+                val results =
                     client
                         .setBreakpoints(
                             source = DapSource(name = "TestProgram.java", path = sourcePath),
-                            breakpoints = listOf(log, DapSourceBreakpoint(line = BREAKPOINT_LINE)),
+                            breakpoints = listOf(invalid, log, DapSourceBreakpoint(line = BREAKPOINT_LINE)),
                         ).getOrThrow()
-                        .isNotEmpty(),
-                )
+                assertEquals(false, results.first().verified)
+                assertEquals("Hit count must be a positive whole number.", results.first().message)
 
                 client.configurationDone().getOrThrow()
 

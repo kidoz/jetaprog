@@ -87,7 +87,7 @@ public class JdiDebugTarget(
         var requested: List<DapSourceBreakpoint>,
         val packageName: String?,
     ) {
-        val requests: MutableList<BreakpointRequest> = mutableListOf()
+        val requests = mutableMapOf<Pair<DapSourceBreakpoint, Location>, BreakpointRequest>()
         val verifiedLines: MutableSet<Int> = mutableSetOf()
     }
 
@@ -174,21 +174,22 @@ public class JdiDebugTarget(
         breakpoints: List<DapSourceBreakpoint>,
     ): List<DapBreakpoint> =
         synchronized(lock) {
+            val valid = breakpoints.filter { it.hitCondition == null || it.hitCount() != null }
             val fileName = path.substringAfterLast('/')
             val existing = breakpointsByPath[path]
             val fileBreakpoints =
-                existing?.apply { requested = breakpoints }
+                existing?.apply { requested = valid }
                     ?: FileBreakpoints(
                         path = path,
                         fileName = fileName,
-                        requested = breakpoints,
+                        requested = valid,
                         packageName = parsePackageName(path),
                     ).also { breakpointsByPath[path] = it }
             fileNameToPath[fileName] = path
 
             val machine = vm
             if (machine != null) {
-                clearBreakpointRequests(machine, fileBreakpoints)
+                removeObsoleteRequests(machine, fileBreakpoints)
                 ensureClassPrepareRequest(machine, fileBreakpoints)
                 loadedClassesFor(machine, fileBreakpoints).forEach { type ->
                     applyBreakpointsToClass(type, fileBreakpoints)
@@ -196,8 +197,10 @@ public class JdiDebugTarget(
             }
 
             breakpoints.map { requested ->
+                val invalid = requested.hitCondition != null && requested.hitCount() == null
                 DapBreakpoint(
-                    verified = requested.line in fileBreakpoints.verifiedLines,
+                    verified = !invalid && requested.line in fileBreakpoints.verifiedLines,
+                    message = if (invalid) "Hit count must be a positive whole number." else null,
                     line = requested.line,
                     source = DapSource(name = fileName, path = path),
                 )
@@ -551,16 +554,22 @@ public class JdiDebugTarget(
     // Breakpoints
     // ========================================================================
 
-    private fun clearBreakpointRequests(
+    private fun DapSourceBreakpoint.hitCount(): Int? = hitCondition?.toIntOrNull()?.takeIf { it > 0 }
+
+    // DAP replaces a whole file at once. Recreating an unchanged JDI request resets its count filter.
+    private fun removeObsoleteRequests(
         machine: VirtualMachine,
         fileBreakpoints: FileBreakpoints,
     ) {
         val requestManager = machine.eventRequestManager()
-        fileBreakpoints.requests.forEach { request ->
+        val keep = fileBreakpoints.requested.toSet()
+        fileBreakpoints.requests.entries.removeAll { (key, request) ->
+            if (key.first in keep) return@removeAll false
             runCatching { requestManager.deleteEventRequest(request) }.onFailure { /* Best effort cleanup. */ }
+            true
         }
-        fileBreakpoints.requests.clear()
-        fileBreakpoints.verifiedLines.clear()
+        val keptLines = fileBreakpoints.requests.keys.mapTo(mutableSetOf()) { it.first.line }
+        fileBreakpoints.verifiedLines.retainAll(keptLines)
     }
 
     private fun ensureClassPrepareRequest(
@@ -624,7 +633,10 @@ public class JdiDebugTarget(
                 }
             val location = locations.firstOrNull() ?: return@forEach
 
+            val key = requested to location
+            if (key in fileBreakpoints.requests) return@forEach
             val request = requestManager.createBreakpointRequest(location)
+            requested.hitCount()?.let(request::addCountFilter)
             if (requested.logMessage != null) {
                 request.putProperty(LOG_MESSAGE_PROPERTY, requested.logMessage)
                 request.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD)
@@ -632,7 +644,7 @@ public class JdiDebugTarget(
                 request.setSuspendPolicy(EventRequest.SUSPEND_ALL)
             }
             request.enable()
-            fileBreakpoints.requests.add(request)
+            fileBreakpoints.requests[key] = request
             if (fileBreakpoints.verifiedLines.add(requested.line)) {
                 newlyVerified.add(requested.line)
             }

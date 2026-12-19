@@ -36,13 +36,20 @@ internal fun BreakpointView.mark(
         else -> BreakpointMark.UNVERIFIED
     }
 
+internal fun String.hitCountError(): String? {
+    val input = trim()
+    if (input.isEmpty() || (input.all { it in '0'..'9' } && (input.toIntOrNull() ?: 0) > 0)) return null
+    return "Enter a whole number from 1 to 2,147,483,647"
+}
+
 internal fun BreakpointView.description(mark: BreakpointMark): String =
     buildString {
         append(mark.label)
         logMessage?.let { append(" logpoint · $it") }
         if (temporary) append(" temporary breakpoint")
         condition?.let { append(" if $it") }
-        if (temporary) append(" · Removed on first hit")
+        hitCount?.let { append(" · Hit count $it") }
+        if (temporary) append(if (hitCount == null) " · Removed on first hit" else " · Removed after pause")
         if (mark == BreakpointMark.UNVERIFIED) message?.let { append(" · $it") }
     }
 
@@ -53,6 +60,7 @@ internal fun BreakpointMarker(
     conditional: Boolean,
     logpoint: Boolean = false,
     temporary: Boolean = false,
+    counted: Boolean = false,
 ) {
     val colors = LocalIntelliJColors.current
     Canvas(Modifier.size(Dimensions.iconLg.dp)) {
@@ -102,6 +110,20 @@ internal fun BreakpointMarker(
             BreakpointMark.PREVIEW -> {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(width, width))
                 drawCircle(red, radius - width / 2, style = Stroke(width, pathEffect = dash))
+            }
+        }
+        if (counted) {
+            val badge = center - Offset(radius, radius)
+            val extent = radius - width / 2
+            drawCircle(colors.editorBackground, radius, badge)
+            for (direction in -1..1 step 2) {
+                val gap = direction * extent * 0.4f
+                val x = Offset(extent, 0f)
+                val y = Offset(0f, extent)
+                val horizontal = badge + Offset(0f, gap)
+                val vertical = badge + Offset(gap, 0f)
+                drawLine(colors.textPrimary, horizontal - x, horizontal + x, width / 2)
+                drawLine(colors.textPrimary, vertical - y, vertical + y, width / 2)
             }
         }
         if (temporary) {

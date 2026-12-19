@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.description
+import su.kidoz.jetaprog.app.ui.debug.hitCountError
 import su.kidoz.jetaprog.app.ui.debug.mark
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -94,6 +95,7 @@ internal fun BreakpointTarget(
             mark == BreakpointMark.PREVIEW -> "Set breakpoint"
             bp?.logMessage != null -> if (bp.enabled) "Disable logpoint" else "Enable logpoint"
             bp?.temporary == true -> if (bp.enabled) "Disable temporary breakpoint" else "Enable temporary breakpoint"
+            bp?.hitCount != null -> if (bp.enabled) "Disable hit count breakpoint" else "Enable hit count breakpoint"
             mark == BreakpointMark.DISABLED -> "Enable breakpoint"
             bp?.condition != null -> "Disable conditional breakpoint"
             else -> "Remove breakpoint"
@@ -125,6 +127,7 @@ internal fun BreakpointTarget(
                     bp?.condition != null,
                     logpoint = bp?.logMessage != null,
                     temporary = bp?.temporary == true,
+                    counted = bp?.hitCount != null,
                 )
             }
         }
@@ -152,7 +155,7 @@ internal class BreakpointTooltipPosition(
     }
 }
 
-internal enum class MarkerEdit { CONDITION, LOGPOINT }
+internal enum class MarkerEdit { CONDITION, LOGPOINT, HIT_COUNT }
 
 @Composable
 internal fun BreakpointMenu(
@@ -167,10 +170,12 @@ internal fun BreakpointMenu(
     val kind = if (bp?.logMessage != null) "Logpoint" else "Breakpoint"
     if (editing != null) {
         MarkerEditor(bp, line, offset.y, editing, dismiss) {
+            val file = controls.file
             val intent =
                 when (editing) {
-                    MarkerEdit.LOGPOINT -> DebugIntent.SetLogpoint(controls.file, line, it)
-                    MarkerEdit.CONDITION -> DebugIntent.SetBreakpointCondition(controls.file, line, it)
+                    MarkerEdit.HIT_COUNT -> DebugIntent.SetBreakpointHitCount(file, line, it.trim().toIntOrNull())
+                    MarkerEdit.LOGPOINT -> DebugIntent.SetLogpoint(file, line, it)
+                    MarkerEdit.CONDITION -> DebugIntent.SetBreakpointCondition(file, line, it)
                 }
             controls.dispatch(intent)
             dismiss()
@@ -206,12 +211,19 @@ internal fun BreakpointMenu(
                         }
                     val intent = DebugIntent.SetTemporaryBreakpoint(controls.file, line, bp?.temporary != true)
                     add(IdeContextMenuItem(label, { controls.dispatch(intent) }))
+                    val countLabel =
+                        when {
+                            bp == null -> "Add Hit Count Breakpoint…"
+                            bp.hitCount == null -> "Set Hit Count…"
+                            else -> "Edit Hit Count…"
+                        }
+                    add(IdeContextMenuItem(countLabel, { edit(MarkerEdit.HIT_COUNT) }))
                 }
                 if (controls.file.endsWith(".cs", true) && bp?.logMessage == null) {
                     val label = if (bp == null) "Add Conditional Breakpoint…" else "Edit Condition…"
                     add(IdeContextMenuItem(label, { edit(MarkerEdit.CONDITION) }))
                 }
-                if (bp?.condition == null && bp?.temporary != true) {
+                if (bp?.condition == null && bp?.temporary != true && bp?.hitCount == null) {
                     val label =
                         when {
                             bp == null -> "Add Logpoint…"
@@ -244,18 +256,39 @@ private fun MarkerEditor(
     dismiss: () -> Unit,
     save: (String) -> Unit,
 ) {
-    val logpoint = editing == MarkerEdit.LOGPOINT
-    val initial = if (logpoint) bp?.logMessage else bp?.condition
+    val initial =
+        when (editing) {
+            MarkerEdit.LOGPOINT -> bp?.logMessage
+            MarkerEdit.CONDITION -> bp?.condition
+            MarkerEdit.HIT_COUNT -> bp?.hitCount?.toString()
+        }
     var draft by remember(line, editing) { mutableStateOf(initial.orEmpty()) }
-    val valid = !logpoint || draft.isNotBlank()
+    val error = if (editing == MarkerEdit.HIT_COUNT) draft.hitCountError() else null
+    val valid =
+        when (editing) {
+            MarkerEdit.LOGPOINT -> draft.isNotBlank()
+            MarkerEdit.CONDITION -> true
+            MarkerEdit.HIT_COUNT -> error == null && (draft.isNotBlank() || bp?.hitCount != null)
+        }
     val focus = remember { FocusRequester() }
     PopupChromeMenu(true, dismiss, offsetY = top) {
         val colors = LocalIntelliJColors.current
         IntelliJTextField(
             draft,
             { draft = it },
-            label = if (logpoint) "Log message on line $line" else "C# condition on line $line",
-            placeholder = if (logpoint) "User {user.id}, count {count}" else "Stop on every hit",
+            label =
+                when (editing) {
+                    MarkerEdit.LOGPOINT -> "Log message on line $line"
+                    MarkerEdit.CONDITION -> "C# condition on line $line"
+                    MarkerEdit.HIT_COUNT -> "Hit count on line $line"
+                },
+            placeholder =
+                when (editing) {
+                    MarkerEdit.LOGPOINT -> "User {user.id}, count {count}"
+                    MarkerEdit.CONDITION -> "Stop on every hit"
+                    MarkerEdit.HIT_COUNT -> "e.g. 3"
+                },
+            error = error,
             modifier = Modifier.padding(Spacing.sm.dp),
             inputModifier =
                 Modifier.focusRequester(focus).onPreviewKeyEvent {
@@ -268,9 +301,16 @@ private fun MarkerEditor(
                     true
                 },
         )
-        if (logpoint) {
+        val hint =
+            when {
+                editing == MarkerEdit.CONDITION -> null
+                editing == MarkerEdit.LOGPOINT -> "Print to Debug Console without pausing. Use {name} for values."
+                bp?.hitCount == null -> "Enter 3 to pause on the third visit."
+                else -> "Clear to remove the hit count."
+            }
+        if (hint != null) {
             Text(
-                "Print to Debug Console without pausing. Use {name} for values.",
+                hint,
                 Modifier.padding(horizontal = Spacing.sm.dp),
                 color = colors.textSecondary,
             )

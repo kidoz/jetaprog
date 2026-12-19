@@ -151,6 +151,38 @@ class DotNetHandshakeTest {
         }
 
     @Test
+    fun unsupportedHitCountsNeverBecomeUnconditionalStops() =
+        exercise { service, adapter ->
+            val bp = UserBreakpoint("/demo/Test.cs", 5, hitCondition = "3")
+            val handle = service.attachDotNetTestHost(".", 123, listOf(bp)) { error("Stop") }
+            assertTrue(adapter.sourceBreakpoints().isEmpty())
+            val session =
+                service.sessions.value.values
+                    .single()
+            val states = session.breakpointManager.breakpoints.value
+            val state = states.getValue(bp.id)
+            assertEquals("The adapter does not support hit counts.", state.errorMessage)
+            handle.close()
+        }
+
+    @Test
+    fun adapterGetsHitCountOnLaunchAndEdit() =
+        exercise { service, adapter ->
+            adapter.capabilities = """{"supportsHitConditionalBreakpoints":true}"""
+            val bp = UserBreakpoint("/demo/Test.cs", 5, hitCondition = "3")
+            val handle = service.attachDotNetTestHost(".", 123, listOf(bp)) { error("Stop") }
+            val sent = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("3", sent.getValue("hitCondition").jsonPrimitive.content)
+            val session =
+                service.sessions.value.values
+                    .single()
+            session.breakpointManager.editBreakpoints(listOf(bp.copy(hitCondition = "4")))
+            val edited = adapter.sourceBreakpoints().single().jsonObject
+            assertEquals("4", edited.getValue("hitCondition").jsonPrimitive.content)
+            handle.close()
+        }
+
+    @Test
     fun unsupportedLogpointsNeverBecomeStoppingBreakpoints() =
         exercise { service, adapter ->
             val log = UserBreakpoint("/demo/Test.cs", 5, logMessage = "n={n}")

@@ -63,6 +63,20 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Git integration: status, staging, commit, push/pull, branches, diffs,
   commit history, and per-gutter line-change markers
 
+#### Hit count breakpoints
+
+Right-click the gutter beside a line number and choose **Add Hit Count
+Breakpoint…** or **Set Hit Count…** on an existing breakpoint. Enter a
+positive whole number and press **Enter**. In the bundled JVM debugger,
+`3` pauses only on the third visit. The count starts over when you restart
+the session, change the number, or disable and re-enable the breakpoint.
+
+A **#** marks the breakpoint. Choose **Edit Hit Count…** and clear the field
+to remove the count while keeping the breakpoint. You can also edit counts
+in **View Breakpoints…**. Other debug adapters interpret the count according
+to their own rules. Adapters without hit count support leave the breakpoint
+inactive and show an explanation.
+
 #### Temporary breakpoints
 
 Right-click an empty breakpoint slot to the left of the line number and

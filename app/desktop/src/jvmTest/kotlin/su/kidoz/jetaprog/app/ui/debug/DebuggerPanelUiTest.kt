@@ -686,6 +686,28 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun hitCountEditorRejectsInvalidInputAndPreservesOtherSettings() =
+        runComposeUiTest {
+            val marker = BreakpointView("/demo/Main.kt", 10, true, false, null, temporaryId = "once", hitCount = 3)
+            val state = DebugUiState(breakpoints = listOf(marker))
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme {
+                    BreakpointEditor(state, commands::add, {}, dotNetWorkspace = false)
+                }
+            }
+            onNodeWithText("Temporary · Removed after pause").assertIsDisplayed()
+            val field = onNodeWithContentDescription("Hit count for Main.kt:10")
+            field.performTextReplacement("2147483648")
+            onNodeWithText("Apply").assertIsNotEnabled()
+            field.performTextReplacement("7")
+            onNodeWithText("Main.kt:10").performClick()
+            onNodeWithText("Apply").performClick()
+            val edited = marker.copy(enabled = false, hitCount = 7)
+            assertEquals(DebugIntent.ApplyBreakpoints(listOf(edited), emptySet()), commands.single())
+        }
+
+    @Test
     fun logMessageEditorShowsUnsupportedAdapterAndRejectsAnEmptyTemplate() =
         runComposeUiTest {
             val error = "The adapter does not support logpoints."

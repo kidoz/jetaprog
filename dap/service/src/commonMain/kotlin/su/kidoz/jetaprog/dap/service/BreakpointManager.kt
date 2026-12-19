@@ -148,6 +148,7 @@ public class BreakpointManager(
                         previous.copy(
                             enabled = edit.enabled,
                             condition = edit.condition,
+                            hitCondition = edit.hitCondition,
                             logMessage = edit.logMessage,
                             temporaryId = edit.temporaryId,
                         )
@@ -323,6 +324,10 @@ public class BreakpointManager(
                     when {
                         bp.logMessage != null && capabilities?.supportsLogPoints != true -> {
                             "The adapter does not support logpoints."
+                        }
+
+                        bp.hitCondition != null && capabilities?.supportsHitConditionalBreakpoints != true -> {
+                            "The adapter does not support hit counts."
                         }
 
                         bp.condition != null && capabilities?.supportsConditionalBreakpoints != true -> {

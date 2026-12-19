@@ -133,9 +133,13 @@ public data class BreakpointView(
     val logMessage: String? = null,
     /** Unique identity of this temporary stop, or null for a persistent marker. */
     val temporaryId: String? = null,
+    /** Positive visit number to stop on. Null allows every hit. */
+    val hitCount: Int? = null,
 ) {
     /** Whether a breakpoint hit will remove this marker. */
     val temporary: Boolean get() = temporaryId != null
+
+    internal val isPlain: Boolean get() = condition == null && logMessage == null && !temporary && hitCount == null
 
     /** Stable id. */
     val id: String get() = "$file:$line"
@@ -355,6 +359,13 @@ public sealed interface DebugIntent {
     /** Remove an existing marker even if it is disabled or conditional. */
     public data class RemoveBreakpoint(
         val id: String,
+    ) : DebugIntent
+
+    /** Set the visit number on a line breakpoint. Null clears an existing count. */
+    public data class SetBreakpointHitCount(
+        val file: String,
+        val line: Int,
+        val hitCount: Int?,
     ) : DebugIntent
 
     /** Add a temporary stop or change an existing breakpoint's lifetime. */

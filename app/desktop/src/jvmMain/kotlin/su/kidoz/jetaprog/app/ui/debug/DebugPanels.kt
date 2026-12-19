@@ -501,7 +501,13 @@ private fun BreakpointRow(
                     .clickable { dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled)) },
             contentAlignment = Alignment.Center,
         ) {
-            BreakpointMarker(mark, bp.condition != null, logpoint = bp.logMessage != null, temporary = bp.temporary)
+            BreakpointMarker(
+                mark,
+                bp.condition != null,
+                logpoint = bp.logMessage != null,
+                temporary = bp.temporary,
+                counted = bp.hitCount != null,
+            )
         }
         val navigate =
             if (onOpenLocation != null) {
@@ -1565,6 +1571,7 @@ internal fun BreakpointEditor(
 ) {
     val colors = LocalIntelliJColors.current
     var edits by remember { mutableStateOf(emptyMap<String, BreakpointView>()) }
+    var hitCounts by remember { mutableStateOf(emptyMap<String, String>()) }
     var filters by remember(state.dotNetExceptions) { mutableStateOf(state.dotNetExceptions) }
     val dotNet =
         dotNetWorkspace || state.dotNetSession || state.dotNetExceptions.isNotEmpty() ||
@@ -1615,7 +1622,8 @@ internal fun BreakpointEditor(
                         }
                     }
                     if (bp.temporary) {
-                        Text("Temporary · Removed on first hit", color = colors.textSecondary, fontSize = 12.sp)
+                        val removal = if (bp.hitCount == null) "Removed on first hit" else "Removed after pause"
+                        Text("Temporary · $removal", color = colors.textSecondary, fontSize = 12.sp)
                     }
                     if (bp.logMessage != null) {
                         IntelliJTextField(
@@ -1635,6 +1643,25 @@ internal fun BreakpointEditor(
                     } else {
                         bp.condition?.let { Text("if $it", color = colors.debugVarName) }
                     }
+                    if (bp.logMessage == null) {
+                        val count = hitCounts[bp.id] ?: bp.hitCount?.toString().orEmpty()
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Hit count", color = colors.textSecondary)
+                            IntelliJTextField(
+                                value = count,
+                                onValueChange = {
+                                    hitCounts = hitCounts + (bp.id to it)
+                                    edits = edits + (bp.id to bp.copy(hitCount = it.trim().toIntOrNull()))
+                                },
+                                placeholder = "Every hit",
+                                error = count.hitCountError(),
+                                inputModifier = Modifier.semantics { contentDescription = "Hit count for ${bp.where}" },
+                            )
+                        }
+                    }
                     if (mark == BreakpointMark.UNVERIFIED) {
                         current.message?.let { Text(it, color = colors.textSecondary) }
                     }
@@ -1651,7 +1678,9 @@ internal fun BreakpointEditor(
                     onDismiss()
                 },
                 style = ButtonStyle.PRIMARY,
-                enabled = edits.values.none { it.logMessage?.isBlank() == true },
+                enabled =
+                    edits.values.none { it.logMessage?.isBlank() == true } &&
+                        hitCounts.values.none { it.hitCountError() != null },
             )
         }
     }

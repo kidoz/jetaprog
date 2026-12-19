@@ -138,6 +138,42 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun hitCountSurvivesToggleAndLineMovesAndCanBeClearedIndependently() =
+        withEditor { editor, debug, source ->
+            val add = DebugIntent.SetBreakpointHitCount(source.path, 2, 3)
+            val toggle = DebugIntent.ToggleLineBreakpoint(source.path, 2)
+            assertEquals(emptyList(), debug.perform(add.copy(hitCount = 0)).breakpoints)
+            val original = debug.perform(add).breakpoints.single()
+            assertEquals(3, original.hitCount)
+            assertEquals(original.copy(enabled = false), debug.perform(toggle).breakpoints.single())
+            assertEquals(original, debug.perform(toggle).breakpoints.single())
+            debug.perform(DebugIntent.SetBreakpointCondition(source.path, 2, "i > 0"))
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val moved = original.copy(line = 3, condition = "i > 0")
+            val store = DebugPrefsStore(JvmFileSystem(), source.parent)
+            assertEquals(listOf(moved), store.load().breakpoints)
+            assertEquals(
+                "3",
+                debug
+                    .dotNetBreakpoints()
+                    .lines
+                    .single()
+                    .hitCondition,
+            )
+            debug.perform(add.copy(line = 3, hitCount = null))
+            assertEquals(listOf(moved.copy(hitCount = null)), store.load().breakpoints)
+            assertEquals(
+                null,
+                debug
+                    .dotNetBreakpoints()
+                    .lines
+                    .single()
+                    .hitCondition,
+            )
+        }
+
+    @Test
     fun logpointKeepsItsMessageAcrossDisableEditMoveAndReload() =
         withEditor { editor, debug, source ->
             val add = DebugIntent.SetLogpoint(source.path, 2, "Count {count}")

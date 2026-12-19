@@ -73,6 +73,7 @@ public class JvmDebugAdapter(
                         supportsConfigurationDoneRequest = true,
                         supportsEvaluateForHovers = true,
                         supportsLogPoints = true,
+                        supportsHitConditionalBreakpoints = true,
                         supportTerminateDebuggee = true,
                         supportsTerminateRequest = true,
                     ),
