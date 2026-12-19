@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.viewmodel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -60,6 +61,95 @@ class AgentSessionHostRestoreTest {
         Dispatchers.resetMain()
         directory.deleteRecursively()
     }
+
+    @Test
+    fun restorationSkipsKeptWorktreesUntilTheAgentWindowNeedsThem() =
+        runTest {
+            val kept = AgentWorktree(File(directory, "kept").path, "jetaprog/kept")
+            var listings = 0
+            val inspected = mutableListOf<AgentWorktree>()
+            val host =
+                AgentSessionHost(
+                    main = model(mainPath),
+                    loadCheckouts = { Result.success(AgentCheckoutState(tree, true)) },
+                    openWorktree = { model(it.path) },
+                    listWorktrees = {
+                        listings++
+                        listOf(tree, kept)
+                    },
+                    leftoversOf = {
+                        inspected += it
+                        null
+                    },
+                ).also { hosts += it }
+            host.restore()
+            assertEquals(0, listings)
+            assertSame(host.worktree.value, host.active.value)
+
+            val git = MutableStateFlow(GitState())
+            val visible = backgroundScope.launch { host.observeKept(git) }
+            runCurrent()
+            assertEquals(0, listings, "repository detection is pending")
+            git.value = GitState(isRepository = false, repositoryChecked = true)
+            runCurrent()
+            assertEquals(0, listings)
+            git.value = git.value.copy(isRepository = true)
+            runCurrent()
+            assertEquals(listOf(kept), inspected)
+            assertEquals(listOf(kept), host.keptWorktrees.value.map { it.tree })
+            git.value = git.value.copy(branch = "another")
+            runCurrent()
+            assertEquals(1, listings)
+            git.value = git.value.copy(isRepository = false)
+            runCurrent()
+            assertTrue(host.keptWorktrees.value.isEmpty())
+            visible.cancel()
+            git.value = git.value.copy(isRepository = true)
+            runCurrent()
+            assertEquals(1, listings)
+            backgroundScope.launch { host.observeKept(git) }
+            runCurrent()
+            assertEquals(2, listings)
+        }
+
+    @Test
+    fun aSlowListingCannotPutAnOpenedTabBackIntoTheKeptList() =
+        runTest {
+            val inspecting = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val host =
+                AgentSessionHost(
+                    main = model(mainPath),
+                    openWorktree = { model(it.path) },
+                    listWorktrees = { listOf(tree) },
+                    leftoversOf = {
+                        inspecting.complete(Unit)
+                        release.await()
+                        null
+                    },
+                ).also { hosts += it }
+            host.restore()
+            val listing = launch { host.refreshKept() }
+            inspecting.await()
+            host.attach(tree)
+            runCurrent()
+            release.complete(Unit)
+            listing.join()
+            assertTrue(host.keptWorktrees.value.isEmpty())
+        }
+
+    @Test
+    fun emptyProjectDoesNotProbeForWorktreesAtStartup() =
+        runTest {
+            val host =
+                AgentSessionHost(
+                    main = model(mainPath),
+                    openWorktree = { error("No saved tabs") },
+                    listWorktrees = { error("Opening the project must not list worktrees") },
+                ).also { hosts += it }
+            host.restore()
+            assertFalse(host.restoring.value)
+        }
 
     @Test
     fun restoredPairKeepsDraftsSeparateReusesWorktreeAndDoesNotLaunchAgents() =

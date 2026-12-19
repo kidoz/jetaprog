@@ -3,6 +3,9 @@ package su.kidoz.jetaprog.app.agent
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessConfig
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessResult
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -24,6 +27,43 @@ class AgentCheckoutStoreTest {
     fun cleanUp() {
         directory.deleteRecursively()
     }
+
+    @Test
+    fun multipleSavedTabsShareOneRepositoryListingButValidateEachTargetAndReloadFreshly() =
+        runTest {
+            initializePair()
+            val nested = main.resolve("nested project").apply { mkdir() }
+            val second = directory.resolve("second tree")
+            git(main, "worktree", "add", "-b", "jetaprog/second", second.path)
+            val calls = mutableListOf<ProcessConfig>()
+            val recording =
+                object : ProcessExecutor by executor {
+                    override suspend fun executeRaw(config: ProcessConfig): Result<ProcessResult> {
+                        calls += config
+                        return executor.executeRaw(config)
+                    }
+                }
+            val nestedStore = AgentCheckoutStore(JvmFileSystem(), recording, nested.path)
+            val tabs = listOf(AgentWorktree(linked.path, "task"), AgentWorktree(second.path, "jetaprog/second"))
+            nestedStore.save(AgentCheckoutState(worktrees = tabs, activeWorktreePath = second.path))
+            val restored = nestedStore.load().getOrThrow()!!
+            assertEquals(tabs, restored.allWorktrees())
+            assertEquals(second.path, restored.activeWorktreePath)
+            assertEquals(1, calls.count { "--show-toplevel" in it.command })
+            assertEquals(1, calls.count { "list" in it.command })
+            assertEquals(
+                listOf(nested.path, linked.path, second.path),
+                calls.filter { "--git-common-dir" in it.command }.map { it.workingDirectory },
+            )
+
+            val launcher = GitAgentWorktreeLauncher(executor, JvmFileSystem())
+            assertEquals(listOf(tabs.last()), launcher.list(nested.path).getOrThrow())
+            assertEquals(listOf(tabs.last()), launcher.list(linked.path).getOrThrow())
+            git(second, "switch", "-c", "another-task")
+            val reloaded = nestedStore.load().getOrThrow()!!
+            assertEquals("another-task", reloaded.allWorktrees().last().branch)
+            assertEquals(2, calls.count { "list" in it.command })
+        }
 
     @Test
     fun reopensExistingWorktreeAndTracksItsCurrentBranchAndActiveTab() =

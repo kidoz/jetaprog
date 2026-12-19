@@ -3,7 +3,8 @@
 **The project watcher now skips installed packages inside nested Python
 virtual environments.** On macOS, the median heap cost of keeping a C#
 solution open beside 2,048 dependency files fell from 727 to about 272 KiB.
-The next candidate for investigation is duplicate Git detection.
+Project startup also defers the list of closed agent worktrees until the
+Agent window is visible.
 
 ## How project watching works
 
@@ -103,29 +104,50 @@ paths, marker changes, sibling sources, explicit tabs and project roots.
 ./gradlew :core:platform:jvmTest --tests '*ProjectWatchTest' --tests '*JvmFileSystemWatchTest'
 ```
 
+## Git detection and agent worktrees
+
+In the original JFR trace, each of 16 opens outside a Git repository ran
+both `git rev-parse --is-inside-work-tree` and `git rev-parse --show-toplevel`.
+The first command came from [Git status](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/GitViewModel.kt).
+The second came from [agent session restoration](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionHost.kt),
+which looked for closed worktrees on every project open.
+
+The [Agent window](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/MainScreen.kt)
+now requests this list when visible, after saved tabs have been restored and
+Git has confirmed the repository. Ordinary status updates leave the list alone.
+Reopening the window requests a fresh list. If the project becomes a repository
+after opening, a Git refresh makes the list available. The [worktree launcher](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/GitAgentWorktreeLauncher.kt)
+runs `git worktree list` directly in the project directory, including for projects
+nested inside a checkout.
+
+[Saved checkouts](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/AgentCheckoutStore.kt)
+still reopen during startup. One restore reads the project root, common Git
+directory and worktree listing once for all saved tabs. Each target must
+still be registered and point to the same common Git directory. A later
+restore reads Git again to pick up removed worktrees or changed branches.
+
+The same macOS JFR probe used for the watcher audit opened a C# solution
+with no saved tabs and the Agent window hidden. It recorded the following
+startup calls in one trial per case before and after the change.
+
+| Location | Original Git calls | Revised Git calls | Remaining commands |
+| --- | ---: | ---: | --- |
+| Outside a repository | 2 | 1 | `rev-parse --is-inside-work-tree` |
+| Newly initialized repository | 5 | 3 | `status`, `branch`, `log` |
+
+The source edit still triggered a refresh in both locations. These are
+process counts. The probe did not measure a startup time improvement.
+
 ## Other work that starts without an editor tab
 
-1. **Git and agent worktrees.** In a separate JFR trace, 16
-   consecutive project opens outside Git repositories each started both
-   `git rev-parse --is-inside-work-tree` and `git rev-parse --show-toplevel`.
-   [Git status](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/GitViewModel.kt)
-   needs repository state for the editor. [Agent session restoration](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionHost.kt)
-   also calls `refreshKept` from its `finally` block, even with no saved tabs.
-   [Listing worktrees](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/GitAgentWorktreeLauncher.kt)
-   probes the root before it can list them. Project opening waits for restoration.
-   In the newly initialized repository, opening launched five Git commands
-   covering status, branches, history, root detection and worktree listing.
-   Consider reusing repository detection or deferring the kept-worktree list
-   until it is visible. Preserve saved checkout restoration, nested repositories,
-   linked worktrees and repositories created after opening.
-2. **Agent discovery and database profiles.** The [agent model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionViewModel.kt)
+1. **Agent discovery and database profiles.** The [agent model](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/viewmodel/AgentSessionViewModel.kt)
    restores preferences and [searches for installed commands](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/agent/AgentDiscovery.kt).
    [Database initialization](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/database/DatabaseViewModel.kt)
    loads local connection profiles. These are candidates for shared or deferred
    reads if larger profiles or slow search paths prove expensive. Preserve saved
    chat selection and SQL completion. Neither initialization path needs to launch
    an agent or connect to a database.
-3. **Lightweight objects and observers.** The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
+2. **Lightweight objects and observers.** The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ProjectSession.kt)
    constructs terminal and Kotlin analysis objects. The empty-project histogram
    contained those objects but no Kotlin compiler environment. The
    [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)

@@ -100,12 +100,9 @@ public class GitAgentWorktreeLauncher(
     }
 
     override suspend fun list(projectPath: String): Result<List<AgentWorktree>> {
-        val root =
-            repositoryRoot(projectPath).getOrElse { error ->
-                return Result.failure(error)
-            }
+        // Git resolves the containing repository itself, including from a nested project.
         val listing =
-            git(root, "worktree", "list", "--porcelain", "-z").getOrElse { error ->
+            git(projectPath, "worktree", "list", "--porcelain", "-z").getOrElse { error ->
                 return Result.failure(error)
             }
         if (!listing.isSuccess) return Result.failure(gitFailure(listing, "Could not list the worktrees."))

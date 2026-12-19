@@ -60,10 +60,15 @@ internal class AgentCheckoutStore(
                     Result.success(AgentCheckoutState())
                 } else {
                     val validated = mutableListOf<AgentWorktree>()
+                    var repository: CheckoutRepository? = null
                     var firstError: Exception? = null
                     for (candidate in candidates) {
                         try {
-                            validated += validate(candidate)
+                            check(Path.of(candidate.path).isAbsolute && fileSystem.isDirectory(candidate.path)) {
+                                "Saved worktree is missing."
+                            }
+                            if (repository == null) repository = checkoutRepository()
+                            validated += validate(candidate, repository)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -118,14 +123,31 @@ internal class AgentCheckoutStore(
             null
         }
 
-    private suspend fun validate(tree: AgentWorktree): AgentWorktree {
-        check(Path.of(tree.path).isAbsolute && fileSystem.isDirectory(tree.path)) { "Saved worktree is missing." }
+    /** Shared only by the saved tabs in one load. Each target still proves its own repository membership. */
+    private data class CheckoutRepository(
+        val root: String,
+        val common: String,
+        val records: List<String>,
+    )
+
+    private suspend fun checkoutRepository(): CheckoutRepository =
+        CheckoutRepository(
+            root = realPath(git(projectPath, "rev-parse", "--show-toplevel").trimEnd('\r', '\n')),
+            common = commonDirectory(projectPath),
+            records = git(projectPath, "worktree", "list", "--porcelain", "-z").split("\u0000\u0000"),
+        )
+
+    private suspend fun commonDirectory(path: String): String =
+        realPath(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").trimEnd('\r', '\n'))
+
+    private suspend fun validate(
+        tree: AgentWorktree,
+        repository: CheckoutRepository,
+    ): AgentWorktree {
         val target = realPath(tree.path)
-        val mainRoot = realPath(git(projectPath, "rev-parse", "--show-toplevel").trimEnd('\r', '\n'))
-        check(target != mainRoot) { "Saved worktree points to the main checkout." }
-        val listing = git(projectPath, "worktree", "list", "--porcelain", "-z")
+        check(target != repository.root) { "Saved worktree points to the main checkout." }
         val entry =
-            listing.split("\u0000\u0000").firstOrNull { record ->
+            repository.records.firstOrNull { record ->
                 record
                     .split('\u0000')
                     .firstOrNull { it.startsWith("worktree ") }
@@ -140,11 +162,7 @@ internal class AgentCheckoutStore(
             } ?: error("Saved path is no longer a linked worktree of this repository.")
         val fields = entry.split('\u0000')
         check(fields.none { it == "bare" || it.startsWith("prunable") }) { "Saved worktree is unavailable." }
-        val common =
-            realPath(git(projectPath, "rev-parse", "--path-format=absolute", "--git-common-dir").trimEnd('\r', '\n'))
-        val targetCommon =
-            realPath(git(target, "rev-parse", "--path-format=absolute", "--git-common-dir").trimEnd('\r', '\n'))
-        check(common == targetCommon) { "Saved worktree now belongs to another repository." }
+        check(repository.common == commonDirectory(target)) { "Saved worktree now belongs to another repository." }
         val branch =
             fields.firstOrNull { it.startsWith("branch ") }?.removePrefix("branch refs/heads/") ?: "detached HEAD"
         return AgentWorktree(target, branch)

@@ -88,6 +88,8 @@ public data class GitState(
     val error: String? = null,
     /** Pending index operation until Git reports the refreshed status. */
     val stagingMessage: String? = null,
+    /** Whether Git has checked the initial optimistic repository flag. */
+    val repositoryChecked: Boolean = false,
 )
 
 /**
@@ -151,8 +153,9 @@ public class GitViewModel(
             // The `.git` reader doubles as the repository check: reading HEAD
             // is a couple of file reads, cheaper than `git rev-parse`.
             val localInfo = readLocalInfo()
-            if (localInfo == null && !service.isRepository()) {
-                _state.update { it.copy(isRepository = false) }
+            val repository = localInfo != null || service.isRepository()
+            _state.update { it.copy(isRepository = repository, repositoryChecked = true) }
+            if (!repository) {
                 clearSelection()
                 return@withLock
             }

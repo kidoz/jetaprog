@@ -220,29 +220,19 @@ class GitAgentWorktreeLauncherTest {
                         "prunable gitdir file points to a non-existent location",
                     ) +
                     record("/repo.worktrees/detached", "555", "detached")
-            val git =
-                ScriptedGit { command ->
-                    if (command[1] == "rev-parse") ok(repo.path + "\n") else ok(listing)
-                }
-
-            val kept = GitAgentWorktreeLauncher(git, fileSystem).list(repo.path).getOrThrow()
+            val git = ScriptedGit { ok(listing) }
+            val nested = repo.resolve("nested project").apply { mkdir() }
+            val kept = GitAgentWorktreeLauncher(git, fileSystem).list(nested.path).getOrThrow()
 
             assertEquals(listOf(AgentWorktree("/repo.worktrees/abc12345", "jetaprog/abc12345")), kept)
-            assertEquals(repo.path to listOf("git", "worktree", "list", "--porcelain", "-z"), git.commands[1])
+            assertEquals(nested.path to listOf("git", "worktree", "list", "--porcelain", "-z"), git.commands.single())
         }
 
     @Test
     fun aListingGitRefusesIsAFailure() =
         runTest {
             val repo = repository()
-            val git =
-                ScriptedGit { command ->
-                    when (command[1]) {
-                        "rev-parse" -> ok(repo.path + "\n")
-                        "worktree" -> ProcessResult(exitCode = 128, stdout = "", stderr = "fatal: not a git repository")
-                        else -> ok("")
-                    }
-                }
+            val git = ScriptedGit { ProcessResult(exitCode = 128, stdout = "", stderr = "fatal: not a git repository") }
 
             val result = GitAgentWorktreeLauncher(git, fileSystem).list(repo.path)
 

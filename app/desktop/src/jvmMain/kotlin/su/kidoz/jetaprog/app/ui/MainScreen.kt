@@ -1528,7 +1528,6 @@ private fun MainScreenContent(
                     val sidebarItem = selectedActivityItem
                     val restoringCheckouts by session.agentSessionHost.restoring.collectAsState()
                     val worktreeEntries by session.agentSessionHost.worktrees.collectAsState()
-                    val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
                     val checkoutLabel =
                         when {
                             viewingWorktree -> "Main"
@@ -1544,6 +1543,10 @@ private fun MainScreenContent(
                     }
                     val workspaceSwitcher =
                         if (agentWindowShown) {
+                            LaunchedEffect(session.agentSessionHost) {
+                                session.agentSessionHost.observeKept(session.gitViewModel.state)
+                            }
+                            val keptWorktrees by session.agentSessionHost.keptWorktrees.collectAsState()
                             val mainAgentState by mainAgent.collectAsState()
                             val worktreeSummaries =
                                 worktreeEntries.map { entry ->

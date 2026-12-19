@@ -72,6 +72,26 @@ class GitWorkflowRegressionTest {
     private fun service(dir: java.io.File) = DefaultGitService(JvmProcessExecutor(), dir.path)
 
     @Test
+    fun aRefreshDetectsGitInitializedAfterOpeningANestedFolder() =
+        runBlocking {
+            val root = Files.createTempDirectory("jetaprog-git-late-").toFile()
+            repositories += root
+            val nested = root.resolve("nested").apply { mkdir() }
+            val vm = GitViewModel(JvmProcessExecutor(), nested.path)
+            try {
+                withTimeout(10_000) {
+                    vm.state.first { it.repositoryChecked && !it.isRepository }
+                    git(root, "init", "-b", "new-repository")
+                    vm.refresh()
+                    vm.state.first { it.isRepository && it.branch == "new-repository" }
+                }
+            } finally {
+                vm.dispose()
+            }
+            Unit
+        }
+
+    @Test
     fun terminalCommitAndPushRefreshChangesCountsAndLogDecorations() =
         runBlocking {
             val dir = repo()

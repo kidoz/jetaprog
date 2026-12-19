@@ -10,6 +10,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -104,6 +107,7 @@ public class AgentSessionHost(
     private val saveMutex = Mutex()
     private var restoreJob: Deferred<Unit>? = null
     private var revision = 0L
+    private var keptRequest = 0L
     private var changed = false
     private var closed = false
     private val worktreeEntries = mutableListOf<AgentWorktreeSession>()
@@ -180,7 +184,6 @@ public class AgentSessionHost(
                         }
                     } finally {
                         restoringFlow.value = false
-                        refreshKept()
                     }
                 }.also { restoreJob = it }
         job.await()
@@ -268,18 +271,35 @@ public class AgentSessionHost(
         refreshKept()
     }
 
+    /** The visible Agent window owns this collector. Restoration itself only reopens saved tabs. */
+    internal suspend fun observeKept(git: StateFlow<GitState>) {
+        combine(restoring, git) { loading, state ->
+            !loading && state.repositoryChecked && state.isRepository
+        }.distinctUntilChanged().collectLatest { available ->
+            if (available) {
+                refreshKept()
+            } else {
+                keptRequest++
+                keptFlow.value = emptyList()
+            }
+        }
+    }
+
     /**
      * Lists the worktrees that can be opened again: those JetaProg created that no session has
      * open, each with what it holds that the main checkout lacks.
      */
     public suspend fun refreshKept() {
         if (closed) return
+        // An attach or close can request another listing while Git counts files.
+        val request = ++keptRequest
         val listed = listWorktrees()
         val open = worktreeEntries.map { samePath(it.tree.path) }.toSet()
-        keptFlow.value =
+        val kept =
             listed
                 .filter { samePath(it.path) !in open }
                 .map { AgentKeptWorktree(it, leftoversOf(it)?.files) }
+        if (!closed && request == keptRequest) keptFlow.value = kept
     }
 
     /** Detaches the session of [entry] and ends it, leaving its folder as it is. */
