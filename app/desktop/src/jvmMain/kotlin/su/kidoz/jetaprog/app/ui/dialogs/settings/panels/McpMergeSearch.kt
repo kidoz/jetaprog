@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,12 +68,22 @@ internal class MergeMatchRow(
     val left: Int,
 )
 
-internal class MergeMatches(
-    private val rows: List<MergeMatchRow>,
+/** Local row and match positions let a filtered preview reuse a single search. */
+internal class MergeFileHits(
+    val rows: List<MergeMatchRow>,
     val count: Int,
+)
+
+internal class MergeMatches(
+    private val hits: Map<McpMergeDiff, MergeFileHits> = emptyMap(),
     val error: String? = null,
+    private val cursor: MutableIntState = mutableIntStateOf(0),
 ) {
-    var index by mutableIntStateOf(0)
+    private val groups = hits.values.toList()
+    private val items = hits.keys.runningFold(0) { start, file -> start + file.lines.size + 1 }
+    private val ordinals = groups.runningFold(0) { first, group -> first + group.count }
+    val count = ordinals.last()
+    var index by cursor
         private set
     var reveal by mutableStateOf(Any())
         private set
@@ -85,13 +96,34 @@ internal class MergeMatches(
         revealed = false
     }
 
-    fun row(item: Int): MergeMatchRow? = rows.getOrNull(rows.binarySearchBy(item) { it.item })
+    fun countIn(file: McpMergeDiff): Int = hits[file]?.count ?: 0
+
+    fun showing(files: List<McpMergeDiff>): MergeMatches {
+        if (hits.isEmpty() || files.size == hits.size) return this
+        val selected = files.associateWith { hits.getValue(it) }
+        // Hiding files without hits leaves the match order unchanged.
+        val preserve = selected.values.sumOf { it.count } == count
+        return MergeMatches(selected, cursor = if (preserve) cursor else mutableIntStateOf(0))
+    }
+
+    // Take the last equal offset because files with no matches share an ordinal.
+    private fun List<Int>.fileAt(position: Int): Int = binarySearch { if (it <= position) -1 else 1 }.inv() - 1
+
+    fun row(item: Int): MergeMatchRow? {
+        val file = items.fileAt(item)
+        val rows = groups.getOrNull(file)?.rows ?: return null
+        val row = rows.getOrNull(rows.binarySearchBy(item - items[file]) { it.item }) ?: return null
+        return MergeMatchRow(item, row.first + ordinals[file], row.starts, row.ends, row.left)
+    }
 
     // A match spanning continuation rows appears in each row. Jump to the first one.
     fun target(): Int? {
-        val active = index
+        if (count == 0) return null
+        val file = ordinals.fileAt(index)
+        val active = index - ordinals[file]
+        val rows = groups[file].rows
         val first = rows.binarySearch { if (it.first + it.starts.size <= active) -1 else 1 }.inv()
-        return rows.getOrNull(first)?.item
+        return items[file] + rows[first].item
     }
 }
 
@@ -124,10 +156,18 @@ internal fun findMergeMatches(
     query: TextSearchQuery,
     checkActive: () -> Unit = {},
 ): MergeMatches {
-    if (query.query.isEmpty()) return MergeMatches(emptyList(), 0)
+    if (query.query.isEmpty()) return MergeMatches()
     val matcher =
         TextSearchMatcher.compile(query)?.toPattern()?.matcher("")
-            ?: return MergeMatches(emptyList(), 0, "Invalid regular expression")
+            ?: return MergeMatches(error = "Invalid regular expression")
+    return MergeMatches(files.associateWith { it.findHits(matcher, query.regex, checkActive) })
+}
+
+private fun McpMergeDiff.findHits(
+    matcher: Matcher,
+    regex: Boolean,
+    checkActive: () -> Unit,
+): MergeFileHits {
     val rows = mutableListOf<MergeMatchRow>()
     var count = 0
     var item = 0
@@ -137,7 +177,7 @@ internal fun findMergeMatches(
         parts: List<String>,
         path: Boolean = false,
     ) {
-        matcher.reset(if (query.regex) RegexInput(text, checkActive) else text)
+        matcher.reset(if (regex) RegexInput(text, checkActive) else text)
         var found = matcher.findNonEmpty()
         var start = 0
         for (part in parts) {
@@ -164,24 +204,21 @@ internal fun findMergeMatches(
         }
     }
 
-    for (file in files) {
-        scan(file.relative, listOf(file.relative), path = true)
-        val lines = file.lines
-        var line = 0
-        while (line < lines.size) {
-            checkActive()
-            val first = line++
-            if (lines[first].startsWith("@@")) {
-                item++
-                continue
-            }
-            while (line < lines.size && lines[line].startsWith("↳ ", 2)) line++
-            val parts = lines.subList(first, line)
-            val text = parts.joinToString("") { it.substringAfter('"').substringBeforeLast('"') }
-            scan(text, parts)
+    scan(relative, listOf(relative), path = true)
+    var line = 0
+    while (line < lines.size) {
+        checkActive()
+        val first = line++
+        if (lines[first].startsWith("@@")) {
+            item++
+            continue
         }
+        while (line < lines.size && lines[line].startsWith("↳ ", 2)) line++
+        val parts = lines.subList(first, line)
+        val text = parts.joinToString("") { it.substringAfter('"').substringBeforeLast('"') }
+        scan(text, parts)
     }
-    return MergeMatches(rows, count)
+    return MergeFileHits(rows, count)
 }
 
 internal class MergeSearch {
@@ -234,9 +271,9 @@ internal fun rememberMergeMatches(
                 if (!query.regex) return@withContext findMergeMatches(files, query) { ensureActive() }
                 try {
                     withTimeoutOrNull(2.seconds) { findMergeMatches(files, query) { ensureActive() } }
-                        ?: MergeMatches(emptyList(), 0, "Search timed out. Simplify the expression.")
+                        ?: MergeMatches(error = "Search timed out. Simplify the expression.")
                 } catch (_: StackOverflowError) {
-                    MergeMatches(emptyList(), 0, "Regular expression is too complex")
+                    MergeMatches(error = "Regular expression is too complex")
                 }
             }
     }
@@ -317,8 +354,8 @@ internal fun MergePreviewText(
     fontSize: TextUnit,
 ) {
     val colors = LocalIntelliJColors.current
-    val row = results?.row(item)
-    val active = if (row != null) results.index - row.first else -1
+    val row = remember(results, item) { results?.row(item) }
+    val active = if (row != null && results != null) results.index - row.first else -1
     val content =
         remember(text, row, active, colors) {
             buildAnnotatedString {
@@ -340,7 +377,7 @@ internal fun MergePreviewText(
     val requester = remember { BringIntoViewRequester() }
     var layout by remember(content) { mutableStateOf<TextLayoutResult?>(null) }
     val column = row?.starts?.getOrNull(active)
-    if (column != null && column >= row.left) {
+    if (column != null && column >= row.left && results != null) {
         LaunchedEffect(results.reveal, layout) {
             val rect = layout?.getBoundingBox(column) ?: return@LaunchedEffect
             if (!results.revealed) {

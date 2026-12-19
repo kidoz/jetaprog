@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +39,7 @@ import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.mcp.McpMergeDiff
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.dialogs.settings.LocalPanelFindFocus
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -122,12 +124,21 @@ internal fun McpMergeBrowser(
         return
     }
     var filter by remember(files) { mutableStateOf(MergeFilter.ALL) }
-    val matches = remember(files, filter) { filter.apply(files) }
-    var file by remember(files, filter) { mutableIntStateOf(-1) }
-    val visible = if (file < 0) matches else listOf(matches[file])
-    val navigation = remember(files, filter, file) { MergeNavigation(visible) }
+    val candidates = remember(files, filter) { filter.apply(files) }
     val search = remember(files) { MergeSearch() }
-    val results = rememberMergeMatches(visible, search.query)
+    val hasQuery = !search.query?.query.isNullOrEmpty()
+    var matchingOnly by remember(search, hasQuery) { mutableStateOf(false) }
+    // Count before file selection so the picker can always show the other files' totals.
+    val allResults = rememberMergeMatches(candidates, search.query)
+    val counts = allResults?.takeIf { it.error == null }
+    val matches =
+        remember(candidates, counts, matchingOnly) {
+            if (matchingOnly) candidates.filter { (counts?.countIn(it) ?: 0) > 0 } else candidates
+        }
+    var file by remember(files, filter, matchingOnly, matches) { mutableIntStateOf(-1) }
+    val visible = if (file < 0) matches else listOf(matches[file])
+    val navigation = remember(visible) { MergeNavigation(visible) }
+    val results = remember(allResults, visible) { allResults?.showing(visible) }
     LaunchedEffect(navigation, results?.reveal) {
         results?.target()?.let { item ->
             val margin = if (item in navigation.offsets) 0 else navigation.headerHeight
@@ -164,12 +175,24 @@ internal fun McpMergeBrowser(
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
         val changed = files.count { it.lines.isNotEmpty() }
-        val filtered = file >= 0 || filter != MergeFilter.ALL
+        val filtered = file >= 0 || filter != MergeFilter.ALL || matchingOnly
         val legend =
             if (filtered) "Confirm merge includes all files, even hidden changes." else "− Saved text   + Merged result"
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { McpNote("Files changing · $changed of ${files.size}   $legend") }
-            if (search.query == null) IntelliJButton("Find", search::open, enabled = !busy)
+            if (search.query == null) {
+                IntelliJButton("Find", search::open, enabled = !busy)
+            } else {
+                IntelliJCheckbox(
+                    checked = matchingOnly,
+                    onCheckedChange = {
+                        matchingOnly = it
+                        search.field.requestFocus()
+                    },
+                    label = "Matching files only",
+                    enabled = !busy && hasQuery,
+                )
+            }
         }
         if (changed == 0) McpNote("The saved files already match. Only edit history will change.")
         Row(
@@ -183,7 +206,23 @@ internal fun McpMergeBrowser(
                 (-1..matches.lastIndex).toList(),
                 { file = it },
                 modifier = Modifier.weight(1.6f),
-                itemToString = { if (it < 0) "All files (${matches.size})" else "${it + 1} · ${matches[it].relative}" },
+                itemToString = {
+                    when {
+                        it >= 0 -> {
+                            val entry = matches[it]
+                            val suffix = if (counts == null) "" else " · ${counts.matchLabel(entry)}"
+                            "${it + 1} · ${entry.relative}$suffix"
+                        }
+
+                        matchingOnly -> {
+                            "Matching files (${matches.size} of ${candidates.size})"
+                        }
+
+                        else -> {
+                            "All files (${matches.size})"
+                        }
+                    }
+                },
                 accessibleLabel = "Preview file",
                 enabled = !busy && matches.size > 1,
             )
@@ -199,13 +238,34 @@ internal fun McpMergeBrowser(
             )
         }
         MergeSearchBar(search, results, focus)
-        if (visible.isEmpty()) {
-            McpNote("No files match this filter.")
-        } else {
-            key(navigation) { MergeRows(visible, navigation, matches.size > 1, results, search.query != null) }
+        when {
+            visible.isNotEmpty() -> {
+                key(navigation) {
+                    MergeRows(
+                        visible,
+                        navigation,
+                        matches.size > 1,
+                        results,
+                        search.query != null,
+                    )
+                }
+            }
+
+            candidates.isEmpty() -> {
+                McpNote("No files match this filter.")
+            }
+
+            counts != null -> {
+                McpNote("No files match this search.")
+            }
         }
         footer()
     }
+}
+
+private fun MergeMatches.matchLabel(file: McpMergeDiff): String {
+    val total = countIn(file)
+    return if (total == 1) "1 match" else "$total matches"
 }
 
 @Composable
@@ -236,19 +296,27 @@ private fun MergeRows(
     ) {
         files.forEachIndexed { index, file ->
             stickyHeader {
-                MergePreviewText(
-                    file.relative + if (file.lines.isEmpty()) " · Unchanged" else "",
-                    navigation.offsets[index],
-                    results,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .background(colors.surfaceContainer)
-                            .onSizeChanged { navigation.headerHeight = it.height }
-                            .padding(vertical = Spacing.sm.dp),
-                    fontSize = 13.sp,
-                    color = colors.textPrimary,
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceContainer)
+                        .onSizeChanged { navigation.headerHeight = it.height }
+                        .padding(vertical = Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    MergePreviewText(
+                        file.relative + if (file.lines.isEmpty()) " · Unchanged" else "",
+                        navigation.offsets[index],
+                        results,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp,
+                        color = colors.textPrimary,
+                    )
+                    if (results != null && results.error == null) {
+                        Text(results.matchLabel(file), color = colors.textSecondary, fontSize = 12.sp)
+                    }
+                }
             }
             itemsIndexed(file.lines) { row, line ->
                 val item = navigation.offsets[index] + 1 + row

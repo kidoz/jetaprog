@@ -114,6 +114,32 @@ class McpSettingsUiTest {
     }
 
     @Test
+    fun perFileCountsAndNavigationSurviveHidingFilesWithoutMatches() {
+        val first = McpMergeDiff("same.kt", emptyList())
+        val continued = McpMergeDiff("hit.kt", listOf("@@ hit @@", "+ \"hi\"", "+ ↳ \"t hit\""))
+        val gap = McpMergeDiff("gap.kt", listOf("- old"))
+        val last = McpMergeDiff("end.kt", listOf("+ HIT"))
+        val files = listOf(first, continued, gap, last)
+        val hits = findMergeMatches(files, TextSearchQuery("hit"))
+        assertEquals(listOf(0, 3, 0, 1), files.map(hits::countIn))
+        assertEquals(1, findMergeMatches(files, TextSearchQuery("same")).countIn(first))
+        hits.move(-1)
+        assertEquals(8, hits.target())
+        val filtered = hits.showing(listOf(continued, last))
+        assertEquals(4, filtered.count)
+        assertEquals(3, filtered.index)
+        assertEquals(5, filtered.target())
+        assertEquals(3, filtered.row(5)?.first)
+        filtered.move(1)
+        assertEquals(0, filtered.target())
+        assertEquals(1, hits.target())
+        val single = hits.showing(listOf(last))
+        assertEquals(1, single.count)
+        assertEquals(1, single.target())
+        assertEquals(0, single.row(1)?.first)
+    }
+
+    @Test
     fun wholeWordsAndRegexUseTheCompleteLogicalTextAndActualMatchWidths() {
         val lines = listOf("+ \"a b\"", "+ ↳ \"bbb cc\"", "- \"bb\"")
         val files = listOf(McpMergeDiff("X.kt", lines))
@@ -213,6 +239,41 @@ class McpSettingsUiTest {
             onNodeWithText("last.kt").assertIsDisplayed()
             onNodeWithContentDescription("Close find (Esc)").performClick()
             field.assertDoesNotExist()
+        }
+
+    @Test
+    fun matchingFilesKeepContextAndSkipNonMatchingFilesDuringNavigation() =
+        runComposeUiTest {
+            val files =
+                listOf(
+                    McpMergeDiff("first.kt", listOf("- port", "+ port")),
+                    McpMergeDiff("skip.kt", listOf("+ ignored")),
+                    McpMergeDiff("port.kt", listOf("+ context")),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            val field = onNodeWithContentDescription("Find in preview")
+            val toggle = onNodeWithText("Matching files only")
+            toggle.assertIsNotEnabled()
+            field.performTextReplacement("port")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 3").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("All files (3)").performClick()
+            onNodeWithText("2 · skip.kt · 0 matches").assertExists()
+            onNodeWithText("1 · first.kt · 2 matches").performClick()
+            onNodeWithText("1 of 2").assertExists()
+            toggle.performClick()
+            onNodeWithText("Matching files (2 of 3)").assertExists()
+            onNodeWithText("+ ignored").assertDoesNotExist()
+            onNodeWithText("+ context").assertExists()
+            val next = onNodeWithText("Next file")
+            next.performClick()
+            next.performClick()
+            onNodeWithText("2 · port.kt · 1 match").assertExists()
+            onNodeWithText("1 of 1").assertExists()
+            field.performTextReplacement("")
+            toggle.assertIsNotEnabled()
+            onNodeWithText("All files (3)").assertExists()
+            onNodeWithText("+ ignored").assertExists()
         }
 
     private fun checkPanel(
@@ -407,19 +468,30 @@ class McpSettingsUiTest {
         find.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
         onNodeWithText("2 of 2").assertExists()
         onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-find-$theme")
-        find.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
+        onNodeWithText("0 matches").assertExists()
+        onNodeWithText("2 matches").assertExists()
+        val onlyMatches = onNodeWithText("Matching files only")
+        onlyMatches.performClick().assertIsOn()
+        onNodeWithText("Matching files (1 of 2)").assertExists()
+        onNodeWithText("src/Main.kt").assertDoesNotExist()
+        onNodeWithText("2 of 2").assertExists()
+        next.assertIsNotEnabled()
+        onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-matching-$theme")
+        find.assertIsFocused().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F3) } }
         onNodeWithText("1 of 2").assertExists()
         find.performTextReplacement("deb")
         val words = onNodeWithContentDescription("Whole words")
         val regex = onNodeWithContentDescription("Regular expression")
         words.performClick().assertIsOn()
         waitUntil(timeoutMillis = 5000) { onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("No files match this search.").assertExists()
         find.performTextReplacement("[")
         regex.performClick().assertIsOn()
         waitUntil(
             timeoutMillis = 5000,
         ) { onAllNodesWithText("Invalid regular expression").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithContentDescription("Next match (F3)").assertIsNotEnabled()
+        onNodeWithText("No files match this search.").assertDoesNotExist()
         find.assertIsFocused().performTextReplacement("true|false")
         waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
         find.performKeyInput { pressKey(Key.F3) }
@@ -430,6 +502,7 @@ class McpSettingsUiTest {
         onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-regex-$theme")
         find.performKeyInput { pressKey(Key.Escape) }
         find.assertDoesNotExist()
+        onNodeWithText("All files (2)").assertExists()
         next.performKeyInput { pressKey(Key.F7) }
         onNodeWithText("@@ -2,0 +2 @@").assertIsSelected()
         next.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F7) } }
@@ -470,7 +543,13 @@ class McpSettingsUiTest {
         onNodeWithText("+ \"debug = false\"").assertExists()
         onNodeWithText("Confirm merge includes all files", substring = true).assertExists()
         onNode(isRoot() and hasAnyDescendant(hasText("Confirm merge"))).saveUiArtifacts("mcp-filtered-$theme")
-        onNodeWithText("Confirm merge").performClick()
+        onNodeWithText("Find").performScrollTo().performClick()
+        find.performTextReplacement("debug")
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 1").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("1 match").assertExists()
+        onlyMatches.performClick()
+        onNodeWithText("Matching files (1 of 2)").assertExists()
+        onNodeWithText("Confirm merge").performScrollTo().performClick()
         runOnIdle {
             assertEquals(SettingsIntent.ApplyMcpMerge(manual.id, emptyMap(), mapOf(0 to revised)), intent)
             pending.value = manual.submittedCopy()

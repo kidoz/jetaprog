@@ -197,6 +197,12 @@ changes to whitespace visible.
   ignores case. Select **Aa** to match case or **W** to match whole words.
   For example, **W** finds `port` in `port.kt` and skips `support` and
   `port_id`.
+- Check the file picker or each file heading for match counts. Counts
+  reflect the current diff filter, even when viewing a single file.
+  Select **Matching files only** to hide files with no matches. Each
+  matching file keeps all its rows from the current diff filter. Clear
+  the query or close Find to reset this option. **Confirm merge** still
+  includes hidden files.
 - Select **`.*`** for regular expressions. You can combine it with **Aa**
   and **W**. For example, `true|false` finds either value. Each file path
   and each added or removed line is searched separately, even if a long
