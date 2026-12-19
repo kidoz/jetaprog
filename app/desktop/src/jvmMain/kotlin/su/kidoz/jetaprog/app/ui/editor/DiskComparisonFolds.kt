@@ -86,6 +86,29 @@ internal data class DiskFold(
     fun toggle(): DiskFold = if (hidden.isEmpty()) reset() else open()
 }
 
+internal data class MatchingFold(
+    val rows: IntRange,
+    val hits: IntRange,
+) {
+    val count: Int get() = hits.last - hits.first + 1
+
+    // Only unchanged rows can be folded, but their gutter numbers can differ after an edit.
+    fun location(diff: DiskDiff): String {
+        fun range(
+            first: Int?,
+            last: Int?,
+        ) = if (first == last) "$first" else "$first–$last"
+
+        val editor = range(diff.editor[rows.first].number, diff.editor[rows.last].number)
+        val disk = range(diff.disk[rows.first].number, diff.disk[rows.last].number)
+        return when {
+            editor != disk -> "Editor $editor\nDisk $disk"
+            rows.first == rows.last -> "Line $editor"
+            else -> "Lines $editor"
+        }
+    }
+}
+
 // The hit list is ordered by row, then pane. Keep just the endpoints for each matching section.
 internal class DiskFoldNavigation(
     private val matches: DiskMatches,
@@ -95,23 +118,34 @@ internal class DiskFoldNavigation(
         if (matches.hits.isEmpty()) {
             emptyList()
         } else {
-            folds.mapNotNull { matches.indicesIn(it.hidden).takeUnless(IntRange::isEmpty) }
+            folds.mapNotNull { fold ->
+                val hits = matches.indicesIn(fold.hidden)
+                if (hits.isEmpty()) null else MatchingFold(fold.hidden, hits)
+            }
         }
 
     val available: Boolean
-        get() = groups.size > 1 || (groups.size == 1 && matches.index !in groups.first())
+        get() = groups.size > 1 || (groups.size == 1 && matches.index !in groups.first().hits)
 
     val total: Int get() = groups.size
 
     // A temporary search preview keeps its place. Manually exposed hits can sit between groups.
     val position: Int? get() = groupIndex().takeIf { it >= 0 }?.plus(1)
 
+    operator fun get(index: Int): MatchingFold = groups[index]
+
+    fun choose(index: Int): Int {
+        val hits = groups[index].hits
+        // Re-selecting this section should preserve the current pane and occurrence.
+        return select(if (matches.index in hits) matches.index else hits.first)
+    }
+
     private fun groupIndex(): Int {
         val current = matches.index
         return groups.binarySearch {
             when {
-                it.last < current -> -1
-                it.first > current -> 1
+                it.hits.last < current -> -1
+                it.hits.first > current -> 1
                 else -> 0
             }
         }
@@ -124,9 +158,13 @@ internal class DiskFoldNavigation(
         val previous = (if (group < 0) group.inv() else group) - 1
         val index =
             when (direction) {
-                FoldDirection.NEXT -> groups[next % groups.size].first
-                FoldDirection.PREVIOUS -> groups[previous.mod(groups.size)].last
+                FoldDirection.NEXT -> groups[next % groups.size].hits.first
+                FoldDirection.PREVIOUS -> groups[previous.mod(groups.size)].hits.last
             }
+        return select(index)
+    }
+
+    private fun select(index: Int): Int {
         matches.selectFold(index)
         return matches.hits[index].row
     }

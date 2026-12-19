@@ -209,4 +209,39 @@ class DiskComparisonSearchTest {
         assertFalse(DiskFoldNavigation(matches, listOf(fold.toggle())).available)
         assertFalse(DiskFoldNavigation(DiskMatches(emptyList()), listOf(fold)).available)
     }
+
+    @Test
+    fun pickerUsesPaneLineNumbersAfterAnInsertionAndKeepsTheSelectedPane() {
+        val lines = List(25) { if (it in listOf(2, 20, 21)) "cache $it" else "other $it" }
+        val disk = lines.toMutableList().apply { add(11, "inserted") }
+        val diff = compareDiskText(lines.joinToString("\n"), disk.joinToString("\n"))
+        val matches = DiskMatches(findDiskMatches(diff, TextSearchQuery("cache")))
+        val navigation = DiskFoldNavigation(matches, diff.folds.map(::DiskFold))
+        assertEquals(2, navigation.total)
+        assertEquals("Lines 1–8", navigation[0].location(diff))
+        assertEquals("Editor 15–25\nDisk 16–26", navigation[1].location(diff))
+        assertEquals(4, navigation[1].count)
+        assertEquals(21, navigation.choose(1))
+        assertEquals(2, matches.index)
+        matches.move(3)
+        assertEquals(22, navigation.choose(1))
+        assertEquals(5, matches.index)
+        assertTrue(matches.target!!.keepFolded)
+        assertEquals(2, navigation.choose(0))
+        assertEquals(0, matches.index)
+    }
+
+    @Test
+    fun pickerOmitsOpenedAndEmptySectionsAndFormatsSingleLines() {
+        val text = "cache\nother\ncache\ncache"
+        val diff = compareDiskText(text, text)
+        val results = DiskMatches(findDiskMatches(diff, TextSearchQuery("cache")))
+        val folds = listOf(DiskFold(0..0).toggle(), DiskFold(1..1), DiskFold(2..3, 3..3))
+        val navigation = DiskFoldNavigation(results, folds)
+        assertEquals(1, navigation.total)
+        assertEquals("Line 4", navigation[0].location(diff))
+        assertEquals(2, navigation[0].count)
+        assertEquals(3, navigation.choose(0))
+        assertEquals(4, results.index)
+    }
 }

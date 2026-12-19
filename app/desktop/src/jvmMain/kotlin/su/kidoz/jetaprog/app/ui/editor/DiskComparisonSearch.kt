@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -182,19 +181,20 @@ internal fun MatchingFoldButtons(
     position: Int?,
     total: Int,
     backShortcut: KeyboardShortcut?,
+    expanded: Boolean,
+    onOpen: () -> Unit,
     onMove: (FoldDirection) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
+        FoldPickerTrigger(
             when {
                 position != null -> "Fold $position of $total"
                 total == 1 -> "1 matching fold"
                 else -> "$total matching folds"
             },
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            maxLines = 1,
-            style = MaterialTheme.typography.labelMedium,
-            color = LocalIntelliJColors.current.textSecondary,
+            expanded,
+            backShortcut,
+            onOpen,
         )
         for (direction in FoldDirection.entries) {
             val label = direction.label

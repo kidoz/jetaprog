@@ -16,10 +16,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -471,7 +473,7 @@ class DiskFoldMarkerUiTest {
                 JetaProgTheme(darkTheme = true) {
                     Column(Modifier.width(Dimensions.dialogMinWidth.dp).padding(Spacing.lg.dp)) {
                         DiskComparisonTitle("/atlas/src/main/kotlin/network/client/retry/RetryPolicy.kt") {
-                            MatchingFoldButtons(position = 12345, total = 12345, backShortcut = null) {}
+                            MatchingFoldButtons(12345, 12345, null, false, {}) {}
                         }
                     }
                 }
@@ -480,8 +482,9 @@ class DiskFoldMarkerUiTest {
             val titleLayout = mutableListOf<TextLayoutResult>()
             title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(titleLayout)) }
             assertFalse(titleLayout.single().isLineEllipsized(0))
-            val label = onNodeWithText("Fold 12345 of 12345").assertIsDisplayed()
-            assertTrue(label.fetchSemanticsNode().config[SemanticsProperties.LiveRegion] == LiveRegionMode.Polite)
+            val trigger = onNodeWithContentDescription("Choose matching fold").assertIsDisplayed()
+            assertTrue(trigger.fetchSemanticsNode().config[SemanticsProperties.LiveRegion] == LiveRegionMode.Polite)
+            val label = onNodeWithText("Fold 12345 of 12345", useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             previousFold().assertIsDisplayed()
@@ -493,25 +496,31 @@ class DiskFoldMarkerUiTest {
             assertTrue(layout.getLineRight(0) <= layout.size.width)
         }
 
-    @Test
-    fun foldPositionIsIndependentOfTheResultNumberAndWraps() =
-        runComposeUiTest {
-            val hits = setOf(2, 16, 30, 44, 60)
-            val changes = setOf(11, 25, 39, 53)
-            val lines = List(65) { if (it in hits) "cache.ttl.$it = 30" else "retry.ms.$it = 100" }
-            val local = lines.joinToString("\n")
-            val disk = lines.mapIndexed { i, line -> if (i in changes) "retry.ms.$i = 200" else line }
-            setContent {
-                JetaProgTheme(darkTheme = true) {
+    private fun ComposeUiTest.showFive(keymap: KeymapManager = KeymapManager()) {
+        val hits = setOf(2, 16, 30, 44, 60)
+        val changes = setOf(11, 25, 39, 53)
+        val lines = List(65) { if (it in hits) "cache.ttl.$it = 30" else "retry.ms.$it = 100" }
+        val local = lines.joinToString("\n")
+        val disk = lines.mapIndexed { i, line -> if (i in changes) "retry.ms.$i = 200" else line }
+        setContent {
+            JetaProgTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalKeymapManager provides keymap) {
                     DiskComparison("Retry.properties", local, disk.joinToString("\n"), false, {}, {})
                 }
             }
-            onNodeWithText("Collapse unchanged lines").performClick()
-            onNodeWithText("Find").performClick()
-            onNodeWithContentDescription("Find in both panes").performTextInput("cache")
-            onNodeWithText("1 of 10 · Editor").assertIsDisplayed()
-            nextFold().performClick()
-            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+        }
+        onNodeWithText("Collapse unchanged lines").performClick()
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+        onNodeWithText("1 of 10 · Editor").assertIsDisplayed()
+        nextFold().performClick()
+        onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+    }
+
+    @Test
+    fun foldPositionIsIndependentOfTheResultNumberAndWraps() =
+        runComposeUiTest {
+            showFive()
             capture("position-second")
             onNodeWithText("Fold 2 of 5").assertIsDisplayed()
             onNode(current).assertIsFocused().performKeyInput { pressKey(Key.F3) }
@@ -554,5 +563,162 @@ class DiskFoldMarkerUiTest {
             onNodeWithText("Hide 8 unchanged lines").performClick()
             onNodeWithText("Fold 1 of 2").assertIsDisplayed()
             capture("position-restored")
+        }
+
+    private fun ComposeUiTest.openPicker() {
+        onNode(current).performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+    }
+
+    @Test
+    fun pickerJumpsDirectlyToTheChosenFoldWithoutOpeningIt() =
+        runComposeUiTest {
+            showFive()
+            capture("picker-anchor")
+            onNodeWithText("Fold 2 of 5").performMouseInput { click() }
+            onNodeWithText("Lines 16–22").assertIsSelected()
+            onNode(isPopup()).saveUiArtifacts("marker-picker-dark")
+            onNodeWithText("Lines 58–65").performMouseInput { click() }
+            onNodeWithText("Lines 58–65").assertDoesNotExist()
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
+            onNodeWithText("9 of 10 · Editor line\u00A061 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 8 unchanged lines")
+            capture("picker-jump")
+            onNodeWithContentDescription("Return to previous position").performClick()
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
+            onNodeWithText("9 of 10 · Editor line\u00A061 · Folded").assertIsDisplayed()
+            capture("picker-back")
+        }
+
+    @Test
+    fun browsingAndCancellingLeavesTheResultAndKeyboardFocusIntact() =
+        runComposeUiTest {
+            showFive()
+            openPicker()
+            onNodeWithText("Lines 16–22").assertIsSelected()
+            onNode(isPopup()).performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Lines 58–65").assertIsSelected()
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            onNode(isPopup()).saveUiArtifacts("marker-picker-browse")
+            onNode(isPopup()).performKeyInput { pressKey(Key.Escape) }
+            onNode(isPopup()).assertDoesNotExist()
+            onNodeWithText("Fold 2 of 5").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            capture("picker-cancel")
+        }
+
+    @Test
+    fun partialSectionShowsOnlyItsRemainingRangeAndHits() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            previousFold().performClick()
+            openPicker()
+            onNodeWithText("Lines 21–25").assertIsDisplayed().assertTextEquals("Fold 2", "Lines 21–25", "4 matches")
+            onNode(isPopup()).saveUiArtifacts("marker-picker-light")
+            onNode(isPopup()).performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.Enter)
+            }
+            onNodeWithText("5 of 8 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused().assertTextEquals("Show 5 unchanged lines")
+            onNodeWithText("Reset section").assertIsDisplayed()
+            capture("picker-partial")
+        }
+
+    @Test
+    fun choosingTheCurrentSectionRetainsTheLastDiskOccurrence() =
+        runComposeUiTest {
+            show(lower = true)
+            openPicker()
+            onNodeWithText("Lines 16–25").assertIsSelected()
+            onNode(isPopup()).performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            onNodeWithContentDescription("Return to previous position").assertDoesNotExist()
+            capture("picker-same")
+        }
+
+    @Test
+    fun pickerShowsBothRangesAfterAnInsertionAndSupportsFieldFocus() =
+        runComposeUiTest {
+            val lines = List(25) { if (it == 2 || it == 20) "cache.$it = 30" else "retry.ms.$it = 100" }
+            val local = lines.joinToString("\n")
+            val disk = lines.toMutableList().apply { add(11, "timeout = 200") }.joinToString("\n")
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    DiskComparison("Retry.properties", local, disk, false, {}, {})
+                }
+            }
+            onNodeWithText("Collapse unchanged lines").performClick()
+            onNodeWithText("Find").performClick()
+            val field = onNodeWithContentDescription("Find in both panes")
+            field.performTextInput("cache")
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("Editor 15–25\nDisk 16–26").assertIsDisplayed()
+            onNode(isPopup()).saveUiArtifacts("marker-picker-offsets")
+            onNode(isPopup()).performKeyInput { pressKey(Key.Escape) }
+            field.assertIsFocused()
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("Editor 15–25\nDisk 16–26").performClick()
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("picker-inserted")
+        }
+
+    @Test
+    fun longPickerScrollsToTheKeyboardCursorAndWraps() =
+        runComposeUiTest {
+            val lines = List(281) { if (it % 14 == 2) "cache.$it = 30" else "retry.ms.$it = 100" }
+            val disk = lines.mapIndexed { i, line -> if (i % 14 == 10) "retry.ms.$i = 200" else line }
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DiskComparison("Retry.properties", lines.joinToString("\n"), disk.joinToString("\n"), false, {}, {})
+                }
+            }
+            onNodeWithText("Collapse unchanged lines").performClick()
+            onNodeWithText("Find").performClick()
+            onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+            nextFold().performClick()
+            openPicker()
+            onNode(isPopup()).performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("Fold 20").assertIsSelected().assertIsDisplayed()
+            onNode(isPopup()).saveUiArtifacts("marker-picker-long")
+            onNode(isPopup()).performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Fold 1").assertIsSelected().assertIsDisplayed()
+            onNode(isPopup()).performKeyInput {
+                pressKey(Key.DirectionUp)
+                pressKey(Key.Enter)
+            }
+            onNodeWithText("Fold 20 of 20").assertIsDisplayed()
+            onNodeWithText("39 of 40 · Editor line\u00A0269 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("picker-twenty")
+        }
+
+    @Test
+    fun focusedTriggerWorksWhenBackOwnsThePickerShortcut() =
+        runComposeUiTest {
+            val keymap = KeymapManager()
+            keymap.setShortcut(NavigationActions.BACK, KeyboardShortcut(Key.DirectionDown, alt = true))
+            showFive(keymap)
+            val trigger = onNodeWithContentDescription("Choose matching fold")
+            trigger.performSemanticsAction(SemanticsActions.RequestFocus)
+            trigger.assertIsFocused().performKeyInput { pressKey(Key.Spacebar) }
+            val popup = onNode(isPopup() and hasAnyDescendant(hasText("Lines 16–22")))
+            popup.performKeyInput {
+                pressKey(Key.MoveEnd)
+                pressKey(Key.Enter)
+            }
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
+            val back = onNodeWithContentDescription("Return to previous position")
+            back.assertIsDisplayed()
+            onNode(current).assertIsFocused().performKeyInput {
+                withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) }
+            }
+            back.assertDoesNotExist()
+            onNodeWithContentDescription("Find in both panes").assertIsFocused()
+            onNodeWithText("Lines 58–65").assertDoesNotExist()
+            onNodeWithText("Fold 5 of 5").assertIsDisplayed()
         }
 }

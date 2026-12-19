@@ -254,8 +254,9 @@ internal fun DiskComparison(
     val activeBack = backShortcut.takeIf { previousPosition != null }
     val groups = remember(matches, folds) { matches?.let { DiskFoldNavigation(it, folds) } }?.takeIf { it.available }
 
-    fun moveFold(direction: FoldDirection) {
-        val row = groups?.move(direction) ?: return
+    var pickerOpen by remember(groups) { mutableStateOf(false) }
+
+    fun locate(row: Int) {
         // Leaving a temporary reveal can change the destination index above or below the viewport.
         list.locateFold(rows, row, horizontal, foldedRows)?.let { previousPosition = it }
     }
@@ -304,8 +305,13 @@ internal fun DiskComparison(
                 }.onPreviewKeyEvent { event ->
                     val direction = FoldDirection.entries.firstOrNull { it.shortcut.matches(event) }
                     when {
+                        groups != null && foldPickerKey != activeBack && foldPickerKey.matches(event) -> {
+                            if (event.type == KeyEventType.KeyDown) pickerOpen = true
+                            true
+                        }
+
                         direction != null && groups != null && direction.shortcut != activeBack -> {
-                            if (event.type == KeyEventType.KeyDown) moveFold(direction)
+                            if (event.type == KeyEventType.KeyDown) locate(groups.move(direction))
                             true
                         }
 
@@ -335,8 +341,8 @@ internal fun DiskComparison(
             DiskComparisonTitle(name) {
                 if (search.query == null) {
                     IntelliJButton("Find", search::open, icon = Icons.Filled.Search)
-                } else if (groups != null) {
-                    MatchingFoldButtons(groups.position, groups.total, activeBack, ::moveFold)
+                } else if (groups != null && result != null) {
+                    DiskFoldPicker(groups, result, activeBack, pickerOpen, { pickerOpen = it }, ::locate)
                 }
             }
             DiskSearchBar(
