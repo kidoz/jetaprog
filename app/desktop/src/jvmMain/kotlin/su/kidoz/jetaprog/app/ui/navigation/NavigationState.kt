@@ -1,10 +1,13 @@
 package su.kidoz.jetaprog.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
+import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
+import su.kidoz.jetaprog.editor.navigation.HierarchyNode
 import su.kidoz.jetaprog.editor.navigation.NavigationHistoryEntry
 import su.kidoz.jetaprog.editor.navigation.NavigationSearchResult
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.QuickInfo
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.navigation.UsageHighlight
@@ -23,7 +26,31 @@ public enum class UsagesPopupMode {
 
     /** Implementations of the symbol under the caret. */
     IMPLEMENTATION_CHOOSER,
+
+    /** Possible overridden members or direct parent types. */
+    SUPER_CHOOSER,
 }
+
+/** Which relations are visible for the current hierarchy root. */
+public enum class HierarchyMode {
+    /** Functions calling the selected symbol. */
+    CALLERS,
+
+    /** Functions called by the selected symbol. */
+    CALLEES,
+
+    /** Direct parent and child types. */
+    TYPES,
+}
+
+/** One level of the hierarchy and the path back to the original lookup. */
+@Immutable
+public data class HierarchyPage(
+    val mode: HierarchyMode,
+    val root: HierarchyNode? = null,
+    val previous: HierarchyPage? = null,
+    val message: String? = null,
+)
 
 /**
  * State for navigation popups and features.
@@ -62,6 +89,8 @@ public data class NavigationState(
     val usageHighlightStepVersion: Int = 0,
     /** Path of the file whose usages are highlighted; null when none are. */
     val usageHighlightsFile: String? = null,
+    /** Visible call or type hierarchy, including loading and empty results. */
+    val hierarchy: HierarchyPage? = null,
     // Recent files/locations popup
     val isRecentFilesVisible: Boolean = false,
     val recentFiles: List<NavigationHistoryEntry> = emptyList(),
@@ -146,6 +175,38 @@ public sealed interface NavigationIntent {
         val line: Int,
         val column: Int,
     ) : NavigationIntent
+
+    /** Resolve a parent type or overridden method at the caret. */
+    public data class GoToSuper(
+        val filePath: String,
+        val position: TextPosition,
+    ) : NavigationIntent
+
+    /** Query direct relations for a file location. */
+    public data class ShowHierarchy(
+        val filePath: String,
+        val position: TextPosition,
+        val mode: HierarchyMode,
+    ) : NavigationIntent
+
+    /** Use a related symbol as the next root. */
+    public data class ExploreHierarchy(
+        val target: NavigationTarget,
+    ) : NavigationIntent
+
+    /** Switch between incoming and outgoing calls. */
+    public data object ToggleCallDirection : NavigationIntent
+
+    /** Return to the preceding root without another server round trip. */
+    public data object HierarchyBack : NavigationIntent
+
+    /** Open the selected declaration and dismiss the hierarchy. */
+    public data class OpenHierarchyTarget(
+        val target: NavigationTarget,
+    ) : NavigationIntent
+
+    /** Close the hierarchy and invalidate pending queries. */
+    public data object HideHierarchy : NavigationIntent
 
     // Highlighted usages
 

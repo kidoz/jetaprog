@@ -1421,6 +1421,7 @@ public class ProjectSession(
                 navState.isFileStructureVisible ||
                 navState.isQuickDefinitionVisible ||
                 navState.isUsagesPopupVisible ||
+                navState.hierarchy != null ||
                 navState.isRecentFilesVisible ||
                 commandPaletteViewModel.state.value.isVisible
         if (modalOpen || popupOpen) {

@@ -335,6 +335,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         NavigationActions.GOTO_DECLARATION to "Go to Declaration",
         NavigationActions.GOTO_TYPE_DECLARATION to "Go to Type Declaration",
         NavigationActions.GOTO_IMPLEMENTATION to "Go to Implementation(s)",
+        NavigationActions.GOTO_SUPER to "Go to Super Method / Class",
         NavigationActions.QUICK_DEFINITION to "Quick Definition",
         NavigationActions.FIND_USAGES to "Find Usages",
         NavigationActions.SHOW_USAGES to "Show Usages",
@@ -342,6 +343,10 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         NavigationActions.NEXT_HIGHLIGHTED to "Find Next / Next Highlighted Usage",
         NavigationActions.PREV_HIGHLIGHTED to "Find Previous / Previous Highlighted Usage",
         NavigationActions.FILE_STRUCTURE to "File Structure",
+        NavigationActions.SELECT_IN to "Select In…",
+        NavigationActions.NAVIGATION_BAR to "Jump to Navigation Bar",
+        NavigationActions.CALL_HIERARCHY to "Call Hierarchy",
+        NavigationActions.TYPE_HIERARCHY to "Type Hierarchy",
         NavigationActions.RECENT_FILES to "Recent Files",
         NavigationActions.RECENT_LOCATIONS to "Recent Locations",
         NavigationActions.BACK to "Back",
@@ -404,6 +409,11 @@ public object DefaultKeymap {
             NavigationActions.PREV_HIGHLIGHTED to KeyboardShortcut(Key.F3, shift = true),
             // Structure Navigation
             NavigationActions.FILE_STRUCTURE to KeyboardShortcut(Key.F12, ctrl = true),
+            NavigationActions.SELECT_IN to KeyboardShortcut(Key.F1, alt = true),
+            NavigationActions.NAVIGATION_BAR to KeyboardShortcut(Key.MoveHome, alt = true),
+            NavigationActions.GOTO_SUPER to KeyboardShortcut(Key.U, ctrl = true),
+            NavigationActions.CALL_HIERARCHY to KeyboardShortcut(Key.H, ctrl = true, alt = true),
+            NavigationActions.TYPE_HIERARCHY to KeyboardShortcut(Key.H, ctrl = true),
             // History Navigation
             NavigationActions.RECENT_FILES to KeyboardShortcut(Key.E, ctrl = true),
             NavigationActions.RECENT_LOCATIONS to KeyboardShortcut(Key.E, ctrl = true, shift = true),
@@ -542,6 +552,8 @@ public class IdeActions(
     public companion object {
         public val ALL: Set<String> =
             setOf(
+                NavigationActions.SELECT_IN,
+                NavigationActions.NAVIGATION_BAR,
                 FileActions.SAVE,
                 FileActions.SAVE_AS,
                 FileActions.OPEN_FILE,

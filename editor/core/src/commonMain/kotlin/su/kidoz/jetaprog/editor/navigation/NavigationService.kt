@@ -140,6 +140,12 @@ public interface NavigationService {
         position: TextPosition,
     ): NavigationTarget?
 
+    /** All direct super declarations, including ambiguous matches for the navigation chooser. */
+    public suspend fun getSuperSymbols(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> = listOfNotNull(getSuperSymbol(filePath, position))
+
     /**
      * Get quick documentation/definition preview for a symbol.
      *

@@ -20,18 +20,27 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.text.TextPosition
 
 /**
@@ -90,10 +99,20 @@ public fun Breadcrumbs(
     segments: List<BreadcrumbSegment>,
     onSegmentClick: (BreadcrumbSegment) -> Unit,
     modifier: Modifier = Modifier,
+    focusRequest: Int = 0,
+    onFocusHandled: () -> Unit = {},
+    onEscape: (() -> Unit)? = null,
 ) {
     if (segments.isEmpty()) return
 
     val visible = remember(segments) { collapseSegments(segments) }
+    val focus = remember(visible.size) { List(visible.size) { FocusRequester() } }
+    LaunchedEffect(focusRequest) {
+        if (focusRequest != 0) {
+            focus.last().requestFocus()
+            onFocusHandled()
+        }
+    }
 
     Row(
         modifier =
@@ -109,7 +128,34 @@ public fun Breadcrumbs(
         visible.forEachIndexed { index, segment ->
             BreadcrumbItem(
                 segment = segment,
-                onClick = { if (segment.type != BreadcrumbType.ELLIPSIS) onSegmentClick(segment) },
+                onClick = { onSegmentClick(segment) },
+                modifier =
+                    Modifier
+                        .focusRequester(focus[index])
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionLeft, Key.DirectionRight -> {
+                                    val step = if (event.key == Key.DirectionLeft) -1 else 1
+                                    var next = index + step
+                                    if (visible.getOrNull(next)?.type == BreadcrumbType.ELLIPSIS) next += step
+                                    focus.getOrNull(next)?.requestFocus()
+                                }
+
+                                Key.Escape -> {
+                                    onEscape?.invoke() ?: return@onPreviewKeyEvent false
+                                }
+
+                                Key.DirectionDown -> {
+                                    onSegmentClick(segment)
+                                }
+
+                                else -> {
+                                    return@onPreviewKeyEvent false
+                                }
+                            }
+                            true
+                        },
             )
 
             if (index < visible.lastIndex) {
@@ -147,11 +193,12 @@ private fun BreadcrumbItem(
     Box(
         modifier =
             modifier
-                .clip(RoundedCornerShape(2.dp))
+                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                 .background(backgroundColor)
                 .hoverable(interactionSource)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .focusOutline()
+                .clickable(enabled = segment.type != BreadcrumbType.ELLIPSIS, onClick = onClick)
+                .padding(horizontal = Spacing.xs.dp, vertical = Spacing.xxs.dp),
     ) {
         Text(
             text = segment.name,

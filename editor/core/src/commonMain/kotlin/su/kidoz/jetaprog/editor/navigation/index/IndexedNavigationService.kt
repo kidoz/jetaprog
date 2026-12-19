@@ -175,6 +175,11 @@ public class IndexedNavigationService(
         position: TextPosition,
     ): NavigationTarget? = lspDelegate?.getSuperSymbol(filePath, position)
 
+    override suspend fun getSuperSymbols(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> = lspDelegate?.getSuperSymbols(filePath, position).orEmpty()
+
     override suspend fun getQuickInfo(
         filePath: String,
         position: TextPosition,

@@ -39,6 +39,11 @@ unrecognized second step cancels the sequence without running another command.
 | Search Everywhere | Double Shift | Double Shift |
 | Go to Class | Ctrl+N | ⌘O |
 | Go to File | Ctrl+Shift+N | ⇧⌘O |
+| Go to Super Method / Class | Ctrl+U | ⌘U |
+| Type Hierarchy | Ctrl+H | ⌃H |
+| Call Hierarchy | Ctrl+Alt+H | ⌃⌥H |
+| Select In… | Alt+F1 | ⌥F1 |
+| Jump to Navigation Bar | Alt+Home | ⌥Home |
 | Command Palette | Ctrl+Shift+A | ⇧⌘A |
 | Find in Files | Ctrl+Shift+F | ⇧⌘F |
 | Rename | Shift+F6 | ⇧F6 |
@@ -46,7 +51,7 @@ unrecognized second step cancels the sequence without running another command.
 | Start debugging | Shift+F9 | ⌃D |
 | Toggle Line Breakpoint | Ctrl+F8 | ⌘F8 |
 
-On macOS, ⌃ means Control, ⌘ means Command and ⇧ means Shift.
+On macOS, ⌃ means Control, ⌘ means Command, ⌥ means Option and ⇧ means Shift.
 For example, ⌃D starts debugging and ⌘D duplicates the current line.
 
 The presets map supported JetaProg actions to shortcuts from the
@@ -54,3 +59,22 @@ The presets map supported JetaProg actions to shortcuts from the
 and [VS Code reference](https://code.visualstudio.com/docs/reference/default-keybindings).
 JetaProg-specific actions keep their own bindings. If the operating system intercepts
 a shortcut, choose another combination in Keymap.
+
+## Navigate from the editor
+
+All five actions are available from **Navigate** and can be rebound in **Settings → Keymap**.
+
+- Use **Select In…** to reveal the active file in **Project**, focus the **Navigation Bar**
+  or open **File Structure**. Revealing a file clears the Project tree filter.
+- **Jump to Navigation Bar** focuses the last breadcrumb. Use Left and Right to
+  move, Enter or Down to open a segment, and Esc to return to the editor.
+- Put the caret on a class or method name for **Go to Super Method / Class**.
+  Choose a result if several parent declarations match.
+- **Type Hierarchy** shows direct parents and subtypes. **Call Hierarchy** starts
+  with callers. Choose **Show callees** to see what the current symbol calls.
+  Use Up and Down to select a result, Right to explore it, Left to go back,
+  Enter to open the source and Esc to close the popup.
+
+The hierarchy actions and Go to Super require a language server that supplies
+the relevant hierarchy. Method lookup also uses the server's document symbols.
+The built-in Kotlin index alone does not provide these results.

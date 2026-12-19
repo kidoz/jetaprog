@@ -141,6 +141,8 @@ public fun ProjectPanel(
     onShowGitDiff: ((String) -> Unit)? = null,
     onFileCreated: ((String) -> Unit)? = null,
     activePath: String? = null,
+    revealRequest: Int = 0,
+    onRevealHandled: () -> Unit = {},
 ) {
     val ownedExpandedDirs = remember(projectPath) { mutableStateMapOf<String, Boolean>() }
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
@@ -189,6 +191,27 @@ public fun ProjectPanel(
 
     project.Observe(fileSystem, invalidateGitignore)
 
+    fun revealActiveFile() {
+        val file = activeFile ?: return
+        generateSequence(file.parentFile) { it.parentFile }
+            .takeWhile { it != root }
+            .forEach { expandedDirs[it.absolutePath] = true }
+        project.rootExpanded = true
+        filter = null
+        selection = null
+        revealPath = file.absolutePath
+    }
+
+    LaunchedEffect(revealRequest) {
+        if (revealRequest == 0) return@LaunchedEffect
+        if (activeFile != null) {
+            revealActiveFile()
+        } else {
+            onMessage("The active file is outside this project.")
+        }
+        onRevealHandled()
+    }
+
     // Expansion may take several asynchronous listings before the target exists.
     LaunchedEffect(revealPath, rows, project.loading) {
         val path = revealPath ?: return@LaunchedEffect
@@ -196,8 +219,10 @@ public fun ProjectPanel(
         if (index >= 0) {
             horizontal.scrollTo(0)
             tree.scrollToItem(index)
+            focusPath = path
             revealPath = null
         } else if (!project.loading) {
+            onMessage("The active file is missing or excluded from the Project tree.")
             revealPath = null
         }
     }
@@ -326,18 +351,7 @@ public fun ProjectPanel(
                 icon = Icons.Default.MyLocation,
                 contentDescription = "Reveal active file",
                 enabled = activeFile != null,
-                onClick = {
-                    if (activeFile != null) {
-                        val ancestors =
-                            generateSequence(activeFile.parentFile) { it.parentFile }
-                                .takeWhile { it != root }
-                        ancestors.forEach { expandedDirs[it.absolutePath] = true }
-                        project.rootExpanded = true
-                        filter = null
-                        selection = null
-                        revealPath = activeFile.absolutePath
-                    }
-                },
+                onClick = { revealActiveFile() },
             )
             ToolWindowButton(
                 icon = Icons.Default.Refresh,

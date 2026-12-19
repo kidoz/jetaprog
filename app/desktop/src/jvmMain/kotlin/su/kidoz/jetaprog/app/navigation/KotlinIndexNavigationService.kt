@@ -146,6 +146,11 @@ public class KotlinIndexNavigationService(
         position: TextPosition,
     ): NavigationTarget? = delegate.getSuperSymbol(filePath, position)
 
+    override suspend fun getSuperSymbols(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> = delegate.getSuperSymbols(filePath, position)
+
     override suspend fun getQuickInfo(
         filePath: String,
         position: TextPosition,

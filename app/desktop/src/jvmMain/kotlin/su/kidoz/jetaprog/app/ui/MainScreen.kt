@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +81,7 @@ import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
+import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.AgentActions
 import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -118,7 +122,9 @@ import su.kidoz.jetaprog.app.ui.components.BreadcrumbSegment
 import su.kidoz.jetaprog.app.ui.components.BreadcrumbType
 import su.kidoz.jetaprog.app.ui.components.Breadcrumbs
 import su.kidoz.jetaprog.app.ui.components.BuildStatus
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
 import su.kidoz.jetaprog.app.ui.components.FileMenu
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
@@ -188,6 +194,7 @@ import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
+import su.kidoz.jetaprog.app.ui.navigation.hierarchyIntent
 import su.kidoz.jetaprog.app.ui.panels.BottomPanel
 import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.panels.BreadcrumbDirectoryPopup
@@ -1237,8 +1244,48 @@ private fun MainScreenContent(
     // menu items. rememberUpdatedState keeps the collector on the latest callbacks,
     // which close over the layout state of the current composition.
     val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
+    var projectReveal by remember(session) { mutableStateOf(0) }
+    var barFocus by remember(session, workspace.activeTabUri) { mutableStateOf(0) }
+    var selectIn by remember(session, workspace.activeTabUri) { mutableStateOf(false) }
+    val navigateFromEditor: (String) -> Unit = { action ->
+        val active = session.editorViewModel.state.value
+        val path =
+            active.activeTab
+                ?.uri
+                ?.value
+                ?.filePath()
+        when {
+            path == null || !File(path).isAbsolute -> {
+                notificationCenter.info(title = "Navigation", message = "Open a source file first.")
+            }
+
+            action == NavigationActions.SELECT_IN -> {
+                selectIn = true
+            }
+
+            action == NavigationActions.NAVIGATION_BAR -> {
+                revealEditor()
+                editorFocusRequest = 0
+                barFocus++
+            }
+
+            else -> {
+                val intent = hierarchyIntent(action, path, active.cursor.position)
+                coroutineScope.launch { session.navigationViewModel.processIntent(intent) }
+            }
+        }
+    }
     val performIdeAction: (String) -> Unit = { action ->
         when (action) {
+            NavigationActions.GOTO_SUPER,
+            NavigationActions.CALL_HIERARCHY,
+            NavigationActions.TYPE_HIERARCHY,
+            NavigationActions.SELECT_IN,
+            NavigationActions.NAVIGATION_BAR,
+            -> {
+                navigateFromEditor(action)
+            }
+
             FileActions.SAVE -> {
                 saveActiveDocument()
             }
@@ -1393,6 +1440,7 @@ private fun MainScreenContent(
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
+                onNavigateFromEditor = navigateFromEditor,
             )
 
             // Main toolbar (project chip + branch + search-everywhere + run configuration)
@@ -1811,6 +1859,8 @@ private fun MainScreenContent(
                                     ProjectPanel(
                                         projectPath = currentProjectPath,
                                         activePath = workspace.activeDocumentUri?.value?.filePath(),
+                                        revealRequest = projectReveal,
+                                        onRevealHandled = { projectReveal = 0 },
                                         // Keep focus in the tree only when it stays on screen.
                                         onFileOpen = { path ->
                                             session.editorViewModel.dispatch(
@@ -1969,9 +2019,14 @@ private fun MainScreenContent(
                                 // If the bottom panel leaves room for only a few lines, prioritize the source.
                                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                                     val reserve = Dimensions.breadcrumbsHeight + Dimensions.toolWindowHeaderHeight * 2
-                                    if (maxHeight < reserve.dp) return@BoxWithConstraints
+                                    var focused by remember { mutableStateOf(false) }
+                                    if (maxHeight < reserve.dp && barFocus == 0 && !focused) return@BoxWithConstraints
                                     Breadcrumbs(
                                         segments = pathBreadcrumbs + symbolBreadcrumbs,
+                                        modifier = Modifier.onFocusChanged { focused = it.hasFocus }.focusGroup(),
+                                        focusRequest = barFocus,
+                                        onFocusHandled = { barFocus = 0 },
+                                        onEscape = { editorFocusRequest++ },
                                         onSegmentClick = { segment ->
                                             val position = segment.position
                                             when {
@@ -2748,6 +2803,32 @@ private fun MainScreenContent(
             onDismiss = { session.cancelRename() },
         )
 
+        if (selectIn) {
+            CommandPopup(
+                offset = IntOffset.Zero,
+                alignment = Alignment.Center,
+                initialIndex = 0,
+                entries =
+                    listOf(
+                        IdeContextMenuItem("Select in Project", {
+                            onSelectedActivityItemChange(ActivityBarItem.PROJECT)
+                            projectReveal++
+                        }),
+                        IdeContextMenuItem("Navigation Bar", { navigateFromEditor(NavigationActions.NAVIGATION_BAR) }),
+                        IdeContextMenuItem("File Structure", {
+                            workspace.activeTabUri?.value?.filePath()?.let { path ->
+                                coroutineScope.launch {
+                                    session.navigationViewModel.processIntent(
+                                        NavigationIntent.ShowFileStructure(File(path).name, path),
+                                    )
+                                }
+                            }
+                        }),
+                    ),
+                onDismiss = { selectIn = false },
+            )
+        }
+
         // Navigation popups (search, file structure, usages, quick definition)
         NavigationHost(
             viewModel = session.navigationViewModel,
@@ -3085,6 +3166,7 @@ private fun IntelliJMenuBar(
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
+    onNavigateFromEditor: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val app = window.app
@@ -3105,6 +3187,11 @@ private fun IntelliJMenuBar(
     val menuBindings by app.keymapManager.bindings.collectAsState()
 
     fun keymapShortcut(action: String): String? = menuBindings.label(action)
+
+    fun editorNavigation(action: String): MenuEntry =
+        MenuEntry(ACTION_DISPLAY_NAMES.getValue(action), keymapShortcut(action), enabled = activeEditorIndex != null) {
+            onNavigateFromEditor(action)
+        }
 
     MenuStrip(palette.toolWindowHeader, menuFocus.stripModifier) {
         FileMenu(
@@ -3239,6 +3326,12 @@ private fun IntelliJMenuBar(
                     MenuEntry("Go to Symbol", keymapShortcut(NavigationActions.GOTO_SYMBOL)) {
                         navigate(NavigationIntent.ShowSearchPopup(SearchMode.SYMBOLS))
                     },
+                    null,
+                    editorNavigation(NavigationActions.GOTO_SUPER),
+                    editorNavigation(NavigationActions.CALL_HIERARCHY),
+                    editorNavigation(NavigationActions.TYPE_HIERARCHY),
+                    editorNavigation(NavigationActions.SELECT_IN),
+                    editorNavigation(NavigationActions.NAVIGATION_BAR),
                     null,
                     MenuEntry("Recent Files", keymapShortcut(NavigationActions.RECENT_FILES)) {
                         navigate(NavigationIntent.ShowRecentFiles)

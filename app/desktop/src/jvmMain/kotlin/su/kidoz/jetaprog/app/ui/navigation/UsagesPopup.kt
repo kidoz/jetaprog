@@ -274,6 +274,7 @@ private fun UsagesHeader(
             UsagesPopupMode.USAGES -> null
             UsagesPopupMode.DECLARATION_CHOOSER -> "Choose declaration"
             UsagesPopupMode.IMPLEMENTATION_CHOOSER -> "Choose implementation"
+            UsagesPopupMode.SUPER_CHOOSER -> "Choose super declaration"
         }
     val noun = if (chooserLabel == null) "usage" else "candidate"
     val countNoun = if (result.totalCount == 1) noun else noun + "s"

@@ -69,6 +69,8 @@ private fun MutableMap<String, KeyboardShortcut>.ideaBindings(mac: Boolean) {
         put(FileActions.SETTINGS, KeyboardShortcut(Key.S, ctrl = true, alt = true))
         return
     }
+    put(NavigationActions.CALL_HIERARCHY, KeyboardShortcut(Key.H, ctrl = true, alt = true))
+    put(NavigationActions.TYPE_HIERARCHY, KeyboardShortcut(Key.H, ctrl = true))
     put(NavigationActions.GOTO_CLASS, KeyboardShortcut(Key.O, meta = true))
     put(NavigationActions.GOTO_FILE, KeyboardShortcut(Key.O, shift = true, meta = true))
     put(NavigationActions.GOTO_SYMBOL, KeyboardShortcut(Key.O, alt = true, meta = true))
@@ -98,6 +100,8 @@ private fun MutableMap<String, KeyboardShortcut>.vsCodeBindings(mac: Boolean) {
     put(NavigationActions.FILE_STRUCTURE, primaryShortcut(Key.F12, shift = true, mac = mac))
     put(NavigationActions.FIND_USAGES, KeyboardShortcut(Key.F12, shift = true))
     put(NavigationActions.RENAME, KeyboardShortcut(Key.F2))
+    put(NavigationActions.CALL_HIERARCHY, KeyboardShortcut(Key.H, shift = true, alt = true))
+    put(NavigationActions.TYPE_HIERARCHY, primaryShortcut(Key.H, shift = true, mac = mac))
     put(NavigationActions.NEXT_ERROR, KeyboardShortcut(Key.F8))
     put(NavigationActions.PREV_ERROR, KeyboardShortcut(Key.F8, shift = true))
     put(NavigationActions.RECENT_LOCATIONS, primaryShortcut(Key.E, alt = true, mac = mac))

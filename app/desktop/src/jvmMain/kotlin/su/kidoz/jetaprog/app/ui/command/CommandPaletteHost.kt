@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.ui.toolWindowItemFor
@@ -66,11 +67,19 @@ public fun CommandPaletteHost(
     // Keep plugin commands separate, even when a plugin uses a built-in action ID.
     val actions =
         remember(canToggleBreakpoint) {
-            val editorCommands = if (canToggleBreakpoint) setOf(RunActions.TOGGLE_BREAKPOINT) else emptySet()
+            val editorCommands =
+                buildSet {
+                    add(NavigationActions.GOTO_SUPER)
+                    add(NavigationActions.CALL_HIERARCHY)
+                    add(NavigationActions.TYPE_HIERARCHY)
+                    if (canToggleBreakpoint) add(RunActions.TOGGLE_BREAKPOINT)
+                }
             (IdeActions.ALL + editorCommands)
                 .filter {
-                    toolWindowItemFor(it) != null || it in
+                    toolWindowItemFor(it) != null || it in editorCommands || it in
                         setOf(
+                            NavigationActions.SELECT_IN,
+                            NavigationActions.NAVIGATION_BAR,
                             FileActions.SETTINGS,
                             FileActions.OPEN_PROJECT,
                             FileActions.OPEN_FILE,
@@ -79,7 +88,6 @@ public fun CommandPaletteHost(
                             RunActions.RUN,
                             RunActions.DEBUG,
                             RunActions.STOP,
-                            RunActions.TOGGLE_BREAKPOINT,
                         )
                 }.map { PaletteCommand(it, ACTION_DISPLAY_NAMES.getValue(it), "IDE", ideAction = true) }
         }

@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.navigation
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -23,6 +24,7 @@ import su.kidoz.jetaprog.editor.navigation.UsageHighlight
 import su.kidoz.jetaprog.editor.navigation.UsageInfo
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.editor.state.CaretScroll
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * ViewModel for navigation features.
@@ -37,12 +39,18 @@ public class NavigationViewModel(
     public val effects: kotlinx.coroutines.flow.Flow<NavigationEffect> = _effects.receiveAsFlow()
 
     private var searchGeneration = 0
-    private var lookupGeneration = 0
+    private val lookupGeneration = AtomicInteger()
 
     /**
      * Process a navigation intent.
      */
     public suspend fun processIntent(intent: NavigationIntent) {
+        if ((intent is NavigationIntent.GoToSuper && intent.filePath.isBlank()) ||
+            (intent is NavigationIntent.ShowHierarchy && intent.filePath.isBlank())
+        ) {
+            _effects.send(NavigationEffect.ShowNotification("Open a source file first."))
+            return
+        }
         when (intent) {
             is NavigationIntent.ShowSearchPopup -> {
                 showSearchPopup(intent.mode)
@@ -114,6 +122,45 @@ public class NavigationViewModel(
 
             is NavigationIntent.GoToDeclaration -> {
                 goToDeclaration(intent.filePath, intent.line, intent.column)
+            }
+
+            is NavigationIntent.GoToSuper -> {
+                goToSuper(intent)
+            }
+
+            is NavigationIntent.ShowHierarchy -> {
+                showHierarchy(intent.filePath, intent.position, intent.mode)
+            }
+
+            is NavigationIntent.ExploreHierarchy -> {
+                val page = state.value.hierarchy ?: return
+                showHierarchy(intent.target.filePath, intent.target.position, page.mode, page)
+            }
+
+            NavigationIntent.ToggleCallDirection -> {
+                val page = state.value.hierarchy ?: return
+                val root = page.root?.target ?: return
+                val mode =
+                    when (page.mode) {
+                        HierarchyMode.CALLERS -> HierarchyMode.CALLEES
+                        HierarchyMode.CALLEES -> HierarchyMode.CALLERS
+                        HierarchyMode.TYPES -> return
+                    }
+                showHierarchy(root.filePath, root.position, mode, page.previous)
+            }
+
+            NavigationIntent.HierarchyBack -> {
+                closeHierarchy(state.value.hierarchy?.previous)
+            }
+
+            NavigationIntent.HideHierarchy -> {
+                closeHierarchy()
+            }
+
+            is NavigationIntent.OpenHierarchyTarget -> {
+                closeHierarchy()
+                val target = intent.target
+                navigateTo(target.filePath, target.position.line, target.position.column)
             }
 
             is NavigationIntent.HighlightUsages -> {
@@ -359,12 +406,12 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
     ) {
-        val generation = ++lookupGeneration
+        val generation = lookupGeneration.incrementAndGet()
         val result =
             withContext(Dispatchers.Default) {
                 navigationService?.findUsages(filePath, TextPosition(line, column))
             }
-        if (generation != lookupGeneration) return
+        if (generation != lookupGeneration.get()) return
         if (result != null && result.totalCount > 0) {
             showUsagesResult(result, UsagesPopupMode.USAGES)
         } else {
@@ -386,7 +433,7 @@ public class NavigationViewModel(
     }
 
     private fun hideUsages() {
-        lookupGeneration++
+        lookupGeneration.incrementAndGet()
         _state.update {
             it.copy(
                 isUsagesPopupVisible = false,
@@ -455,12 +502,12 @@ public class NavigationViewModel(
         line: Int,
         column: Int,
     ) {
-        val generation = ++lookupGeneration
+        val generation = lookupGeneration.incrementAndGet()
         val targets =
             withContext(Dispatchers.Default) {
                 navigationService?.getDefinitions(filePath, TextPosition(line, column)).orEmpty()
             }
-        if (generation != lookupGeneration) return
+        if (generation != lookupGeneration.get()) return
         when (targets.size) {
             0 -> _effects.send(NavigationEffect.ShowNotification("No declaration found"))
 
@@ -468,6 +515,67 @@ public class NavigationViewModel(
 
             // Several candidates: let the user pick from the usages popup.
             else -> showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.DECLARATION_CHOOSER)
+        }
+    }
+
+    private suspend fun goToSuper(intent: NavigationIntent.GoToSuper) {
+        val generation = lookupGeneration.incrementAndGet()
+        val targets =
+            try {
+                withContext(Dispatchers.Default) {
+                    navigationService?.getSuperSymbols(intent.filePath, intent.position).orEmpty()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == lookupGeneration.get()) {
+                    _effects.send(NavigationEffect.ShowError(error.message ?: "Could not load super declarations"))
+                }
+                return
+            }
+        if (generation != lookupGeneration.get()) return
+        when (targets.size) {
+            0 -> _effects.send(NavigationEffect.ShowNotification("No super declaration found"))
+            1 -> targets.single().let { navigateTo(it.filePath, it.position.line, it.position.column) }
+            else -> showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.SUPER_CHOOSER)
+        }
+    }
+
+    private fun closeHierarchy(previous: HierarchyPage? = null) {
+        lookupGeneration.incrementAndGet()
+        _state.update { it.copy(hierarchy = previous) }
+    }
+
+    private suspend fun showHierarchy(
+        path: String,
+        position: TextPosition,
+        mode: HierarchyMode,
+        previous: HierarchyPage? = null,
+    ) {
+        val generation = lookupGeneration.incrementAndGet()
+        val page = HierarchyPage(mode, previous = previous)
+        _state.update { it.copy(hierarchy = page) }
+        val result =
+            try {
+                val root =
+                    withContext(Dispatchers.Default) {
+                        when (mode) {
+                            HierarchyMode.TYPES -> navigationService?.getTypeHierarchy(path, position)
+                            else -> navigationService?.getCallHierarchy(path, position, mode == HierarchyMode.CALLERS)
+                        }
+                    }
+                if (root == null) {
+                    page.copy(message = "No hierarchy available for this symbol from the language server.")
+                } else {
+                    page.copy(root = root)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                page.copy(message = error.message ?: "Could not load hierarchy")
+            }
+        _state.update {
+            if (generation == lookupGeneration.get() && it.hierarchy == page) it.copy(hierarchy = result) else it
         }
     }
 
@@ -715,7 +823,7 @@ public class NavigationViewModel(
      */
     public fun dismissAll() {
         searchGeneration++
-        lookupGeneration++
+        lookupGeneration.incrementAndGet()
         _state.update {
             it.copy(
                 isSearchPopupVisible = false,
@@ -726,6 +834,7 @@ public class NavigationViewModel(
                 isFileStructureVisible = false,
                 isQuickDefinitionVisible = false,
                 isUsagesPopupVisible = false,
+                hierarchy = null,
                 isRecentFilesVisible = false,
             )
         }

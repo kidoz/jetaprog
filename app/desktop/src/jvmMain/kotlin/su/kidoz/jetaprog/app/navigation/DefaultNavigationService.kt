@@ -266,10 +266,15 @@ public class DefaultNavigationService(
     override suspend fun getSuperSymbol(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? {
-        // TODO: Requires language-specific analysis
-        return null
-    }
+    ): NavigationTarget? = getSuperSymbols(filePath, position).singleOrNull()
+
+    override suspend fun getSuperSymbols(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> =
+        directSuperDeclarations(filePath, position) { typePosition ->
+            typeHierarchy(filePath, typePosition, includeSubtypes = false)?.children.orEmpty().map { it.target }
+        }
 
     override suspend fun getQuickInfo(
         filePath: String,
@@ -588,6 +593,12 @@ public class DefaultNavigationService(
     override suspend fun getTypeHierarchy(
         filePath: String,
         position: TextPosition,
+    ): HierarchyNode? = typeHierarchy(filePath, position, includeSubtypes = true)
+
+    private suspend fun typeHierarchy(
+        filePath: String,
+        position: TextPosition,
+        includeSubtypes: Boolean,
     ): HierarchyNode? {
         val params =
             TextDocumentPositionParams(
@@ -602,6 +613,7 @@ public class DefaultNavigationService(
                     .typeHierarchySupertypes(TypeHierarchySupertypesParams(item))
                     .mapNotNull { it.target() }
                     .map { HierarchyNode(it, canExpand = true, isSupertype = true) }
+            if (!includeSubtypes) return HierarchyNode(root, parents, canExpand = parents.isNotEmpty())
             val children =
                 server
                     .typeHierarchySubtypes(TypeHierarchySubtypesParams(item))

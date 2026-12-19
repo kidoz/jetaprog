@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.notification.NotificationCenter
+import su.kidoz.jetaprog.common.text.TextPosition
 
 /**
  * Host composable that renders all navigation popups.
@@ -147,6 +148,12 @@ public fun NavigationHost(
         title = state.recentFilesTitle,
     )
 
+    state.hierarchy?.let { page ->
+        HierarchyPopup(page, projectPath = projectPath) { intent ->
+            scope.launch { viewModel.processIntent(intent) }
+        }
+    }
+
     // Usages popup
     UsagesPopup(
         isVisible = state.isUsagesPopupVisible,
@@ -165,6 +172,18 @@ public fun NavigationHost(
         },
     )
 }
+
+internal fun hierarchyIntent(
+    action: String,
+    path: String,
+    position: TextPosition,
+): NavigationIntent =
+    when (action) {
+        NavigationActions.GOTO_SUPER -> NavigationIntent.GoToSuper(path, position)
+        NavigationActions.CALL_HIERARCHY -> NavigationIntent.ShowHierarchy(path, position, HierarchyMode.CALLERS)
+        NavigationActions.TYPE_HIERARCHY -> NavigationIntent.ShowHierarchy(path, position, HierarchyMode.TYPES)
+        else -> error("Unknown hierarchy action $action")
+    }
 
 /**
  * Handle keyboard shortcuts for navigation.
@@ -189,6 +208,12 @@ public fun handleNavigationKeyEvent(
     val action = keymapManager.findAction(event) ?: return false
 
     when (action) {
+        NavigationActions.GOTO_SUPER, NavigationActions.CALL_HIERARCHY, NavigationActions.TYPE_HIERARCHY -> {
+            val intent = hierarchyIntent(action, currentFilePath, TextPosition(currentLine, currentColumn))
+            scope.launch { viewModel.processIntent(intent) }
+            return true
+        }
+
         NavigationActions.GOTO_CLASS -> {
             scope.launch {
                 viewModel.processIntent(NavigationIntent.ShowSearchPopup(SearchMode.CLASSES))
