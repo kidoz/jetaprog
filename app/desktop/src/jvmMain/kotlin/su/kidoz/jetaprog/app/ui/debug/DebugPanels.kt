@@ -425,6 +425,11 @@ private fun BreakpointsSection(
     onOpenLocation: ((SourceLocation) -> Unit)?,
     modifier: Modifier,
 ) {
+    var view by remember { mutableStateOf(BreakpointListView.GROUPED) }
+    var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
+    var collapsedTriggers by remember { mutableStateOf(emptySet<String>()) }
+    val groupScroll = rememberLazyListState()
+    val treeScroll = rememberLazyListState()
     Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
         Row(
@@ -432,7 +437,9 @@ private fun BreakpointsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Breakpoints", color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                BreakpointViewPicker(view) { view = it }
+            }
             ToolWindowButton(
                 Icons.Default.DoNotDisturbOn,
                 { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
@@ -458,9 +465,20 @@ private fun BreakpointsSection(
                 modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
             )
         } else {
-            var collapsed by remember { mutableStateOf(emptySet<String>()) }
+            val tree =
+                if (view == BreakpointListView.DEPENDENCIES) {
+                    remember(state.breakpoints, collapsedTriggers) {
+                        breakpointTree(state.breakpoints, collapsedTriggers)
+                    }
+                } else {
+                    null
+                }
             val groups = remember(state.breakpoints) { state.breakpoints.groupBy { it.group } }
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            val live = state.status != DebugStatus.TERMINATED
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = if (tree == null) groupScroll else treeScroll,
+            ) {
                 items(state.dotNetExceptions.toList()) { filter ->
                     Text(
                         filter.label(),
@@ -468,19 +486,27 @@ private fun BreakpointsSection(
                         modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                     )
                 }
-                breakpointGroups(
-                    groups,
-                    collapsed,
-                    toggle = { collapsed = if (it in collapsed) collapsed - it else collapsed + it },
-                    enable = { name, _, enabled -> dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled)) },
-                ) { bp ->
-                    val mark = bp.mark(state.status != DebugStatus.TERMINATED, state.breakpointsMuted)
-                    BreakpointRow(bp, mark, state.breakpoints, dispatch, onOpenLocation)
+                if (tree != null) {
+                    dependencyRows(tree, state, dispatch, onOpenLocation) { key ->
+                        collapsedTriggers = collapsedTriggers.toggle(key)
+                    }
+                } else {
+                    breakpointGroups(
+                        groups,
+                        collapsedGroups,
+                        toggle = { collapsedGroups = collapsedGroups.toggle(it) },
+                        enable = { name, _, enabled -> dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled)) },
+                    ) { bp ->
+                        val mark = bp.mark(live, state.breakpointsMuted)
+                        BreakpointRow(bp, mark, state.breakpoints, dispatch, onOpenLocation)
+                    }
                 }
             }
         }
     }
 }
+
+private fun Set<String>.toggle(key: String): Set<String> = if (key in this) this - key else this + key
 
 @Composable
 private fun BreakpointRow(

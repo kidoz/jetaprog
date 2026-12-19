@@ -94,10 +94,28 @@ and **Activates**. If several breakpoints depend on the same trigger, use
 the arrow keys and **Enter** to choose one or **Escape** to cancel.
 Navigation leaves breakpoint settings and execution unchanged.
 
-Choose **Immediately** to clear the dependency. If you delete a trigger,
-choose a replacement or **Immediately** to resolve **Missing trigger**.
-Creating another breakpoint at the same location leaves the old link
-unresolved.
+In the debugger sidebar, open **Grouped** beside **Breakpoints** and choose
+**Dependencies** to see each trigger above its dependents, even across
+groups. Click a row to open its source or use **Tab** and **Enter**.
+Click a chevron to toggle a branch. With the branch focused, press **Left**
+to collapse it or **Right** to expand it. Each view keeps its own expanded
+branches while you switch between them.
+
+Right-click a tree row or focus it and press **Shift+Enter** or the
+**Menu** key. Choose **Breakpoint Properties…** to edit the marker, or
+**Edit Logpoint…** to change a log message. **Enable Breakpoint** and
+**Disable Breakpoint** take effect immediately and keep the dependency.
+
+Choose **Set Trigger…** or **Change Trigger…** to link the row to another
+breakpoint. Selecting a trigger applies the change immediately. Choose
+**Immediately** to clear the link or press **Escape** to cancel. The list
+excludes logpoints, temporary breakpoints, and choices that would create
+a cycle.
+
+**Waiting** changes to **Active** when the trigger has fired and the adapter
+verifies the dependent breakpoint. A deleted trigger leaves its dependents
+under **Missing triggers**. Use **Change Trigger…** to reconnect them.
+Creating a new breakpoint at the same location leaves the old link unresolved.
 
 #### Breakpoint groups
 
