@@ -2,12 +2,17 @@ package su.kidoz.jetaprog.plugins.go
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.go.GoModuleParser
 import su.kidoz.jetaprog.build.go.GoOperation
 import su.kidoz.jetaprog.build.go.GoProject
 import su.kidoz.jetaprog.build.go.GoRunner
 import su.kidoz.jetaprog.build.go.GoWorkParser
 import su.kidoz.jetaprog.build.go.JvmGoRunner
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
@@ -20,16 +25,16 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.go.lint.GolangciLintProvider
-import su.kidoz.jetaprog.plugins.support.formatters.ExternalStdioFormatter
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
 import su.kidoz.jetaprog.plugins.support.formatters.formatters
+import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
 /**
  * Go language support backed by the Go toolchain.
  *
- * The plugin starts gopls when it is installed, formats with goimports and falls back to
+ * The plugin starts gopls for open Go sources, formats with goimports and falls back to
  * gofmt, runs golangci-lint when that binary is installed, and exposes module, workspace,
  * build, test, and vet commands. A missing tool logs a warning and does not fail activation.
  *
@@ -37,17 +42,20 @@ private val logger = KotlinLogging.logger {}
  * @property formatterCommand gofmt launcher command.
  * @property importsCommand goimports launcher command.
  * @property lintCommand golangci-lint launcher command.
+ * @property startProjectServers Optional host support for separate module and workspace servers.
  * @property goCommand `go` executable used by toolchain commands.
  */
 public class GoPlugin(
-    private val languageServerCommand: String = DEFAULT_LANGUAGE_SERVER_COMMAND,
+    private val languageServerCommand: String = LANGUAGE_SERVER_NAME,
     private val formatterCommand: String = DEFAULT_FORMATTER_COMMAND,
     private val importsCommand: String = DEFAULT_IMPORTS_COMMAND,
     private val lintCommand: String = DEFAULT_LINT_COMMAND,
     private val goCommand: String = DEFAULT_GO_COMMAND,
+    private val startProjectServers: (() -> Job)? = null,
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
+    private var projectServers: Job? = null
     private var languageClient: LanguageClient? = null
     private var runner: GoRunner? = null
 
@@ -74,10 +82,18 @@ public class GoPlugin(
             .registerProvider(GolangciLintProvider(lintCommand = lintCommand))
             .also { context.subscriptions.add(it) }
         registerCommands()
-        startLanguageServer(workspacePath)
+        projectServers = startProjectServers?.invoke()
+        if (projectServers == null && context.editor.activeEditor
+                ?.document
+                ?.languageId == LanguageId.GO
+        ) {
+            startLanguageServer(workspacePath)
+        }
     }
 
     override suspend fun onDeactivate() {
+        projectServers?.cancelAndJoin()
+        projectServers = null
         languageClient?.stop()
         languageClient = null
         runner?.cancel()
@@ -132,27 +148,17 @@ public class GoPlugin(
 
     private suspend fun registerFormatter(workspacePath: String) {
         val selector = DocumentSelector(languages = listOf(LanguageId.GO))
-        val formatter =
-            GoSourceFormatter(
-                preferred =
-                    ExternalStdioFormatter(
-                        languageId = LanguageId.GO,
-                        command = listOf(importsCommand),
-                        displayName = "goimports",
-                        workingDirectory = workspacePath,
-                    ),
-                fallback =
-                    ExternalStdioFormatter(
-                        languageId = LanguageId.GO,
-                        command = listOf(formatterCommand),
-                        displayName = "gofmt",
-                        workingDirectory = workspacePath,
-                    ),
-            )
+        val formatter = GoSourceFormatter(workspacePath, importsCommand, formatterCommand)
         context.subscriptions.add(context.formatters.register(formatter))
         context.languages
             .registerDocumentFormattingProvider(selector) { document, options ->
-                when (val result = formatter.format(document.getText(), options)) {
+                when (
+                    val result =
+                        formatter.format(
+                            document.getText(),
+                            options.copy(documentUri = document.uri.value),
+                        )
+                ) {
                     is FormattingResult.Success -> result.edits
                     is FormattingResult.Failure -> emptyList()
                 }
@@ -189,13 +195,40 @@ public class GoPlugin(
     ) {
         context.commands
             .registerCommand(id) { args ->
+                val action = operation(args)
                 runGoCommand(
-                    project = goProject,
+                    project = selectedProject(action),
                     runner = runner,
-                    operation = operation(args),
+                    operation = action,
                     requiresToolchainRoot = requiresToolchainRoot,
                 )
             }.also { context.subscriptions.add(it) }
+    }
+
+    private suspend fun selectedProject(action: GoOperation): GoProject? {
+        val base = context.workspace.rootPath ?: return null
+        val uri =
+            context.editor.activeEditor
+                ?.document
+                ?.uri
+        val file = uri?.value?.filePath()?.let(::File)
+        val selected = file?.takeIf { it.extension == "go" || it.name in GO_METADATA }
+        val folder = File(base).absoluteFile.normalize()
+        if (selected != null &&
+            !selected.absoluteFile
+                .normalize()
+                .toPath()
+                .startsWith(folder.toPath())
+        ) {
+            return GoProject(rootPath = base)
+        }
+        val roots =
+            withContext(Dispatchers.IO) {
+                GoRoots.resolve(base, selected?.path ?: "$base/go.work")
+            }
+        val directory = if (action == GoOperation.WorkSync) roots.serverRoot else roots.directory
+        val project = loadProject(directory)
+        return project.copy(goWork = roots.goWork, workspace = project.workspace.takeIf { roots.workspaceFile != null })
     }
 
     private suspend fun startLanguageServer(workspacePath: String) {
@@ -230,15 +263,7 @@ public class GoPlugin(
                 name = "Go Language Support",
                 version = "1.0.0",
                 description = PLUGIN_DESCRIPTION,
-                activationEvents =
-                    listOf(
-                        "onLanguage:go",
-                        "onLanguage:go.mod",
-                        "onLanguage:go.work",
-                        "workspaceContains:*.go",
-                        "workspaceContains:go.mod",
-                        "workspaceContains:go.work",
-                    ),
+                activationEvents = listOf("onLanguage:go"),
                 contributes =
                     Contributions(
                         languages =
@@ -301,8 +326,10 @@ public class GoPlugin(
                 "go.env" to "Go: Environment",
             )
 
-        private const val LANGUAGE_SERVER_NAME = "gopls"
-        private const val DEFAULT_LANGUAGE_SERVER_COMMAND = "gopls"
+        /** Name and default executable of the Go language server. */
+        public const val LANGUAGE_SERVER_NAME: String = "gopls"
+
+        private val GO_METADATA = setOf("go.mod", "go.work", "go.sum")
         private const val DEFAULT_FORMATTER_COMMAND = "gofmt"
         private const val DEFAULT_IMPORTS_COMMAND = "goimports"
         private const val DEFAULT_LINT_COMMAND = "golangci-lint"

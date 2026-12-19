@@ -103,6 +103,60 @@ separate processes. Closing the last Rust source for one workspace starts
 its idle timer even when a Cargo manifest remains open. Project close stops
 all analyzers immediately.
 
+### Go modules and workspaces
+
+Go source files on disk and open `go.mod`, `go.work` or `go.sum` tabs leave
+the plugin inactive. The command palette lists all 13 Go commands. Running
+one activates the plugin without starting `gopls`. Opening or restoring a
+`.go` tab requests a server. Closing the last source for a root starts its
+idle timer even if its manifest stays open.
+
+The desktop tries `gopls` on PATH first. If that fails, it checks the install
+directory selected by `GOBIN`, the first `GOPATH` entry’s `bin` directory,
+or `~/go/bin` when neither variable is set. This lookup runs on first use.
+
+[GoRoots](../../../plugins/bundled/go/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/go/GoRoots.kt)
+walks up from the file to the nearest `go.mod` and `go.work`, stopping at the
+open folder. Modules listed in the workspace’s `use` directives share one
+[Go server](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/GoServers.kt).
+An unlisted module gets its own server with `GOWORK=off`. Changes to `go.mod`
+and `go.work` refresh the assignment of open files. The resolver respects
+`GOWORK=off` and explicit workspace paths inside the open folder.
+
+Module commands use the active Go file’s module. `go work sync` runs from the
+owning workspace. With another type of file focused, commands look for a
+manifest at the open folder’s root. Formatting passes the source path and
+workspace selection to `goimports` and falls back to `gofmt`.
+
+### C and C++ projects with clangd
+
+Opening a folder, a solution or a build file leaves C and C++ inactive.
+The command palette lists six commands for each enabled language. Commands
+can configure, build, test, clean, install or write a local `.clangd` file
+without starting a server. Select a source, header, build script or
+compilation database to target its project in a mixed folder.
+
+Opening or restoring a C or C++ source, header or module unit activates its
+language plugin. [ClangdServers](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/plugin/ClangdServers.kt)
+shares one process across both languages in each project. Disabling C leaves
+the C++ buffers in that process active, and vice versa. Each project has
+its own idle timer. A build tab can stay open after the server exits.
+Formatting uses the file’s actual path so nested `.clang-format` styles apply.
+
+[CFamilyProject](../../../plugins/bundled/cfamily/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/cfamily/CFamilyProject.kt)
+looks for `compile_commands.json` in each ancestor’s `build`, `builddir` and
+source directory, stopping at the open folder. Meson projects prefer
+`builddir`. A nested CMake or Meson `project()` declaration starts a separate
+project even before configuration. Subdirectories with only target definitions
+can use the parent’s database. Without a database or project declaration,
+the nearest build script, `compile_flags.txt` or `.clangd` sets the root,
+with the open folder as the fallback.
+
+IDE build commands recheck the database location, including generated folders
+excluded from file watching. A changed location restarts the affected server.
+For a database generated externally in an unwatched build folder, reopen the
+source or run an IDE build command to refresh discovery.
+
 ## Configure automatic unloading
 
 Open **Settings → Performance**. Choose **Workspace** to change one project or
@@ -258,6 +312,7 @@ Run these optional tasks separately from other builds for less timing noise.
 ./gradlew :app:desktop:pluginServerTest --console=plain
 ./gradlew :app:desktop:frontendServerTest --console=plain
 ./gradlew :app:desktop:rustServerTest --console=plain
+./gradlew :app:desktop:goServerTest --console=plain
 ```
 
 [PluginStartupBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginStartupBenchmark.kt)
@@ -302,7 +357,15 @@ show which process is shared, stopped and restarted.
 requires Cargo, rustc and `rust-analyzer` on PATH. It runs `cargo check` from
 a member manifest, checks symbols from two members and one excluded crate,
 and verifies independent release, restart and shutdown using the PIDs in
-the `RUST_SERVER` log. All four tasks run separately from routine JVM tests.
+the `RUST_SERVER` log.
+
+[GoServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/GoServerLiveTest.kt)
+requires Go 1.22 or later and `gofmt` on PATH. Supply `gopls` on PATH or
+set `GOBIN` or `GOPATH` for the isolated test home. It runs `go list` and
+`go work sync` before opening any Go source, checks symbols and formatting,
+and changes workspace membership with the source files still open. The
+`GO_SERVER` log shows process sharing, release, restart and shutdown.
+
 
 ### Feature activation check on 18 December 2026
 

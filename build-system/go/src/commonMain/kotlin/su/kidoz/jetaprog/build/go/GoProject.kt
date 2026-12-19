@@ -6,11 +6,13 @@ package su.kidoz.jetaprog.build.go
  * @property rootPath Directory that contains `go.mod`, `go.work`, or both.
  * @property module Parsed `go.mod`, when that file was read.
  * @property workspace Parsed `go.work`, when that file was read.
+ * @property goWork Explicit GOWORK path or "off" for an independent module. Null inherits the environment.
  */
 public data class GoProject(
     val rootPath: String,
     val module: GoModuleFile? = null,
     val workspace: GoWorkFile? = null,
+    val goWork: String? = null,
 ) {
     /** True when a `go.work` file was loaded. */
     val isWorkspace: Boolean get() = workspace != null

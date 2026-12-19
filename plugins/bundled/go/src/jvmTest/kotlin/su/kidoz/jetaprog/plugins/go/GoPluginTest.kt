@@ -19,10 +19,7 @@ class GoPluginTest {
         assertEquals("go", language.id)
         assertContains(language.extensions, ".go")
         assertEquals(setOf("go.mod", "go.work", "go.sum"), filenames)
-        assertContains(manifest.activationEvents, "onLanguage:go")
-        assertContains(manifest.activationEvents, "workspaceContains:*.go")
-        assertContains(manifest.activationEvents, "workspaceContains:go.mod")
-        assertContains(manifest.activationEvents, "workspaceContains:go.work")
+        assertEquals(listOf("onLanguage:go"), manifest.activationEvents)
         assertEquals(GoPlugin.COMMANDS.map { it.first }, manifest.contributes.commands.map { it.command })
     }
 }

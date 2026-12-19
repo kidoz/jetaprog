@@ -20,12 +20,14 @@ private val logger = KotlinLogging.logger {}
  * @property command executable and arguments used to format a document.
  * @property displayName tool name shown when formatting fails.
  * @property workingDirectory working directory used to resolve project configuration.
+ * @property environment Project-specific variables for the formatter process.
  */
 public class ExternalStdioFormatter(
     override val languageId: LanguageId,
     private val command: List<String>,
     private val displayName: String,
     private val workingDirectory: String? = null,
+    private val environment: Map<String, String> = emptyMap(),
 ) : CodeFormatter {
     override fun format(
         content: String,
@@ -57,7 +59,8 @@ public class ExternalStdioFormatter(
         try {
             require(command.isNotEmpty()) { "Formatter command must not be empty" }
             val process =
-                ProcessBuilder(command.withResolvedExecutable())
+                ProcessBuilder(command.withResolvedExecutable(environment))
+                    .apply { environment().putAll(this@ExternalStdioFormatter.environment) }
                     .directory(workingDirectory?.let(::File)?.takeIf(File::isDirectory))
                     .start()
             val output = StringBuilder(content.length)

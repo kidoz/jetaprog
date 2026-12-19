@@ -23,15 +23,18 @@ import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
 import su.kidoz.jetaprog.plugins.python.PyprojectPlugin
 import su.kidoz.jetaprog.plugins.python.PythonPlugin
 import su.kidoz.jetaprog.plugins.runtime.activation.ActivationEventServiceImpl
+import su.kidoz.jetaprog.plugins.runtime.activation.ContributionRegistryImpl
 import su.kidoz.jetaprog.plugins.runtime.activation.LazyPluginActivator
 import su.kidoz.jetaprog.plugins.runtime.activation.PluginActivator
 import su.kidoz.jetaprog.plugins.runtime.context.ServiceContainer
 import su.kidoz.jetaprog.plugins.runtime.manager.BundledPlugin
 import su.kidoz.jetaprog.plugins.runtime.manager.JvmPluginManager
+import su.kidoz.jetaprog.plugins.runtime.services.CommandServiceImpl
 import su.kidoz.jetaprog.plugins.runtime.services.WorkspaceServiceImpl
 import su.kidoz.jetaprog.plugins.rust.RustPlugin
 import java.io.File
@@ -149,6 +152,82 @@ class ProjectPluginsTest {
         }
 
     @Test
+    fun goServerPrefersPathAndRespectsGoInstallDirectories() {
+        val home = Files.createTempDirectory("go home").toFile()
+        try {
+            val name = GoPlugin.LANGUAGE_SERVER_NAME
+
+            fun install(bin: File): String {
+                bin.mkdirs()
+                val file = bin.resolve(if (File.separatorChar == '\\') "$name.exe" else name)
+                file.createNewFile()
+                file.setExecutable(true)
+                return file.path
+            }
+            assertEquals(listOf(name), goServerLaunchers(emptyMap(), home.path))
+            val default = install(home.resolve("go/bin"))
+            assertEquals(listOf(name, default), goServerLaunchers(emptyMap(), home.path))
+            val path = home.resolve("custom")
+            val custom = install(path.resolve("bin"))
+            val environment = mapOf("GOPATH" to path.path + File.pathSeparator + home.path)
+            assertEquals(listOf(name, custom), goServerLaunchers(environment, home.path))
+            val bin = home.resolve("tools")
+            val explicit = install(bin)
+            assertEquals(listOf(name, explicit), goServerLaunchers(environment + ("GOBIN" to bin.path), home.path))
+        } finally {
+            home.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun goCommandsActivateWithoutGoplsAndSurviveIdleRelease() =
+        runTest {
+            val root = Files.createTempDirectory("go commands").toFile()
+            val services = mockk<ServiceContainer>(relaxed = true)
+            every { services.workspace } returns WorkspaceServiceImpl(JvmFileSystem(), root.path, mockk())
+            every { services.editor.activeEditor } returns null
+            val languages = services.languages
+            val events = ActivationEventServiceImpl(services.workspace)
+            val commands = CommandServiceImpl(events)
+            every { services.commands } returns commands
+            lateinit var manager: JvmPluginManager
+            val activator =
+                LazyPluginActivator(
+                    events,
+                    ContributionRegistryImpl(commands),
+                    PluginActivator { manager.activatePlugin(it) },
+                    backgroundScope,
+                )
+            manager = JvmPluginManager(services, activator)
+            val bundle = BundledPlugin(GoPlugin.descriptor()) { GoPlugin() }
+            val host = ProjectPlugins(manager, listOf(bundle), idleMillis = 100)
+            val metadata = listOf("go.mod", "go.sum", "go.work").associateBy { "file:///demo/$it" }
+            val disabled = MutableStateFlow(emptySet<String>())
+            val ids = GoPlugin.COMMANDS.map { it.first }
+            try {
+                host.start(backgroundScope, MutableStateFlow(metadata), disabled, commands.runningCommands, emptySet())
+                runCurrent()
+                repeat(2) {
+                    assertNull(manager.getPlugin(GoPlugin.PLUGIN_ID))
+                    assertTrue(commands.getCommands().containsAll(ids))
+                    for (id in ids - "go.env") {
+                        assertEquals("No Go module or workspace found", commands.executeCommand(id))
+                    }
+                    assertTrue(manager.isPluginActive(GoPlugin.PLUGIN_ID))
+                    advanceTimeBy(150)
+                }
+                coVerify(exactly = 0) { languages.startLanguageServer(any()) }
+                disabled.value = setOf(GoPlugin.PLUGIN_ID)
+                runCurrent()
+                assertTrue(commands.getCommands().none { it in ids })
+            } finally {
+                host.stop()
+                manager.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun configurationDiscoveryOnlyChecksPythonOnceThereIsEvidence() =
         runTest {
             val root = Files.createTempDirectory("plugin-configs").toFile()
@@ -209,6 +288,9 @@ class ProjectPluginsTest {
                 root.resolve(".venv/lib/Cargo.toml").createNewFile()
                 root.resolve("tools").mkdir()
                 root.resolve("tools/main.py").createNewFile()
+                root.resolve("tools/go.work").createNewFile()
+                root.resolve("tools/go.mod").createNewFile()
+                root.resolve("tools/main.go").createNewFile()
                 root.resolve("tools/package.json").createNewFile()
                 root.resolve("tools/tsconfig.json").createNewFile()
                 root.resolve("tools/index.tsx").createNewFile()
@@ -220,6 +302,7 @@ class ProjectPluginsTest {
                         listOf(
                             DotNetPlugin.descriptor(),
                             RustPlugin.descriptor(),
+                            GoPlugin.descriptor(),
                             PythonPlugin.descriptor(),
                             JavaScriptTypeScriptPlugin.descriptor(),
                         ),

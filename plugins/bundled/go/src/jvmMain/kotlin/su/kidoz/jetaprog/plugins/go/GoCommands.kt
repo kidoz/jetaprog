@@ -1,7 +1,6 @@
 package su.kidoz.jetaprog.plugins.go
 
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.build.go.GoOperation
 import su.kidoz.jetaprog.build.go.GoOutput
 import su.kidoz.jetaprog.build.go.GoProject
@@ -10,7 +9,7 @@ import su.kidoz.jetaprog.build.go.GoRunner
 /**
  * Runs one Go toolchain command and returns the text shown for that command.
  */
-internal fun runGoCommand(
+internal suspend fun runGoCommand(
     project: GoProject?,
     runner: GoRunner?,
     operation: GoOperation,
@@ -20,12 +19,10 @@ internal fun runGoCommand(
     val activeRunner = runner ?: return "Go plugin is not active"
     if (requiresToolchainRoot && !current.hasToolchainRoot) return "No Go module or workspace found"
     if (operation is GoOperation.WorkSync && current.workspace == null) return "No go.work file found"
-    return runBlocking {
-        activeRunner.execute(current, operation).fold(
-            onSuccess = { flow -> flow.toList().joinToString("\n", transform = ::formatGoOutput) },
-            onFailure = { error -> "Command failed: ${error.message}" },
-        )
-    }
+    return activeRunner.execute(current, operation).fold(
+        onSuccess = { flow -> flow.toList().joinToString("\n", transform = ::formatGoOutput) },
+        onFailure = { error -> "Command failed: ${error.message}" },
+    )
 }
 
 /**

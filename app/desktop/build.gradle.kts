@@ -107,6 +107,7 @@ tasks.named<Test>("jvmTest") {
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
         "**/RustServerLiveTest*",
+        "**/GoServerLiveTest*",
     )
     doFirst { systemProperty("jetaprog.recovery.classpath", classpath.asPath) }
 }
@@ -119,6 +120,7 @@ val externalChecks =
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
         "rustServerTest" to "RustServerLiveTest",
+        "goServerTest" to "GoServerLiveTest",
     )
 externalChecks.forEach { (task, suite) ->
     tasks.register<Test>(task) {
@@ -127,6 +129,7 @@ externalChecks.forEach { (task, suite) ->
             when (task) {
                 "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "goServerTest" -> "Exercises Go commands and gopls in modules and workspaces."
                 "rustServerTest" -> "Exercises Cargo commands and rust-analyzer in separate workspaces."
                 "frontendServerTest" -> "Exercises TypeScript language servers and Prettier in separate packages."
                 else -> "Exercises real Pyright and clangd processes."

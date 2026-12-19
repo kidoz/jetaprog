@@ -38,6 +38,7 @@ public class JvmGoRunner(
                         ProcessConfig(
                             command = command,
                             workingDirectory = project.rootPath,
+                            environment = project.goWork?.let { mapOf("GOWORK" to it) }.orEmpty(),
                         ),
                     ).getOrThrow()
             runningProcess = process

@@ -92,6 +92,7 @@ import su.kidoz.jetaprog.app.plugin.ProjectLanguageServers
 import su.kidoz.jetaprog.app.plugin.ProjectPluginScan
 import su.kidoz.jetaprog.app.plugin.ProjectPlugins
 import su.kidoz.jetaprog.app.plugin.RustRoot
+import su.kidoz.jetaprog.app.plugin.goServers
 import su.kidoz.jetaprog.app.plugin.javaScriptServers
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.pythonInputs
@@ -186,6 +187,7 @@ import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
+import su.kidoz.jetaprog.plugins.go.GoRoots
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptProjects
@@ -733,7 +735,9 @@ public class ProjectSession(
                 EntityFrameworkPlugin(dotNetTools) { dotNet.state.value.project(projectPath) }
             },
             BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin() },
-            BundledPlugin(GoPlugin.descriptor()) { GoPlugin() },
+            BundledPlugin(GoPlugin.descriptor()) {
+                GoPlugin(startProjectServers = { goServers.start(sessionScope) })
+            },
             BundledPlugin(JavaPlugin.descriptor()) { JavaPlugin() },
             BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
             BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) {
@@ -1002,6 +1006,10 @@ public class ProjectSession(
 
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
+
+    private val goServers: ProjectLanguageServers<GoRoots> by lazy {
+        goServers(projectPath, languageRegistry, projectPlugins.idleMillis)
+    }
 
     private val rustServers: ProjectLanguageServers<RustRoot> by lazy {
         rustServers(projectPath, languageRegistry, projectPlugins.idleMillis, processExecutor)
@@ -1448,6 +1456,11 @@ public class ProjectSession(
             val changed = File(event.path)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
+            }
+            if ((changed.name == "go.mod" || changed.name == "go.work") &&
+                "go" in languageRegistry.openDocuments.value.values
+            ) {
+                goServers.refresh()
             }
             if (changed.name == "Cargo.toml" && "rust" in languageRegistry.openDocuments.value.values) {
                 rustServers.refresh()
