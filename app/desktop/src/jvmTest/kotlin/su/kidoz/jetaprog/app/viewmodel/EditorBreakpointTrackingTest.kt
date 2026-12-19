@@ -110,6 +110,46 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun dependenciesFollowSourceMovesPersistAndRejectCyclesOrInvalidTriggers() =
+        withEditor { editor, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 2, true, false, null, null, true)
+            val trigger = debug.perform(add).breakpoints.single()
+            val child = add.copy(file = "Other.kt", triggerId = trigger.id)
+            val linked = debug.perform(child).breakpoints
+            val key = assertNotNull(linked.first().triggerKey)
+            assertEquals(key, linked.last().dependsOn)
+            assertEquals(
+                key,
+                debug
+                    .dotNetBreakpoints()
+                    .lines
+                    .last()
+                    .dependsOn,
+            )
+            val cycle = add.copy(create = false, triggerId = linked.last().id)
+            assertEquals(linked, debug.perform(cycle).breakpoints)
+            assertEquals(linked, debug.perform(cycle.copy(triggerId = trigger.id)).breakpoints)
+            assertEquals(linked, debug.perform(add.copy(create = false, temporary = true)).breakpoints)
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val saved = DebugPrefsStore(JvmFileSystem(), source.parent).load().breakpoints
+            assertEquals(linked.first().copy(line = 3), saved.last().trigger(saved))
+            val orphan = debug.perform(DebugIntent.RemoveBreakpoint(saved.first().id)).breakpoints.single()
+            assertEquals(key, orphan.dependsOn)
+            val recreated = debug.perform(add.copy(line = 3)).breakpoints
+            assertEquals(null, orphan.trigger(recreated))
+            val clear = child.copy(create = false, triggerId = null)
+            assertEquals(
+                null,
+                debug
+                    .perform(clear)
+                    .breakpoints
+                    .first()
+                    .dependsOn,
+            )
+        }
+
+    @Test
     fun breakpointGroupsPersistAcrossLineEditsAndRespectMuteAndTemporaryLifetime() =
         withEditor { editor, debug, source ->
             val add = DebugIntent.SetBreakpointProperties(source.path, 2, true, false, null, null, true, "  Checkout ")

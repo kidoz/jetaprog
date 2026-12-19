@@ -86,13 +86,13 @@ class DebugInspectionTest {
             val manager = BreakpointManager(client, listOf(temporary, permanent))
             manager.syncAllBreakpoints()
             val hit = StoppedEventBody(StoppedReason.BREAKPOINT, threadId = 1, hitBreakpointIds = listOf(108))
-            manager.consumeTemporary(hit.copy(reason = StoppedReason.STEP))
-            manager.consumeTemporary(hit.copy(reason = StoppedReason.PAUSE))
-            manager.consumeTemporary(hit.copy(reason = StoppedReason.EXCEPTION))
-            manager.consumeTemporary(hit.copy(hitBreakpointIds = listOf(109)))
+            manager.handleBreakpointStop(hit.copy(reason = StoppedReason.STEP))
+            manager.handleBreakpointStop(hit.copy(reason = StoppedReason.PAUSE))
+            manager.handleBreakpointStop(hit.copy(reason = StoppedReason.EXCEPTION))
+            manager.handleBreakpointStop(hit.copy(hitBreakpointIds = listOf(109)))
             assertEquals(listOf(listOf(8, 9)), requests)
-            manager.consumeTemporary(hit)
-            manager.consumeTemporary(hit)
+            manager.handleBreakpointStop(hit)
+            manager.handleBreakpointStop(hit)
             assertEquals(listOf(listOf(8, 9), listOf(9)), requests)
             assertTrue(manager.wasConsumed("once"))
             // A delayed editor update must not re-arm the old marker.
@@ -100,6 +100,40 @@ class DebugInspectionTest {
             assertEquals(listOf(9), requests.last())
             manager.addBreakpoint(file, 8, temporaryId = "another")
             assertEquals(listOf(9, 8), requests.last())
+        }
+
+    @Test
+    fun dependenciesArmOncePerSessionAcrossFilesAndRespectMuteAndSourceMoves() =
+        runTest {
+            val client = mockk<DapClient>()
+            every { client.adapterCapabilities } returns null
+            val requests = mutableListOf<List<Int>>()
+            coEvery { client.setBreakpoints(any(), any()) } coAnswers {
+                val lines = secondArg<List<DapSourceBreakpoint>>().map { it.line }
+                requests += lines
+                Result.success(lines.map { DapBreakpoint(id = it, verified = true, line = it) })
+            }
+            val start = UserBreakpoint("/Start.kt", 1, triggerKey = "a")
+            val next = UserBreakpoint("/Next.kt", 2, triggerKey = "b", dependsOn = "a")
+            val end = UserBreakpoint("/Next.kt", 3, dependsOn = "b")
+            val markers = listOf(start, next, end)
+            val manager = BreakpointManager(client, markers)
+            manager.syncAllBreakpoints()
+            val hit = StoppedEventBody(StoppedReason.BREAKPOINT, threadId = 1, hitBreakpointIds = listOf(1))
+            manager.handleBreakpointStop(hit.copy(reason = StoppedReason.STEP))
+            manager.handleBreakpointStop(hit.copy(hitBreakpointIds = listOf(2)))
+            assertEquals(listOf(listOf(1), emptyList()), requests)
+            manager.handleBreakpointStop(hit)
+            manager.handleBreakpointStop(hit)
+            assertEquals(listOf(listOf(1), emptyList(), listOf(2)), requests)
+            manager.setBreakpointEnabled(next.filePath, next.line, false)
+            assertTrue(requests.last().isEmpty())
+            manager.replaceFileBreakpoints(next.filePath, listOf(next.copy(line = 4), end))
+            assertEquals(listOf(4), requests.last())
+            manager.handleBreakpointStop(hit.copy(hitBreakpointIds = listOf(4)))
+            assertEquals(listOf(4, 3), requests.last())
+            BreakpointManager(client, markers).syncAllBreakpoints()
+            assertTrue(requests.last().isEmpty())
         }
 
     @Test
@@ -118,14 +152,14 @@ class DebugInspectionTest {
             var frame = DapStackFrame(1, "read", DapSource(path = "/other/Main.kt"), 10, 1)
             coEvery { client.stackTrace(2, levels = 1) } coAnswers { Result.success(listOf(frame)) }
             manager.syncAllBreakpoints()
-            manager.consumeTemporary(hit)
+            manager.handleBreakpointStop(hit)
             assertEquals(setOf(bp.id), manager.breakpoints.value.keys)
             manager.setBreakpointEnabled(file, 8, false)
             frame = frame.copy(source = DapSource(path = file))
-            manager.consumeTemporary(hit)
+            manager.handleBreakpointStop(hit)
             assertEquals(setOf(bp.id), manager.breakpoints.value.keys)
             manager.setBreakpointEnabled(file, 8, true)
-            manager.consumeTemporary(hit)
+            manager.handleBreakpointStop(hit)
             assertTrue(manager.breakpoints.value.isEmpty())
         }
 

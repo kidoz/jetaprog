@@ -235,6 +235,50 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun dependentBreakpointCreatedWhilePausedReceivesActivationFromItsSession() =
+        runTest {
+            val model = pausedModel()
+            try {
+                runCurrent()
+                val add = DebugIntent.SetBreakpointProperties("/A.kt", 2, true, false, null, null, true)
+                val trigger = model.perform(add).breakpoints.single()
+                val child = add.copy(file = "/B.kt", triggerId = trigger.id)
+                val linked = model.perform(child).breakpoints
+                val key = checkNotNull(linked.first().triggerKey)
+                val source = UserBreakpoint("/A.kt", 2, triggerKey = key)
+                val target = UserBreakpoint("/B.kt", 2, dependsOn = key)
+                val manager = session.breakpointManager
+                coVerify(exactly = 1) { manager.replaceFileBreakpoints("/B.kt", listOf(target)) }
+                coVerify(exactly = 1) { manager.editBreakpoints(listOf(source)) }
+                managed.value = mapOf(target.id to BreakpointState(target))
+                runCurrent()
+                assertFalse(
+                    model.state.value.breakpoints
+                        .last()
+                        .activated,
+                )
+                managed.value = mapOf(target.id to BreakpointState(target, verified = true, waiting = false))
+                runCurrent()
+                assertTrue(
+                    model.state.value.breakpoints
+                        .last()
+                        .activated,
+                )
+                val clear = child.copy(create = false, triggerId = null)
+                assertFalse(
+                    model
+                        .perform(clear)
+                        .breakpoints
+                        .last()
+                        .activated,
+                )
+                coVerify { manager.editBreakpoints(listOf(source, target.copy(dependsOn = null))) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun consumedTemporaryMarkerDisappearsWhileTheDebuggerRemainsPaused() =
         runTest {
             val model = pausedModel()

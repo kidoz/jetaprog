@@ -719,6 +719,8 @@ private fun MainScreenContent(
             breakpointFile?.let { path ->
                 EditorBreakpoints(
                     file = path,
+                    projectMarkers = debugState.breakpoints,
+                    onOpenLocation = openDebugLocation,
                     byLine = debugState.breakpoints.filter { it.file == path }.associateBy { it.line },
                     groups =
                         debugState.breakpoints

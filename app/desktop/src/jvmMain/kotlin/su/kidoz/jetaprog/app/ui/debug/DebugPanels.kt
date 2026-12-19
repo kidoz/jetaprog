@@ -473,7 +473,7 @@ private fun BreakpointsSection(
                     enable = { name, _, enabled -> dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled)) },
                 ) { bp ->
                     val mark = bp.mark(state.status != DebugStatus.TERMINATED, state.breakpointsMuted)
-                    BreakpointRow(bp, mark, dispatch, onOpenLocation)
+                    BreakpointRow(bp, mark, state.breakpoints, dispatch, onOpenLocation)
                 }
             }
         }
@@ -484,6 +484,7 @@ private fun BreakpointsSection(
 private fun BreakpointRow(
     bp: BreakpointView,
     mark: BreakpointMark,
+    markers: List<BreakpointView>,
     dispatch: (DebugIntent) -> Unit,
     onOpenLocation: ((SourceLocation) -> Unit)?,
 ) {
@@ -518,17 +519,31 @@ private fun BreakpointRow(
         }
         val navigate =
             if (onOpenLocation != null) {
-                Modifier.clickable { onOpenLocation(SourceLocation(bp.file, bp.line)) }
+                Modifier.focusOutline().clickable { onOpenLocation(bp.location) }
             } else {
                 Modifier
             }
-        Column(Modifier.weight(1f).then(navigate)) {
-            Text(bp.where, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1)
-            Text(
-                bp.description(mark),
-                color = if (mark == BreakpointMark.UNVERIFIED) colors.warning else colors.textSecondary,
-                fontSize = 11.sp,
-            )
+        val trigger = bp.trigger(markers)
+        Column(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxWidth().then(navigate)) {
+                Text(bp.where, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1)
+                Text(
+                    bp.description(mark, markers, showDependency = trigger == null || onOpenLocation == null),
+                    color = if (mark == BreakpointMark.UNVERIFIED) colors.warning else colors.textSecondary,
+                    fontSize = 11.sp,
+                )
+            }
+            if (onOpenLocation != null) {
+                if (trigger != null) {
+                    val suffix = if (trigger.enabled) "" else " (disabled)"
+                    BreakpointLink("Trigger · " + trigger.where + suffix, listOf(trigger), onOpenLocation)
+                }
+                val children = bp.dependents(markers)
+                if (children.isNotEmpty()) {
+                    val target = children.singleOrNull()?.where ?: "${children.size} breakpoints…"
+                    BreakpointLink("Activates · $target", children, onOpenLocation)
+                }
+            }
         }
     }
 }
@@ -1639,7 +1654,7 @@ internal fun BreakpointEditor(
                             label = bp.where,
                             modifier = Modifier.weight(1f),
                         )
-                        if (live || state.breakpointsMuted) {
+                        if (live || state.breakpointsMuted || bp.dependsOn != null) {
                             Text(
                                 mark.label,
                                 color = if (mark == BreakpointMark.VERIFIED) colors.success else colors.textMuted,
@@ -1650,6 +1665,7 @@ internal fun BreakpointEditor(
                             if (name != null) collapsed = collapsed - name
                         }
                     }
+                    bp.dependencyLabel(visible)?.let { Text(it, color = colors.textSecondary) }
                     if (bp.temporary) {
                         val removal = if (bp.hitCount == null) "Removed on first hit" else "Removed after pause"
                         Text("Temporary · $removal", color = colors.textSecondary, fontSize = 12.sp)

@@ -454,7 +454,7 @@ public class DebugSession(
                         } else {
                             null
                         }
-                    if (conditionError == null) breakpointManager.consumeTemporary(stopped)
+                    if (conditionError == null) breakpointManager.handleBreakpointStop(stopped)
                     breakpointManager.clearCursor()
                     // Adapters can reuse frame and variable IDs on consecutive stops.
                     clearInspection(DebugState.PAUSED)

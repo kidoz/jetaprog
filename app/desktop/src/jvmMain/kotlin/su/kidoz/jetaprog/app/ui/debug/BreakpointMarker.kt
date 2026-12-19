@@ -18,6 +18,7 @@ internal enum class BreakpointMark(
 ) {
     PREVIEW("Set"),
     ENABLED("Enabled"),
+    WAITING("Waiting"),
     VERIFIED("Verified"),
     UNVERIFIED("Unverified"),
     DISABLED("Disabled"),
@@ -31,6 +32,7 @@ internal fun BreakpointView.mark(
     when {
         !enabled -> BreakpointMark.DISABLED
         muted -> BreakpointMark.MUTED
+        dependsOn != null && (!live || !activated) -> BreakpointMark.WAITING
         !live -> BreakpointMark.ENABLED
         verified -> BreakpointMark.VERIFIED
         else -> BreakpointMark.UNVERIFIED
@@ -42,9 +44,20 @@ internal fun String.hitCountError(): String? {
     return "Enter a whole number from 1 to 2,147,483,647"
 }
 
-internal fun BreakpointView.description(mark: BreakpointMark): String =
+internal fun BreakpointView.dependencyLabel(markers: List<BreakpointView>): String? =
+    dependsOn?.let {
+        val trigger = trigger(markers) ?: return "Missing trigger"
+        "After " + trigger.where + if (trigger.enabled) "" else " (disabled)"
+    }
+
+internal fun BreakpointView.description(
+    mark: BreakpointMark,
+    markers: List<BreakpointView>,
+    showDependency: Boolean = true,
+): String =
     buildString {
         append(mark.label)
+        if (showDependency) dependencyLabel(markers)?.let { append(" · $it") }
         logMessage?.let { append(" logpoint · $it") }
         if (temporary) append(" temporary breakpoint")
         condition?.let { append(" if $it") }
@@ -99,6 +112,15 @@ internal fun BreakpointMarker(
                 if (mark == BreakpointMark.MUTED) {
                     val diagonal = Offset(radius, -radius)
                     drawLine(gray, center - diagonal, center + diagonal, width)
+                }
+            }
+
+            BreakpointMark.WAITING -> {
+                drawCircle(red, radius - width / 2, style = ring)
+                val half = radius / 3
+                for (direction in -1..1 step 2) {
+                    val bar = center + Offset(direction * half, 0f)
+                    drawLine(red, bar - Offset(0f, half), bar + Offset(0f, half), width / 2)
                 }
             }
 

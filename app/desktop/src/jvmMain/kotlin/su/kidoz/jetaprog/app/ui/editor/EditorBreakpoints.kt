@@ -56,6 +56,7 @@ import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
@@ -64,6 +65,8 @@ import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
+import su.kidoz.jetaprog.app.ui.debug.DependentBreakpointMenu
+import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.debug.description
 import su.kidoz.jetaprog.app.ui.debug.hitCountError
 import su.kidoz.jetaprog.app.ui.debug.mark
@@ -82,6 +85,8 @@ public class EditorBreakpoints(
     internal val canRunToCursor: Boolean = false,
     internal val cursorLine: Int? = null,
     internal val groups: List<String> = emptyList(),
+    internal val projectMarkers: List<BreakpointView> = byLine.values.toList(),
+    internal val onOpenLocation: ((SourceLocation) -> Unit)? = null,
     internal val showAll: () -> Unit,
 ) {
     internal val shortcutLabel = shortcut?.toDisplayString(DefaultKeymap.isMac)
@@ -118,7 +123,7 @@ internal fun BreakpointTarget(
             bp?.hitCount != null -> if (bp.enabled) "Disable hit count breakpoint" else "Enable hit count breakpoint"
             mark == BreakpointMark.DISABLED -> "Enable breakpoint"
             bp?.condition != null -> "Disable conditional breakpoint"
-            bp?.group != null -> "Disable breakpoint"
+            bp != null && (!bp.isPlain || bp.isTrigger(controls.projectMarkers)) -> "Disable breakpoint"
             else -> "Remove breakpoint"
         }
     val label = "$action on line $line"
@@ -126,7 +131,7 @@ internal fun BreakpointTarget(
     val status =
         listOfNotNull(
             "Run to Cursor target".takeIf { destination },
-            bp?.description(mark),
+            bp?.description(mark, controls.projectMarkers),
             bp?.group?.let { "Group $it" },
         ).joinToString(" · ").ifEmpty { null }
     val hint = listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
@@ -189,7 +194,7 @@ internal class BreakpointTooltipPosition(
     }
 }
 
-internal enum class MarkerEdit { PROPERTIES, CONDITION, LOGPOINT, HIT_COUNT }
+internal enum class MarkerEdit { PROPERTIES, CONDITION, LOGPOINT, HIT_COUNT, DEPENDENTS }
 
 @Composable
 internal fun BreakpointMenu(
@@ -201,6 +206,17 @@ internal fun BreakpointMenu(
     dismiss: () -> Unit,
 ) {
     val bp = controls.byLine[line]
+    val open = controls.onOpenLocation
+    val dependents = bp?.dependents(controls.projectMarkers).orEmpty()
+    val trigger = dependents.isNotEmpty()
+    if (editing == MarkerEdit.DEPENDENTS) {
+        if (open == null || !trigger) {
+            LaunchedEffect(Unit) { dismiss() }
+        } else {
+            DependentBreakpointMenu(dependents, offset, open, dismiss)
+        }
+        return
+    }
     val kind = if (bp?.logMessage != null) "Logpoint" else "Breakpoint"
     if (editing != null) {
         if (editing == MarkerEdit.LOGPOINT) {
@@ -246,7 +262,7 @@ internal fun BreakpointMenu(
                             else -> "Make Temporary"
                         }
                     val intent = DebugIntent.SetTemporaryBreakpoint(controls.file, line, bp?.temporary != true)
-                    add(IdeContextMenuItem(label, { controls.dispatch(intent) }))
+                    if (!trigger) add(IdeContextMenuItem(label, { controls.dispatch(intent) }))
                     val countLabel =
                         when {
                             bp == null -> "Add Hit Count Breakpoint…"
@@ -259,7 +275,9 @@ internal fun BreakpointMenu(
                     val label = if (bp == null) "Add Conditional Breakpoint…" else "Edit Condition…"
                     add(IdeContextMenuItem(label, { edit(MarkerEdit.CONDITION) }))
                 }
-                if (bp?.condition == null && bp?.temporary != true && bp?.hitCount == null) {
+                if (!trigger && bp?.dependsOn == null && bp?.condition == null && bp?.temporary != true &&
+                    bp?.hitCount == null
+                ) {
                     val label =
                         when {
                             bp == null -> "Add Logpoint…"
@@ -274,6 +292,28 @@ internal fun BreakpointMenu(
                             "Remove $kind",
                             { controls.dispatch(DebugIntent.RemoveBreakpoint(bp.id)) },
                             isDestructive = true,
+                        ),
+                    )
+                }
+                val parent = bp?.trigger(controls.projectMarkers)
+                if (open != null && parent != null) {
+                    add(
+                        IdeContextMenuItem(
+                            "Go to Trigger",
+                            { open(parent.location) },
+                            shortcut = parent.where,
+                            startsGroup = true,
+                        ),
+                    )
+                }
+                if (open != null && trigger) {
+                    val child = dependents.singleOrNull()
+                    add(
+                        IdeContextMenuItem(
+                            if (child == null) "Go to Dependent Breakpoint…" else "Go to Dependent Breakpoint",
+                            { if (child == null) edit(MarkerEdit.DEPENDENTS) else open(child.location) },
+                            shortcut = child?.where ?: dependents.size.toString(),
+                            startsGroup = parent == null,
                         ),
                     )
                 }
@@ -302,12 +342,19 @@ private fun BreakpointProperties(
     val marker = initial ?: BreakpointView(file, line, enabled = true, verified = false, condition = null)
     var enabled by remember(marker) { mutableStateOf(marker.enabled) }
     var temporary by remember(marker) { mutableStateOf(marker.temporary) }
+    val markers = controls.projectMarkers
+    val options = remember(marker, markers) { marker.triggerOptions(markers) }
+    var triggerId by remember(marker) {
+        mutableStateOf(marker.dependsOn?.let { marker.trigger(markers)?.id.orEmpty() })
+    }
+    val waiting = triggerId != null && (triggerId != marker.trigger(markers)?.id || current?.activated != true)
+    val missing = triggerId != null && options.none { it.id == triggerId }
     var group by remember(marker) { mutableStateOf(marker.group.orEmpty()) }
     var condition by remember(marker) { mutableStateOf(marker.condition.orEmpty()) }
     var count by remember(marker) { mutableStateOf(marker.hitCount?.toString().orEmpty()) }
     val error = count.hitCountError()
     val required = editing == MarkerEdit.HIT_COUNT && marker.hitCount == null
-    val valid = error == null && (!required || count.isNotBlank())
+    val valid = !missing && error == null && (!required || count.isNotBlank())
     val csharp = file.endsWith(".cs", ignoreCase = true)
     val focusCount = !csharp || editing == MarkerEdit.HIT_COUNT
     val focus = remember { FocusRequester() }
@@ -324,6 +371,7 @@ private fun BreakpointProperties(
                 hitCount = count.trim().toIntOrNull(),
                 create = initial == null,
                 group = group.trim().ifEmpty { null },
+                triggerId = triggerId,
             ),
         )
         dismiss()
@@ -345,7 +393,12 @@ private fun BreakpointProperties(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
                 BreakpointMarker(
-                    mark = if (enabled) BreakpointMark.ENABLED else BreakpointMark.DISABLED,
+                    mark =
+                        when {
+                            !enabled -> BreakpointMark.DISABLED
+                            waiting -> BreakpointMark.WAITING
+                            else -> BreakpointMark.ENABLED
+                        },
                     conditional = condition.isNotBlank(),
                     temporary = temporary,
                     counted = count.isNotBlank() && error == null,
@@ -387,8 +440,12 @@ private fun BreakpointProperties(
                         .then(if (focusCount) Modifier.focusRequester(focus) else Modifier),
             )
             BreakpointGroupField(group, { group = it }, controls.groups, input)
+            if (options.isNotEmpty() || marker.dependsOn != null || missing) {
+                TriggerField(options, triggerId) { triggerId = it }
+            }
             IntelliJCheckbox(
                 checked = temporary,
+                enabled = !marker.isTrigger(markers),
                 onCheckedChange = { temporary = it },
                 label = "Remove after first pause",
             )
@@ -397,6 +454,34 @@ private fun BreakpointProperties(
             MarkerButtons(dismiss, valid, ::apply)
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+@Composable
+private fun TriggerField(
+    options: List<BreakpointView>,
+    selected: String?,
+    change: (String?) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val labels =
+        remember(options) {
+            val counts = options.groupingBy { it.where }.eachCount()
+            options.associate { bp ->
+                val location = if (counts[bp.where] == 1) bp.where else bp.id
+                bp.id to if (bp.enabled) location else "$location (disabled)"
+            }
+        }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        Text("Activate after", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+        IntelliJDropdown(
+            selectedItem = selected,
+            items = listOf(null) + labels.keys,
+            onItemSelected = change,
+            accessibleLabel = "Activate after",
+            itemToString = { id -> if (id == null) "Immediately" else labels[id] ?: "Missing trigger" },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

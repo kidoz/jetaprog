@@ -37,6 +37,7 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
+import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.state.EditorState
@@ -198,6 +199,124 @@ class EditorBreakpointsUiTest {
             onNode(hasSetTextAction()).assertIsFocused()
             val expected = DebugIntent.SetBreakpointProperties(file, 3, true, true, "total > 250", 3, false)
             runOnIdle { assertEquals(expected, intents.single()) }
+        }
+
+    @Test
+    fun breakpointNavigationUsesCurrentLinksAndDisambiguatesMatchingFileNames() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val root = BreakpointView("/src/Cart.kt", 8, false, false, null, triggerKey = "a")
+            val middle = BreakpointView(file, 1, true, false, null, triggerKey = "b", dependsOn = "a")
+            val first = BreakpointView("/src/api/Item.kt", 12, true, false, null, dependsOn = "b")
+            val second = first.copy(file = "/src/ui/Item.kt")
+            val markers = mutableStateOf(listOf(root, middle, first, second))
+            val opened = mutableListOf<SourceLocation>()
+            setContent {
+                val controls =
+                    EditorBreakpoints(
+                        file,
+                        mapOf(1 to middle),
+                        true,
+                        false,
+                        null,
+                        intents::add,
+                        projectMarkers = markers.value,
+                        onOpenLocation = opened::add,
+                    ) {}
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(540.dp, 380.dp).testTag("breakpoint-navigation")) {
+                        CodeEditor(
+                            EditorState(content = "Charge(cart);"),
+                            onContentChange = { error("Unexpected edit") },
+                            debug = debug.copy(setOf(1), executionLine = null, breakpoints = controls),
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable breakpoint on line 1")
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithTag("breakpoint-navigation").saveUiArtifacts("breakpoint-navigation-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("breakpoint-navigation").saveUiArtifacts("breakpoint-navigation-light")
+            onNodeWithText("Go to Trigger").performClick()
+            runOnIdle { assertEquals(SourceLocation("/src/Cart.kt", 8), opened.single()) }
+            onNode(hasSetTextAction()).requestFocus().performKeyInput {
+                withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) }
+            }
+            val choose = onNodeWithText("Go to Dependent Breakpoint…")
+            choose.performClick()
+            val entry = onNodeWithText("api/Item.kt:12")
+            entry.performKeyInput { pressKey(Key.Escape) }
+            runOnIdle { assertEquals(1, opened.size) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            choose.performClick()
+            entry.performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.Enter)
+            }
+            runOnIdle {
+                assertEquals(SourceLocation("/src/ui/Item.kt", 12), opened.last())
+                markers.value = listOf(middle, first.copy(line = 17))
+            }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Go to Trigger").assertDoesNotExist()
+            onNodeWithText("Go to Dependent Breakpoint").performClick()
+            runOnIdle {
+                assertEquals(SourceLocation("/src/api/Item.kt", 17), opened.last())
+                assertEquals(3, opened.size)
+                assertTrue(intents.isEmpty())
+            }
+        }
+
+    @Test
+    fun dependentBreakpointPickerShowsWaitingStateAndCanClearOrChangeTheTrigger() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val bp = BreakpointView(file, 1, true, false, null, dependsOn = "start")
+            val start = BreakpointView("/src/Cart.kt", 8, true, true, null, triggerKey = "start")
+            val other = start.copy(line = 12, triggerKey = null)
+            val controls =
+                EditorBreakpoints(
+                    file,
+                    mapOf(1 to bp),
+                    true,
+                    false,
+                    null,
+                    intents::add,
+                    projectMarkers = listOf(bp, start, other),
+                ) {}
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(580.dp, 510.dp).testTag("dependent")) {
+                        CodeEditor(
+                            EditorState(content = "Charge(cart);"),
+                            onContentChange = { error("Unexpected edit") },
+                            debug = debug.copy(setOf(1), executionLine = null, breakpoints = controls),
+                        )
+                    }
+                }
+            }
+            val marker = onNodeWithContentDescription("Disable breakpoint on line 1")
+            assertEquals(
+                "Waiting · After Cart.kt:8",
+                marker.fetchSemanticsNode().config[SemanticsProperties.StateDescription],
+            )
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            onNodeWithContentDescription("Activate after, Cart.kt:8, collapsed").performClick()
+            onNodeWithText("Cart.kt:12").performClick()
+            onNodeWithTag("dependent").saveUiArtifacts("dependent-breakpoint-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("dependent").saveUiArtifacts("dependent-breakpoint-light")
+            onNodeWithText("Apply").performClick()
+            val expected = DebugIntent.SetBreakpointProperties(file, 1, true, false, null, null, false)
+            runOnIdle { assertEquals(expected.copy(triggerId = other.id), intents.single()) }
+            marker.performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithText("Breakpoint Properties…").performClick()
+            onNodeWithText("Cart.kt:8").performClick()
+            onNodeWithText("Immediately").performClick()
+            onNodeWithText("Apply").performClick()
+            runOnIdle { assertEquals(expected, intents.last()) }
         }
 
     @Test

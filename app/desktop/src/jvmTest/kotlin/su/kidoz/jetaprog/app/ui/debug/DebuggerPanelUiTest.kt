@@ -25,9 +25,11 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -1120,6 +1122,44 @@ class DebuggerPanelUiTest {
             onNodeWithText("Apply").performClick()
             val expected = DebugIntent.ApplyBreakpoints(listOf(log.copy(group = "Checkout")), emptySet())
             assertEquals(expected, commands.single())
+        }
+
+    @Test
+    fun breakpointLinksNavigateBothWaysWithoutTogglingOrResuming() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val root = BreakpointView("/src/Cart.kt", 8, true, true, null, triggerKey = "start")
+            val child = BreakpointView("/src/Charge.kt", 12, true, false, null, dependsOn = "start")
+            val state = mutableStateOf(paused.copy(breakpoints = listOf(root, child)))
+            val opened = mutableListOf<SourceLocation>()
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    DebugSidePanel(
+                        state.value,
+                        { error("Unexpected debug action $it") },
+                        Modifier.size(300.dp, 424.dp).testTag("breakpoint-links"),
+                        onOpenLocation = opened::add,
+                    )
+                }
+            }
+            onNodeWithTag("breakpoint-links").saveUiArtifacts("breakpoint-links-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithTag("breakpoint-links").saveUiArtifacts("breakpoint-links-light")
+            onNodeWithText("Activates · Charge.kt:12").performClick()
+            onNodeWithText("Trigger · Cart.kt:8").requestFocus().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Charge.kt:12").performClick()
+            runOnIdle {
+                assertEquals(listOf(child.location, root.location, child.location), opened)
+                state.value = paused.copy(breakpoints = listOf(root, child, child.copy(line = 19)))
+            }
+            onNodeWithText("Activates · 2 breakpoints…").performClick()
+            onNode(hasText("Charge.kt:19") and hasAnyAncestor(isPopup())).performClick()
+            runOnIdle {
+                assertEquals(SourceLocation("/src/Charge.kt", 19), opened.last())
+                state.value = paused.copy(breakpoints = listOf(child))
+            }
+            onNodeWithText("Waiting · Missing trigger").assertIsDisplayed()
+            onNodeWithText("Trigger · Cart.kt:8").assertDoesNotExist()
         }
 
     @Test

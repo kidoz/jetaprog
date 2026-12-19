@@ -151,6 +151,8 @@ public class DebugViewModel internal constructor(
                         logMessage = it.logMessage,
                         enabled = it.enabled && !breakpointsMuted,
                         temporaryId = it.temporaryId,
+                        triggerKey = it.triggerKey,
+                        dependsOn = it.dependsOn,
                     )
                 },
             exceptions = if (breakpointsMuted) emptySet() else dotNetExceptions,
@@ -352,7 +354,7 @@ public class DebugViewModel internal constructor(
                         addBreakpoint(intent.file, intent.line)
                     }
 
-                    !bp.enabled || !bp.isPlain -> {
+                    !bp.enabled || !bp.isPlain || bp.isTrigger(state.value.breakpoints) -> {
                         setBreakpointEnabled(bp.id, !bp.enabled)
                     }
 
@@ -402,7 +404,7 @@ public class DebugViewModel internal constructor(
                 if (intent.message.isBlank()) return
                 val current = state.value
                 val bp = current.breakpoints.firstOrNull { it.file == intent.file && it.line == intent.line }
-                if (bp?.hitCount != null) return
+                if (bp?.hitCount != null || bp?.dependsOn != null) return
                 if (bp == null) {
                     addBreakpoint(intent.file, intent.line, logMessage = intent.message)
                 } else {
@@ -473,7 +475,7 @@ public class DebugViewModel internal constructor(
                 exceptionError = null,
                 pausedException = null,
                 conditionError = null,
-                breakpoints = it.breakpoints.map { bp -> bp.copy(verified = false, message = null) },
+                breakpoints = it.breakpoints.map { bp -> bp.copy(verified = false, message = null, activated = false) },
                 threads = emptyList(),
                 selectedThreadId = null,
                 frames = emptyList(),
@@ -505,6 +507,8 @@ public class DebugViewModel internal constructor(
                     logMessage = bp.logMessage,
                     enabled = bp.enabled && !_state.value.breakpointsMuted,
                     temporaryId = bp.temporaryId,
+                    triggerKey = bp.triggerKey,
+                    dependsOn = bp.dependsOn,
                 )
             }
         }
@@ -541,7 +545,14 @@ public class DebugViewModel internal constructor(
                                             return@mapNotNull null
                                         }
                                         val value = managed[bp.id]
-                                        bp.copy(verified = value?.verified == true, message = value?.errorMessage)
+                                        val dependency = value?.userBreakpoint?.dependsOn
+                                        bp.copy(
+                                            verified = value?.verified == true,
+                                            message = value?.errorMessage,
+                                            activated =
+                                                value != null && !value.waiting &&
+                                                    dependency != null && dependency == bp.dependsOn,
+                                        )
                                     },
                             )
                         }
@@ -962,33 +973,46 @@ public class DebugViewModel internal constructor(
             } else {
                 bp?.condition
             }
+        if (intent.temporary && bp?.isTrigger(current.breakpoints) == true) return
+        val target = bp ?: BreakpointView(intent.file, intent.line, intent.enabled, false, condition)
+        val trigger =
+            intent.triggerId?.let { id ->
+                target.triggerOptions(current.breakpoints).singleOrNull { it.id == id } ?: return
+            }
+        val key = trigger?.let { it.triggerKey ?: UUID.randomUUID().toString() }
         val group = intent.group?.trim()?.ifEmpty { null }
         val token = if (intent.temporary) bp?.temporaryId ?: UUID.randomUUID().toString() else null
-        if (bp == null) {
-            addBreakpoint(
-                intent.file,
-                intent.line,
-                condition,
-                temporaryId = token,
-                hitCount = intent.hitCount,
+        val edit =
+            target.copy(
                 enabled = intent.enabled,
+                condition = condition,
+                hitCount = intent.hitCount,
+                temporaryId = token,
                 group = group,
+                dependsOn = key,
+                activated = key == target.dependsOn && target.activated,
             )
-        } else {
-            val edit =
-                bp.copy(
-                    enabled = intent.enabled,
-                    condition = condition,
-                    hitCount = intent.hitCount,
-                    temporaryId = token,
-                    group = group,
-                )
-            if (edit != bp) applyBreakpoints(DebugIntent.ApplyBreakpoints(listOf(edit), current.dotNetExceptions))
+        if (edit == bp) return
+        if (bp == null && trigger == null) return addBreakpoint(edit)
+        _state.update { state ->
+            val markers =
+                state.breakpoints.map {
+                    when (it.id) {
+                        trigger?.id -> it.copy(triggerKey = key)
+                        bp?.id -> edit
+                        else -> it
+                    }
+                }
+            state.copy(breakpoints = if (bp == null) markers + edit else markers)
         }
+        syncBreakpoints(if (bp == null) setOf(intent.file) else emptySet())
+        persist()
     }
 
     private suspend fun applyBreakpoints(intent: DebugIntent.ApplyBreakpoints) {
         if (intent.lines.any { it.hitCount != null && (it.hitCount <= 0 || it.logMessage != null) }) return
+        val markers = state.value.breakpoints
+        if (intent.lines.any { (it.temporary || it.logMessage != null) && it.isTrigger(markers) }) return
         val edits = intent.lines.associateBy { it.id }
         val removedFiles =
             state.value.breakpoints
@@ -1016,10 +1040,10 @@ public class DebugViewModel internal constructor(
         persist()
     }
 
-    private suspend fun syncBreakpoints(removedFiles: Set<String> = emptySet()) {
+    private suspend fun syncBreakpoints(replacedFiles: Set<String> = emptySet()) {
         val session = active ?: return
         // DAP replaces a whole file. Send its remaining markers once, even when the last one was removed.
-        for (file in removedFiles) {
+        for (file in replacedFiles) {
             val remaining =
                 state.value
                     .breakpointSettings()
@@ -1028,7 +1052,7 @@ public class DebugViewModel internal constructor(
             session.breakpointManager.replaceFileBreakpoints(file, remaining)
         }
         val settings = state.value.breakpointSettings()
-        session.breakpointManager.editBreakpoints(settings.lines.filterNot { it.filePath in removedFiles })
+        session.breakpointManager.editBreakpoints(settings.lines.filterNot { it.filePath in replacedFiles })
         session.setDotNetExceptions(settings.exceptions)
     }
 
@@ -1047,30 +1071,31 @@ public class DebugViewModel internal constructor(
         logMessage: String? = null,
         temporaryId: String? = null,
         hitCount: Int? = null,
-        enabled: Boolean = true,
-        group: String? = null,
-    ) {
-        val bp =
-            BreakpointView(
-                file,
-                line,
-                enabled,
-                false,
-                condition,
-                logMessage = logMessage,
-                temporaryId = temporaryId,
-                hitCount = hitCount,
-                group = group,
-            )
-        _state.update { it.copy(breakpoints = it.breakpoints + bp) }
-        active?.breakpointManager?.addBreakpoint(
+    ) = addBreakpoint(
+        BreakpointView(
             file,
             line,
+            true,
+            false,
             condition,
-            hitCondition = hitCount?.toString(),
             logMessage = logMessage,
-            enabled = enabled && !state.value.breakpointsMuted,
             temporaryId = temporaryId,
+            hitCount = hitCount,
+        ),
+    )
+
+    private suspend fun addBreakpoint(bp: BreakpointView) {
+        _state.update { it.copy(breakpoints = it.breakpoints + bp) }
+        active?.breakpointManager?.addBreakpoint(
+            bp.file,
+            bp.line,
+            bp.condition,
+            hitCondition = bp.hitCount?.toString(),
+            logMessage = bp.logMessage,
+            enabled = bp.enabled && !state.value.breakpointsMuted,
+            temporaryId = bp.temporaryId,
+            triggerKey = bp.triggerKey,
+            dependsOn = bp.dependsOn,
         )
         persist()
     }
@@ -1124,7 +1149,7 @@ public class DebugViewModel internal constructor(
     internal fun idleState(): DebugUiState {
         val current = state.value
         return DebugUiState(
-            breakpoints = current.breakpoints.map { it.copy(verified = false, message = null) },
+            breakpoints = current.breakpoints.map { it.copy(verified = false, message = null, activated = false) },
             breakpointsMuted = current.breakpointsMuted,
             dotNetExceptions = current.dotNetExceptions,
             watches = current.resetWatches(paused = false),

@@ -75,6 +75,30 @@ pause on every matching hit. The marker beside the filename previews your
 changes. Choose **Apply** or press **Enter** in a field to save them.
 **Cancel** or **Escape** discards the draft.
 
+#### Dependent breakpoints
+
+To pause in a loop only after a particular call, set a breakpoint on the
+call first. Open **Breakpoint Properties…** on the loop line, choose the
+call under **Activate after**, and select **Apply**. The trigger can be in
+another file. Only permanent breakpoints that pause execution can be triggers.
+
+A pause symbol in the gutter means **Waiting**. When the trigger stops
+execution, resume to use the dependent breakpoint. Its hit count starts
+then. It stays active for the rest of that session unless disabled, muted,
+or removed. Each new session starts with the breakpoint waiting again.
+
+To jump between related lines, right-click a gutter marker or press
+**Shift+Enter** on its line. Choose **Go to Trigger** or **Go to Dependent
+Breakpoint**. The debugger sidebar also links the lines under **Trigger**
+and **Activates**. If several breakpoints depend on the same trigger, use
+the arrow keys and **Enter** to choose one or **Escape** to cancel.
+Navigation leaves breakpoint settings and execution unchanged.
+
+Choose **Immediately** to clear the dependency. If you delete a trigger,
+choose a replacement or **Immediately** to resolve **Missing trigger**.
+Creating another breakpoint at the same location leaves the old link
+unresolved.
+
 #### Breakpoint groups
 
 In **Breakpoint Properties…**, type a **Group** name or pick an existing one.

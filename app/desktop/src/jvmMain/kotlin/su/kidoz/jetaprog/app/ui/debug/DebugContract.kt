@@ -137,13 +137,44 @@ public data class BreakpointView(
     val hitCount: Int? = null,
     /** Project-local group name. Null means this marker is ungrouped. */
     val group: String? = null,
+    /** Persistent identity assigned when first chosen as a trigger. */
+    val triggerKey: String? = null,
+    /** Identity of the required trigger, independent of file and line changes. */
+    val dependsOn: String? = null,
+    /** Whether the trigger has fired in the current debug session. */
+    val activated: Boolean = false,
 ) {
     /** Whether a breakpoint hit will remove this marker. */
     val temporary: Boolean get() = temporaryId != null
 
     internal val isPlain: Boolean get() =
         condition == null && logMessage == null && !temporary && hitCount == null &&
-            group == null
+            group == null && dependsOn == null
+
+    internal fun isTrigger(markers: List<BreakpointView>): Boolean =
+        triggerKey != null && markers.any { it.dependsOn == triggerKey }
+
+    internal val location: SourceLocation get() = SourceLocation(file, line)
+
+    internal fun dependents(markers: List<BreakpointView>): List<BreakpointView> =
+        if (triggerKey == null) emptyList() else markers.filter { it.dependsOn == triggerKey }
+
+    internal fun trigger(markers: List<BreakpointView>): BreakpointView? =
+        dependsOn?.let { key -> markers.singleOrNull { it.triggerKey == key } }
+
+    // Only permanent stops with a complete chain can trigger another marker.
+    internal fun triggerOptions(markers: List<BreakpointView>): List<BreakpointView> {
+        val byKey = markers.filter { it.triggerKey != null }.associateBy { it.triggerKey }
+        return markers.filter { candidate ->
+            var current = candidate
+            val visited = mutableSetOf(id)
+            while (visited.add(current.id) && current.logMessage == null && !current.temporary) {
+                val key = current.dependsOn ?: return@filter true
+                current = byKey[key] ?: return@filter false
+            }
+            false
+        }
+    }
 
     /** Stable id. */
     val id: String get() = "$file:$line"
@@ -408,6 +439,8 @@ public sealed interface DebugIntent {
         val create: Boolean,
         /** A blank or absent name leaves the marker ungrouped. */
         val group: String? = null,
+        /** Current source location of the chosen trigger. Null means immediate activation. */
+        val triggerId: String? = null,
     ) : DebugIntent
 
     /** Set the visit number on a line breakpoint. Null clears an existing count. */

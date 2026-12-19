@@ -38,9 +38,13 @@ class TemporaryBreakpointTest {
     @Test
     fun runToCursorPreservesCountsAndCancelsAtAnEarlierStop() = withLoop(counted = true, runToCursor = true)
 
+    @Test
+    fun dependentStopSkipsEarlyVisitsUntilTheTriggerHitsItsCount() = withLoop(counted = false, dependent = true)
+
     private fun withLoop(
         counted: Boolean,
         runToCursor: Boolean = false,
+        dependent: Boolean = false,
     ) = runBlocking<Unit> {
         val root = createTempDirectory("temporary-stop").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -61,7 +65,16 @@ class TemporaryBreakpointTest {
                         }
                     }
                     val client = DapClient(socket.getInputStream(), socket.getOutputStream(), scope)
-                    val markers = listOfNotNull(temporary, permanent, third)
+                    val markers =
+                        if (dependent) {
+                            listOf(
+                                UserBreakpoint(source.path, 6, hitCondition = "2", triggerKey = "counted"),
+                                UserBreakpoint(source.path, 5, temporaryId = "child", dependsOn = "counted"),
+                                permanent,
+                            )
+                        } else {
+                            listOfNotNull(temporary, permanent, third)
+                        }
                     val config =
                         RunConfiguration(
                             ConfigurationId.generate(),
@@ -135,7 +148,7 @@ class TemporaryBreakpointTest {
         assertTrue(client.launch(launch, session::startEventListener).isSuccess)
         assertEquals(6, session.selectedFrame.first { it != null }?.line)
         val manager = session.breakpointManager
-        assertTrue(manager.wasConsumed("first"))
+        assertEquals(markers.any { it.temporaryId == "first" }, manager.wasConsumed("first"))
         assertEquals(markers.filter { it.temporaryId != "first" }.map { it.id }.toSet(), manager.breakpoints.value.keys)
         if (runToCursor) {
             val file = markers.first().filePath

@@ -32,6 +32,10 @@ public data class UserBreakpoint(
     val enabled: Boolean = true,
     /** Unique lifetime of a temporary stop, retained when the source line moves. */
     val temporaryId: String? = null,
+    /** Stable identity when other markers use this stop as a trigger. */
+    val triggerKey: String? = null,
+    /** Trigger that must stop execution in this session before this marker is installed. */
+    val dependsOn: String? = null,
 ) {
     /**
      * Unique identifier for this breakpoint.
@@ -51,6 +55,8 @@ public data class BreakpointState(
     val verified: Boolean = false,
     /** Error message if the breakpoint could not be set. */
     val errorMessage: String? = null,
+    /** Whether the marker is withheld from the adapter until its trigger fires. */
+    val waiting: Boolean = userBreakpoint.dependsOn != null,
 )
 
 /**
@@ -94,15 +100,21 @@ public class BreakpointManager(
     /** True if this temporary marker has already stopped execution in this session. */
     public fun wasConsumed(temporaryId: String): Boolean = temporaryId in consumed.value
 
-    /** Disarm the matched requests before Resume can run, leaving the current stop intact. */
-    internal suspend fun consumeTemporary(stopped: StoppedEventBody) {
+    private val fired = MutableStateFlow(emptySet<String>())
+
+    private fun pending(bp: UserBreakpoint): BreakpointState =
+        BreakpointState(bp, waiting = bp.dependsOn != null && bp.dependsOn !in fired.value)
+
+    /** Consume temporary stops and install newly activated markers before Resume can run. */
+    internal suspend fun handleBreakpointStop(stopped: StoppedEventBody) {
         if (stopped.reason != StoppedReason.BREAKPOINT) return
+        val states = _breakpoints.value.values
+        if (states.none { it.waiting || it.userBreakpoint.temporaryId != null }) return
         val candidates =
-            _breakpoints.value.values.filter {
+            states.filter {
                 val bp = it.userBreakpoint
-                bp.enabled && bp.logMessage == null
+                !it.waiting && bp.enabled && bp.logMessage == null
             }
-        if (candidates.none { it.userBreakpoint.temporaryId != null }) return
         val ids = stopped.hitBreakpointIds
         val hits =
             if (!ids.isNullOrEmpty()) {
@@ -125,16 +137,21 @@ public class BreakpointManager(
                 listOf(hit)
             }
         val tokens = hits.mapNotNull { it.userBreakpoint.temporaryId }.toSet()
-        if (tokens.isEmpty()) return
+        val triggers = hits.mapNotNull { it.userBreakpoint.triggerKey }.toSet()
+        if (tokens.isEmpty() && triggers.isEmpty()) return
         consumed.update { it + tokens }
-        val removed =
+        fired.update { it + triggers }
+
+        fun activates(state: BreakpointState) = state.waiting && state.userBreakpoint.dependsOn in triggers
+        val previous =
             _breakpoints.getAndUpdate { current ->
-                current.filterValues { it.userBreakpoint.temporaryId !in tokens }
+                current
+                    .filterValues { it.userBreakpoint.temporaryId !in tokens }
+                    .mapValues { (_, state) -> if (activates(state)) state.copy(waiting = false) else state }
             }
-        removed.values
-            .map { it.userBreakpoint }
-            .filter { it.temporaryId in tokens }
-            .map { it.filePath }
+        previous.values
+            .filter { it.userBreakpoint.temporaryId in tokens || activates(it) }
+            .map { it.userBreakpoint.filePath }
             .distinct()
             .forEach { syncBreakpointsForFile(it) }
     }
@@ -161,7 +178,7 @@ public class BreakpointManager(
             val replacements =
                 lines.filterNot { it.temporaryId in consumed.value }.associate { bp ->
                     val same = current[bp.id]?.takeIf { it.userBreakpoint == bp }
-                    bp.id to (same ?: BreakpointState(bp))
+                    bp.id to (same ?: pending(bp))
                 }
             otherFiles + replacements
         }
@@ -170,29 +187,24 @@ public class BreakpointManager(
 
     /** Apply enabled flags and conditions, synchronizing each changed source file once. */
     public suspend fun editBreakpoints(edits: List<UserBreakpoint>) {
-        val existing = _breakpoints.value
-        val changed =
-            edits
-                .mapNotNull { edit ->
-                    val previous = existing[edit.id]?.userBreakpoint ?: return@mapNotNull null
-                    val updated =
-                        previous.copy(
-                            enabled = edit.enabled,
-                            condition = edit.condition,
-                            hitCondition = edit.hitCondition,
-                            logMessage = edit.logMessage,
-                            temporaryId = edit.temporaryId,
-                        )
-                    updated.takeIf { it != previous }
-                }.associateBy { it.id }
-        if (changed.isEmpty()) return
-        _breakpoints.update { current ->
-            current.mapValues { (id, state) ->
-                changed[id]?.let { BreakpointState(it) } ?: state
+        val changes = edits.associateBy { it.id }
+        val previous =
+            _breakpoints.getAndUpdate { current ->
+                current.mapValues { (id, state) ->
+                    val edit = changes[id] ?: return@mapValues state
+                    // Naming a trigger has no wire effect. Keep its verified adapter ID and hit count.
+                    if (state.userBreakpoint.copy(triggerKey = edit.triggerKey) == edit) {
+                        state.copy(userBreakpoint = edit)
+                    } else {
+                        pending(edit)
+                    }
+                }
             }
-        }
-        changed.values
-            .map { it.filePath }
+        edits
+            .filter { edit ->
+                val old = previous[edit.id]?.userBreakpoint ?: return@filter false
+                old.copy(triggerKey = edit.triggerKey) != edit
+            }.map { it.filePath }
             .distinct()
             .forEach { syncBreakpointsForFile(it) }
     }
@@ -207,6 +219,8 @@ public class BreakpointManager(
      * @param logMessage Optional log message (logpoint).
      * @param enabled Whether the adapter should initially stop at this location.
      * @param temporaryId Identity for removal on the first hit, or null for a permanent marker.
+     * @param triggerKey Identity used by dependent markers.
+     * @param dependsOn Required trigger, or null for immediate installation.
      * @return The created breakpoint.
      */
     public suspend fun addBreakpoint(
@@ -217,6 +231,8 @@ public class BreakpointManager(
         logMessage: String? = null,
         enabled: Boolean = true,
         temporaryId: String? = null,
+        triggerKey: String? = null,
+        dependsOn: String? = null,
     ): BreakpointState {
         val breakpoint =
             UserBreakpoint(
@@ -227,9 +243,11 @@ public class BreakpointManager(
                 logMessage = logMessage,
                 enabled = enabled,
                 temporaryId = temporaryId,
+                triggerKey = triggerKey,
+                dependsOn = dependsOn,
             )
 
-        val state = BreakpointState(userBreakpoint = breakpoint)
+        val state = pending(breakpoint)
         _breakpoints.update { current ->
             if (temporaryId in consumed.value) return state
             current + (breakpoint.id to state)
@@ -348,7 +366,7 @@ public class BreakpointManager(
         sourceLock.withLock { sendBreakpoints(filePath) }
 
     private suspend fun sendBreakpoints(filePath: String): Result<DapBreakpoint?> {
-        val enabled = getBreakpointsForFile(filePath).filter { it.userBreakpoint.enabled }
+        val enabled = getBreakpointsForFile(filePath).filter { it.userBreakpoint.enabled && !it.waiting }
         val capabilities = client.adapterCapabilities
         val unsupported = mutableMapOf<String, String>()
         val fileBreakpoints =
@@ -379,7 +397,7 @@ public class BreakpointManager(
             _breakpoints.update { current ->
                 current.mapValues { (id, state) ->
                     val reason = unsupported[id] ?: return@mapValues state
-                    BreakpointState(state.userBreakpoint, errorMessage = reason)
+                    state.copy(dapBreakpoint = null, verified = false, errorMessage = reason)
                 }
             }
         }
@@ -466,6 +484,7 @@ public class BreakpointManager(
             "changed", "new" -> {
                 _breakpoints.update { current ->
                     val existing = current[id]
+                    if (existing?.waiting == true) return@update current
                     if (existing != null) {
                         current + (
                             id to

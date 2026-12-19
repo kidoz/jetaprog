@@ -32,6 +32,8 @@ private data class BreakpointDto(
     val logMessage: String? = null,
     val hitCount: Int? = null,
     val group: String? = null,
+    val triggerKey: String? = null,
+    val dependsOn: String? = null,
 )
 
 @Serializable
@@ -81,6 +83,8 @@ public class DebugPrefsStore(
                         logMessage = it.logMessage,
                         hitCount = it.hitCount?.takeIf { count -> count > 0 },
                         group = it.group?.trim()?.ifEmpty { null },
+                        triggerKey = it.triggerKey,
+                        dependsOn = it.dependsOn,
                     )
                 },
             watches = dto.watches,
@@ -106,6 +110,8 @@ public class DebugPrefsStore(
                                 it.logMessage,
                                 it.hitCount,
                                 it.group,
+                                it.triggerKey,
+                                it.dependsOn,
                             )
                         },
                     watches = prefs.watches,
