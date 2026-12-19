@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,12 +59,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -153,6 +159,7 @@ private class FoldChoices(
         val plain = SpanStyle()
         List(groups.total) { groups.firstHit(it).foldPreview(diff, plain).text }
     }
+    val inspection = FoldInspection()
     private var filtered by mutableStateOf<List<Int>?>(null)
     var query by mutableStateOf("")
         private set
@@ -166,6 +173,8 @@ private class FoldChoices(
         query = value
         val rows =
             if (value.isEmpty()) null else previews.indices.filter { previews[it].contains(value, ignoreCase = true) }
+        inspection.clearHover()
+        if (rows?.isEmpty() == true && inspection.pinned) inspection.toggle()
         filtered = rows
         val current = groups.position?.minus(1) ?: 0
         cursor = rows?.indexOf(current)?.coerceAtLeast(0) ?: current
@@ -182,6 +191,16 @@ private fun FoldMenu(
 ) {
     val current = groups.position?.minus(1)
     val choices = remember(groups, diff) { FoldChoices(groups, diff) }
+    val inspection = choices.inspection
+    inspection.TrackHover()
+    val showing = if (inspection.pinned) choices[choices.cursor] else inspection.hovered
+    val hit = showing?.let(groups::firstHit)
+    val line =
+        remember(diff, hit) {
+            hit?.let { FoldLine(it.sourceLine(diff), it) }
+        }
+    val scroll = remember(line) { LazyListState(line?.initial ?: 0) }
+    val scope = rememberCoroutineScope()
     Popup(
         alignment = Alignment.TopEnd,
         offset = IntOffset(0, height),
@@ -191,6 +210,19 @@ private fun FoldMenu(
             if (event.type != KeyEventType.KeyDown) return@Popup false
             if (event.key == Key.Spacebar && choices.query.isNotEmpty()) return@Popup false
             val count = choices.size
+            if (event.key == Key.F1 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+                if (count > 0) inspection.toggle()
+                return@Popup true
+            }
+            if (showing != null && (event.key == Key.PageDown || event.key == Key.PageUp)) {
+                scope.launch { scroll.pageLine(if (event.key == Key.PageDown) 1 else -1) }
+                return@Popup true
+            }
+            if (event.key == Key.Escape && inspection.pinned) {
+                inspection.toggle()
+                return@Popup true
+            }
+            inspection.clearHover()
             when (event.key) {
                 Key.Tab, Key.Escape -> dismiss()
                 Key.DirectionDown -> if (count > 0) choices.cursor = (choices.cursor + 1).mod(count)
@@ -207,7 +239,6 @@ private fun FoldMenu(
             Modifier
                 .width(Dimensions.popupCompletionWidth.dp)
                 .popupChrome(Dimensions.cornerRadius.dp)
-                .heightIn(max = Dimensions.popupListMaxHeight.dp)
                 .padding(vertical = Spacing.xs.dp),
         ) {
             FoldFilterField(choices, groups.total)
@@ -221,11 +252,18 @@ private fun FoldMenu(
             } else {
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = choices.cursor)
                 LaunchedEffect(choices.query, choices.cursor) { list.revealSelection(choices.cursor) }
-                Box {
+                Box(Modifier.weight(1f, fill = false).heightIn(max = Dimensions.popupListMaxHeight.dp)) {
                     LazyColumn(state = list) {
                         items(choices.size) { position ->
                             val index = choices[position]
-                            FoldChoice(index, groups, diff, current == index, choices.cursor == position) {
+                            FoldChoice(
+                                index,
+                                groups,
+                                diff,
+                                current == index,
+                                choices.cursor == position,
+                                choices,
+                            ) {
                                 choose(index)
                             }
                         }
@@ -237,6 +275,9 @@ private fun FoldMenu(
                         )
                     }
                 }
+            }
+            if (showing != null && hit != null && line != null) {
+                FoldFullLine(showing, hit, diff, choices.query, line, scroll, inspection)
             }
         }
     }
@@ -250,10 +291,46 @@ private fun FoldFilterField(
     val focus = remember { FocusRequester() }
     val label = "Filter fold previews"
     LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FoldInput(choices, total, focus, label, Modifier.weight(1f))
+        val inspection = choices.inspection
+        val colors = LocalIntelliJColors.current
+        val enabled = choices.size > 0
+        val action = if (inspection.pinned) "Hide line" else "Full line"
+        Row(
+            Modifier
+                .focusOutline()
+                .semantics { contentDescription = "$action (F1)" }
+                .clickable(enabled = enabled, role = Role.Button) {
+                    inspection.toggle()
+                    focus.requestFocus()
+                }.padding(horizontal = Spacing.xs.dp, vertical = Spacing.sm.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val tint = if (enabled) colors.textPrimary else colors.textDisabled
+            Text(action, color = tint, style = MaterialTheme.typography.labelMedium)
+            Text("F1", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun FoldInput(
+    choices: FoldChoices,
+    total: Int,
+    focus: FocusRequester,
+    label: String,
+    modifier: Modifier,
+) {
     IntelliJTextField(
         value = choices.query,
         onValueChange = choices::filter,
-        modifier = Modifier.padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        modifier = modifier,
         inputModifier = Modifier.focusRequester(focus).semantics { contentDescription = label },
         placeholder = label,
         trailingContent = {
@@ -285,6 +362,7 @@ private fun FoldChoice(
     diff: DiskDiff,
     current: Boolean,
     selected: Boolean,
+    choices: FoldChoices,
     choose: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -302,10 +380,15 @@ private fun FoldChoice(
                 )
             groups.firstHit(index).foldPreview(diff, highlight)
         }
+    val source = groups.firstHit(index).sourceLine(diff)
+    var clipped by remember(preview, choices.query) { mutableStateOf(false) }
     PopupListRow(
         selected = selected,
         onClick = choose,
-        modifier = Modifier.semantics { if (current) stateDescription = "Current fold" },
+        modifier =
+            Modifier
+                .inspectOnHover(choices.inspection, index, clipped)
+                .semantics { if (current) stateDescription = "Current fold" },
         height = height.dp,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
@@ -325,27 +408,59 @@ private fun FoldChoice(
                     color = if (selected) colors.textPrimary else colors.textSecondary,
                 )
             }
-            Text(
-                preview,
-                fontFamily = JetaProgFonts.codeFont,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (selected) colors.textPrimary else colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            FoldPreviewText(preview, choices.query, if (selected) colors.textPrimary else colors.textSecondary) {
+                clipped = it || source.length > preview.length
+            }
         }
     }
 }
 
+@Composable
+private fun FoldPreviewText(
+    preview: AnnotatedString,
+    filter: String,
+    color: Color,
+    onClipped: (Boolean) -> Unit,
+) {
+    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetaProgFonts.codeFont)
+    BoxWithConstraints {
+        val content =
+            if (filter.isEmpty()) {
+                preview
+            } else {
+                val measure = rememberTextMeasurer()
+                val width = constraints.maxWidth
+                remember(preview, filter, style, measure, width) {
+                    preview.highlightFoldFilter(filter) {
+                        measure.measure(it, style, softWrap = false, maxLines = 1).size.width <= width
+                    }
+                }
+            }
+        Text(
+            content,
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = {
+                val width = it.multiParagraph.intrinsics.maxIntrinsicWidth
+                onClipped(content.text != preview.text || width > constraints.maxWidth)
+            },
+        )
+    }
+}
+
+private fun DiskHit.sourceLine(diff: DiskDiff): String = (if (disk) diff.disk else diff.editor)[row].text
+
 private const val PREVIEW_CONTEXT = 12
-private const val PREVIEW_LIMIT = 96
+internal const val PREVIEW_LIMIT = 96
 
 // Work on a small window around the original hit, even on a generated line with a very long prefix.
 internal fun DiskHit.foldPreview(
     diff: DiskDiff,
     highlight: SpanStyle,
 ): AnnotatedString {
-    val text = (if (disk) diff.disk else diff.editor)[row].text
+    val text = sourceLine(diff)
     var start = if (match.start > PREVIEW_CONTEXT * 2) match.start - PREVIEW_CONTEXT else 0
     var end = start + minOf(PREVIEW_LIMIT, text.length - start)
     if (text.getOrNull(start)?.isLowSurrogate() == true) start++
@@ -360,4 +475,48 @@ internal fun DiskHit.foldPreview(
         if (match.end < end) append(text.substring(match.end, end).trimEnd().replace('\t', ' '))
         if (end < text.length) append("…")
     }
+}
+
+// Underline the filter independently so overlapping text keeps the original Find colors.
+internal fun AnnotatedString.highlightFoldFilter(
+    filter: String,
+    fits: (AnnotatedString) -> Boolean,
+): AnnotatedString {
+    if (filter.isEmpty()) return this
+    val first = text.indexOf(filter, ignoreCase = true)
+    if (first < 0) return this
+    val marked =
+        buildAnnotatedString {
+            append(this@highlightFoldFilter)
+            val underline = SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline)
+            var start = first
+            while (start >= 0) {
+                addStyle(underline, start, start + filter.length)
+                start = text.indexOf(filter, start + filter.length, ignoreCase = true)
+            }
+        }
+    if (first == 0) return marked
+
+    // Reserve room for the trailing ellipsis that Text adds when the rest of the line overflows.
+    val ellipsis = AnnotatedString("…")
+
+    fun AnnotatedString.showsMatch(end: Int): Boolean =
+        fits(if (end == length) this else subSequence(0, end) + ellipsis)
+
+    if (marked.showsMatch(first + filter.length)) return marked
+
+    // Keep both matches if possible, trimming the intervening code before dropping the Find hit.
+    val find = spanStyles.single()
+    if (find.end < first) {
+        val anchor = marked.subSequence(find.start, find.end) + ellipsis
+        val start = maxOf(find.end + 1, first - PREVIEW_CONTEXT)
+        // Prefer a complete path segment over the tail of a directory name.
+        var context = (start until first - 1).firstOrNull { text[it] == '/' || text[it] == '\\' } ?: start
+        if (context < first && text[context].isLowSurrogate()) context++
+        val compact = anchor + marked.subSequence(context, length)
+        if (compact.showsMatch(anchor.length + first - context + filter.length)) return compact
+        val adjacent = anchor + marked.subSequence(first, length)
+        if (adjacent.showsMatch(anchor.length + filter.length)) return adjacent
+    }
+    return ellipsis + marked.subSequence(first, length)
 }

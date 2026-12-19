@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -41,6 +42,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.KeymapManager
@@ -947,5 +949,274 @@ class DiskFoldMarkerUiTest {
             filterPopup().saveUiArtifacts("marker-filter-cleared")
             field.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
             onNode(current).assertIsFocused()
+        }
+
+    private fun ComposeUiTest.previewLayout(fragment: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText(fragment, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        return layouts.single()
+    }
+
+    private fun TextLayoutResult.checkHighlights(
+        find: String,
+        filter: String,
+    ) {
+        val source = layoutInput.text
+        val background = source.spanStyles.single { it.item.background != Color.Unspecified }
+        assertTrue(source.text.substring(background.start, background.end) == find)
+        val underline = source.spanStyles.single { it.item.textDecoration == TextDecoration.Underline }
+        assertTrue(source.text.substring(underline.start, underline.end) == filter)
+        assertTrue(lineCount == 1)
+        assertTrue(underline.end <= getLineEnd(0, visibleEnd = true))
+        assertTrue(getBoundingBox(underline.end - 1).right <= size.width)
+    }
+
+    @Test
+    fun overlappingFilterKeepsFindVisibleOnSelectedAndUnselectedRows() =
+        runComposeUiTest {
+            showFive()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("HE.T")
+            filterPopup().saveUiArtifacts("marker-highlight-overlap")
+            previewLayout("cache.ttl.products").checkHighlights("cache", "he.t")
+            previewLayout("cache.timeout").checkHighlights("cache", "he.t")
+            field.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText("Fold 5").assertIsSelected()
+            previewLayout("cache.timeout").checkHighlights("cache", "he.t")
+            filterPopup().saveUiArtifacts("marker-highlight-wrap")
+            field.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("3 of 10 · Editor line\u00A017 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+        }
+
+    @Test
+    fun clearingAFilterRemovesOnlyTheUnderlineFromAPartialFold() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("expiry = 60")
+            filterPopup().saveUiArtifacts("marker-highlight-light")
+            previewLayout("cacheExpiry").checkHighlights("cache", "Expiry = 60")
+            onNodeWithContentDescription("Clear fold filter").performClick()
+            val restored = previewLayout("cacheExpiry").layoutInput.text
+            val find = restored.spanStyles.single()
+            assertTrue(find.item.textDecoration == null)
+            assertTrue(find.item.background != Color.Unspecified)
+            onNodeWithText("Fold 2").assertIsSelected()
+            filterPopup().saveUiArtifacts("marker-highlight-clear")
+            field.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+        }
+
+    @Test
+    fun filteringBeyondTheVisibleEndBringsTheWholeMatchIntoViewAndRestoresTheLine() =
+        runComposeUiTest {
+            val setting = "cache.endpoint = https://api.example.test/catalog/inventory/products/RefreshPolicy?region=eu"
+            val lines =
+                List(25) {
+                    when (it) {
+                        2 -> "cache.ttl = 30"
+                        20 -> setting
+                        else -> "retry.ms.$it = 100"
+                    }
+                }
+            val local = lines.joinToString("\n")
+            val disk = local.replace("retry.ms.11 = 100", "retry.ms.11 = 200")
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DiskComparison("Retry.properties", local, disk, false, {}, {})
+                }
+            }
+            onNodeWithText("Collapse unchanged lines").performClick()
+            onNodeWithText("Find").performClick()
+            onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+            nextFold().performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            val original = previewLayout("RefreshPolicy")
+            assertTrue(original.layoutInput.text.text == setting)
+            filterPopup().saveUiArtifacts("marker-highlight-before")
+            field.performTextInput("refreshpolicy")
+            filterPopup().saveUiArtifacts("marker-highlight-distant")
+            val filtered = previewLayout("RefreshPolicy")
+            filtered.checkHighlights("cache", "RefreshPolicy")
+            val excerpt = filtered.layoutInput.text.text
+            assertTrue(excerpt.startsWith("cache…/products/RefreshPolicy"))
+            assertTrue(excerpt.length < setting.length)
+            onNodeWithContentDescription("Clear fold filter").performClick()
+            assertTrue(original.layoutInput.text == previewLayout("RefreshPolicy").layoutInput.text)
+            field.performTextInput("endpoint")
+            previewLayout("cache.endpoint").checkHighlights("cache", "endpoint")
+            filterPopup().saveUiArtifacts("marker-highlight-near")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("highlight-return")
+        }
+
+    private val firstEndpoint =
+        "cache.products = https://api.example.test/catalog/inventory/products/RefreshPolicy?region=eu"
+    private val secondEndpoint =
+        "cache.accounts = https://api.example.test/identity/sessions/users/SessionPolicy?region=us&retry=3&timeout=250"
+
+    private fun ComposeUiTest.openEndpoints(second: String = secondEndpoint) {
+        val lines =
+            List(25) {
+                when (it) {
+                    2 -> firstEndpoint
+                    20 -> second
+                    else -> "retry.ms.$it = 100"
+                }
+            }
+        val local = lines.joinToString("\n")
+        val disk = local.replace("retry.ms.11 = 100", "retry.ms.11 = 200")
+        setContent {
+            JetaProgTheme(darkTheme = true) {
+                DiskComparison("Retry.properties", local, disk, false, {}, {})
+            }
+        }
+        onNodeWithText("Collapse unchanged lines").performClick()
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in both panes").performTextInput("cache")
+        nextFold().performClick()
+        openPicker()
+    }
+
+    private fun ComposeUiTest.fullLine(fold: Int) = onNodeWithContentDescription("Full line for fold $fold")
+
+    @Test
+    fun inspectingFilteredLinesFollowsTheCursorAndEscapeRestoresThePicker() =
+        runComposeUiTest {
+            openEndpoints()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("policy")
+            filterPopup().saveUiArtifacts("marker-line-filtered")
+            field.performKeyInput { pressKey(Key.F1) }
+            filterPopup().saveUiArtifacts("marker-line-key")
+            fullLine(2).assertIsDisplayed()
+            onNodeWithText(secondEndpoint).assertIsDisplayed()
+            field.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            fullLine(1).assertIsDisplayed()
+            fullLine(2).assertDoesNotExist()
+            onNodeWithText(firstEndpoint).assertIsDisplayed()
+            onNodeWithText("Fold 1").assertIsSelected()
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-line-browse")
+            field.performKeyInput { pressKey(Key.Escape) }
+            fullLine(1).assertDoesNotExist()
+            field.assertIsFocused().assert(hasText("policy"))
+            onNodeWithText("Fold 1").assertIsSelected()
+            filterPopup().saveUiArtifacts("marker-line-dismiss")
+            field.performKeyInput { pressKey(Key.Escape) }
+            field.assertDoesNotExist()
+            onNodeWithContentDescription("Find in both panes").assert(hasText("cache"))
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("line-return")
+        }
+
+    @Test
+    fun hoveringATruncatedRowInspectsItWithoutMovingTheKeyboardSelection() =
+        runComposeUiTest {
+            openEndpoints()
+            val field = previewFilter().assertIsFocused()
+            onNodeWithText("Fold 1").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(100)
+            fullLine(1).assertDoesNotExist()
+            mainClock.advanceTimeBy(500)
+            filterPopup().saveUiArtifacts("marker-line-hover")
+            fullLine(1).assertIsDisplayed().performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(1).assertIsDisplayed()
+            onNodeWithText("Fold 2").assertIsSelected()
+            field.assertIsFocused().performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(1).assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-line-leave")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+        }
+
+    @Test
+    fun inspectingAPartialFoldShowsTheFirstRemainingHitAndKeepsTheDiskSelection() =
+        runComposeUiTest {
+            show(lower = true)
+            onAllNodesWithText("Show first 5")[1].performClick()
+            openPicker()
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("expiry")
+            onNodeWithText("Fold 2").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            fullLine(2).assertDoesNotExist()
+            field.performKeyInput { pressKey(Key.F1) }
+            filterPopup().saveUiArtifacts("marker-line-light")
+            fullLine(2).assertIsDisplayed()
+            onNodeWithText("Fold 2 · Line 21").assertIsDisplayed()
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            field.assertIsFocused().performKeyInput { pressKey(Key.F1) }
+            fullLine(2).assertDoesNotExist()
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("8 of 8 · Disk line\u00A022 · Folded").assertIsDisplayed()
+            onNodeWithText("Reset section").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+            capture("line-partial")
+        }
+
+    @Test
+    fun fullLineButtonKeepsFocusAndAnEmptyFilterCannotOpenStaleCode() =
+        runComposeUiTest {
+            openEndpoints()
+            val field = previewFilter().assertIsFocused()
+            onNodeWithContentDescription("Full line (F1)").performMouseInput { click() }
+            fullLine(2).assertIsDisplayed()
+            field.assertIsFocused().performTextInput("refresh")
+            fullLine(1).assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-line-refilter")
+            field.performTextInput("z")
+            onNodeWithText("No matching previews").assertIsDisplayed()
+            field.performKeyInput { pressKey(Key.F1) }
+            fullLine(1).assertDoesNotExist()
+            filterPopup().saveUiArtifacts("marker-line-empty")
+            field.performKeyInput { pressKey(Key.Backspace) }
+            fullLine(1).assertDoesNotExist()
+            onNodeWithText("Fold 1").assertIsSelected()
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("1 of 4 · Editor line\u00A03 · Folded").assertIsDisplayed()
+            onNode(current).assertIsFocused()
+        }
+
+    @Test
+    fun pagingThroughAGeneratedLineKeepsTheFilterAndFoldInPlace() =
+        runComposeUiTest {
+            val line = "start " + "section.".repeat(80) + "cache.lookup " + "fallback ".repeat(80) + "end-of-line"
+            openEndpoints(line)
+            val field = previewFilter().assertIsFocused()
+            field.performTextInput("lookup")
+            field.performKeyInput { pressKey(Key.F1) }
+            fullLine(2).assertIsDisplayed()
+            onNodeWithText("PgUp / PgDn").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-line-long")
+            repeat(6) {
+                field.performKeyInput { pressKey(Key.PageDown) }
+                waitForIdle()
+            }
+            onNodeWithText("end-of-line", substring = true).assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-line-end")
+            repeat(10) {
+                field.performKeyInput { pressKey(Key.PageUp) }
+                waitForIdle()
+            }
+            onNodeWithText("start ", substring = true).assertIsDisplayed()
+            field.assertIsFocused().assert(hasText("lookup"))
+            onNodeWithText("Fold 2").assertIsSelected()
+            onNodeWithText("3 of 4 · Editor line\u00A021 · Folded").assertIsDisplayed()
+            filterPopup().saveUiArtifacts("marker-line-start")
         }
 }

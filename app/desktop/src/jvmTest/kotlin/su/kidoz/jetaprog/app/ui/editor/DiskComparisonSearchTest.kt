@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import su.kidoz.jetaprog.editor.search.FindMatcher
 import su.kidoz.jetaprog.editor.search.FindOptions
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
@@ -287,5 +288,71 @@ class DiskComparisonSearchTest {
         val clipped = longHit.foldPreview(diff, SpanStyle())
         assertTrue(clipped.text.endsWith("…"))
         assertEquals(clipped.text.lastIndex, clipped.spanStyles.single().end)
+    }
+
+    @Test
+    fun highlightsRepeatedLiteralFilterHitsWithoutChangingTheSourceOrFindSpan() {
+        val text = "Cache.key = cache.Key + cacheXkey"
+        val diff = compareDiskText(text, text)
+        val hit = findDiskMatches(diff, TextSearchQuery("cache")).first()
+        val preview = hit.foldPreview(diff, SpanStyle())
+        val filtered = preview.highlightFoldFilter("HE.K") { true }
+        assertEquals(text, filtered.text)
+        assertEquals(preview.spanStyles.single(), filtered.spanStyles.first())
+        val marks = filtered.spanStyles.filter { it.item.textDecoration == TextDecoration.Underline }
+        assertEquals(listOf("he.k", "he.K"), marks.map { text.substring(it.start, it.end) })
+        assertEquals(preview, preview.highlightFoldFilter("") { error("Unexpected measurement") })
+        assertEquals(preview, preview.highlightFoldFilter("missing") { error("Unexpected measurement") })
+    }
+
+    @Test
+    fun narrowPreviewKeepsBothMatchesWhenPossibleAndPrioritizesFilterWhenNecessary() {
+        val text = "cache." + "😀".repeat(25) + " RefreshPolicy = 60"
+        val diff = compareDiskText(text, text)
+        val hit = findDiskMatches(diff, TextSearchQuery("cache")).first()
+        val preview = hit.foldPreview(diff, SpanStyle())
+        val wide = preview.highlightFoldFilter("refresh") { it.length <= 35 }
+        assertTrue(wide.text.startsWith("cache…"))
+        assertEquals(wide.text, wide.text.encodeToByteArray().decodeToString())
+        val compact = preview.highlightFoldFilter("refresh") { it.length <= 14 }
+        assertEquals("cache…RefreshPolicy = 60", compact.text)
+        val narrow = preview.highlightFoldFilter("refresh") { it.length <= 9 }
+        assertEquals("…RefreshPolicy = 60", narrow.text)
+        val mark = narrow.spanStyles.single()
+        assertEquals("Refresh", narrow.text.substring(mark.start, mark.end))
+        assertEquals(TextDecoration.Underline, mark.item.textDecoration)
+    }
+
+    @Test
+    fun fullLineChunksKeepEveryCharacterAndDoNotSplitSurrogatePairs() {
+        val text = "😀".repeat(421) + " CacheKey = " + "😀".repeat(573)
+        val diff = compareDiskText(text, text)
+        val hit = findDiskMatches(diff, TextSearchQuery("cache")).first()
+        val line = FoldLine(text, hit)
+        val chunks = List(line.count) { line.chunk(it, SpanStyle(), "key") }
+        assertEquals(text, chunks.joinToString("") { it.text })
+        for (chunk in chunks) {
+            assertEquals(chunk.text, chunk.text.encodeToByteArray().decodeToString())
+        }
+        val focused = chunks[line.initial]
+        val marks = focused.spanStyles.map { focused.text.substring(it.start, it.end) }
+        assertEquals(listOf("Cache", "Key"), marks)
+        assertTrue(line.initial in 1 until line.count - 1)
+    }
+
+    @Test
+    fun fullLineKeepsIndentationTrailingSpaceAndFindAcrossChunkBoundaries() {
+        val text = "\t  " + "x".repeat(1100) + "  "
+        val diff = compareDiskText(text, text)
+        val hit = findDiskMatches(diff, TextSearchQuery("x".repeat(1100))).first()
+        val line = FoldLine(text, hit)
+        val pieces = List(line.count) { line.chunk(it, SpanStyle(), "") }
+        assertEquals(text, pieces.joinToString("") { it.text })
+        val marked =
+            pieces.joinToString("") {
+                val span = it.spanStyles.single()
+                it.text.substring(span.start, span.end)
+            }
+        assertEquals("x".repeat(1100), marked)
     }
 }
