@@ -231,7 +231,7 @@ public class DebugViewModel internal constructor(
             }
 
             is DebugIntent.AddWatch -> {
-                saveWatch(intent.expr)
+                saveWatch(intent.expr, initiallyEnabled = intent.enabled)
             }
 
             is DebugIntent.EditWatch -> {
@@ -520,12 +520,13 @@ public class DebugViewModel internal constructor(
     private suspend fun saveWatch(
         expr: String,
         replaceId: String? = null,
+        initiallyEnabled: Boolean = true,
     ) {
         val trimmed = expr.trim()
         val snapshot = state.value
         if (trimmed.isEmpty() || snapshot.watches.any { it.expr == trimmed }) return
         val previous = replaceId?.let { id -> snapshot.watches.firstOrNull { it.id == id } ?: return }
-        val enabled = previous?.enabled ?: true
+        val enabled = previous?.enabled ?: initiallyEnabled
         if (replaceId != null) watchTrees.remove(replaceId)
         // Saving an evaluated expression must not run a method or getter a second time.
         val evaluation =

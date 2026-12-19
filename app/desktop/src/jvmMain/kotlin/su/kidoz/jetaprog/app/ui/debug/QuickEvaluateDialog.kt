@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.debug
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,16 +92,28 @@ internal fun QuickEvaluateContent(
             QuickEvaluateResult(evaluation, dispatch)
         }
         HorizontalDivider(color = colors.border)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
             val watched = expression in watchedExpressions
+            val canAdd = ready && !watched
             IntelliJButton(
                 if (watched) "In Watches" else "Add to Watches",
                 { dispatch(DebugIntent.AddWatch(expression)) },
-                enabled = ready && !watched,
+                enabled = canAdd,
+            )
+            IntelliJButton(
+                "Add as Disabled Watch",
+                { dispatch(DebugIntent.AddWatch(expression, enabled = false)) },
+                enabled = canAdd,
             )
             Spacer(Modifier.weight(1f))
-            IntelliJButton("Close", { dispatch(DebugIntent.CloseQuickEvaluate) })
-            IntelliJButton("Evaluate", evaluate, style = ButtonStyle.PRIMARY, enabled = ready)
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                IntelliJButton("Close", { dispatch(DebugIntent.CloseQuickEvaluate) })
+                IntelliJButton("Evaluate", evaluate, style = ButtonStyle.PRIMARY, enabled = ready)
+            }
         }
     }
 }

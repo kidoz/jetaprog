@@ -272,9 +272,10 @@ public sealed interface DebugIntent {
     /** Close Quick Evaluate and discard any pending reply. */
     public data object CloseQuickEvaluate : DebugIntent
 
-    /** Add a watch expression. */
+    /** Save [expr] with automatic evaluation controlled by [enabled] from the first frame. */
     public data class AddWatch(
         val expr: String,
+        val enabled: Boolean = true,
     ) : DebugIntent
 
     /** Replace a saved expression in place, keeping the order of the other watches. */

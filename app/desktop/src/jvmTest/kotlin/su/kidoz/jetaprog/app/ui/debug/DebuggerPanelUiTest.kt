@@ -112,6 +112,7 @@ class DebuggerPanelUiTest {
             state.value = state.value.copy(quickEvaluation = opened.copy(loading = true))
             onNodeWithText("Evaluate").assertIsNotEnabled()
             onNodeWithText("Add to Watches").assertIsNotEnabled()
+            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
             state.value = state.value.copy(quickEvaluation = opened.copy(result = "42", type = "int"))
             onNodeWithText("Result · int").assertIsDisplayed()
             onNodeWithText("42").assertIsDisplayed()
@@ -121,11 +122,13 @@ class DebuggerPanelUiTest {
             val watch = WatchView("count + 1", "count + 1", "42", false)
             state.value = state.value.copy(watches = listOf(watch))
             onNodeWithText("In Watches").assertIsNotEnabled()
+            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
             onNodeWithText("42").assertIsDisplayed()
             dark.value = false
             val field = onNodeWithContentDescription("C# expression")
             field.performTextReplacement("  ")
             onNodeWithText("Add to Watches").assertIsNotEnabled()
+            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
             field.performTextReplacement("  count + 2  ")
             onNodeWithText("Add to Watches").performClick()
             assertEquals(DebugIntent.AddWatch("count + 2"), commands.last())
@@ -138,6 +141,40 @@ class DebuggerPanelUiTest {
             onNodeWithTag("evaluation").saveUiArtifacts("quick-evaluate-light")
             onNodeWithText("Close").performClick()
             assertEquals(DebugIntent.CloseQuickEvaluate, commands.last())
+        }
+
+    @Test
+    fun quickEvaluateCanSaveADisabledWatchBeforeOrAfterEvaluationWithoutRunningIt() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val watched = mutableStateOf(emptySet<String>())
+            val result = QuickEvaluation("data.Next", result = "1", type = "int")
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(
+                        Modifier
+                            .width(Dimensions.dialogNewProjectWidth.dp)
+                            .background(LocalIntelliJColors.current.toolWindowBackground)
+                            .testTag("saveDisabled"),
+                    ) {
+                        QuickEvaluateContent(result, commands::add, watched.value)
+                    }
+                }
+            }
+            val save = onNodeWithText("Add as Disabled Watch")
+            onNodeWithTag("saveDisabled").saveUiArtifacts("quick-evaluate-wide")
+            save.assertIsDisplayed().performClick()
+            assertEquals(DebugIntent.AddWatch("data.Next", enabled = false), commands.single())
+            watched.value = setOf("data.Next")
+            save.assertIsNotEnabled()
+            onNodeWithText("In Watches").assertIsNotEnabled()
+            onNodeWithText("1").assertIsDisplayed()
+            onNodeWithText("Evaluate").assertIsEnabled()
+            onNodeWithContentDescription("C# expression").performTextReplacement("  expensive()  ")
+            onNodeWithText("1").assertDoesNotExist()
+            save.assertIsEnabled().requestFocus().performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.AddWatch("expensive()", enabled = false), commands.last())
+            assertEquals(2, commands.size)
         }
 
     @Test

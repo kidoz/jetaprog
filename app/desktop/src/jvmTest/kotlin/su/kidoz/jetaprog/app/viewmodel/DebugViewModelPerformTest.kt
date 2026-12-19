@@ -459,6 +459,36 @@ class DebugViewModelPerformTest {
         }
 
     @Test
+    fun addingDisabledWatchesWhilePausedSkipsEvaluationAndIgnoresCachedResults() =
+        runTest {
+            val model = evaluationModel()
+            coEvery { session.evaluateWatch("expensive()", 2) } returns Result.success(EvaluateResponseBody("42"))
+            try {
+                runCurrent()
+                model.perform(DebugIntent.OpenQuickEvaluate("data"))
+                val quick = model.perform(DebugIntent.EvaluateExpression("data")).quickEvaluation
+                assertEquals("{Sample}", quick?.result)
+                model.perform(DebugIntent.AddWatch("data", enabled = false))
+                val saved = model.perform(DebugIntent.AddWatch("  expensive()  ", enabled = false))
+                assertEquals(listOf("data", "expensive()"), saved.watches.map { it.expr })
+                assertTrue(saved.watches.all { !it.enabled && it.evaluation == WatchEvaluation.IDLE })
+                assertTrue(saved.watches.all { it.value == "—" && it.variables.isEmpty() })
+                assertEquals(quick, saved.quickEvaluation)
+                assertEquals(saved.watches, model.perform(DebugIntent.AddWatch("expensive()")).watches)
+                frame.value = caller
+                runCurrent()
+                assertEquals(saved.watches, model.state.value.watches)
+                coVerify(exactly = 0) { session.evaluateWatch(any(), any()) }
+                val refreshed = model.perform(DebugIntent.RefreshWatch("expensive()")).watches.last()
+                assertEquals("42", refreshed.value)
+                assertFalse(refreshed.enabled)
+                coVerify(exactly = 1) { session.evaluateWatch("expensive()", 2) }
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun disabledWatchSkipsEditsAndFrameChangesUntilEnabledOnce() =
         runTest {
             every { session.isDotNet } returns true

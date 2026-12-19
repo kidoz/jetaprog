@@ -101,13 +101,15 @@ class DotNetBreakpointTest {
                 model.perform(DebugIntent.SetWatchEnabled("index", false))
                 model.perform(DebugIntent.EditWatch("index", "offset"))
                 model.perform(DebugIntent.MoveWatch("offset", "data"))
+                model.perform(DebugIntent.AddWatch("data.Next", enabled = false))
                 val reopened = DebugViewModel(service, root.path, files)
                 try {
                     val state = withTimeout(5_000) { reopened.state.first { it.watches.isNotEmpty() } }
-                    assertEquals(listOf("offset", "data", "count"), state.watches.map { it.expr })
-                    assertEquals(listOf(false, true, true), state.watches.map { it.enabled })
+                    assertEquals(listOf("offset", "data", "count", "data.Next"), state.watches.map { it.expr })
+                    assertEquals(listOf(false, true, true, false), state.watches.map { it.enabled })
                     val store = DebugPrefsStore(files, root.path)
-                    assertEquals(setOf("offset"), store.load().disabledWatches)
+                    assertEquals(setOf("offset", "data.Next"), store.load().disabledWatches)
+                    reopened.perform(DebugIntent.RemoveWatch("data.Next"))
                     reopened.perform(DebugIntent.SetWatchEnabled("offset", true))
                     assertTrue(store.load().disabledWatches.isEmpty())
                 } finally {
@@ -204,6 +206,8 @@ class DotNetBreakpointTest {
                 try { task.Wait(); } catch (AggregateException) {}
                 try { throw new Exception("cleared"); } catch (Exception) {}
                 class Sample {
+                    private int reads;
+                    public int Next => ++reads;
                     public int[] Values { get; } = [20, 22];
                     public System.Collections.Generic.List<int> Numbers { get; } = [1, 2];
                 }
@@ -228,6 +232,14 @@ class DotNetBreakpointTest {
                 val first = model.state.first { it.stoppedAt == line && "i" in it.variableValues }
                 assertEquals("2", first.variableValues["i"])
                 assertTrue(first.variableTypes["i"].orEmpty().isNotBlank())
+                val deferred = model.perform(DebugIntent.AddWatch("data.Next", enabled = false)).watches.single()
+                assertFalse(deferred.enabled)
+                assertEquals("—", deferred.value)
+                // The getter increments a counter, so its first explicit read must return one.
+                val firstRead = model.perform(DebugIntent.RefreshWatch("data.Next")).watches.single()
+                assertEquals("1", firstRead.value)
+                assertFalse(firstRead.enabled)
+                model.perform(DebugIntent.RemoveWatch("data.Next"))
                 inspectWatch(model)
                 model.perform(DebugIntent.OpenQuickEvaluate("i + 40"))
                 val number = model.perform(DebugIntent.EvaluateExpression("i + 40")).quickEvaluation
@@ -279,8 +291,19 @@ class DotNetBreakpointTest {
                 assertNull(failure.quickEvaluation)
                 assertTrue(failure.conditionError.orEmpty().contains("missingName"))
                 model.perform(DebugIntent.ApplyBreakpoints(listOf(bp.copy(condition = "i == 4")), thrown))
+                model.perform(DebugIntent.OpenQuickEvaluate("data.Next"))
+                val evaluated = model.perform(DebugIntent.EvaluateExpression("data.Next")).quickEvaluation
+                val reads = checkNotNull(evaluated?.result).toInt()
+                val savedDisabled = model.perform(DebugIntent.AddWatch("data.Next", enabled = false))
+                assertEquals(evaluated, savedDisabled.quickEvaluation)
+                assertFalse(savedDisabled.watches.single().enabled)
+                assertEquals("—", savedDisabled.watches.single().value)
                 model.perform(DebugIntent.Resume)
-                model.state.first { it.stoppedAt == line && it.variableValues["i"] == "4" }
+                val next = model.state.first { it.stoppedAt == line && it.variableValues["i"] == "4" }
+                assertEquals(savedDisabled.watches, next.watches)
+                val refreshed = model.perform(DebugIntent.RefreshWatch("data.Next")).watches.single()
+                assertEquals((reads + 1).toString(), refreshed.value)
+                model.perform(DebugIntent.RemoveWatch("data.Next"))
                 model.perform(DebugIntent.Resume)
                 val exception = model.state.first { it.stoppedAt == SourceLocation(source.path, 7) }
                 assertTrue(exception.pausedException.orEmpty().contains("InvalidOperationException"))

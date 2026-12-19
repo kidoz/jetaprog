@@ -2031,6 +2031,8 @@ public data class EditorDebugInfo(
     val addWatch: ((String) -> Unit)? = null,
     /** Expressions already saved for the project. */
     val watchedExpressions: Set<String> = emptySet(),
+    /** Saves an expression for manual refresh without evaluating it on creation. */
+    val addDisabledWatch: ((String) -> Unit)? = null,
 )
 
 private const val LARGE_DOCUMENT_VERSIONS = 16
@@ -2099,8 +2101,10 @@ private class EditorMenuActions(
     private val deleteLine: () -> Unit,
 ) {
     /** The menu rows: the text field's own actions, then the editor's. */
-    fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> =
-        listOfNotNull(
+    fun items(textManager: TextContextMenu.TextManager): List<ContextMenuItem> {
+        val expression = if (debug?.addWatch != null || debug?.addDisabledWatch != null) selectedText().trim() else ""
+        val canAdd = expression.isNotEmpty() && expression !in debug?.watchedExpressions.orEmpty()
+        return listOfNotNull(
             textManager.cut?.let { textItem("Cut", Key.X, it) { clipboardCommand(Key.X) } },
             textManager.copy?.let { textItem("Copy", Key.C, it) { clipboardCommand(Key.C) } },
             textManager.paste?.let { textItem("Paste", Key.V, it) { clipboardCommand(Key.V) } },
@@ -2113,12 +2117,19 @@ private class EditorMenuActions(
                 actionItem("Quick Evaluate…", null, { open(selectedText()) }, startsGroup = true)
             },
             debug?.addWatch?.let { add ->
-                val expression = selectedText().trim()
                 IdeContextMenuItem(
                     "Add to Watches",
                     onClick = { add(expression) },
-                    enabled = expression.isNotEmpty() && expression !in debug.watchedExpressions,
+                    enabled = canAdd,
                     startsGroup = debug.quickEvaluate == null,
+                )
+            },
+            debug?.addDisabledWatch?.let { add ->
+                IdeContextMenuItem(
+                    "Add as Disabled Watch",
+                    onClick = { add(expression) },
+                    enabled = canAdd,
+                    startsGroup = debug.quickEvaluate == null && debug.addWatch == null,
                 )
             },
             goToDeclaration?.let { action ->
@@ -2137,6 +2148,7 @@ private class EditorMenuActions(
             actionItem("Duplicate Line", shortcutLabel(Key.D), duplicateLine),
             actionItem("Delete Line", shortcutLabel(Key.Y), deleteLine),
         )
+    }
 
     private fun textItem(
         label: String,

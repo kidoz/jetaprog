@@ -890,12 +890,15 @@ private fun MainScreenContent(
         session.debugViewModel.dispatch(intent)
         if (intent is DebugIntent.AddWatch) openDebuggerTab()
     }
-    val addWatch: ((String) -> Unit)? =
-        if (!debugState.hasSession || debugState.dotNetSession) {
-            { expression -> dispatchDebug(DebugIntent.AddWatch(expression)) }
-        } else {
-            null
-        }
+
+    fun watchAction(
+        path: String,
+        enabled: Boolean,
+    ): ((String) -> Unit)? {
+        if (!path.endsWith(".cs", true) || (debugState.hasSession && !debugState.dotNetSession)) return null
+        return { expression -> dispatchDebug(DebugIntent.AddWatch(expression, enabled = enabled)) }
+    }
+
     val openDatabaseTab: () -> Unit = {
         selectedBottomTab = BottomTab.DATABASE
     }
@@ -2243,7 +2246,8 @@ private fun MainScreenContent(
                                                                 quickEvaluate?.takeIf {
                                                                     path.endsWith(".cs", true)
                                                                 },
-                                                            addWatch = addWatch?.takeIf { path.endsWith(".cs", true) },
+                                                            addWatch = watchAction(path, enabled = true),
+                                                            addDisabledWatch = watchAction(path, enabled = false),
                                                             watchedExpressions = watchedExpressions,
                                                             showInlineValues = debugState.showInlineValues,
                                                             onToggleBreakpoint = { line ->

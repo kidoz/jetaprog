@@ -177,13 +177,23 @@ expression again. Explicit evaluations and property getters can run code.
 Evaluate again to refresh the result. Changing frames, resuming or closing
 Quick Evaluate clears its result. Choose **Add to Watches** to save the
 expression in the field. If it already has a result, the watch reuses it
-for this stop. You can keep editing expressions in Quick Evaluate.
+for this stop.
+
+Choose **Add as Disabled Watch** to save the expression without running it
+or enabling automatic evaluation. You can do this before you press **Evaluate**
+or after inspecting a result. The dialog keeps the current result visible.
+Use **Refresh** in Watches to evaluate the saved expression on demand.
 
 #### Inspect saved watches
 
 In a C# file, select an expression or right-click a word and choose **Add to
 Watches**. This opens the Debugger panel. You can prepare watches before
 launching a session or enter them directly in **Add watch** and press **Enter**.
+
+For an expensive expression or a getter that can run code, choose **Add as
+Disabled Watch** in the C# editor menu. This saves the expression without
+evaluating it, even while paused. Click **Refresh** to evaluate it once or
+select its checkbox to turn on automatic evaluation.
 
 While paused, expand a watch to inspect properties and elements. Click a row
 or use the right and left arrow keys. You can retry a failed expansion by

@@ -33,6 +33,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -142,6 +143,7 @@ class CodeEditorContextMenuUiTest {
         runComposeUiTest {
             val requests = mutableListOf<String>()
             val watches = mutableListOf<String>()
+            val disabled = mutableListOf<String>()
             val hovered = mutableListOf<TextPosition>()
             val debug =
                 EditorDebugInfo(
@@ -152,6 +154,7 @@ class CodeEditorContextMenuUiTest {
                     onToggleBreakpoint = {},
                     quickEvaluate = requests::add,
                     addWatch = watches::add,
+                    addDisabledWatch = disabled::add,
                     variableTypes = mapOf("count" to "int"),
                 )
             val active = mutableStateOf<EditorDebugInfo?>(debug)
@@ -181,12 +184,19 @@ class CodeEditorContextMenuUiTest {
             assertEquals(listOf("count"), requests)
             assertTrue(watches.isEmpty())
             rightClick(x = 60f, line = 0)
+            menu().saveUiArtifacts("disabled-watch-dark")
+            onNodeWithText("Add as Disabled Watch").performClick()
+            assertEquals(listOf("count"), disabled)
+            assertEquals(listOf("count"), requests)
+            assertTrue(watches.isEmpty())
+            rightClick(x = 60f, line = 0)
             onNodeWithText("Add to Watches").performClick()
             assertEquals(listOf("count"), watches)
             active.value = debug.copy(watchedExpressions = watches.toSet())
             waitForIdle()
             rightClick(x = 60f, line = 0)
             onNodeWithText("Add to Watches").assertIsNotEnabled()
+            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
             escapeMenu()
             active.value = null
             waitForIdle()
@@ -194,30 +204,47 @@ class CodeEditorContextMenuUiTest {
             rightClick(x = 60f, line = 0)
             onAllNodesWithText("Quick Evaluate…").assertCountEquals(0)
             onAllNodesWithText("Add to Watches").assertCountEquals(0)
+            onAllNodesWithText("Add as Disabled Watch").assertCountEquals(0)
         }
 
     @Test
     fun addWatchBeforeLaunchUsesTheWholeSelectionWithoutEditingIt() =
         runComposeUiTest {
             val watches = mutableListOf<String>()
-            val content = "count + 1"
+            val disabled = mutableListOf<String>()
+            val content = "  count + 1  "
             setContent {
-                JetaProgTheme(darkTheme = true) {
+                JetaProgTheme(darkTheme = false) {
                     CodeEditor(
                         state = EditorState(content = content, languageId = LanguageId.CSHARP),
                         onContentChange = { error("Unexpected edit") },
-                        debug = EditorDebugInfo(emptySet(), null, emptyMap(), false, {}, addWatch = watches::add),
+                        debug =
+                            EditorDebugInfo(
+                                emptySet(),
+                                null,
+                                emptyMap(),
+                                false,
+                                {},
+                                addWatch = watches::add,
+                                addDisabledWatch = disabled::add,
+                            ),
                     )
                 }
             }
             rightClick(x = 600f, line = 0)
             onNodeWithText("Add to Watches").assertIsNotEnabled()
+            onNodeWithText("Add as Disabled Watch").assertIsNotEnabled()
             onAllNodesWithText("Quick Evaluate…").assertCountEquals(0)
             onNodeWithText("Select All").performClick()
             waitForIdle()
             rightClick(x = 30f, line = 0)
+            menu().saveUiArtifacts("disabled-watch-light")
+            onNodeWithText("Add as Disabled Watch").performClick()
+            assertEquals(listOf(content.trim()), disabled)
+            assertTrue(watches.isEmpty())
+            rightClick(x = 30f, line = 0)
             onNodeWithText("Add to Watches").performClick()
-            assertEquals(listOf(content), watches)
+            assertEquals(listOf(content.trim()), watches)
             field().assertTextEquals(content)
         }
 
