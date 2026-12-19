@@ -1,0 +1,51 @@
+name: Plugin isolation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-isolation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  isolation:
+    name: Startup and plugin lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '26'
+          cache: gradle
+
+      - name: Check plugin lifecycle, C# startup and mixed projects
+        run: |
+          ./gradlew --no-daemon --console=plain --stacktrace --continue --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx4g \
+            :plugins:runtime:jvmTest \
+            :app:desktop:jvmTest --tests 'su.kidoz.jetaprog.app.plugin.*' \
+              --tests '*PythonServersTest' --tests '*SessionFeaturesTest' \
+            :app:desktop:pluginBenchmark :app:desktop:mixedPluginBenchmark
+
+      - name: Save failing test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-isolation-reports
+          retention-days: 7
+          path: |
+            app/desktop/build/reports/tests/
+            app/desktop/build/test-results/*/TEST-*.xml
+            plugins/runtime/build/reports/tests/
+            plugins/runtime/build/test-results/jvmTest/TEST-*.xml

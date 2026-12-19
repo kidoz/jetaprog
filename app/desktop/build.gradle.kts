@@ -106,6 +106,7 @@ tasks.named<Test>("jvmTest") {
         "**/McpClientsLiveTest*",
         "**/McpSemanticLiveTest*",
         "**/PluginStartupBenchmark*",
+        "**/MixedProjectBenchmark*",
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
         "**/RustServerLiveTest*",
@@ -127,6 +128,7 @@ val externalChecks =
         "mcpClientsTest" to "McpClientsLiveTest",
         "mcpSemanticTest" to "McpSemanticLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
+        "mixedPluginBenchmark" to "MixedProjectBenchmark",
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
         "rustServerTest" to "RustServerLiveTest",
@@ -147,6 +149,7 @@ externalChecks.forEach { (task, suite) ->
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
+                "mixedPluginBenchmark" -> "Measures mixed project startup and checks plugin isolation."
                 "dotNetServerTest" -> "Exercises passive solution discovery, .NET CLI commands and Roslyn on demand."
                 "dotPrologTest" -> "Builds and runs a temporary DotProlog project on demand."
                 "entityFrameworkTest" -> "Lists EF Core contexts on demand in a temporary solution."

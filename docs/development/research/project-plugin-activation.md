@@ -340,6 +340,9 @@ that process since it started. An active plugin can provide local features
 even if no external server is running. The panel omits embedded servers and
 does not attribute shared JVM heap to individual plugins.
 
+The [idle project audit](project-idle-services.md) covers work outside this
+panel, including file watching, Git checks, agent discovery and profile reads.
+
 ## Feature activation within a project
 
 The project window can display idle state without constructing each tool.
@@ -445,12 +448,28 @@ project releases both tools and their saved state immediately.
 ./gradlew :core:settings:jvmTest
 ```
 
+## Continuous integration
+
+The [Plugin isolation workflow](../../../.github/workflows/plugin-isolation.yml)
+runs on pull requests and pushes to `main`. You can also run it manually from
+GitHub Actions. Its Gradle step runs the plugin runtime tests, desktop plugin
+tests, Python server routing and session feature tests, then both startup
+benchmarks. It uses JDK 26 and requires no separately installed language servers.
+
+The check fails on unexpected activation, incorrect document ownership or
+failure to release idle plugins. Elapsed time, heap and CPU samples are
+diagnostic only. The live server tests below remain separate. On failure,
+open the failed Gradle task in the log or download `plugin-isolation-reports`
+for the available HTML and JUnit XML reports. Reports expire after seven days.
+
 ## Reproduce the measurements
 
 Run these optional tasks separately from other builds for less timing noise.
 
 ```sh
 ./gradlew :app:desktop:pluginBenchmark --console=plain
+./gradlew :app:desktop:mixedPluginBenchmark --console=plain
+./gradlew :app:desktop:projectIdleBenchmark --console=plain
 ./gradlew :app:desktop:pluginServerTest --console=plain
 ./gradlew :app:desktop:frontendServerTest --console=plain
 ./gradlew :app:desktop:rustServerTest --console=plain
@@ -479,6 +498,31 @@ used JVM heap 250 ms later. Idle CPU is the process CPU time consumed during
 the next second divided by elapsed time, expressed as a percentage of one
 core. These short samples are useful for spotting large changes. They cannot
 establish a leak or a statistically significant speedup.
+
+[MixedProjectBenchmark](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/MixedProjectBenchmark.kt)
+adds sibling projects and language files to the same C# fixture. It measures
+eight folder opens (`MIXED_FOLDER_SAMPLE`), then eight explicit solution opens
+(`MIXED_SOLUTION_SAMPLE`) in the same worker. The solution series therefore
+starts with a warm JVM. Each sample checks the passive solution model and
+requires zero active plugins, optional features and external servers both
+on return from `openProject` and after the idle interval.
+
+A separate folder session uses a one-second plugin timeout. With `Program.cs`
+open, the test opens and closes one other file at a time, then invokes
+commands for Kotlin Multiplatform, Meson, Entity Framework and DotProlog.
+The cases cover all 17 registered bundles. Each case must return to .NET
+alone, with no external servers or Python tools. Closing `Program.cs` must
+leave no active plugins.
+
+- `MIXED_EDIT` reports elapsed time from the open request to observing the
+  expected plugins and from the close request to observing inactive status
+  with no reported servers. Release includes the idle timeout and diagnostic
+  sampling delay. The server list is a snapshot one second after activation.
+  The test allows at most one external server for the current language and
+  project directory. It checks the embedded Kotlin server separately. Use the
+  individual live tests below to check readiness.
+- `MIXED_COMMAND` identifies the command and its plugin. These checks cover
+  activation and release, including cases with no applicable build target.
 
 [PluginServerLiveTest](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/plugin/PluginServerLiveTest.kt)
 requires `pyright-langserver`, `clangd` and Python with the `venv` module
@@ -559,7 +603,7 @@ requires the .NET 10 runtime, an SDK that can build `net10.0` and
 allows evaluation for that fixture, builds it and verifies symbol responses,
 document isolation, idle release, restart and shutdown.
 
-All twelve checks run separately from routine JVM tests.
+The benchmarks and live checks run separately from routine JVM tests.
 
 ### Feature activation check on 18 December 2026
 
