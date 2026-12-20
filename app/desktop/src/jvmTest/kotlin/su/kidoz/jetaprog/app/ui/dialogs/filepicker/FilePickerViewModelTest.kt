@@ -124,6 +124,17 @@ class FilePickerViewModelTest {
     }
 
     @Test
+    fun repositorySetupPicksOnlyDirectoriesWithoutOpeningANewProject() {
+        root.resolve("App.sln").createNewFile()
+        show(FilePickerRequest.repositoryDirectory(root.absolutePath))
+        assertEquals(listOf("Alpha", "beta"), entryNames())
+        val folder = root.resolve("Alpha").absolutePath
+        viewModel.dispatch(FilePickerIntent.SelectEntry(folder))
+        viewModel.dispatch(FilePickerIntent.Confirm)
+        assertEquals(FilePickerEffect.Picked(FilePickerPurpose.REPOSITORY_DIRECTORY, folder), nextEffect())
+    }
+
+    @Test
     fun fileModeNeedsASelectedFileAndActivatingItPicks() {
         show(FilePickerRequest.openFile(root.absolutePath))
         assertFalse(viewModel.state.value.canConfirm)

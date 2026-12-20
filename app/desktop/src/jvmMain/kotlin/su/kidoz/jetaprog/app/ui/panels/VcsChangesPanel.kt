@@ -46,6 +46,7 @@ internal fun VcsChangesPanel(
     onSaveOpenDocuments: suspend () -> Boolean,
     onOpenFile: (String) -> Unit,
     onGitignoreUpdated: () -> Unit,
+    onInitialize: (() -> Unit)? = null,
 ) {
     val model = workspace.model
     Column(modifier.fillMaxSize()) {
@@ -71,6 +72,7 @@ internal fun VcsChangesPanel(
                     onGitignoreUpdated,
                     onPreview,
                     onShowHistory,
+                    onInitialize = onInitialize.takeIf { onShowHistory != null },
                 )
             } else {
                 WorkingCopyChanges(model, onPreview, onShowHistory, onOpenFile)

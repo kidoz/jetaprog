@@ -29,6 +29,7 @@ internal class VcsWorkspace(
     private val create: (VcsRoot) -> VcsReviewModel,
 ) : Disposable {
     private val fallback = VcsRoot(project, VcsSystem.GIT)
+    private val initialized = linkedSetOf<VcsRoot>()
     private val models = mutableMapOf<VcsRoot, VcsReviewModel>(fallback to primary)
     private val mutable = MutableStateFlow(VcsWorkspaceState(fallback, primary))
     val state = mutable.asStateFlow()
@@ -36,14 +37,26 @@ internal class VcsWorkspace(
     suspend fun open(
         activeFile: String?,
         requestedDiff: String? = null,
+        created: VcsRoot? = null,
     ) {
         val file = requestedDiff?.let { File(project).resolve(it).path } ?: activeFile
         val initial = state.value
-        val roots = withContext(Dispatchers.IO) { discoverRoots(File(project), file) }
+        // A chosen directory may lie outside the discovery depth or the project itself.
+        if (created != null) {
+            initialized.add(created)
+            (models[created] as? GitViewModel)?.repositoryInitialized()
+        }
+        val added = initialized.toList()
+        val roots =
+            withContext(Dispatchers.IO) {
+                val existing = added.filter { File(it.path, it.system.marker).exists() }
+                (discoverRoots(File(project), file) + existing).distinct()
+            }
         if (state.value !== initial) return
         val focused = file?.let { File(it).absoluteFile.toPath().normalize() }
         val chosen =
-            roots.filter { focused?.startsWith(File(it.path).toPath()) == true }.maxByOrNull { it.path.length }
+            created?.takeIf { it in roots }
+                ?: roots.filter { focused?.startsWith(File(it.path).toPath()) == true }.maxByOrNull { it.path.length }
                 ?: roots.find { it == state.value.root } ?: roots.firstOrNull() ?: fallback
         activate(chosen, roots)
         val model = state.value.model

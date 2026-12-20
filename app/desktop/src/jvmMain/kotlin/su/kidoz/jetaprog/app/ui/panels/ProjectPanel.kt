@@ -121,6 +121,7 @@ import java.io.File
  * @param onAddToGit Optional callback to stage a repository-relative path (`git add`).
  * @param onAddToGitignore Optional callback to add a repository-relative path to `.gitignore`.
  * @param onShowGitDiff Optional callback to open a repository-relative file in the Git diff viewer.
+ * @param onInitializeRepository Opens repository setup for a directory in the project tree.
  * @param onFileCreated Optional callback invoked with the absolute path of a newly created file.
  */
 @Composable
@@ -143,6 +144,7 @@ public fun ProjectPanel(
     activePath: String? = null,
     revealRequest: Int = 0,
     onRevealHandled: () -> Unit = {},
+    onInitializeRepository: ((String) -> Unit)? = null,
 ) {
     val ownedExpandedDirs = remember(projectPath) { mutableStateMapOf<String, Boolean>() }
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
@@ -311,6 +313,7 @@ public fun ProjectPanel(
                     }
                 },
             onShowGitDiff = onShowGitDiff,
+            onInitializeRepository = onInitializeRepository,
         )
     }
 
@@ -562,6 +565,7 @@ internal fun buildProjectTreeMenu(
     onAddToGitignore: ((String) -> Unit)?,
     onShowGitDiff: ((String) -> Unit)?,
     deleteSelection: ProjectFileAction.Delete? = null,
+    onInitializeRepository: ((String) -> Unit)? = null,
 ): List<ProjectTreeMenuItem> {
     if (!enabled) return emptyList()
     val path = file.absolutePath
@@ -587,6 +591,15 @@ internal fun buildProjectTreeMenu(
                     onClick = { onAction(ProjectFileAction.NewFolder(path)) },
                 ),
             )
+            if (onInitializeRepository != null) {
+                add(
+                    ProjectTreeMenuItem(
+                        label = "Initialize Repository…",
+                        onClick = { onInitializeRepository(path) },
+                        startsGroup = true,
+                    ),
+                )
+            }
         }
         if (!isRoot && !isIgnored && relativePath.isNotEmpty()) {
             var startedGitGroup = false

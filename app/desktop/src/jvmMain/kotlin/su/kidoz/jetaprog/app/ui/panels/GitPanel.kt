@@ -130,6 +130,7 @@ public fun GitPanel(
     onGitignoreUpdated: (() -> Unit)? = null,
     onPreview: () -> Unit = {},
     onShowHistory: (() -> Unit)? = null,
+    onInitialize: (() -> Unit)? = null,
 ) {
     val snapshot = viewModel.state.collectAsState()
     // Typing in the commit editor and loading patch text need no changes tree update.
@@ -150,6 +151,9 @@ public fun GitPanel(
                 color = LocalIntelliJColors.current.textSecondary,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            onInitialize?.let {
+                IntelliJButton("Initialize Repository…", it, Modifier.padding(top = Spacing.md.dp))
+            }
         }
         return
     }

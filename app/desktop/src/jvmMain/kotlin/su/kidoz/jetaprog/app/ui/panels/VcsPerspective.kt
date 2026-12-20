@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -97,6 +98,7 @@ public fun VcsMainArea(
     onOpenProject: (() -> Unit)? = null,
     onSaveOpenDocuments: suspend () -> Boolean = { true },
     rootLabel: String = "",
+    onInitialize: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     if (!state.isRepository) {
@@ -105,6 +107,7 @@ public fun VcsMainArea(
                 "This project is not under version control.",
                 color = LocalIntelliJColors.current.textSecondary,
             )
+            onInitialize?.let { IntelliJButton("Initialize Repository…", it, style = ButtonStyle.PRIMARY) }
             onOpenProject?.let { IntelliJButton("Open project…", onClick = it) }
             onReturnToEditor?.let { IntelliJButton("Return to editor", onClick = it) }
         }

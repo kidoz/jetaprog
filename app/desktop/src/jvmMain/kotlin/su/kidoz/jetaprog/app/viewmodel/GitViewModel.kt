@@ -158,14 +158,21 @@ public class GitViewModel(
      */
     public val diffFocus: SharedFlow<String> = _diffFocus.asSharedFlow()
 
-    init {
+    private var metadataJob = watchMetadata()
+
+    /** Start watching a repository created after the project session was opened. */
+    internal fun repositoryInitialized() {
+        metadataJob.cancel()
+        metadataJob = watchMetadata()
+    }
+
+    private fun watchMetadata(): Job =
         scope.launch {
             repoInfoReader.metadataChanges().collect {
                 state.first { !it.isBusy }
                 refreshStatus(metadataChanged = true)
             }
         }
-    }
 
     /** Reloads repository status. */
     override fun refresh() {

@@ -25,6 +25,7 @@ public enum class FilePickerPurpose {
     OPEN_PROJECT,
     NEW_PROJECT_LOCATION,
     CLONE_DESTINATION,
+    REPOSITORY_DIRECTORY,
     OPEN_FILE,
     SAVE_FILE_AS,
 }
@@ -77,6 +78,16 @@ public data class FilePickerRequest(
                 purpose = FilePickerPurpose.CLONE_DESTINATION,
                 mode = FilePickerMode.OPEN_DIRECTORY,
                 title = "Select Destination Directory",
+                confirmLabel = "Select",
+                initialDirectory = initialDirectory,
+            )
+
+        /** Choose an existing directory to initialize under version control. */
+        public fun repositoryDirectory(initialDirectory: String): FilePickerRequest =
+            FilePickerRequest(
+                purpose = FilePickerPurpose.REPOSITORY_DIRECTORY,
+                mode = FilePickerMode.OPEN_DIRECTORY,
+                title = "Choose Repository Directory",
                 confirmLabel = "Select",
                 initialDirectory = initialDirectory,
             )

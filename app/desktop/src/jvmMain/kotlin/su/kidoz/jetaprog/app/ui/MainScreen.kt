@@ -156,6 +156,7 @@ import su.kidoz.jetaprog.app.ui.debug.QuickEvaluateDialog
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
+import su.kidoz.jetaprog.app.ui.dialogs.RepositorySetupDialog
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryDialog
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryEffect
 import su.kidoz.jetaprog.app.ui.dialogs.clone.CloneRepositoryIntent
@@ -229,8 +230,10 @@ import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
 import su.kidoz.jetaprog.app.viewmodel.AgentAttentionLink
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
+import su.kidoz.jetaprog.app.viewmodel.RepositorySetupIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsRoot
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.state.BuildResult
@@ -524,6 +527,12 @@ private suspend fun handlePickedPath(
             app.cloneRepositoryViewModel.dispatch(CloneRepositoryIntent.SetDestinationDirectory(picked.path))
         }
 
+        FilePickerPurpose.REPOSITORY_DIRECTORY -> {
+            app.session.value
+                ?.repositorySetup
+                ?.dispatch(RepositorySetupIntent.Directory(picked.path))
+        }
+
         FilePickerPurpose.OPEN_FILE -> {
             app.session.value
                 ?.editorViewModel
@@ -692,10 +701,12 @@ private fun MainScreenContent(
     val vcs by session.versionControl.state.collectAsState()
     val inVcs = selectedActivityItem == ActivityBarItem.VCS
     var requestedDiff by remember(session) { mutableStateOf<String?>(null) }
-    LaunchedEffect(session, inVcs, requestedDiff) {
+    var createdRoot by remember(session) { mutableStateOf<VcsRoot?>(null) }
+    LaunchedEffect(session, inVcs, requestedDiff, createdRoot) {
         if (inVcs) {
-            session.versionControl.open(workspace.activeTabUri?.value?.filePath(), requestedDiff)
+            session.versionControl.open(workspace.activeTabUri?.value?.filePath(), requestedDiff, createdRoot)
         } else {
+            createdRoot = null
             requestedDiff = null
         }
     }
@@ -882,6 +893,20 @@ private fun MainScreenContent(
         }
 
     val currentProjectPath = session.projectPath
+    val initializeRepository: (String) -> Unit = { path ->
+        session.repositorySetup.dispatch(RepositorySetupIntent.Show(path))
+    }
+    LaunchedEffect(session) {
+        session.repositorySetup.effects.collect { created ->
+            requestedDiff = null
+            createdRoot = created.root
+            selectActivityItem(ActivityBarItem.VCS)
+            app.notificationCenter.success(
+                title = created.root.system.label,
+                message = "Initialized repository in ${created.root.path}",
+            )
+        }
+    }
     val dotNetWorkspace by session.dotNet.state.collectAsState()
     val solutionView = remember(session, dotNetWorkspace.entry) { SolutionView() }
     val showSolution =
@@ -920,6 +945,7 @@ private fun MainScreenContent(
 
     LaunchedEffect(session) {
         session.gitViewModel.diffFocus.collect { path ->
+            createdRoot = null
             requestedDiff = path
             selectActivityItem(ActivityBarItem.VCS)
         }
@@ -1806,6 +1832,7 @@ private fun MainScreenContent(
                                     VcsChangesPanel(
                                         workspace = vcs,
                                         onSelectRoot = session.versionControl::select,
+                                        onInitialize = { initializeRepository(currentProjectPath) },
                                         onPreview = { if (narrowWorkspace) compactDiff = true },
                                         onShowHistory =
                                             if (narrowWorkspace) {
@@ -1915,6 +1942,8 @@ private fun MainScreenContent(
                                         expandedDirs = expandedDirs,
                                         gitStatuses = gitStatuses,
                                         gitignoreVersion = gitignoreVersion,
+                                        onInitializeRepository =
+                                            if (projectGit.isRepository) null else initializeRepository,
                                         onAddToGit = { relativePath ->
                                             session.gitViewModel.stagePaths(listOf(relativePath))
                                         },
@@ -1996,6 +2025,7 @@ private fun MainScreenContent(
                                 VcsMainArea(
                                     viewModel = review,
                                     rootLabel = vcs.root.label,
+                                    onInitialize = { initializeRepository(currentProjectPath) },
                                     modifier = Modifier.fillMaxSize(),
                                     onReturnToEditor = {
                                         revealEditor()
@@ -2955,7 +2985,11 @@ private fun MainScreenContent(
         PluginDialogHost(requestQueue = app.pluginDialogRequests)
         McpApprovalHost(requests = app.mcpApprovals)
         McpApprovalHost(requests = app.gradleApprovals)
-        // Above the dialogs that open it (New Project, Clone Repository).
+        val setup by session.repositorySetup.state.collectAsState()
+        RepositorySetupDialog(setup, session.repositorySetup::dispatch) { directory ->
+            showFilePicker(FilePickerRequest.repositoryDirectory(directory))
+        }
+        // Keep the picker above the dialogs that open it.
         FilePickerHost(viewModel = app.filePickerViewModel)
         NotificationOverlay(
             center = notificationCenter,
@@ -3538,6 +3572,11 @@ private fun IntelliJMenuBar(
                             "Show Version Control",
                             keymapShortcut(ToolWindowActions.VCS),
                         ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                    )
+                    add(
+                        MenuEntry("Initialize Repository…", enabled = !gitState.isBusy) {
+                            session.repositorySetup.dispatch(RepositorySetupIntent.Show(session.projectPath))
+                        },
                     )
                     add(null)
                     if (review is GitViewModel && gitState.isRepository) {

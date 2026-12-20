@@ -133,6 +133,7 @@ import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.MercurialViewModel
+import su.kidoz.jetaprog.app.viewmodel.RepositorySetupViewModel
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsWorkspace
@@ -246,6 +247,7 @@ import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.vcs.GitLineChangeType
 import su.kidoz.jetaprog.vcs.MercurialService
+import su.kidoz.jetaprog.vcs.RepositoryInitializer
 import su.kidoz.jetaprog.vcs.VcsSystem
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
@@ -1123,6 +1125,8 @@ public class ProjectSession(
      */
     public val gitViewModel: GitViewModel = gitModel(projectPath)
 
+    internal val repositorySetup = RepositorySetupViewModel(RepositoryInitializer(processExecutor))
+
     internal val versionControl =
         VcsWorkspace(projectPath, gitViewModel) { root ->
             when (root.system) {
@@ -1979,6 +1983,7 @@ public class ProjectSession(
         palette.value?.dispose()
         currentTerminal?.dispose()
         currentTextSearch?.dispose()
+        repositorySetup.dispose()
         versionControl.dispose()
         gitViewModel.dispose()
         releaseTools?.cancel()
