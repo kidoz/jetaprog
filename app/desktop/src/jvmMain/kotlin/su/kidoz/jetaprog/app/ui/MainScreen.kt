@@ -204,7 +204,6 @@ import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.panels.BreadcrumbDirectoryPopup
 import su.kidoz.jetaprog.app.ui.panels.BuildOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.FindInFilesPanel
-import su.kidoz.jetaprog.app.ui.panels.GitPanel
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
@@ -212,6 +211,7 @@ import su.kidoz.jetaprog.app.ui.panels.SolutionExplorer
 import su.kidoz.jetaprog.app.ui.panels.SolutionView
 import su.kidoz.jetaprog.app.ui.panels.TestExplorer
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
+import su.kidoz.jetaprog.app.ui.panels.VcsChangesPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
 import su.kidoz.jetaprog.app.ui.panels.WorkspaceTerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
@@ -228,7 +228,9 @@ import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeScreen
 import su.kidoz.jetaprog.app.viewmodel.AgentAttentionLink
 import su.kidoz.jetaprog.app.viewmodel.GitState
+import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.state.BuildResult
@@ -687,7 +689,20 @@ private fun MainScreenContent(
     }.collectAsState(remember(build) { build.value.workspaceBuild() })
     val gradleSyncState by session.gradle.syncState.collectAsState()
     val configurationState by session.configurationViewModel.state.collectAsState()
-    val gitState by session.gitViewModel.state.collectAsState()
+    val vcs by session.versionControl.state.collectAsState()
+    val inVcs = selectedActivityItem == ActivityBarItem.VCS
+    var requestedDiff by remember(session) { mutableStateOf<String?>(null) }
+    LaunchedEffect(session, inVcs, requestedDiff) {
+        if (inVcs) {
+            session.versionControl.open(workspace.activeTabUri?.value?.filePath(), requestedDiff)
+        } else {
+            requestedDiff = null
+        }
+    }
+    val review = if (inVcs) vcs.model else session.gitViewModel
+    val activeGit = review as? GitViewModel
+    val gitState by key(review) { review.state.collectAsState() }
+    val projectGit by session.gitViewModel.state.collectAsState()
     val debugger by session.debugger.current.collectAsState()
     val debugState = debugger?.state?.collectAsState()?.value ?: session.currentDebug()
     val watchedExpressions = remember(debugState.watches) { debugState.watches.map { it.expr }.toSet() }
@@ -747,10 +762,10 @@ private fun MainScreenContent(
     // Bumped when `.gitignore` changes outside the Project tree, so the tree reloads its ignore rules.
     var gitignoreVersion by remember(session) { mutableStateOf(0) }
     val gitStatuses =
-        remember(gitState.staged, gitState.unstaged) {
+        remember(projectGit.staged, projectGit.unstaged) {
             buildMap {
-                gitState.staged.forEach { put(it.path, it.type) }
-                gitState.unstaged.forEach { put(it.path, it.type) }
+                projectGit.staged.forEach { put(it.path, it.type) }
+                projectGit.unstaged.forEach { put(it.path, it.type) }
             }
         }
     // The main session owns the agent's docked flag even while the worktree agent is
@@ -804,10 +819,10 @@ private fun MainScreenContent(
             !(selectedActivityItem == ActivityBarItem.VCS && compactDiff) &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
     if (selectedActivityItem == ActivityBarItem.VCS) {
-        LaunchedEffect(gitState.staged, gitState.unstaged) {
-            val state = session.gitViewModel.state.value
-            if (state.selected == null && state.selectedCommit == null) {
-                (state.staged + state.unstaged).singleOrNull()?.let(session.gitViewModel::select)
+        LaunchedEffect(review, gitState.staged, gitState.unstaged) {
+            val state = review.state.value
+            if (activeGit != null && state.selected == null && state.selectedCommit == null) {
+                (state.staged + state.unstaged).singleOrNull()?.let(activeGit::select)
             }
         }
     }
@@ -904,7 +919,8 @@ private fun MainScreenContent(
     }
 
     LaunchedEffect(session) {
-        session.gitViewModel.diffFocus.collect {
+        session.gitViewModel.diffFocus.collect { path ->
+            requestedDiff = path
             selectActivityItem(ActivityBarItem.VCS)
         }
     }
@@ -1338,13 +1354,13 @@ private fun MainScreenContent(
 
             VcsActions.UPDATE -> {
                 if (gitState.isRepository && !gitState.isBusy) {
-                    session.gitViewModel.pull()
+                    activeGit?.pull()
                 }
             }
 
             VcsActions.PUSH -> {
                 if (gitState.isRepository && !gitState.isBusy) {
-                    session.gitViewModel.push()
+                    activeGit?.push()
                 }
             }
 
@@ -1416,6 +1432,7 @@ private fun MainScreenContent(
                 window = window,
                 activeEditorIndex = workspace.activeTabIndex.takeIf { workspace.activeTabUri != null },
                 gitState = gitState,
+                review = review,
                 selectedActivityItem = selectedActivityItem,
                 onSelectedActivityItemChange = onSelectedActivityItemChange,
                 onSelectBottomTab = { selectedBottomTab = it },
@@ -1477,17 +1494,17 @@ private fun MainScreenContent(
                             )
                         }
                     },
-                    branchName = gitState.branch,
+                    branchName = gitState.branch.takeIf { activeGit != null },
                     branches = gitState.branches,
                     ahead = gitState.ahead,
                     behind = gitState.behind,
                     isGitBusy = gitState.isBusy,
-                    onUpdate = { session.gitViewModel.pull() },
-                    onPush = { session.gitViewModel.push() },
-                    onCheckoutBranch = { name -> session.gitViewModel.checkoutBranch(name) },
-                    onCreateBranch = { name -> session.gitViewModel.createBranch(name) },
-                    onDeleteBranch = { name -> session.gitViewModel.deleteBranch(name) },
-                    onRenameBranch = { oldName, newName -> session.gitViewModel.renameBranch(oldName, newName) },
+                    onUpdate = { activeGit?.pull() },
+                    onPush = { activeGit?.push() },
+                    onCheckoutBranch = { name -> activeGit?.checkoutBranch(name) },
+                    onCreateBranch = { name -> activeGit?.createBranch(name) },
+                    onDeleteBranch = { name -> activeGit?.deleteBranch(name) },
+                    onRenameBranch = { oldName, newName -> activeGit?.renameBranch(oldName, newName) },
                     configurationState = configurationState,
                     onSelectConfiguration = { id ->
                         session.configurationViewModel.dispatch(ConfigurationIntent.SelectConfiguration(id))
@@ -1628,7 +1645,7 @@ private fun MainScreenContent(
                                     ),
                                 worktree = worktreeSummaries.firstOrNull(),
                                 worktrees = worktreeSummaries,
-                                isGitRepository = gitState.isRepository,
+                                isGitRepository = projectGit.isRepository,
                                 kept = keptWorktrees,
                             )
                         } else {
@@ -1786,9 +1803,19 @@ private fun MainScreenContent(
                                 }
 
                                 ActivityBarItem.VCS -> {
-                                    GitPanel(
-                                        viewModel = session.gitViewModel,
+                                    VcsChangesPanel(
+                                        workspace = vcs,
+                                        onSelectRoot = session.versionControl::select,
                                         onPreview = { if (narrowWorkspace) compactDiff = true },
+                                        onShowHistory =
+                                            if (narrowWorkspace) {
+                                                {
+                                                    review.clearDiff()
+                                                    compactDiff = true
+                                                }
+                                            } else {
+                                                null
+                                            },
                                         modifier = panelModifier,
                                         onSaveOpenDocuments = {
                                             session.editorViewModel
@@ -1797,7 +1824,7 @@ private fun MainScreenContent(
                                                 .none { it.isDirty }
                                         },
                                         onOpenFile = { relativePath ->
-                                            val fullPath = "$currentProjectPath/$relativePath"
+                                            val fullPath = "${vcs.root.path}/$relativePath"
                                             session.editorViewModel.dispatch(
                                                 EditorIntent.OpenFile(fullPath, requestFocus = true),
                                             )
@@ -1965,27 +1992,39 @@ private fun MainScreenContent(
                                 }
                             }
                         } else if (selectedActivityItem == ActivityBarItem.VCS) {
-                            VcsMainArea(
-                                viewModel = session.gitViewModel,
-                                modifier = Modifier.fillMaxSize(),
-                                onReturnToEditor = {
-                                    revealEditor()
-                                    editorFocusRequest++
-                                },
-                                onShowChanges = if (compactDiff) ({ compactDiff = false }) else null,
-                                onOpenProject = openProject,
-                                onOpenFile = { relativePath ->
-                                    val fullPath = "$currentProjectPath/$relativePath"
-                                    session.editorViewModel.dispatch(
-                                        EditorIntent.OpenFile(fullPath, requestFocus = true),
-                                    )
-                                    revealEditor()
-                                },
-                                onCopyHash = { hash ->
-                                    copyToClipboard(hash)
-                                    notificationCenter.info(title = "Git", message = "Copied commit hash")
-                                },
-                            )
+                            key(vcs.root) {
+                                VcsMainArea(
+                                    viewModel = review,
+                                    rootLabel = vcs.root.label,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onReturnToEditor = {
+                                        revealEditor()
+                                        editorFocusRequest++
+                                    },
+                                    onSaveOpenDocuments = {
+                                        session.editorViewModel
+                                            .perform(EditorIntent.SaveAll)
+                                            .tabs
+                                            .none { it.isDirty }
+                                    },
+                                    onShowChanges = if (compactDiff) ({ compactDiff = false }) else null,
+                                    onOpenProject = openProject,
+                                    onOpenFile = { relativePath ->
+                                        val fullPath = "${vcs.root.path}/$relativePath"
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                        )
+                                        revealEditor()
+                                    },
+                                    onCopyHash = { hash ->
+                                        copyToClipboard(hash)
+                                        notificationCenter.info(
+                                            title = vcs.root.system.label,
+                                            message = "Copied commit hash",
+                                        )
+                                    },
+                                )
+                            }
                         } else {
                             WorkspaceEditorTabs(
                                 editorTabs,
@@ -2682,18 +2721,20 @@ private fun MainScreenContent(
                 onBuildClick = openBuildTab,
                 onChangesClick = { onSelectedActivityItemChange(ActivityBarItem.VCS) },
                 branchSelector = {
-                    gitState.branch?.let { branch ->
-                        BranchSelector(
-                            branchName = branch,
-                            branches = gitState.branches,
-                            onCheckoutBranch = session.gitViewModel::checkoutBranch,
-                            onCreateBranch = session.gitViewModel::createBranch,
-                            onDeleteBranch = session.gitViewModel::deleteBranch,
-                            onRenameBranch = session.gitViewModel::renameBranch,
-                            modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
-                            enabled = !gitState.isBusy,
-                            opensUp = true,
-                        )
+                    if (activeGit != null) {
+                        gitState.branch?.let { branch ->
+                            BranchSelector(
+                                branchName = branch,
+                                branches = gitState.branches,
+                                onCheckoutBranch = activeGit::checkoutBranch,
+                                onCreateBranch = activeGit::createBranch,
+                                onDeleteBranch = activeGit::deleteBranch,
+                                onRenameBranch = activeGit::renameBranch,
+                                modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+                                enabled = !gitState.isBusy,
+                                opensUp = true,
+                            )
+                        }
                     }
                 },
             )
@@ -3217,6 +3258,7 @@ private fun IntelliJMenuBar(
     window: ProjectWindow,
     activeEditorIndex: Int?,
     gitState: GitState,
+    review: VcsReviewModel,
     selectedActivityItem: ActivityBarItem?,
     onSelectedActivityItemChange: (ActivityBarItem?) -> Unit,
     onSelectBottomTab: (BottomTab?) -> Unit,
@@ -3488,35 +3530,36 @@ private fun IntelliJMenuBar(
                 ),
         )
         MenuBarItem(
-            text = if (gitState.isRepository) "Git" else "VCS",
+            text = if (gitState.isRepository) gitState.system.label else "VCS",
             entries =
-                listOf(
-                    MenuEntry(
-                        "Show Git Tool Window",
-                        keymapShortcut(ToolWindowActions.VCS),
-                    ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
-                    null,
-                    MenuEntry(
-                        "Commit...",
-                        keymapShortcut(VcsActions.COMMIT),
-                    ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
-                    MenuEntry(
-                        "Update Project",
-                        keymapShortcut(VcsActions.UPDATE),
-                        enabled = !gitState.isBusy && gitState.isRepository,
-                    ) {
-                        session.gitViewModel.pull()
-                    },
-                    MenuEntry(
-                        "Push",
-                        keymapShortcut(VcsActions.PUSH),
-                        enabled = !gitState.isBusy && gitState.isRepository,
-                    ) {
-                        session.gitViewModel.push()
-                    },
-                    null,
-                    MenuEntry("Refresh", enabled = !gitState.isBusy) { session.gitViewModel.refresh() },
-                ),
+                buildList {
+                    add(
+                        MenuEntry(
+                            "Show Version Control",
+                            keymapShortcut(ToolWindowActions.VCS),
+                        ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                    )
+                    add(null)
+                    if (review is GitViewModel && gitState.isRepository) {
+                        add(
+                            MenuEntry("Commit...", keymapShortcut(VcsActions.COMMIT)) {
+                                onSelectedActivityItemChange(ActivityBarItem.VCS)
+                            },
+                        )
+                        add(
+                            MenuEntry("Update Project", keymapShortcut(VcsActions.UPDATE), enabled = !gitState.isBusy) {
+                                review.pull()
+                            },
+                        )
+                        add(
+                            MenuEntry("Push", keymapShortcut(VcsActions.PUSH), enabled = !gitState.isBusy) {
+                                review.push()
+                            },
+                        )
+                        add(null)
+                    }
+                    add(MenuEntry("Refresh", enabled = !gitState.isBusy) { review.refresh() })
+                },
         )
         WindowMenu(
             window = window,

@@ -55,10 +55,11 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
-import su.kidoz.jetaprog.app.viewmodel.GitViewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
-import su.kidoz.jetaprog.vcs.GitChangeType
+import su.kidoz.jetaprog.vcs.VcsChangeType
+import su.kidoz.jetaprog.vcs.VcsSystem
 
 /** Display mode for the VCS diff viewer. */
 internal enum class DiffViewMode {
@@ -79,26 +80,28 @@ private data class DiffTarget(
  * the selected change (or historical commit file) above the resizable commit log
  * and commit inspector. Rendered in place of the editor when the VCS activity item is active.
  *
- * @param viewModel the Git view model.
+ * @param viewModel the selected repository’s review model.
  * @param modifier the layout modifier.
  * @param onOpenFile optional callback to jump to the selected repository-relative file in the editor.
  * @param onCopyHash optional callback to copy a commit hash to the clipboard.
  */
 @Composable
 public fun VcsMainArea(
-    viewModel: GitViewModel,
+    viewModel: VcsReviewModel,
     modifier: Modifier = Modifier,
     onOpenFile: ((String) -> Unit)? = null,
     onCopyHash: ((String) -> Unit)? = null,
     onReturnToEditor: (() -> Unit)? = null,
     onShowChanges: (() -> Unit)? = null,
     onOpenProject: (() -> Unit)? = null,
+    onSaveOpenDocuments: suspend () -> Boolean = { true },
+    rootLabel: String = "",
 ) {
     val state by viewModel.state.collectAsState()
     if (!state.isRepository) {
         Column(modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             Text(
-                "Open a Git repository to inspect its changes and history.",
+                "This project is not under version control.",
                 color = LocalIntelliJColors.current.textSecondary,
             )
             onOpenProject?.let { IntelliJButton("Open project…", onClick = it) }
@@ -113,11 +116,16 @@ public fun VcsMainArea(
                     val change = state.selected!!
                     DiffTarget(
                         path = change.path,
-                        beforeTitle = if (change.staged) "Before — HEAD" else "Before — Index",
+                        beforeTitle =
+                            when {
+                                state.system == VcsSystem.MERCURIAL -> "Before — Parent"
+                                change.staged -> "Before — HEAD"
+                                else -> "Before — Index"
+                            },
                         afterTitle = if (change.staged) "After — Index" else "After — Working tree",
                         isNewFile =
-                            change.type == GitChangeType.UNTRACKED ||
-                                change.type == GitChangeType.ADDED,
+                            change.type == VcsChangeType.UNTRACKED ||
+                                change.type == VcsChangeType.ADDED,
                     )
                 }
 
@@ -129,7 +137,7 @@ public fun VcsMainArea(
                         beforeTitle = "Before — ${commit.shortHash}^",
                         afterTitle = "After — ${commit.shortHash}",
                         badgeTag = commit.shortHash,
-                        isNewFile = file.type == GitChangeType.ADDED,
+                        isNewFile = file.type == VcsChangeType.ADDED,
                     )
                 }
 
@@ -138,11 +146,14 @@ public fun VcsMainArea(
                 }
             }
         }
-    var isLogExpanded by rememberSaveable { mutableStateOf(false) }
+    var logOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val isLogExpanded =
+        logOverride ?: ((target == null || state.selectedCommitFile != null) && state.branches.isNotEmpty())
+    val historyOnly = isLogExpanded && target == null
     var logHeightDp by remember { mutableStateOf(Dimensions.gitLogExpandedHeight.dp) }
     val viewports = rememberWorkspaceViewports()
     val revision = if (state.selected == null) state.selectedCommit?.hash else null
-    val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision) }
+    val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision, rootLabel) }
     val prepared = rememberDiffReview(if (target != null) state.diff else "")
     val review = prepared ?: emptyReview
     val singlePaneNewFile = target?.isNewFile == true && !review.hasOriginal
@@ -160,6 +171,7 @@ public fun VcsMainArea(
         }
         DiffHeader(
             onReturn = onReturnToEditor,
+            rootLabel = rootLabel,
             target = target,
             additions = review.additions,
             deletions = review.deletions,
@@ -179,34 +191,32 @@ public fun VcsMainArea(
                     .height(Dimensions.splitterThickness.dp)
                     .background(LocalIntelliJColors.current.divider),
         )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            DiffBody(
-                target = target,
-                cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
-                isDiffLoading = state.isDiffLoading || prepared == null,
-                isDiffLoaded = state.isDiffLoaded && prepared != null,
-                rawDiff = state.diff,
-                oldLines = review.old,
-                newLines = review.new,
-                unifiedRows = review.unified,
-                extension = extension,
-                viewMode = viewMode,
-                singlePaneNewFile = singlePaneNewFile,
-                listState = listState,
-            )
+        if (!historyOnly) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                DiffBody(
+                    target = target,
+                    cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
+                    isDiffLoading = state.isDiffLoading || prepared == null,
+                    isDiffLoaded = state.isDiffLoaded && prepared != null,
+                    rawDiff = state.diff,
+                    oldLines = review.old,
+                    newLines = review.new,
+                    unifiedRows = review.unified,
+                    extension = extension,
+                    viewMode = viewMode,
+                    singlePaneNewFile = singlePaneNewFile,
+                    listState = listState,
+                )
+            }
         }
         GitLogTable(
-            commits = state.commitLog,
+            state = state,
+            viewModel = viewModel,
             expanded = isLogExpanded,
-            expandedHeight = logHeightDp,
+            expandedHeight = if (historyOnly) null else logHeightDp,
             onHeightChange = { logHeightDp = it },
-            onToggleExpanded = { isLogExpanded = !isLogExpanded },
-            selectedCommit = state.selectedCommit,
-            commitDetails = state.commitDetails,
-            isCommitDetailsLoading = state.isCommitDetailsLoading,
-            selectedCommitFile = state.selectedCommitFile,
-            onSelectCommit = viewModel::selectCommit,
-            onSelectCommitFile = viewModel::selectCommitFile,
+            onToggleExpanded = { logOverride = !isLogExpanded },
+            prepare = onSaveOpenDocuments,
             onCopyHash = onCopyHash,
         )
     }
@@ -325,6 +335,7 @@ private fun NewFileDiffColumn(
 @Composable
 @Suppress("LongParameterList")
 private fun DiffHeader(
+    rootLabel: String,
     onReturn: (() -> Unit)?,
     target: DiffTarget?,
     additions: Int,
@@ -357,7 +368,13 @@ private fun DiffHeader(
             )
         }
         if (target == null) {
-            Text(text = "Version Control", color = palette.textSecondary, fontSize = 13.sp)
+            Text(
+                text = rootLabel.ifEmpty { "Version Control" },
+                color = palette.textSecondary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             return@Row
         }
         val fileName = target.path.substringAfterLast('/')

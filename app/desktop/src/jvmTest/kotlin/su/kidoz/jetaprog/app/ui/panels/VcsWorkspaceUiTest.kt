@@ -1,0 +1,151 @@
+package su.kidoz.jetaprog.app.ui.panels
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.viewmodel.GitViewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsRoot
+import su.kidoz.jetaprog.app.viewmodel.VcsState
+import su.kidoz.jetaprog.app.viewmodel.VcsWorkspace
+import su.kidoz.jetaprog.app.viewmodel.VcsWorkspaceState
+import su.kidoz.jetaprog.vcs.VcsBranch
+import su.kidoz.jetaprog.vcs.VcsChange
+import su.kidoz.jetaprog.vcs.VcsChangeType
+import su.kidoz.jetaprog.vcs.VcsRefKind
+import su.kidoz.jetaprog.vcs.VcsRevision
+import su.kidoz.jetaprog.vcs.VcsSystem
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+
+@OptIn(ExperimentalTestApi::class)
+class VcsWorkspaceUiTest {
+    private val first = VcsRevision("1111111", "1111111", "Update index", "Dev", "dev@example.com", "1 hour ago")
+    private val second = first.copy(hash = "2222222", shortHash = "2222222", message = "Rebuild graph")
+    private val topic = VcsBranch("topic", false, first.hash, kind = VcsRefKind.HEAD)
+
+    @Test
+    fun activeFileFindsDeepNestedRootAndSwitchingRestoresIndependentModels() =
+        runBlocking {
+            val dir = Files.createTempDirectory("vcs-roots").toFile()
+            val git = mockk<GitViewModel>(relaxed = true)
+            val hg = mockk<VcsReviewModel>(relaxed = true)
+            every { git.state } returns MutableStateFlow(VcsState(selectedCommit = first))
+            every { hg.state } returns MutableStateFlow(VcsState(system = VcsSystem.MERCURIAL, selectedCommit = second))
+            val workspace = VcsWorkspace(dir.path, git) { hg }
+            try {
+                dir.resolve(".git").mkdir()
+                val nested = dir.resolve("a/b/c/d/e")
+                nested.resolve(".hg").mkdirs()
+                dir.resolve("build/ignored/.git").mkdirs()
+                workspace.open(nested.resolve("test.kt").path)
+                val snapshot = workspace.state.value
+                assertEquals(2, snapshot.roots.size)
+                assertSame(hg, snapshot.model)
+                workspace.select(VcsRoot(dir.path, VcsSystem.GIT))
+                assertEquals(first, workspace.state.value.model.state.value.selectedCommit)
+                workspace.select(snapshot.root)
+                assertEquals(second, workspace.state.value.model.state.value.selectedCommit)
+                workspace.open(nested.resolve("test.kt").path, requestedDiff = "Readme.md")
+                assertSame(git, workspace.state.value.model)
+                verify(exactly = 2) { git.refresh() }
+            } finally {
+                workspace.dispose()
+                dir.deleteRecursively()
+            }
+            verify { hg.dispose() }
+        }
+
+    @Test
+    fun mixedWorkspaceOffersOnlyReviewControlsForMercurial() =
+        runComposeUiTest {
+            val model = mockk<VcsReviewModel>(relaxed = true)
+            val change = VcsChange("theme.kt", VcsChangeType.MODIFIED, false)
+            val state = VcsState(system = VcsSystem.MERCURIAL, branch = "default", unstaged = listOf(change))
+            every { model.state } returns MutableStateFlow(state)
+            val hg = VcsRoot("/work/styles", VcsSystem.MERCURIAL)
+            val git = VcsRoot("/work/editor", VcsSystem.GIT)
+            var chosen: VcsRoot? = null
+            setContent {
+                JetaProgTheme {
+                    VcsChangesPanel(
+                        VcsWorkspaceState(hg, model, listOf(hg, git)),
+                        { chosen = it },
+                        Modifier.size(300.dp, 420.dp),
+                        onShowHistory = null,
+                        onPreview = {},
+                        onSaveOpenDocuments = { true },
+                        onOpenFile = {},
+                        onGitignoreUpdated = {},
+                    )
+                }
+            }
+            onNodeWithText("Commit").assertDoesNotExist()
+            onNodeWithText("theme.kt").performClick()
+            verify { model.select(change) }
+            onNodeWithContentDescription("Repository root, Mercurial · styles  (/work/styles), collapsed")
+                .performClick()
+            onNodeWithText("Git · editor  (/work/editor)").performClick()
+            assertEquals(git, chosen)
+        }
+
+    @Test
+    fun hgUsesHistoryAndDiffWithoutGitControls() =
+        runComposeUiTest {
+            val model = mockk<VcsReviewModel>(relaxed = true)
+            val bookmark = VcsBranch("review", false, second.hash, kind = VcsRefKind.BOOKMARK)
+            val state =
+                MutableStateFlow(
+                    VcsState(
+                        system = VcsSystem.MERCURIAL,
+                        branch = "default",
+                        branches = listOf(topic, bookmark),
+                        historyBranch = topic,
+                        commitLog = listOf(second.copy(parents = listOf(first.hash)), first),
+                    ),
+                )
+            every { model.state } returns state
+            setContent {
+                JetaProgTheme {
+                    VcsMainArea(
+                        model,
+                        Modifier.size(980.dp, 420.dp),
+                        rootLabel = "Mercurial · demo",
+                    )
+                }
+            }
+            onNodeWithText("Branch heads").assertIsDisplayed()
+            onNodeWithText("Bookmarks").assertIsDisplayed()
+            onNodeWithText("Merge…").assertDoesNotExist()
+            onNodeWithText("Rebase…").assertDoesNotExist()
+            onRoot().saveUiArtifacts("mercurial-review")
+            onNodeWithText("review").performClick()
+            verify { model.showHistory(bookmark) }
+            runOnIdle {
+                state.value =
+                    state.value.copy(
+                        selected = VcsChange("test.kt", VcsChangeType.MODIFIED, false),
+                        diff = "@@ -1 +1 @@\n-old\n+new\n",
+                        isDiffLoaded = true,
+                    )
+            }
+            onNodeWithText("Before — Parent").assertIsDisplayed()
+            onNodeWithText("Before — Index").assertDoesNotExist()
+        }
+}

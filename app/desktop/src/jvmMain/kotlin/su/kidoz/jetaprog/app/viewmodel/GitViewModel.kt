@@ -18,7 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.vcs.DefaultGitService
 import su.kidoz.jetaprog.vcs.GitBranch
@@ -30,7 +29,7 @@ import su.kidoz.jetaprog.vcs.GitCommitFile
 import su.kidoz.jetaprog.vcs.GitLineChange
 import su.kidoz.jetaprog.vcs.GitLocalInfo
 import su.kidoz.jetaprog.vcs.GitRepoInfoReader
-import su.kidoz.jetaprog.vcs.GitService
+import su.kidoz.jetaprog.vcs.VcsSystem
 import java.io.File
 
 /** Available layouts for changes in the Git panel. */
@@ -42,14 +41,23 @@ public enum class GitChangesViewMode {
     DIRECTORY_TREE,
 }
 
-/** State of the Git panel. */
-public data class GitState(
-    /** Whether the project is a Git repository. */
+/** Git callers share the revision workspace state. */
+public typealias GitState = VcsState
+
+/** State shared by the review surface and the active provider's controls. */
+public data class VcsState(
+    /** Whether a working copy was found. */
     val isRepository: Boolean = true,
     /** The current branch name. */
     val branch: String? = null,
-    /** The local branches. */
+    /** Local branches or provider-specific history scopes. */
     val branches: List<GitBranch> = emptyList(),
+    /** Remote-tracking branches for the history browser. */
+    val remoteBranches: List<GitBranch> = emptyList(),
+    /** Branch whose ancestry is shown, or null for all refs. */
+    val historyBranch: GitBranch? = null,
+    /** Whether more commits can be requested. */
+    val hasMoreHistory: Boolean = false,
     /** Commits ahead of upstream. */
     val ahead: Int = 0,
     /** Commits behind upstream. */
@@ -82,7 +90,7 @@ public data class GitState(
     val commitMessage: String = "",
     /** Whether the next commit amends the previous one. */
     val amendMode: Boolean = false,
-    /** Whether a git operation is in progress. */
+    /** Whether a version control operation is in progress. */
     val isBusy: Boolean = false,
     /** The most recent error, if any. */
     val error: String? = null,
@@ -90,6 +98,10 @@ public data class GitState(
     val stagingMessage: String? = null,
     /** Whether Git has checked the initial optimistic repository flag. */
     val repositoryChecked: Boolean = false,
+    /** Provider of this root's revisions and changes. */
+    val system: VcsSystem = VcsSystem.GIT,
+    /** Local root included in confirmations. */
+    val repositoryPath: String = "",
 )
 
 /**
@@ -106,14 +118,14 @@ public class GitViewModel(
     private val projectPath: String,
     private val onError: (String) -> Unit = {},
     private val moveToTrash: ((String) -> Boolean)? = null,
-) : Disposable {
-    private val service: GitService = DefaultGitService(processExecutor, projectPath)
+) : VcsReviewModel {
+    private val service = DefaultGitService(processExecutor, projectPath)
 
     /** Reads branch/HEAD state from the `.git` directory without a subprocess. */
     private val repoInfoReader = GitRepoInfoReader(projectPath)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    private val _state = MutableStateFlow(GitState())
+    private val _state = MutableStateFlow(GitState(repositoryPath = projectPath))
 
     private val refreshMutex = Mutex()
     private val operationMutex = Mutex()
@@ -122,10 +134,11 @@ public class GitViewModel(
     private var commitDetailsJob: Job? = null
     private var commitDetailsRequest = 0L
 
+    private var historyLimit = HISTORY_PAGE_SIZE
     private var lastLocalInfo: GitLocalInfo? = null
 
     /** The observable panel state. */
-    public val state: StateFlow<GitState> = _state.asStateFlow()
+    override val state: StateFlow<GitState> = _state.asStateFlow()
 
     private val _diffFocus = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
@@ -144,7 +157,7 @@ public class GitViewModel(
     }
 
     /** Reloads repository status. */
-    public fun refresh() {
+    override fun refresh() {
         scope.launch { refreshStatus() }
     }
 
@@ -207,18 +220,56 @@ public class GitViewModel(
     ) {
         // A push moves the log's remote decorations without changing HEAD or any local branch.
         if (!metadataChanged && localInfo != null && localInfo == lastLocalInfo) return
-        lastLocalInfo = localInfo
+        val branches = localInfo?.branches?.takeIf { it.isNotEmpty() } ?: service.branches().getOrDefault(emptyList())
+        val remotes = localInfo?.remoteBranches.orEmpty()
+        val previous = _state.value.historyBranch
+        val branch = (branches + remotes).firstOrNull { it.fullRef == previous?.fullRef }
+        _state.update { it.copy(branches = branches, remoteBranches = remotes) }
+        if (loadHistory(branch, historyLimit)) lastLocalInfo = localInfo
+    }
 
-        if (localInfo != null && localInfo.branches.isNotEmpty()) {
-            _state.update { it.copy(branches = localInfo.branches) }
-        } else {
-            service
-                .branches()
-                .onSuccess { branches -> _state.update { it.copy(branches = branches) } }
+    /** Shows all commits reachable from [branch], or from all refs when null. */
+    override fun showHistory(branch: GitBranch?) {
+        scope.launch {
+            refreshMutex.withLock {
+                selectCommit(null)
+                loadHistory(branch, HISTORY_PAGE_SIZE)
+            }
         }
-        service
-            .log(LOG_LIMIT)
-            .onSuccess { log -> _state.update { it.copy(commitLog = log) } }
+    }
+
+    /** Extends the visible history without losing the selected revision. */
+    override fun loadMoreHistory() {
+        scope.launch {
+            refreshMutex.withLock {
+                loadHistory(_state.value.historyBranch, historyLimit + HISTORY_PAGE_SIZE)
+            }
+        }
+    }
+
+    override suspend fun historyPage(
+        branch: GitBranch?,
+        offset: Int,
+        limit: Int,
+    ): Result<List<GitCommit>> = service.history(limit, branch, offset)
+
+    private suspend fun loadHistory(
+        branch: GitBranch?,
+        limit: Int,
+    ): Boolean {
+        val history = service.history(limit + 1, branch)
+        history
+            .onSuccess { commits ->
+                historyLimit = limit
+                _state.update {
+                    it.copy(
+                        historyBranch = branch,
+                        commitLog = commits.take(limit),
+                        hasMoreHistory = commits.size > limit,
+                    )
+                }
+            }.onFailure { error -> _state.update { it.copy(error = error.message) } }
+        return history.isSuccess
     }
 
     /**
@@ -238,7 +289,6 @@ public class GitViewModel(
                     _state.update {
                         it.copy(
                             isRepository = true,
-                            isBusy = false,
                             branch = status.branch ?: it.branch,
                             ahead = status.ahead,
                             behind = status.behind,
@@ -253,7 +303,7 @@ public class GitViewModel(
     }
 
     /** Selects a change and loads its diff without hiding the current preview during same-file refreshes. */
-    public fun select(change: GitChange) {
+    override fun select(change: GitChange) {
         diffJob?.cancel()
         val request = ++diffRequest
         val preservePreview = _state.value.selected == change && _state.value.selectedCommitFile == null
@@ -285,7 +335,7 @@ public class GitViewModel(
     }
 
     /** Selects a commit in the log and loads its full message and changed files. */
-    public fun selectCommit(commit: GitCommit?) {
+    override fun selectCommit(commit: GitCommit?) {
         commitDetailsJob?.cancel()
         val request = ++commitDetailsRequest
         val current = _state.value
@@ -333,7 +383,7 @@ public class GitViewModel(
     }
 
     /** Loads the diff for [file] from historical commit [commit]. */
-    public fun selectCommitFile(
+    override fun selectCommitFile(
         commit: GitCommit,
         file: GitCommitFile,
     ) {
@@ -365,6 +415,11 @@ public class GitViewModel(
                         }
                     }
             }
+    }
+
+    /** Returns the compact workspace to history without a file preview. */
+    override fun clearDiff() {
+        clearSelection()
     }
 
     private fun clearSelection() {
@@ -703,7 +758,7 @@ public class GitViewModel(
 
     private fun fail(error: Throwable) {
         val message = error.message ?: "Git operation failed"
-        _state.update { it.copy(isBusy = false, stagingMessage = null, error = message) }
+        _state.update { it.copy(error = message) }
         onError(message)
     }
 
@@ -712,7 +767,7 @@ public class GitViewModel(
     }
 
     private companion object {
-        const val LOG_LIMIT = 50
+        const val HISTORY_PAGE_SIZE = 250
     }
 }
 

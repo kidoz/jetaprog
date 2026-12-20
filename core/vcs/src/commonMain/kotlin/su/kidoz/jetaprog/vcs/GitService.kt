@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.vcs
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessResult
@@ -27,21 +29,9 @@ private val STATUS_ENVIRONMENT = GIT_ENVIRONMENT + ("GIT_OPTIONAL_LOCKS" to "0")
 /**
  * Read/write access to a Git working copy: status, diff, staging and commit.
  */
-public interface GitService {
+public interface GitService : VcsReview {
     /** Whether [repositoryPath] is inside a Git working tree. */
     public suspend fun isRepository(): Boolean
-
-    /** Returns the current repository status. */
-    public suspend fun status(): Result<GitRepositoryStatus>
-
-    /**
-     * Returns the unified diff for [path]; staged (index vs HEAD) when [staged],
-     * otherwise the working-tree diff.
-     */
-    public suspend fun diff(
-        path: String,
-        staged: Boolean,
-    ): Result<String>
 
     /** Stages [paths] (git add). */
     public suspend fun stage(paths: List<String>): Result<Unit>
@@ -99,19 +89,6 @@ public interface GitService {
      * with 0-based line indices into the current file contents.
      */
     public suspend fun lineStatus(path: String): Result<List<GitLineChange>>
-
-    /**
-     * Returns the full commit message and list of files changed by [hash].
-     */
-    public suspend fun commitDetails(hash: String): Result<GitCommitDetails>
-
-    /**
-     * Returns the unified diff of [path] introduced by commit [hash].
-     */
-    public suspend fun commitFileDiff(
-        hash: String,
-        path: String,
-    ): Result<String>
 }
 
 /**
@@ -194,6 +171,41 @@ public class DefaultGitService(
             if (!result.isSuccess) error(result.stderr.ifBlank { "git log failed" })
             GitLogParser.parse(result.stdout)
         }
+
+    override suspend fun history(
+        limit: Int,
+        branch: GitBranch?,
+        offset: Int,
+    ): Result<List<GitCommit>> {
+        val revisions =
+            if (branch == null) {
+                listOf("--branches", "--remotes", "--tags", "--ignore-missing", "HEAD")
+            } else {
+                listOf(branch.fullRef)
+            }
+        val args =
+            listOf(
+                "log",
+                "--no-color",
+                "--topo-order",
+                "--no-show-signature",
+                "--skip=$offset",
+                "-n",
+                limit.toString(),
+                "--pretty=format:${GitLogParser.PRETTY_FORMAT}",
+            )
+        return gitCatching {
+            val result = run(args + revisions + "--").getOrThrow()
+            if (!result.isSuccess) error(result.stderr.ifBlank { "git log failed" })
+            if (result.stdout.isEmpty()) {
+                emptyList()
+            } else {
+                withContext(Dispatchers.Default) {
+                    GitLogParser.parse(result.stdout)
+                }
+            }
+        }
+    }
 
     override suspend fun push(): Result<String> =
         run("push").mapCatching { result ->
@@ -288,8 +300,7 @@ public class DefaultGitService(
                         "--no-commit-id",
                         "--name-status",
                         "-r",
-                        "-m",
-                        "--first-parent",
+                        "--diff-merges=first-parent",
                         "--root",
                         "-z",
                         hash,
@@ -316,8 +327,7 @@ public class DefaultGitService(
                 "--no-ext-diff",
                 "--no-textconv",
                 "--format=",
-                "-m",
-                "--first-parent",
+                "--diff-merges=first-parent",
                 hash,
                 "--",
                 path,

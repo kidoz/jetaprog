@@ -27,6 +27,8 @@ public data class GitLocalInfo(
     val isDetached: Boolean,
     val headSha: String?,
     val branches: List<GitBranch>,
+    /** Remote-tracking refs, excluding symbolic aliases. */
+    val remoteBranches: List<GitBranch> = emptyList(),
 )
 
 /**
@@ -54,31 +56,26 @@ public class GitRepoInfoReader(
         if (headLine.isEmpty()) return null
         val commonGitDir = resolveCommonGitDir(gitDir)
 
-        val branchShas = readBranchShas(commonGitDir)
-        if (headLine.startsWith("ref: ")) {
-            val refName = headLine.removePrefix("ref: ").trim()
-            val branchName = refName.removePrefix("refs/heads/")
-            val headSha = branchShas[branchName] ?: refSha(commonGitDir, refName)
-            return GitLocalInfo(
-                currentBranch = branchName,
-                isDetached = false,
-                headSha = headSha,
-                branches =
-                    branchShas.map { (name, sha) ->
-                        GitBranch(name = name, isCurrent = name == branchName, sha = sha)
-                    },
-            )
-        }
-
-        // Detached HEAD: the line is a raw (possibly abbreviated) commit sha.
+        val refs = readBranchShas(commonGitDir)
+        val refName = headLine.takeIf { it.startsWith("ref: ") }?.removePrefix("ref: ")?.trim()
+        val branchName = refName?.removePrefix("refs/heads/")
+        val (remote, local) =
+            refs
+                .map { (ref, sha) ->
+                    val isRemote = ref.startsWith("refs/remotes/")
+                    GitBranch(
+                        name = ref.substringAfter("refs/").substringAfter('/'),
+                        isCurrent = ref == refName,
+                        sha = sha,
+                        isRemote = isRemote,
+                    )
+                }.partition { it.isRemote }
         return GitLocalInfo(
-            currentBranch = null,
-            isDetached = true,
-            headSha = headLine,
-            branches =
-                branchShas.map { (name, sha) ->
-                    GitBranch(name = name, isCurrent = false, sha = sha)
-                },
+            currentBranch = branchName,
+            isDetached = refName == null,
+            headSha = if (refName == null) headLine else refs[refName] ?: refSha(commonGitDir, refName),
+            branches = local,
+            remoteBranches = remote,
         )
     }
 
@@ -129,7 +126,7 @@ public class GitRepoInfoReader(
     }
 
     /**
-     * Local branch name → sha. Loose refs under `refs/heads` take precedence
+     * Full local or remote branch ref → sha. Loose refs under `refs/heads` take precedence
      * over `packed-refs` entries, matching git's own resolution order.
      */
     private fun readBranchShas(gitDir: File): Map<String, String> {
@@ -139,16 +136,21 @@ public class GitRepoInfoReader(
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("^")) return@forEach
             val sha = trimmed.substringBefore(' ')
             val ref = trimmed.substringAfter(' ', missingDelimiterValue = "")
-            if (sha.isNotEmpty() && ref.startsWith("refs/heads/")) {
-                shas[ref.removePrefix("refs/heads/")] = sha
+            if (sha.isNotEmpty() && (ref.startsWith("refs/heads/") || ref.startsWith("refs/remotes/"))) {
+                shas[ref] = sha
             }
         }
-        val looseRefs = gitDir.resolve("refs/heads")
-        if (looseRefs.isDirectory) {
+        for (prefix in listOf("refs/heads", "refs/remotes")) {
+            val looseRefs = gitDir.resolve(prefix)
+            if (!looseRefs.isDirectory) continue
             looseRefs.walkTopDown().filter { it.isFile && !it.name.endsWith(".lock") }.forEach { file ->
-                val name = file.relativeTo(looseRefs).invariantSeparatorsPath
+                val ref = file.relativeTo(gitDir).invariantSeparatorsPath
                 val sha = file.readText().trim()
-                if (sha.isNotEmpty()) shas[name] = sha
+                if (sha.startsWith("ref: ")) {
+                    shas.remove(ref)
+                } else if (sha.isNotEmpty()) {
+                    shas[ref] = sha
+                }
             }
         }
         return shas

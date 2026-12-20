@@ -44,6 +44,7 @@ internal class WorkspaceViewports {
         val path: String,
         val staged: Boolean?,
         val commit: String?,
+        val root: String = "",
     )
 
     class DiffPosition(

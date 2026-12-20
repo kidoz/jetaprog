@@ -129,6 +129,7 @@ public fun GitPanel(
     onOpenFile: ((String) -> Unit)? = null,
     onGitignoreUpdated: (() -> Unit)? = null,
     onPreview: () -> Unit = {},
+    onShowHistory: (() -> Unit)? = null,
 ) {
     val snapshot = viewModel.state.collectAsState()
     // Typing in the commit editor and loading patch text need no changes tree update.
@@ -145,7 +146,7 @@ public fun GitPanel(
                     .padding(Spacing.md.dp),
         ) {
             Text(
-                text = "Not a Git repository",
+                text = "No repository found",
                 color = LocalIntelliJColors.current.textSecondary,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -298,9 +299,12 @@ public fun GitPanel(
                     onCollapseAll = { collapsedDirectories = allDirectoryPaths },
                 )
 
+                onShowHistory?.let { IntelliJButton("Branch history", it, Modifier.fillMaxWidth()) }
                 state.error?.let { error ->
                     Text(
                         text = error,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                         color = LocalIntelliJColors.current.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier =

@@ -132,8 +132,10 @@ import su.kidoz.jetaprog.app.viewmodel.EditorViewModel
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
+import su.kidoz.jetaprog.app.viewmodel.MercurialViewModel
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsWorkspace
 import su.kidoz.jetaprog.app.viewmodel.attentionSessions
 import su.kidoz.jetaprog.app.viewmodel.debuggerFeature
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
@@ -243,6 +245,8 @@ import su.kidoz.jetaprog.project.state.WorkspaceState
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.vcs.GitLineChangeType
+import su.kidoz.jetaprog.vcs.MercurialService
+import su.kidoz.jetaprog.vcs.VcsSystem
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -1117,10 +1121,20 @@ public class ProjectSession(
     /**
      * The Git workflow view model (status, diff, stage/unstage, commit).
      */
-    public val gitViewModel: GitViewModel =
+    public val gitViewModel: GitViewModel = gitModel(projectPath)
+
+    internal val versionControl =
+        VcsWorkspace(projectPath, gitViewModel) { root ->
+            when (root.system) {
+                VcsSystem.GIT -> gitModel(root.path)
+                VcsSystem.MERCURIAL -> MercurialViewModel(MercurialService(processExecutor, root.path))
+            }
+        }
+
+    private fun gitModel(path: String) =
         GitViewModel(
             processExecutor = processExecutor,
-            projectPath = projectPath,
+            projectPath = path,
             onError = { message -> notificationCenter.error(title = "Git", message = message) },
             moveToTrash = ::moveFileToTrash,
         )
@@ -1965,6 +1979,7 @@ public class ProjectSession(
         palette.value?.dispose()
         currentTerminal?.dispose()
         currentTextSearch?.dispose()
+        versionControl.dispose()
         gitViewModel.dispose()
         releaseTools?.cancel()
         tools.value?.dispose()
