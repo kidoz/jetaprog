@@ -11,6 +11,18 @@ import kotlin.test.assertTrue
 
 class TerminalEmulatorTest {
     @Test
+    fun shellMarkersTrackTheFolderAndLastCommandWithoutPrintingControlData() {
+        val emulator = TerminalEmulator()
+        val first = emulator.accept("\u001b]7;file://localhost/home/path%20here\u0007\u001b]133;D;2\u0007")
+        assertEquals("/home/path here", first.directory)
+        assertEquals(2, first.lastCommandExit)
+        val second = emulator.accept("\u001b]9;9;\"D:\\Code\"\u001b\\\u001b]633;C\u0007ready")
+        assertEquals("D:\\Code", second.directory)
+        assertEquals(null, second.lastCommandExit)
+        assertEquals(listOf("ready"), second.lines)
+    }
+
+    @Test
     fun blankScreenSnapshotKeepsOnlyCursorRow() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

@@ -33,6 +33,10 @@ public sealed interface TerminalBackendOutput {
  * Backend for an interactive terminal session.
  */
 public interface TerminalBackend : Disposable {
+    /** Executable shown in the tab when the backend selects a Windows shell. */
+    public val shellName: String?
+        get() = null
+
     /**
      * Stream of terminal backend output.
      */

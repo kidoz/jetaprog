@@ -14,6 +14,8 @@ internal data class TerminalScreenSnapshot(
     val inputMode: TerminalInputMode = TerminalInputMode(),
     val isCursorVisible: Boolean = true,
     val title: String? = null,
+    val directory: String? = null,
+    val lastCommandExit: Int? = null,
 )
 
 internal fun terminalCellWidth(codePoint: Int): Int =
@@ -74,6 +76,8 @@ internal class TerminalEmulator(
     private var applicationKeypad: Boolean = false
     private var joinNextCodePoint: Boolean = false
     private var title: String? = null
+    private var directory: String? = null
+    private var lastCommandExit: Int? = null
     private val pendingResponses: ArrayDeque<String> = ArrayDeque()
 
     /**
@@ -173,6 +177,8 @@ internal class TerminalEmulator(
                 ),
             isCursorVisible = isCursorVisible,
             title = title,
+            directory = directory,
+            lastCommandExit = lastCommandExit,
         )
     }
 
@@ -329,6 +335,24 @@ internal class TerminalEmulator(
         when (command) {
             "0", "2" -> {
                 title = payload.take(MAX_TITLE_LENGTH)
+            }
+
+            "7" -> {
+                if (payload.startsWith("file://")) {
+                    runCatching { java.net.URI(payload).path }.getOrNull()?.let { directory = it }
+                }
+            }
+
+            "9" -> {
+                if (payload.startsWith("9;")) directory = payload.drop(2).trim('"')
+            }
+
+            "133", "633" -> {
+                when (payload.substringBefore(';')) {
+                    "C" -> lastCommandExit = null
+                    "D" -> lastCommandExit = payload.substringAfter(';', "").substringBefore(';').toIntOrNull()
+                    "P" -> if (payload.startsWith("P;Cwd=")) directory = payload.removePrefix("P;Cwd=")
+                }
             }
 
             "8" -> {

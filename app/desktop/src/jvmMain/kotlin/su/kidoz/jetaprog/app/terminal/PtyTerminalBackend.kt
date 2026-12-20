@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.terminal
 import com.pty4j.PtyProcess
 import com.pty4j.PtyProcessBuilder
 import com.pty4j.WinSize
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.platform.process.CommandResolver
+import su.kidoz.jetaprog.settings.model.TerminalProfile
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -22,6 +25,8 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+
+private val logger = KotlinLogging.logger {}
 
 internal interface TerminalProcessHandle {
     val inputStream: InputStream
@@ -70,6 +75,7 @@ private class Pty4JProcessHandle(
  */
 public class PtyTerminalBackend internal constructor(
     private val process: TerminalProcessHandle,
+    override val shellName: String? = null,
 ) : TerminalBackend {
     private val outputEvents = Channel<TerminalBackendOutput>(Channel.BUFFERED)
     private val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -151,7 +157,12 @@ public class PtyTerminalBackend internal constructor(
         rows: Int,
     ) {
         if (columns <= 0 || rows <= 0 || !isAlive) return
-        process.setWinSize(columns, rows)
+        try {
+            process.setWinSize(columns, rows)
+        } catch (error: IllegalStateException) {
+            // ConPTY may close between the liveness check and the native resize.
+            if (isAlive) logger.warn(error) { "Failed to resize terminal" }
+        }
     }
 
     override fun kill() {
@@ -199,35 +210,71 @@ public class PtyTerminalBackend internal constructor(
             workingDirectory: String,
             columns: Int = DEFAULT_COLUMNS,
             rows: Int = DEFAULT_ROWS,
-        ): Result<TerminalBackend> =
-            start(
-                command = defaultShellCommand(),
-                workingDirectory = workingDirectory,
-                columns = columns,
-                rows = rows,
-            )
+            profile: TerminalProfile = TerminalProfile(),
+            useConPty: Boolean = true,
+            shellIntegration: Boolean = true,
+        ): Result<TerminalBackend> {
+            val environment = TerminalProcessConfiguration.environment(overrides = profile.environment)
+            val arguments = profile.arguments.lines().filter { it.isNotBlank() }
+            val executable = profile.executable.trim().removeSurrounding("\"")
+            val commands =
+                if (executable.isNotEmpty()) {
+                    // Never pass a named profile's arguments or queued input to a different shell.
+                    listOf(listOf(CommandResolver.resolve(executable, environment)))
+                } else {
+                    TerminalProcessConfiguration.shellCommands(
+                        configuredShell = System.getenv("JETAPROG_TERMINAL_SHELL"),
+                        resolve = { CommandResolver.resolve(it, environment) },
+                    )
+                }
+            return startFirstAvailable(commands) { command ->
+                val env = environment.toMutableMap()
+                val args = command + arguments
+                val launch = if (shellIntegration) integrateShell(args, env) else args
+                start(launch, workingDirectory, columns, rows, env, useConPty)
+            }
+        }
+
+        internal fun startFirstAvailable(
+            commands: List<List<String>>,
+            launch: (List<String>) -> Result<TerminalBackend>,
+        ): Result<TerminalBackend> {
+            for ((command, next) in commands.zipWithNext()) {
+                val result = launch(command)
+                val error = result.exceptionOrNull() ?: return result
+                logger.warn { "Failed to start ${command.first()}: ${error.message}. Trying ${next.first()}" }
+            }
+            return launch(commands.last())
+        }
 
         internal fun start(
             command: List<String>,
             workingDirectory: String,
             columns: Int = DEFAULT_COLUMNS,
             rows: Int = DEFAULT_ROWS,
+            environment: Map<String, String> = TerminalProcessConfiguration.environment(),
+            useConPty: Boolean = true,
         ): Result<TerminalBackend> =
             runCatching {
-                val process =
+                val windows = TerminalProcessConfiguration.isWindows()
+                val builder =
                     PtyProcessBuilder()
                         .setCommand(command.toTypedArray())
-                        .setEnvironment(defaultTerminalEnvironment())
+                        .setEnvironment(environment)
                         .setDirectory(File(workingDirectory).absolutePath)
                         .setInitialColumns(columns)
                         .setInitialRows(rows)
-                        .start()
-                PtyTerminalBackend(Pty4JProcessHandle(process))
+                val process =
+                    try {
+                        builder.setUseWinConPty(windows && useConPty).start()
+                    } catch (error: IOException) {
+                        if (!windows || !useConPty) throw error
+                        logger.warn { "ConPTY launch failed for ${command.first()}: ${error.message}. Trying WinPTY" }
+                        builder.setUseWinConPty(false).start()
+                    }
+                val shellName = if (windows) File(command.first()).name else null
+                PtyTerminalBackend(Pty4JProcessHandle(process), shellName)
             }
-
-        private fun defaultShellCommand(): List<String> = TerminalProcessConfiguration.shellCommand()
-
-        private fun defaultTerminalEnvironment(): Map<String, String> = TerminalProcessConfiguration.environment()
 
         private const val DEFAULT_COLUMNS = 120
         private const val DEFAULT_ROWS = 30
@@ -241,26 +288,62 @@ private fun errorMessage(
 ): String = "$action: ${error.message ?: error.javaClass.simpleName}"
 
 internal object TerminalProcessConfiguration {
-    fun shellCommand(
+    fun shellCommands(
         osName: String = System.getProperty(OS_NAME_PROPERTY),
         shell: String? = System.getenv(SHELL_ENV),
         comspec: String? = System.getenv(COMSPEC_ENV),
-    ): List<String> =
-        if (isWindows(osName)) {
-            listOf(comspec?.takeIf { it.isNotBlank() } ?: WINDOWS_DEFAULT_SHELL)
-        } else {
-            loginShellCommand(shell?.takeIf { it.isNotBlank() } ?: UNIX_DEFAULT_SHELL)
+        systemRoot: String? = System.getenv("SystemRoot"),
+        resolve: (String) -> String = { CommandResolver.resolve(it) },
+        configuredShell: String? = null,
+    ): List<List<String>> {
+        if (!isWindows(osName)) {
+            return listOf(loginShellCommand(shell?.takeIf { it.isNotBlank() } ?: UNIX_DEFAULT_SHELL))
         }
 
-    fun environment(source: Map<String, String> = System.getenv()): Map<String, String> =
+        val system32 = systemRoot?.takeIf { it.isNotBlank() }?.let { "$it\\System32" }
+        val cmd = system32?.let { "$it\\$WINDOWS_DEFAULT_SHELL" } ?: WINDOWS_DEFAULT_SHELL
+        val processor = comspec?.trim()?.removeSurrounding("\"")?.replace('/', '\\')
+
+        // PSReadLine provides persistent history and Ctrl+R. Keep cmd available if PowerShell cannot start.
+        return buildList {
+            configuredShell?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotBlank() }?.let {
+                add(listOf(if (it.equals(WINDOWS_DEFAULT_SHELL, ignoreCase = true)) cmd else resolve(it)))
+            }
+            if (!processor.isNullOrBlank() &&
+                !processor.equals(WINDOWS_DEFAULT_SHELL, ignoreCase = true) &&
+                !processor.equals(cmd, ignoreCase = true)
+            ) {
+                add(listOf(processor))
+            }
+            val pwsh = resolve("pwsh.exe")
+            if (pwsh != "pwsh.exe") add(listOf(pwsh, "-NoLogo"))
+            if (system32 != null) {
+                add(listOf("$system32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoLogo"))
+            }
+            add(listOf(cmd))
+        }.distinctBy { it.first().lowercase() }
+    }
+
+    fun environment(
+        source: Map<String, String> = System.getenv(),
+        osName: String = System.getProperty(OS_NAME_PROPERTY),
+        overrides: String = "",
+    ): Map<String, String> =
         source.toMutableMap().apply {
             val term = this[TERM_ENV]
             if (term.isNullOrBlank() || term == DUMB_TERM) {
                 this[TERM_ENV] = DEFAULT_TERM
             }
-            this[PATH_ENV] = augmentedPath(this[PATH_ENV])
+            if (!isWindows(osName)) this[PATH_ENV] = augmentedPath(this[PATH_ENV])
             this[TERM_PROGRAM_ENV] = TERM_PROGRAM_VALUE
             this[COLORTERM_ENV] = TRUE_COLOR_VALUE
+            for (entry in overrides.lineSequence()) {
+                if ('=' !in entry) continue
+                val name = entry.substringBefore('=').trim()
+                if (name.isEmpty()) continue
+                val key = keys.firstOrNull { it.equals(name, ignoreCase = isWindows(osName)) } ?: name
+                this[key] = entry.substringAfter('=')
+            }
         }
 
     private fun loginShellCommand(shell: String): List<String> =
@@ -281,7 +364,8 @@ internal object TerminalProcessConfiguration {
             .joinToString(File.pathSeparator)
     }
 
-    private fun isWindows(osName: String): Boolean = osName.lowercase().startsWith(WINDOWS_OS_PREFIX)
+    fun isWindows(osName: String = System.getProperty(OS_NAME_PROPERTY)): Boolean =
+        osName.startsWith(WINDOWS_OS_PREFIX, ignoreCase = true)
 
     private const val OS_NAME_PROPERTY = "os.name"
     private const val SHELL_ENV = "SHELL"
