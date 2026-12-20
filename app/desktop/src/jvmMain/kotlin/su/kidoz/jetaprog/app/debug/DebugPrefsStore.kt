@@ -3,8 +3,10 @@ package su.kidoz.jetaprog.app.debug
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import su.kidoz.jetaprog.app.ui.debug.BreakpointFilter
@@ -21,6 +23,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @property showInlineValues Whether inline value hints are enabled.
  * @property dotNetExceptions Additional .NET exception stops.
  * @property breakpointFilters Named breakpoint searches for this project.
+ * @property favoriteBreakpointFilters Starred searches in shortcut order.
  */
 public data class DebugPrefs(
     val breakpoints: List<BreakpointView>,
@@ -29,6 +32,7 @@ public data class DebugPrefs(
     val dotNetExceptions: Set<DotNetExceptionFilter> = emptySet(),
     val disabledWatches: Set<String> = emptySet(),
     val breakpointFilters: Map<String, BreakpointFilter> = emptyMap(),
+    val favoriteBreakpointFilters: List<String> = emptyList(),
 )
 
 @Serializable
@@ -52,6 +56,7 @@ private data class DebugPrefsDto(
     val dotNetExceptions: Set<String> = emptySet(),
     val disabledWatches: Set<String> = emptySet(),
     val breakpointFilters: JsonElement? = null,
+    val favoriteBreakpointFilters: JsonElement? = null,
 )
 
 /**
@@ -80,6 +85,11 @@ public class DebugPrefsStore(
                 if (!fileSystem.exists(file)) return@runCatching DebugPrefsDto()
                 json.decodeFromString(DebugPrefsDto.serializer(), fileSystem.readText(file).getOrThrow())
             }.getOrDefault(DebugPrefsDto())
+        val presets = loadFilters(dto.breakpointFilters)
+        val favorites =
+            (dto.favoriteBreakpointFilters as? JsonArray).orEmpty().mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
+            }
         return DebugPrefs(
             breakpoints =
                 dto.breakpoints.map {
@@ -96,7 +106,8 @@ public class DebugPrefsStore(
                         dependsOn = it.dependsOn,
                     )
                 },
-            breakpointFilters = loadFilters(dto.breakpointFilters),
+            breakpointFilters = presets,
+            favoriteBreakpointFilters = favorites.distinct().filter { it in presets },
             watches = dto.watches,
             disabledWatches = dto.disabledWatches,
             showInlineValues = dto.showInlineValues,
@@ -141,11 +152,16 @@ public class DebugPrefsStore(
                             )
                         },
                     breakpointFilters =
-                        prefs.breakpointFilters.takeIf { it.isNotEmpty() }?.let {
-                            json
-                                .encodeToJsonElement(
-                                    it,
-                                )
+                        if (prefs.breakpointFilters.isNotEmpty()) {
+                            json.encodeToJsonElement(prefs.breakpointFilters)
+                        } else {
+                            null
+                        },
+                    favoriteBreakpointFilters =
+                        if (prefs.favoriteBreakpointFilters.isNotEmpty()) {
+                            json.encodeToJsonElement(prefs.favoriteBreakpointFilters)
+                        } else {
+                            null
                         },
                     watches = prefs.watches,
                     disabledWatches = prefs.disabledWatches,

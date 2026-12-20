@@ -1,22 +1,28 @@
 package su.kidoz.jetaprog.app.ui.debug
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -33,26 +40,74 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
+import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-private data class ConfirmPresetEdit(
+private val digits = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+internal data class BreakpointPresetItem(
     val name: String,
-    val previous: BreakpointFilter,
-    val delete: Boolean,
+    val filter: BreakpointFilter,
+    val favorite: Boolean,
+    val shortcut: KeyboardShortcut?,
+)
+
+@Composable
+internal fun DebugUiState.presetItems(): List<BreakpointPresetItem> {
+    val bindings = editorBindings()
+    return remember(breakpointFilters, favoriteBreakpointFilters, bindings) { presetItems(bindings) }
+}
+
+/** Starred presets keep their slots across renames. Never intercept a keymap command or chord prefix. */
+internal fun DebugUiState.presetItems(bindings: ResolvedKeymap): List<BreakpointPresetItem> {
+    val favorites = favoriteBreakpointFilters.filterTo(linkedSetOf()) { it in breakpointFilters }
+    val others = (breakpointFilters.keys - favorites).sortedBy { it.lowercase() }
+    return (favorites + others).mapIndexed { index, name ->
+        val shortcut =
+            digits.getOrNull(index)?.let {
+                primaryShortcut(it, shift = !bindings.mac, alt = bindings.mac, mac = bindings.mac)
+            }
+        BreakpointPresetItem(
+            name,
+            breakpointFilters.getValue(name),
+            name in favorites,
+            shortcut?.takeIf { bindings.owner(it) == null && !bindings.isPrefix(it) },
+        )
+    }
+}
+
+internal fun List<BreakpointPresetItem>.shortcutTarget(event: KeyEvent): BreakpointPresetItem? =
+    getOrNull(digits.indexOf(event.key))?.takeIf { it.shortcut?.matches(event) == true }
+
+private enum class PresetAction(
+    val label: String,
+) {
+    CREATE("Save"),
+    RENAME("Rename"),
+    REPLACE("Replace"),
+    DELETE("Delete"),
+}
+
+private data class PresetEdit(
+    val action: PresetAction,
+    val item: BreakpointPresetItem? = null,
 )
 
 /** Only preset edits reach the project. Choosing a preset changes the local search. */
 @Composable
 internal fun BreakpointPresets(
-    presets: Map<String, BreakpointFilter>,
+    presets: List<BreakpointPresetItem>,
     filter: BreakpointFilter,
     files: Map<String, String>,
     dispatch: (DebugIntent) -> Unit,
@@ -61,7 +116,7 @@ internal fun BreakpointPresets(
     var open by remember { mutableStateOf(false) }
     var height by remember { mutableStateOf(0) }
     val colors = LocalIntelliJColors.current
-    val current = filter in presets.values
+    val current = presets.any { it.filter == filter }
     Box(Modifier.onSizeChanged { height = it.height }) {
         ToolWindowButton(
             if (current) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -70,79 +125,131 @@ internal fun BreakpointPresets(
             tint = if (current) colors.textLink else colors.iconDefault,
             showTooltip = !open,
         )
-        PopupChromeMenu(open, { open = false }, alignment = Alignment.TopEnd, offsetY = height) {
-            var creating by remember { mutableStateOf(false) }
-            var confirmation by remember { mutableStateOf<ConfirmPresetEdit?>(null) }
-            val edit = confirmation
-            if (creating || edit != null) {
-                PresetEditor(presets, filter, files, edit, {
-                    creating = false
-                    confirmation = null
-                }) {
+        PopupChromeMenu(
+            open,
+            { open = false },
+            Modifier.width(Dimensions.popupCompletionWidth.dp),
+            alignment = Alignment.TopEnd,
+            offsetY = height,
+        ) {
+            var editing by remember { mutableStateOf<PresetEdit?>(null) }
+            val edit = editing
+            if (edit != null) {
+                PresetEditor(presets, filter, files, edit, { editing = null }) {
                     dispatch(it)
                     open = false
                 }
                 return@PopupChromeMenu
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+
+            fun apply(item: BreakpointPresetItem) {
+                open = false
+                select(item.filter)
+            }
+            Column(
+                Modifier
+                    .onPreviewKeyEvent {
+                        if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val item = presets.shortcutTarget(it) ?: return@onPreviewKeyEvent false
+                        apply(item)
+                        true
+                    }.focusRequester(focus)
+                    .focusable(),
             ) {
-                Text(
-                    "Filter presets",
-                    Modifier.weight(1f),
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                ToolWindowButton(Icons.Default.Add, { creating = true }, "Save current filter", enabled = filter.active)
-            }
-            if (presets.isEmpty()) {
-                Text(
-                    if (filter.active) {
-                        "Save this search to reuse it in this project."
-                    } else {
-                        "Search or filter breakpoints to save a preset."
-                    },
-                    Modifier.padding(Spacing.sm.dp),
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            for ((name, preset) in presets.entries.sortedBy { it.key.lowercase() }) {
-                PopupListRow(
-                    selected = preset == filter,
-                    onClick = {
-                        open = false
-                        select(preset)
-                    },
-                    height = (Dimensions.inputHeight + Spacing.sm).dp,
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            name,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        PresetSummary(preset, files)
-                    }
-                    if (filter.active && filter != preset) {
-                        ToolWindowButton(
-                            Icons.Default.Save,
-                            { confirmation = ConfirmPresetEdit(name, preset, delete = false) },
-                            "Replace preset $name",
-                        )
-                    }
-                    ToolWindowButton(
-                        Icons.Default.DeleteOutline,
-                        { confirmation = ConfirmPresetEdit(name, preset, delete = true) },
-                        "Delete preset $name",
+                    Text(
+                        "Filter presets",
+                        Modifier.weight(1f),
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    ToolWindowButton(
+                        Icons.Default.Add,
+                        { editing = PresetEdit(PresetAction.CREATE) },
+                        "Save current filter",
+                        enabled = filter.active,
+                    )
+                }
+                if (presets.isEmpty()) {
+                    Text(
+                        if (filter.active) {
+                            "Save this search to reuse it in this project."
+                        } else {
+                            "Search or filter breakpoints to save a preset."
+                        },
+                        Modifier.padding(Spacing.sm.dp),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                for (item in presets) {
+                    key(item.name) {
+                        PresetRow(item, filter, files, { apply(item) }, { editing = PresetEdit(it, item) }) {
+                            dispatch(DebugIntent.SetBreakpointFilterFavorite(item.name, !item.favorite, item.filter))
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PresetRow(
+    item: BreakpointPresetItem,
+    filter: BreakpointFilter,
+    files: Map<String, String>,
+    select: () -> Unit,
+    edit: (PresetAction) -> Unit,
+    favorite: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val name = item.name
+    PopupListRow(
+        selected = item.filter == filter,
+        onClick = select,
+        height = (Dimensions.inputHeight + Spacing.sm).dp,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        ToolWindowButton(
+            if (item.favorite) Icons.Default.Star else Icons.Default.StarBorder,
+            favorite,
+            if (item.favorite) "Remove $name from favorites" else "Add $name to favorites",
+            tint = if (item.favorite) colors.warning else colors.iconDefault,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            PresetSummary(item.filter, files)
+        }
+        item.shortcut?.let {
+            Text(
+                it.toDisplayString(editorBindings().mac),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        ToolWindowButton(Icons.Default.Edit, { edit(PresetAction.RENAME) }, "Rename preset $name")
+        if (filter.active) {
+            ToolWindowButton(
+                Icons.Default.Save,
+                { edit(PresetAction.REPLACE) },
+                "Replace preset $name",
+                enabled = filter != item.filter,
+            )
+        }
+        ToolWindowButton(Icons.Default.DeleteOutline, { edit(PresetAction.DELETE) }, "Delete preset $name")
     }
 }
 
@@ -162,35 +269,35 @@ private fun PresetSummary(
 
 @Composable
 private fun PresetEditor(
-    presets: Map<String, BreakpointFilter>,
+    presets: List<BreakpointPresetItem>,
     filter: BreakpointFilter,
     files: Map<String, String>,
-    edit: ConfirmPresetEdit?,
+    edit: PresetEdit,
     cancel: () -> Unit,
     commit: (DebugIntent) -> Unit,
 ) {
-    val delete = edit?.delete == true
-    var draft by remember { mutableStateOf("") }
-    val name = edit?.name ?: draft.trim()
-    val duplicate = edit == null && presets.keys.any { it.equals(name, ignoreCase = true) }
-    val allowed = name.isNotEmpty() && !duplicate && presets[name] == edit?.previous
-    val action =
-        when {
-            delete -> "Delete"
-            edit != null -> "Replace"
-            else -> "Save"
-        }
+    val item = edit.item
+    val action = edit.action
+    val naming = action == PresetAction.CREATE || action == PresetAction.RENAME
+    var draft by remember { mutableStateOf(item?.name.orEmpty()) }
+    val name = draft.trim()
+    val duplicate = naming && presets.any { it.name != item?.name && it.name.equals(name, ignoreCase = true) }
+    val stale = item != null && presets.none { it.name == item.name && it.filter == item.filter }
+    val allowed = name.isNotEmpty() && !duplicate && !stale && (!naming || name != item?.name)
 
     fun submit() {
         if (!allowed) return
-        if (edit != null && edit.delete) {
-            commit(DebugIntent.RemoveBreakpointFilter(name, edit.previous))
-        } else {
-            commit(DebugIntent.SaveBreakpointFilter(name, filter, edit?.previous))
-        }
+        val intent =
+            when (action) {
+                PresetAction.CREATE -> DebugIntent.SaveBreakpointFilter(name, filter)
+                PresetAction.RENAME -> DebugIntent.RenameBreakpointFilter(checkNotNull(item).name, name, item.filter)
+                PresetAction.REPLACE -> DebugIntent.SaveBreakpointFilter(name, filter, checkNotNull(item).filter)
+                PresetAction.DELETE -> DebugIntent.RemoveBreakpointFilter(name, checkNotNull(item).filter)
+            }
+        commit(intent)
     }
     Column(Modifier.padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        if (edit == null) {
+        if (naming) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
             IntelliJTextField(
@@ -209,20 +316,22 @@ private fun PresetEditor(
             )
         } else {
             Text(
-                "$action “$name”?",
+                "${action.label} “$name”?",
                 color = LocalIntelliJColors.current.textPrimary,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        PresetSummary(if (edit != null && edit.delete) edit.previous else filter, files)
+        val summary = if (action == PresetAction.REPLACE) filter else item?.filter ?: filter
+        PresetSummary(summary, files)
+        if (stale) Text("This preset changed. Reopen it to try again.", color = LocalIntelliJColors.current.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
             IntelliJButton("Cancel", cancel)
             IntelliJButton(
-                action,
+                action.label,
                 ::submit,
                 enabled = allowed,
-                style = if (delete) ButtonStyle.DANGER else ButtonStyle.PRIMARY,
+                style = if (action == PresetAction.DELETE) ButtonStyle.DANGER else ButtonStyle.PRIMARY,
             )
         }
     }

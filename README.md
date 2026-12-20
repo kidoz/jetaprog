@@ -117,6 +117,16 @@ and press **Enter**. Select a preset to restore its text, file, group,
 and status in either view. A filled bookmark means the current search
 matches a saved preset.
 
+Click the star beside a preset to move it to the top of the list.
+Favorites appear in the order you star them, followed by the other
+presets in alphabetical order. Use the pencil to rename a preset.
+Renaming a favorite keeps its position.
+
+With focus in the Breakpoints panel, editor, or preset list, press
+**Ctrl+Shift+1** through **Ctrl+Shift+9** (**⌥⌘1** through **⌥⌘9** on
+macOS) to apply the corresponding preset. Check the shortcut shown on
+each row. Existing keymap assignments take priority.
+
 To update a preset, adjust the search and choose **Replace preset** on
 its row. Confirm **Replace** or **Delete** to make the change. Presets
 are saved immediately for this project, independently of **Apply** in

@@ -457,6 +457,7 @@ private fun BreakpointsSection(
     modifier: Modifier,
 ) {
     var view by remember { mutableStateOf(BreakpointListView.GROUPED) }
+    val presets = state.presetItems()
     var collapsedGroups by search.collapsed()
     var collapsedTriggers by search.collapsed()
     val filter = search.filter
@@ -491,7 +492,7 @@ private fun BreakpointsSection(
         modifier =
             modifier
                 .fillMaxWidth()
-                .then(if (drag.source == null) search.shortcuts() else Modifier)
+                .then(if (drag.source == null) search.shortcuts(presets) else Modifier)
                 .onPreviewKeyEvent { event ->
                     if (search.editing || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (keymap?.findAction(event) ?: bindings.findAction(event)) {
@@ -553,7 +554,7 @@ private fun BreakpointsSection(
             )
             onShowBreakpoints?.let { ToolWindowButton(Icons.Default.Tune, it, "View breakpoints") }
         }
-        search.Bar(state.breakpoints, matches.size, state.breakpointFilters, dispatch)
+        search.Bar(state.breakpoints, matches.size, presets, dispatch)
         state.pausedException?.let {
             Text(it, color = LocalIntelliJColors.current.debugPausedText, modifier = Modifier.padding(Spacing.sm.dp))
         }
@@ -1757,6 +1758,7 @@ internal fun BreakpointEditor(
     var edits by remember { mutableStateOf(emptyMap<String, BreakpointView>()) }
     var hitCounts by remember { mutableStateOf(emptyMap<String, String>()) }
     val search = remember { BreakpointSearch() }
+    val presets = state.presetItems()
     var collapsed by search.collapsed()
     var removed by remember { mutableStateOf(emptySet<String>()) }
     val visible =
@@ -1777,7 +1779,7 @@ internal fun BreakpointEditor(
     val scroll = rememberLazyListState()
     LaunchedEffect(search.filter) { if (search.filter.active) scroll.scrollToItem(0) }
     Column(
-        Modifier.fillMaxWidth().then(search.shortcuts()).padding(Spacing.lg.dp),
+        Modifier.fillMaxWidth().then(search.shortcuts(presets)).padding(Spacing.lg.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1790,7 +1792,7 @@ internal fun BreakpointEditor(
             )
             search.Toggle()
         }
-        search.Bar(visible, matches.size, state.breakpointFilters, dispatch)
+        search.Bar(visible, matches.size, presets, dispatch)
         HorizontalDivider(color = colors.border)
         LazyColumn(
             state = scroll,

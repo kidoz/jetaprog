@@ -275,6 +275,8 @@ public data class DebugUiState(
     val triggerHistory: TriggerHistory = TriggerHistory(),
     /** Named searches shared between breakpoint views in the current project. */
     val breakpointFilters: Map<String, BreakpointFilter> = emptyMap(),
+    /** Favorite preset names in the order they were starred. */
+    val favoriteBreakpointFilters: List<String> = emptyList(),
 ) {
     /** Whether the adapter has a paused frame for on-demand watch evaluation. */
     public val canRefreshWatches: Boolean
@@ -442,6 +444,20 @@ public sealed interface DebugIntent {
         val name: String,
         val filter: BreakpointFilter,
         val previous: BreakpointFilter? = null,
+    ) : DebugIntent
+
+    /** Rename the reviewed preset and keep its place among favorites. */
+    public data class RenameBreakpointFilter(
+        val name: String,
+        val newName: String,
+        val previous: BreakpointFilter,
+    ) : DebugIntent
+
+    /** Add a preset to the end of the favorites or remove its star. */
+    public data class SetBreakpointFilterFavorite(
+        val name: String,
+        val favorite: Boolean,
+        val previous: BreakpointFilter,
     ) : DebugIntent
 
     /** Remove a preset only if it still matches the confirmation. */

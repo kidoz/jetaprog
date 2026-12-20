@@ -102,6 +102,7 @@ public class DebugViewModel internal constructor(
                     it.copy(
                         breakpoints = prefs.breakpoints,
                         breakpointFilters = prefs.breakpointFilters,
+                        favoriteBreakpointFilters = prefs.favoriteBreakpointFilters,
                         dotNetExceptions = prefs.dotNetExceptions,
                         watches =
                             prefs.watches.distinct().map { expr ->
@@ -383,10 +384,44 @@ public class DebugViewModel internal constructor(
                 persist()
             }
 
+            is DebugIntent.RenameBreakpointFilter -> {
+                val name = intent.newName.trim()
+                if (name.isEmpty() || name == intent.name) return
+                _state.update { current ->
+                    val saved = current.breakpointFilters
+                    if (saved[intent.name] != intent.previous) return
+                    if (saved.keys.any { it != intent.name && it.equals(name, ignoreCase = true) }) return
+                    current.copy(
+                        breakpointFilters = saved - intent.name + (name to intent.previous),
+                        favoriteBreakpointFilters =
+                            current.favoriteBreakpointFilters.map {
+                                if (it == intent.name) name else it
+                            },
+                    )
+                }
+                persist()
+            }
+
+            is DebugIntent.SetBreakpointFilterFavorite -> {
+                _state.update { current ->
+                    val favorites = current.favoriteBreakpointFilters
+                    if (current.breakpointFilters[intent.name] != intent.previous) return
+                    if ((intent.name in favorites) == intent.favorite) return
+                    current.copy(
+                        favoriteBreakpointFilters =
+                            if (intent.favorite) favorites + intent.name else favorites - intent.name,
+                    )
+                }
+                persist()
+            }
+
             is DebugIntent.RemoveBreakpointFilter -> {
                 _state.update { current ->
                     if (current.breakpointFilters[intent.name] != intent.previous) return
-                    current.copy(breakpointFilters = current.breakpointFilters - intent.name)
+                    current.copy(
+                        breakpointFilters = current.breakpointFilters - intent.name,
+                        favoriteBreakpointFilters = current.favoriteBreakpointFilters - intent.name,
+                    )
                 }
                 persist()
             }
@@ -1176,6 +1211,7 @@ public class DebugViewModel internal constructor(
                 DebugPrefs(
                     breakpoints = st.breakpoints,
                     breakpointFilters = st.breakpointFilters,
+                    favoriteBreakpointFilters = st.favoriteBreakpointFilters,
                     watches = st.watches.map { it.expr },
                     showInlineValues = st.showInlineValues,
                     dotNetExceptions = st.dotNetExceptions,
@@ -1195,6 +1231,7 @@ public class DebugViewModel internal constructor(
             breakpointsMuted = current.breakpointsMuted,
             triggerHistory = current.triggerHistory,
             breakpointFilters = current.breakpointFilters,
+            favoriteBreakpointFilters = current.favoriteBreakpointFilters,
             dotNetExceptions = current.dotNetExceptions,
             watches = current.resetWatches(paused = false),
             showInlineValues = current.showInlineValues,

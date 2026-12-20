@@ -1,5 +1,10 @@
 package su.kidoz.jetaprog.app.ui.debug
 
+import androidx.compose.ui.input.key.Key
+import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
+import su.kidoz.jetaprog.settings.model.KeymapPreset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -9,6 +14,28 @@ class BreakpointSearchTest {
     private val middle = BreakpointView("/ui/Order.kt", 5, true, false, null, triggerKey = "b", dependsOn = "a")
     private val last = first.copy(file = "/db/Pay.kt", triggerKey = null, dependsOn = "b", enabled = false)
     private val markers = listOf(first, middle, last)
+
+    @Test
+    fun numberedPresetsRespectKeymapCommandsAndChordPrefixesOnBothPlatforms() {
+        val state =
+            DebugUiState(
+                breakpointFilters = (1..10).associate { "Filter $it" to BreakpointFilter("$it") },
+                favoriteBreakpointFilters = listOf("Filter 9", "Filter 8"),
+            )
+        for (mac in listOf(false, true)) {
+            val one = KeyboardShortcut(Key.One, ctrl = !mac, shift = !mac, meta = mac, alt = mac)
+            val prefix = one.copy(key = Key.Two, second = KeyboardShortcut(Key.X))
+            val overrides = mapOf(EditorActions.FIND to listOf(one, prefix))
+            val bindings = ResolvedKeymap(KeymapPreset.CLASSIC, overrides, mac)
+            val items = state.presetItems(bindings)
+            assertEquals(listOf("Filter 9", "Filter 8", "Filter 1"), items.take(3).map { it.name })
+            assertEquals(null, items[0].shortcut)
+            assertEquals(null, items[1].shortcut)
+            assertEquals(one.copy(key = Key.Three), items[2].shortcut)
+            assertEquals(one.copy(key = Key.Nine), items[8].shortcut)
+            assertEquals(null, items[9].shortcut)
+        }
+    }
 
     @Test
     fun combinesExactFiltersWithCaseInsensitiveLocationOrGroupSearch() {

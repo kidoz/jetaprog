@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,8 +21,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -48,6 +52,98 @@ class BreakpointPresetsUiTest {
                 ),
         )
     private val commands = mutableListOf<DebugIntent>()
+
+    @Test
+    fun starAndRenameKeepTheCurrentSearchAndRejectDuplicateNames() =
+        runComposeUiTest {
+            val current = mutableStateOf(state)
+            setContent {
+                JetaProgTheme {
+                    DebugSidePanel(current.value, commands::add, Modifier.size(264.dp, 520.dp))
+                }
+            }
+            onNodeWithContentDescription("Search breakpoints").performClick()
+            val field = onNodeWithContentDescription("Search breakpoint locations")
+            field.performTextReplacement("api")
+            onNodeWithContentDescription("Breakpoint filter presets").performClick()
+            onNodeWithContentDescription("Add Pending payments to favorites").performClick()
+            assertEquals(DebugIntent.SetBreakpointFilterFavorite("Pending payments", true, waiting), commands.single())
+            runOnIdle { current.value = state.copy(favoriteBreakpointFilters = listOf("Pending payments")) }
+            onNodeWithContentDescription("Remove Pending payments from favorites").assertIsDisplayed()
+            onNodeWithContentDescription("Rename preset Pending payments").performClick()
+            val name = onNodeWithContentDescription("Preset name")
+            name.assertIsFocused().assertTextContains("Pending payments")
+            onNodeWithText("Rename").assertIsNotEnabled()
+            name.performTextReplacement("   ")
+            onNodeWithText("Rename").assertIsNotEnabled()
+            name.performTextReplacement(" api ORDERS ")
+            onNodeWithText("A preset with this name already exists").assertIsDisplayed()
+            name.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(1, commands.size)
+            name.performTextReplacement(" Billing ")
+            name.performKeyInput { pressKey(Key.Enter) }
+            assertEquals(DebugIntent.RenameBreakpointFilter("Pending payments", "Billing", waiting), commands.last())
+            field.assertTextContains("api")
+            onNodeWithText("Order.kt:2").assertIsDisplayed()
+        }
+
+    @Test
+    fun numberedShortcutsApplyTheDisplayedPresetFromPanelAndPopup() =
+        runComposeUiTest {
+            val current = state.copy(favoriteBreakpointFilters = listOf("Pending payments"))
+            setContent {
+                JetaProgTheme {
+                    DebugSidePanel(current, commands::add, Modifier.size(264.dp, 520.dp))
+                }
+            }
+            val firstKey = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+            val secondKey = if (DefaultKeymap.isMac) Key.AltLeft else Key.ShiftLeft
+            onNodeWithContentDescription("Breakpoint view").requestFocus().performKeyInput {
+                withKeyDown(firstKey) { withKeyDown(secondKey) { pressKey(Key.One) } }
+            }
+            val field = onNodeWithContentDescription("Search breakpoint locations")
+            field.assertIsFocused().assertTextContains("pay")
+            onNodeWithText("Payment.kt:5").assertIsDisplayed()
+            onNodeWithContentDescription("Breakpoint filter presets").performClick()
+            val firstRow = onNodeWithText("Pending payments")
+            firstRow.assertTextContains(if (DefaultKeymap.isMac) "⌥⌘1" else "Ctrl+Shift+1")
+            firstRow.performKeyInput {
+                withKeyDown(firstKey) { withKeyDown(secondKey) { pressKey(Key.Two) } }
+            }
+            onNodeWithText("Filter presets").assertDoesNotExist()
+            onNodeWithText("Order.kt:2").assertIsDisplayed()
+            field.performKeyInput {
+                withKeyDown(firstKey) { withKeyDown(secondKey) { pressKey(Key.Three) } }
+            }
+            onNodeWithText("Order.kt:8").assertIsDisplayed()
+            onNodeWithText("Order.kt:2").assertDoesNotExist()
+            assertEquals(emptyList(), commands)
+        }
+
+    @Test
+    fun quickSwitchInTheEditorPreservesHiddenDrafts() =
+        runComposeUiTest {
+            val current = state.copy(favoriteBreakpointFilters = listOf("Pending payments"))
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.width(Dimensions.dialogMinWidth.dp)) {
+                        BreakpointEditor(current, commands::add, {}, dotNetWorkspace = false)
+                    }
+                }
+            }
+            val count = onNodeWithContentDescription("Hit count for Order.kt:2")
+            count.performTextReplacement("5")
+            count.requestFocus().performKeyInput {
+                withKeyDown(if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft) {
+                    withKeyDown(if (DefaultKeymap.isMac) Key.AltLeft else Key.ShiftLeft) { pressKey(Key.One) }
+                }
+            }
+            onNodeWithContentDescription("Search breakpoint locations").assertIsFocused().assertTextContains("pay")
+            count.assertDoesNotExist()
+            onNodeWithText("Apply").performClick()
+            val changes = listOf(first.copy(hitCount = 5))
+            assertEquals(DebugIntent.ApplyBreakpoints(changes, emptySet()), commands.single())
+        }
 
     @Test
     fun savedTextSearchIsAvailableInTheOtherViewWithoutApplyingBreakpointEdits() =
@@ -94,7 +190,11 @@ class BreakpointPresetsUiTest {
             val dark = mutableStateOf(true)
             setContent {
                 JetaProgTheme(darkTheme = dark.value) {
-                    DebugSidePanel(state, commands::add, Modifier.size(264.dp, 520.dp).testTag("panel"))
+                    DebugSidePanel(
+                        state.copy(favoriteBreakpointFilters = listOf("Pending payments")),
+                        commands::add,
+                        Modifier.size(264.dp, 520.dp).testTag("panel"),
+                    )
                 }
             }
             onNodeWithContentDescription("Search breakpoints").performClick()
@@ -109,6 +209,7 @@ class BreakpointPresetsUiTest {
             onNodeWithTag("panel").saveUiArtifacts("breakpoint-preset-applied")
             presets.performClick()
             onNodeWithText("Pending payments").assertIsSelected()
+            onNodeWithContentDescription("Replace preset Pending payments").assertIsNotEnabled()
             val menu = onNodeWithText("Filter presets").onParent()
             menu.saveUiArtifacts("breakpoint-presets-dark")
             runOnIdle { dark.value = false }

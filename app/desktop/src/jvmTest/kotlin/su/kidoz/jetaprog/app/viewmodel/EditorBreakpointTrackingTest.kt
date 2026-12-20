@@ -272,6 +272,49 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun breakpointPresetsKeepFavoriteOrderAcrossRenameReplaceAndReload() =
+        withEditor { _, debug, source ->
+            val api = BreakpointFilter("api")
+            val ui = BreakpointFilter("ui")
+            debug.perform(DebugIntent.SaveBreakpointFilter("API", api))
+            debug.perform(DebugIntent.SaveBreakpointFilter("UI", ui))
+            val star = DebugIntent.SetBreakpointFilterFavorite("UI", true, ui)
+            val rename = DebugIntent.RenameBreakpointFilter("UI", "  Billing  ", ui)
+            debug.perform(star)
+            val starred = debug.perform(DebugIntent.SetBreakpointFilterFavorite("API", true, api))
+            assertEquals(listOf("UI", "API"), starred.favoriteBreakpointFilters)
+            assertEquals(starred, debug.perform(star))
+            assertEquals(starred, debug.perform(rename.copy(newName = "  ")))
+            assertEquals(starred, debug.perform(rename.copy(newName = "api")))
+            assertEquals(starred, debug.perform(rename.copy(previous = api)))
+            val renamed = debug.perform(rename)
+            assertEquals(listOf("Billing", "API"), renamed.favoriteBreakpointFilters)
+            assertEquals(mapOf("Billing" to ui, "API" to api), renamed.breakpointFilters)
+            assertEquals(renamed, debug.perform(star))
+            val newFilter = BreakpointFilter("payment")
+            val replace = debug.perform(DebugIntent.SaveBreakpointFilter("Billing", newFilter, ui))
+            assertEquals(renamed.favoriteBreakpointFilters, replace.favoriteBreakpointFilters)
+            assertEquals(replace.favoriteBreakpointFilters, debug.idleState().favoriteBreakpointFilters)
+            val reopened = DebugViewModel(debug.debugService, source.parent, JvmFileSystem())
+            try {
+                withTimeout(5_000) { reopened.pending.first { it == 0 } }
+                val loaded = reopened.state.value
+                assertEquals(replace.favoriteBreakpointFilters, loaded.favoriteBreakpointFilters)
+                val unstar = DebugIntent.SetBreakpointFilterFavorite("Billing", false, ui)
+                assertEquals(loaded, reopened.perform(unstar))
+                val changed = reopened.perform(unstar.copy(previous = newFilter))
+                assertEquals(listOf("API"), changed.favoriteBreakpointFilters)
+                val deleted = reopened.perform(DebugIntent.RemoveBreakpointFilter("API", api))
+                assertEquals(emptyList(), deleted.favoriteBreakpointFilters)
+                val stored = DebugPrefsStore(JvmFileSystem(), source.parent).load()
+                assertEquals(emptyList(), stored.favoriteBreakpointFilters)
+                assertEquals(mapOf("Billing" to newFilter), stored.breakpointFilters)
+            } finally {
+                reopened.dispose()
+            }
+        }
+
+    @Test
     fun breakpointPresetsIgnoreUnknownStatusesWithoutDiscardingOtherPreferences() =
         withEditor { _, debug, source ->
             withTimeout(5_000) { debug.pending.first { it == 0 } }
@@ -285,8 +328,16 @@ class EditorBreakpointTrackingTest {
             assertEquals(listOf("cart"), prefs.watches)
             assertEquals(emptyMap(), prefs.breakpointFilters)
             val filters = """{"Future":{"status":"UNKNOWN"},"Bad":42,"Valid":{"text":"cart"}}"""
-            file.writeText(old.dropLast(1) + ""","breakpointFilters":$filters}""")
-            assertEquals(prefs.copy(breakpointFilters = mapOf("Valid" to BreakpointFilter("cart"))), store.load())
+            val favorites = """["Missing","Valid","Valid",42,null,"Future"]"""
+            file.writeText(
+                old.dropLast(1) + ""","breakpointFilters":$filters,"favoriteBreakpointFilters":$favorites}""",
+            )
+            val expected =
+                prefs.copy(
+                    breakpointFilters = mapOf("Valid" to BreakpointFilter("cart")),
+                    favoriteBreakpointFilters = listOf("Valid"),
+                )
+            assertEquals(expected, store.load())
         }
 
     @Test

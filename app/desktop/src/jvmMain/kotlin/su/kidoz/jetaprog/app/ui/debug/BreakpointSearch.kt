@@ -158,13 +158,20 @@ internal class BreakpointSearch {
     }
 
     @Composable
-    fun shortcuts(): Modifier {
+    fun shortcuts(presets: List<BreakpointPresetItem>): Modifier {
         val bindings = editorBindings()
         val keymap = LocalKeymapManager.current
         return Modifier.onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val action = keymap?.findAction(event) ?: bindings.findAction(event)
+            val preset = if (action == null) presets.shortcutTarget(event) else null
             when {
-                (keymap?.findAction(event) ?: bindings.findAction(event)) == EditorActions.FIND -> {
+                preset != null -> {
+                    filter = preset.filter
+                    if (open) focus.requestFocus() else open = true
+                }
+
+                action == EditorActions.FIND -> {
                     if (open) focus.requestFocus() else open = true
                 }
 
@@ -197,7 +204,7 @@ internal class BreakpointSearch {
     fun Bar(
         markers: List<BreakpointView>,
         count: Int,
-        presets: Map<String, BreakpointFilter>,
+        presets: List<BreakpointPresetItem>,
         dispatch: (DebugIntent) -> Unit,
     ) {
         if (!open) return
