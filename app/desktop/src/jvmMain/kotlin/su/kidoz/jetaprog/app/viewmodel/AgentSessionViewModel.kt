@@ -289,6 +289,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param openJavaFinding Dispatches navigation to a reviewed file or a separate proposal tab.
  * @param openDocumentContent Reads a live editor buffer, including background tabs.
  * @param javaBuildLevel Compiler source level for generated code in this checkout, excluding editor overrides.
+ * @param awaitJavaBuildLevel Waits for the initial build settings before assessing a proposed Java write.
  * @param javaContext Resolves Java levels for checkout-local attachment paths, or the project when empty.
  */
 public class AgentSessionViewModel(
@@ -316,11 +317,12 @@ public class AgentSessionViewModel(
     private val remembersAgentChoice: Boolean = true,
     private val workspaceReviewSource: AgentWorkspaceReviewSource? = null,
     terminalRunner: AgentTerminalRunner? = null,
-    private val javaContext: (List<String>) -> String? = { null },
+    private val javaContext: suspend (List<String>) -> String? = { null },
     private val javaBuildLevel: (String) -> LanguageLevel? = { null },
     private val openJavaFinding: (EditorIntent) -> Unit = {},
     private val openDocumentContent: (String) -> String? = { null },
     private val mcpConnections: McpConnections? = null,
+    private val awaitJavaBuildLevel: suspend (String) -> LanguageLevel? = { javaBuildLevel(it) },
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1753,7 +1755,7 @@ public class AgentSessionViewModel(
      */
     private suspend fun readProjectInstructions(): String? = loadProjectInstructions(fileSystem, projectPath).text
 
-    private fun javaContextFor(attachments: List<ComposerAttachment>): String? {
+    private suspend fun javaContextFor(attachments: List<ComposerAttachment>): String? {
         val files = attachments.mapNotNull { resolvedPath(it.path) }
         if (attachments.isNotEmpty() && files.isEmpty()) return null
         return javaContext(files)
@@ -1777,8 +1779,9 @@ public class AgentSessionViewModel(
         contextReadJob =
             scope.launch {
                 val preview = loadProjectInstructions(fileSystem, projectPath)
+                if (generation != contextGeneration) return@launch
+                val levels = javaContextFor(_state.value.composerAttachments)
                 if (generation == contextGeneration) {
-                    val levels = javaContextFor(_state.value.composerAttachments)
                     _state.update { it.copy(instructionPreview = preview, javaContextPreview = levels) }
                 }
             }
@@ -4798,7 +4801,7 @@ public class AgentSessionViewModel(
         direct: Boolean,
     ): AgentJavaApproval? {
         if (!path.endsWith(".java", ignoreCase = true)) return null
-        val level = javaBuildLevel(path) ?: return null
+        val level = awaitJavaBuildLevel(path) ?: return null
         val report = validateAgentJava(path, source, level)
         if (!report.incompatible) return null
         val before = if (direct && report.hasFixCandidates) captureSnapshot(path) else null

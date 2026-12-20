@@ -48,10 +48,10 @@ import su.kidoz.jetaprog.app.build.DotNetSession
 import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.MsBuildCompletion
 import su.kidoz.jetaprog.app.build.WorkspaceBuildModelService
-import su.kidoz.jetaprog.app.build.java.JavaLevelIndex
+import su.kidoz.jetaprog.app.build.java.JavaLevels
+import su.kidoz.jetaprog.app.build.java.SessionJavaLevels
 import su.kidoz.jetaprog.app.build.java.agentContext
 import su.kidoz.jetaprog.app.build.java.buildLevelFor
-import su.kidoz.jetaprog.app.build.java.isJavaBuildFile
 import su.kidoz.jetaprog.app.build.nuGetFeature
 import su.kidoz.jetaprog.app.build.testExplorerFeature
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
@@ -947,16 +947,31 @@ public class ProjectSession(
     @Volatile
     private var gradleImportModel: GradleImportModel? = null
 
-    private val javaLevelIndex =
-        JavaLevelIndex(projectPath) {
+    private val javaSupport =
+        SessionJavaLevels(sessionScope, projectPath, PROJECT_WATCH_REFRESH_DEBOUNCE_MS, ::observeJavaLevels) {
             projectDirectoryService
                 .loadModulesConfig()
                 .getOrNull()
                 ?.modules
                 .orEmpty()
         }
-    internal val javaLevels = javaLevelIndex.levels
-    private var javaRefresh: Job? = null
+    internal val javaLevels = javaSupport.levels
+    internal val javaLevelsStarted: Boolean get() = javaSupport.started
+
+    internal fun requestJavaLevels() = javaSupport.request()
+
+    internal suspend fun awaitJavaLevels(): JavaLevels = javaSupport.awaitLevels()
+
+    private fun observeJavaLevels() {
+        sessionScope.launch(Dispatchers.Main) {
+            combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
+                levels to choices
+            }.distinctUntilChanged().collect {
+                editorViewModel.refreshJavaLanguageLevel()
+                agentSessionViewModel.refreshJavaReview()
+            }
+        }
+    }
 
     internal val dotNet: DotNetSession =
         DotNetSession(
@@ -978,8 +993,10 @@ public class ProjectSession(
     internal val packages = nuGetFeature(sessionScope, dotNet, ::editorHasUnsavedBuffer, ::reloadWorkspaceFiles)
 
     /** Shared Java compatibility context for ACP turns and MCP project queries. */
-    internal fun javaAgentContext(files: List<String>): String? =
-        javaLevels.value.agentContext(files, settingsService.getCurrentSettings().languages.javaLevels)
+    internal suspend fun javaAgentContext(files: List<String>): String? =
+        javaSupport
+            .forContext(files, projectPlugins.features.value.java)
+            .agentContext(files, settingsService.getCurrentSettings().languages.javaLevels)
 
     /**
      * Read-only build model (dependencies, classpath) exposed to plugins for
@@ -991,6 +1008,7 @@ public class ProjectSession(
             gradleModelProvider = { gradleImportModel },
             dotNet = { dotNet.state.value },
             javaLevelProvider = { file ->
+                requestJavaLevels()
                 javaLevels.value.forFile(file)?.effective(settingsService.getCurrentSettings().languages.javaLevels)
             },
         )
@@ -1021,7 +1039,8 @@ public class ProjectSession(
             mcpConnections = mcpConnections,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
             javaContext = ::javaAgentContext,
-            javaBuildLevel = { path -> javaLevels.value.buildLevelFor(path) },
+            javaBuildLevel = javaSupport::buildLevel,
+            awaitJavaBuildLevel = { path -> awaitJavaLevels().buildLevelFor(path) },
             mentionSearch = agentFileSearch(navigationService),
             openInIdeDiff = { absolutePath ->
                 gitViewModel.openWorkingTreeDiff(repositoryRelativePath(projectPath, absolutePath))
@@ -1372,17 +1391,11 @@ public class ProjectSession(
                     if (pythonEnabled.value && (previous.python || next.python)) {
                         configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
                     }
-                    if (!previous.java && next.java) javaLevelIndex.refresh()
                 }
             }
-        if (features.java) sessionScope.launch { javaLevelIndex.refresh() }
-        sessionScope.launch(Dispatchers.Main) {
-            combine(javaLevels, settingsService.languages.map { it.javaLevels }) { levels, choices ->
-                levels to choices
-            }.distinctUntilChanged().collect {
-                editorViewModel.refreshJavaLanguageLevel()
-                agentSessionViewModel.refreshJavaReview()
-            }
+        sessionScope.launch {
+            languageRegistry.openDocuments.first { documents -> "java" in documents.values }
+            requestJavaLevels()
         }
         sessionScope.launch {
             settingsService.languages.map { it.dotNet }.distinctUntilChanged().drop(1).collect {
@@ -1618,15 +1631,7 @@ public class ProjectSession(
                     pythonServers.refresh()
                 }
             }
-            if (!event.isDirectory && !dotNet.explicitSelection && isJavaBuildFile(event.path)) {
-                if (!event.path.endsWith("pom.xml")) javaLevelIndex.gradleChanged()
-                javaRefresh?.cancel()
-                javaRefresh =
-                    sessionScope.launch {
-                        delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
-                        javaLevelIndex.refresh()
-                    }
-            }
+            if (!event.isDirectory) javaSupport.fileChanged(event.path)
             reindexChangedFile(event)
         }
 
@@ -1806,7 +1811,7 @@ public class ProjectSession(
                     gradleImportModel = model
                     kotlinClasspathResolver = GradleClasspathResolver(projectPath, model)
                 }
-        javaLevelIndex.imported(result)
+        javaSupport.imported(result)
         if (result.isSuccess) refreshPluginScope()
     }
 
@@ -1836,15 +1841,20 @@ public class ProjectSession(
      */
     private fun worktreeAgent(tree: AgentWorktree): AgentSessionViewModel {
         // A linked checkout can have different compiler settings. Never run its build or reuse the main model.
-        val levels = JavaLevelIndex(tree.path)
+        val owner = SupervisorJob(sessionScope.coroutineContext[Job])
+        val checkoutScope = CoroutineScope(sessionScope.coroutineContext + owner)
+        val levels = SessionJavaLevels(checkoutScope, tree.path, PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
         return AgentSessionViewModel(
             projectPath = tree.path,
             fileSystem = fileSystem,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, tree.path),
             ideMcpEndpoint = { null },
             editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },
-            javaContext = { files -> levels.levels.value.agentContext(files, emptyMap()) },
-            javaBuildLevel = { path -> levels.levels.value.buildLevelFor(path) },
+            javaContext = { files ->
+                levels.forContext(files, projectPlugins.features.value.java).agentContext(files, emptyMap())
+            },
+            javaBuildLevel = levels::buildLevel,
+            awaitJavaBuildLevel = { path -> levels.awaitLevels().buildLevelFor(path) },
             mentionSearch =
                 agentFileSearch(
                     DefaultNavigationService(lspClient = null, fileSystem = fileSystem, workspacePath = tree.path),
@@ -1868,20 +1878,18 @@ public class ProjectSession(
             remembersAgentChoice = false,
         ).also { agent ->
             agent.observeEditorAvailability(editorViewModel.state)
-            val watchJob =
-                sessionScope.launch {
-                    launch(Dispatchers.Main) {
-                        levels.levels.collect { agent.refreshJavaReview() }
-                    }
-                    levels.refresh()
-                    fileSystem.watchProject(tree.path).collect { event ->
-                        if (!event.isDirectory && isJavaBuildFile(event.path)) levels.refresh()
-                        if (!event.isDirectory && isCheckInput(tree.path, event.path)) {
-                            agent.invalidateCheckEvidence()
-                        }
+            checkoutScope.launch(Dispatchers.Main) {
+                levels.levels.collect { agent.refreshJavaReview() }
+            }
+            checkoutScope.launch {
+                fileSystem.watchProject(tree.path).collect { event ->
+                    if (!event.isDirectory) {
+                        levels.fileChanged(event.path)
+                        if (isCheckInput(tree.path, event.path)) agent.invalidateCheckEvidence()
                     }
                 }
-            worktreeWatchers.put(tree.path, watchJob)?.cancel()
+            }
+            worktreeWatchers.put(tree.path, owner)?.cancel()
         }
     }
 

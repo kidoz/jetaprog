@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.mcp
 
 import io.mockk.Called
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -50,7 +51,7 @@ class JavaQuickFixToolTest {
 
     init {
         every { session.projectPath } returns root.path
-        every { session.javaLevels } returns levels
+        coEvery { session.awaitJavaLevels() } answers { levels.value }
         registerIdeTools(server, fs, currentSession = { session }, approve = { _, _ -> error("Unexpected approval") })
     }
 
@@ -268,7 +269,7 @@ class JavaQuickFixToolTest {
     fun validationDiscardsFindingsWhenTheBuildLevelChangesDuringInspection() =
         runTest {
             val changed = levels.value.copy(scopes = listOf(main.copy(version = 17, api = 17)))
-            every { session.javaLevels } returns levels andThen MutableStateFlow(changed)
+            coEvery { session.awaitJavaLevels() } returns levels.value andThen changed
             val request =
                 buildJsonObject {
                     put("path", path)

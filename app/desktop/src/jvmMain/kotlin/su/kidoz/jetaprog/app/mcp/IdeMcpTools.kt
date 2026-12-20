@@ -52,7 +52,7 @@ import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
-private fun ProjectSession.javaMcpContext(path: String?): String? =
+private suspend fun ProjectSession.javaMcpContext(path: String?): String? =
     javaAgentContext(listOfNotNull(path))?.let {
         "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
             "Set format to json and follow nextPage as page on the same draft. Pass page and nonempty " +
@@ -175,10 +175,10 @@ public fun registerIdeTools(
                     return@Tool ToolResult.Error(error.message ?: "Invalid project path")
                 }
             if (languageOf(resolved) != "java") return@Tool ToolResult.Error("Expected a Java source file.")
-            val level = session.javaLevels.value.buildLevelFor(resolved)
+            val level = session.awaitJavaLevels().buildLevelFor(resolved)
             val report =
                 args.javaValidationPage(resolved, content, level) ?: return@Tool ToolResult.Error(JAVA_PAGE_ERROR)
-            if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
+            if (currentSession() !== session || session.awaitJavaLevels().buildLevelFor(resolved) != level) {
                 return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
             }
             val data = report.validationJson(content, level)
@@ -222,7 +222,7 @@ public fun registerIdeTools(
             val content = patch?.content ?: args.sourceString("content") ?: return@Tool missing("content")
             val report =
                 if (languageOf(resolved) == "java") {
-                    validateAgentJava(resolved, content, session.javaLevels.value.buildLevelFor(resolved))
+                    validateAgentJava(resolved, content, session.awaitJavaLevels().buildLevelFor(resolved))
                 } else {
                     null
                 }

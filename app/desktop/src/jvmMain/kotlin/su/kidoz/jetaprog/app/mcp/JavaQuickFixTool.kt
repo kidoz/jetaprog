@@ -61,7 +61,7 @@ internal fun javaQuickFixTool(
                 return@Tool ToolResult.Error(error.message ?: "Invalid project path")
             }
         if (languageOf(resolved) != "java") return@Tool ToolResult.Error("Expected a Java source file.")
-        val level = session.javaLevels.value.buildLevelFor(resolved)
+        val level = session.awaitJavaLevels().buildLevelFor(resolved)
         val response =
             if (batch) {
                 val locations =
@@ -83,7 +83,7 @@ internal fun javaQuickFixTool(
                     report.fix?.let { put("title", it.title) }
                 }
             }
-        if (currentSession() !== session || session.javaLevels.value.buildLevelFor(resolved) != level) {
+        if (currentSession() !== session || session.awaitJavaLevels().buildLevelFor(resolved) != level) {
             return@Tool ToolResult.Error("The project or build level changed. Run validate_java again.")
         }
         structured(response)

@@ -142,7 +142,7 @@ internal class ProjectPluginScan(
             plugins = wanted,
             python = selection?.entry == null && pythonRoots.any { it in matches },
             kotlin = "*.kt" in matches || "*.kts" in matches,
-            java = "*.java" in matches || matches.any { it in jvmBuilds },
+            java = "*.java" in matches,
         )
     }
 }

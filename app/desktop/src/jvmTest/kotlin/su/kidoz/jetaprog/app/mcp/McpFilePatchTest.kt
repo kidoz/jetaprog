@@ -642,8 +642,7 @@ class McpFilePatchTest {
             file.parentFile.mkdirs()
             file.writeText("class R {\n}\n")
             val level = standardScope(".", "main").copy(version = 8, api = 8)
-            every { session.javaLevels } returns
-                MutableStateFlow(JavaLevels(root.invariantSeparatorsPath, listOf(level)))
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.invariantSeparatorsPath, listOf(level))
             allow = false
             assertIs<ToolResult.Error>(
                 write(patch(FileEdit(2, 0, "  Object value() { return java.util.List.of(); }\n"), path = path)),

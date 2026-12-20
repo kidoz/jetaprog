@@ -409,6 +409,47 @@ class SessionFeaturesTest {
         }
 
     @Test
+    fun javaLevelsWaitForAnOpenJavaDocumentEvenInMixedProjects() =
+        withProject({ root ->
+            root.resolve("App.java").writeText("class App {}")
+            root.resolve("notes.txt").writeText("notes")
+            root.resolve("pom.xml").writeText(
+                "<project><properties><maven.compiler.release>17</maven.compiler.release></properties></project>",
+            )
+            root
+        }) { session, root ->
+            val file = root.resolve("App.java")
+            session.editorViewModel.perform(EditorIntent.OpenFile(root.resolve("notes.txt").path))
+            assertTrue(
+                session.javaLevels
+                    .first()
+                    .scopes
+                    .isEmpty(),
+            )
+            assertNull(session.javaAgentContext(listOf(root.resolve("notes.txt").path)))
+            assertFalse(session.javaLevelsStarted)
+            session.editorViewModel.perform(EditorIntent.OpenFile(file.path))
+            withTimeout(10_000) { session.javaLevels.first { it.forFile(file.path)?.version == 17 } }
+            assertEquals("17", session.buildModelService.languageLevel(file.path, "java")?.version)
+        }
+
+    @Test
+    fun firstAgentRequestForAProposedJavaFileUsesBuildSettingsWithoutStartingGradle() =
+        withProject({ root ->
+            root.resolve("build.gradle.kts").writeText("sourceCompatibility = 11")
+            root.resolve("App.kt").writeText("class App")
+            root
+        }) { session, root ->
+            assertNull(session.javaAgentContext(emptyList()))
+            assertFalse(session.javaLevelsStarted)
+            val path = root.resolve("Proposed.java").path
+            val context = assertNotNull(session.javaAgentContext(listOf(path)))
+            assertTrue("Java 11" in context, context)
+            assertTrue(session.javaLevelsStarted)
+            assertNull(session.gradle.tools.current.value)
+        }
+
+    @Test
     fun buildMetadataDoesNotRequireTaskDiscoveryOrImport() =
         withProject({ root ->
             root.resolve("settings.gradle").writeText("rootProject.name = 'sample'")

@@ -2694,6 +2694,7 @@ private fun MainScreenContent(
             state = settingsState,
             pluginReports = session.pluginReports,
             javaSettings = {
+                LaunchedEffect(session) { session.requestJavaLevels() }
                 val editable = settingsState.activeScope == SettingsScope.WORKSPACE
                 JavaSettingsPanel(
                     levels = javaLevels,

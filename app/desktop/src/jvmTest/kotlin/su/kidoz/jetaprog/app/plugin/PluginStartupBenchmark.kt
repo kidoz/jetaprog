@@ -84,6 +84,7 @@ internal suspend fun JetaProgApplication.measureStartup(
             ),
         )
         closeProject()
+        assertFalse(session.javaLevelsStarted, "Closing an idle project started Java analysis")
         assertNull(session.currentKotlinSymbolIndex, "Closing an idle project created the Kotlin index")
         assertNull(session.currentKotlinQuickFixes, "Closing an idle project created Kotlin quick fixes")
         assertFalse(session.kotlinAnalyzerInitialized, "Unexpected Kotlin analyzer after closing an idle project")
@@ -97,6 +98,7 @@ internal suspend fun JetaProgApplication.measureStartup(
 }
 
 internal suspend fun ProjectSession.assertIdleStartup() {
+    assertFalse(javaLevelsStarted, "Unexpected Java analysis on startup")
     assertFalse(workspaceIndex.resident, "Unexpected workspace index on startup")
     assertNull(currentKotlinSymbolIndex, "Startup created the Kotlin index")
     assertFalse(kotlinIndex.resident, "Unexpected Kotlin index on startup")

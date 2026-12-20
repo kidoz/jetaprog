@@ -39,7 +39,7 @@ class IdeMcpJavaContextTest {
                     standardScope(".", "main").copy(version = 8, api = 8),
                     standardScope(".", "test").copy(version = 17, api = 17),
                 )
-            every { session.javaLevels } returns MutableStateFlow(JavaLevels(root.invariantSeparatorsPath, scopes))
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.invariantSeparatorsPath, scopes)
             val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
             val fs = mockk<FileSystem>()
             every { session.editorViewModel.state } returns MutableStateFlow(EditorState())
@@ -100,8 +100,8 @@ class IdeMcpJavaContextTest {
                 MutableStateFlow(
                     EditorState(activeDocumentUri = DocumentUri.file(path)),
                 )
-            every { session.javaAgentContext(emptyList()) } returns "Java project summary"
-            every { session.javaAgentContext(listOf(path)) } returns "Example.java — Java 8"
+            coEvery { session.javaAgentContext(emptyList()) } returns "Java project summary"
+            coEvery { session.javaAgentContext(listOf(path)) } returns "Example.java — Java 8"
             val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
             registerIdeTools(server, mockk(), currentSession = { session })
 

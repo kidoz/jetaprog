@@ -203,7 +203,7 @@ internal class McpBatchEdits(
                 require(edits <= MAX_BATCH_EDITS) { "Batch exceeds $MAX_BATCH_EDITS edits." }
                 diff.appendLine("--- $relative")
                 if (languageOf(resolved) == "java") {
-                    val level = session.javaLevels.value.buildLevelFor(resolved)
+                    val level = session.awaitJavaLevels().buildLevelFor(resolved)
                     validateAgentJava(resolved, patch.content, level).warning?.let { diff.appendLine(it) }
                 }
                 diff.append(patch.preview)

@@ -38,24 +38,27 @@ internal suspend fun readJavaBuildFiles(root: File): List<JavaScope> {
     return scopes
 }
 
-private val comments = Regex("""(?s)/\*.*?\*/|//[^\n]*""")
-private const val JAVA_TASK = "compile(?:Test)?Java"
-private val taskBlock =
-    Regex(
-        """(?:\b$JAVA_TASK\b|named(?:<JavaCompile>)?\(["']$JAVA_TASK["']\))\s*\{([^{}]*)}""",
-    )
-private val releaseSetting = Regex("""\boptions\.release(?:\.set\(|\s*=\s*|\s+)["']?(\d+)\b""")
-private val sourceSetting = Regex("""\bsourceCompatibility\s*(?:=\s*)?(?:JavaVersion\.VERSION_)?["']?([\d._]+)""")
-private val toolchainSetting = Regex("""\bJavaLanguageVersion\.of\(\s*(\d+)\s*\)""")
+// Watching a pending Gradle import only needs the file names above.
+private object GradlePatterns {
+    val comments = Regex("""(?s)/\*.*?\*/|//[^\n]*""")
+    private const val JAVA_TASK = "compile(?:Test)?Java"
+    val taskBlock =
+        Regex(
+            """(?:\b$JAVA_TASK\b|named(?:<JavaCompile>)?\(["']$JAVA_TASK["']\))\s*\{([^{}]*)}""",
+        )
+    val releaseSetting = Regex("""\boptions\.release(?:\.set\(|\s*=\s*|\s+)["']?(\d+)\b""")
+    val sourceSetting = Regex("""\bsourceCompatibility\s*(?:=\s*)?(?:JavaVersion\.VERSION_)?["']?([\d._]+)""")
+    val toolchainSetting = Regex("""\bJavaLanguageVersion\.of\(\s*(\d+)\s*\)""")
+}
 
 /** Literal hints only. Real task options from a successful import always take precedence. */
 internal fun gradleHints(
     module: String,
     text: String,
 ): List<JavaScope> {
-    val script = text.replace(comments, "")
-    val blocks = taskBlock.findAll(script).toList()
-    val lines = script.replace(taskBlock, "").lines().flatMap { it.split(';') }
+    val script = text.replace(GradlePatterns.comments, "")
+    val blocks = GradlePatterns.taskBlock.findAll(script).toList()
+    val lines = script.replace(GradlePatterns.taskBlock, "").lines().flatMap { it.split(';') }
     val shared = lines.filterNot { it.contains("compileJava.") || it.contains("compileTestJava.") }
     val global = shared.joinToString("\n")
     return listOf("main", "test").map { name ->
@@ -75,9 +78,9 @@ internal fun gradleHints(
                 .distinct()
                 .singleOrNull()
         }
-        val release = literal("options.release", releaseSetting)
-        val source = literal("sourceCompatibility", sourceSetting)
-        val toolchain = literal("JavaLanguageVersion", toolchainSetting)
+        val release = literal("options.release", GradlePatterns.releaseSetting)
+        val source = literal("sourceCompatibility", GradlePatterns.sourceSetting)
+        val toolchain = literal("JavaLanguageVersion", GradlePatterns.toolchainSetting)
         val version =
             when {
                 "options.release" in local || "options.release" in global -> release

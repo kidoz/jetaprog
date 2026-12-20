@@ -231,6 +231,24 @@ checks an unused session, an actual replacement and a subsequent reopen.
 The startup benchmark checks that opening and closing an idle project
 leaves the model uninitialized.
 
+## Java language levels
+
+The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/build/java/SessionJavaLevels.kt)
+exposes an empty snapshot until a Java document, the Java settings panel,
+or a language-level lookup needs the build settings. Opening a mixed
+folder or changing a build file alone leaves the Java index uninitialized.
+
+The first request reads local Gradle and Maven hints and module settings.
+It does not run a build. Editor lookups use the current snapshot while
+the scan runs. Java validation, write approval and agent prompts wait for
+the shared scan. A project-wide agent request uses detected Java sources
+as a hint. An explicit Java path also works for a proposed file.
+
+An earlier Gradle import can supply exact source-set settings when Java
+analysis starts. A failed sync or a subsequent Gradle file change marks
+these settings stale. Linked worktrees read their own build files and
+never use the main checkout's imported model.
+
 ## Kotlin navigation and rename
 
 [Find Usages](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinIndexNavigationService.kt)
