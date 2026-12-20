@@ -238,6 +238,29 @@ logpoint support, the outlined diamond’s tooltip explains why logging is inact
 - Run-configuration system (JetBrains-style)
 - Integrated terminal and build-output panels
 
+### Integrated terminal
+
+Open **Settings → Tools → Terminal** in the **User** scope. Select a default shell or use **Add profile**
+to configure an executable. **+** starts the default shell. The arrow beside it opens a specific profile
+without changing the default. Changes apply to new tabs.
+
+- Enter one argument per line. A path containing spaces needs no surrounding quotes.
+- Leave the starting directory blank for the project root, enter a relative or absolute path, or use `~` for home.
+- Enter one environment override per line as `NAME=value`. User settings store values in plain text.
+- The default is 10,000 scrollback lines and a steady block cursor. Choose a bar or underline, enable blinking,
+  or change the clipboard shortcuts and close confirmation in the same panel.
+- Shell integration tracks the current folder and command status when reported. It wraps the interactive
+  PowerShell prompt and supplies default hooks for Bash and Command Prompt. Disable it for an unmodified prompt.
+
+**Automatic** on Windows tries `JETAPROG_TERMINAL_SHELL` (an executable name or path), a custom `COMSPEC`,
+PowerShell 7 on PATH, Windows PowerShell, then `cmd.exe`. Fallback happens only on launch failure. A named profile
+uses its own executable. The picker also detects Git Bash and registered WSL distributions.
+On macOS and Linux, Automatic uses `SHELL` or `/bin/sh`.
+
+The toolbar shows the one-based cursor row and column when space permits. Typing after scrolling through history
+returns to the live prompt. By default, use **Ctrl+Shift+C** to copy, **Ctrl+Shift+V** to paste, and **Ctrl+C**
+to interrupt the running program.
+
 ### Python projects
 
 Open a Python file, `pyproject.toml`, `uv.toml`, `uv.lock` or `poetry.lock` and click **Python** in the status bar.
