@@ -336,24 +336,23 @@ internal class MergeSearch {
 
     fun pinEditError(
         original: PinnedFileFilter,
-        value: String,
-    ): String? {
-        val pattern = value.trim()
-        return when {
+        filter: McpMergePathFilter,
+    ): String? =
+        when {
             original !in pins -> "This pin has changed. Reopen it to edit."
-            McpMergePathFilter(pattern).isEmpty -> "Enter a file pattern."
-            pattern != original.pattern && pattern in pinnedFilters -> "This pattern is already pinned."
+            filter.isEmpty -> "Enter a file pattern."
+            filter.pattern != original.pattern && filter.pattern in pinnedFilters -> "This pattern is already pinned."
             else -> null
         }
-    }
 
     fun editPin(
         original: PinnedFileFilter,
         pattern: String,
         name: String,
     ): PinnedFileFilter? {
-        if (pinEditError(original, pattern) != null) return null
-        val replacement = PinnedFileFilter(pattern.trim(), name.trim())
+        val filter = McpMergePathFilter(pattern)
+        if (pinEditError(original, filter) != null) return null
+        val replacement = PinnedFileFilter(filter.pattern, name.trim())
         pins = pins.map { if (it == original) replacement else it }
         recentFilters = recentFilters - replacement.pattern
         return replacement

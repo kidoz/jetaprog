@@ -4,11 +4,12 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 internal class McpMergePathFilter(
     input: String,
 ) {
+    val pattern = input.trim()
     private val includes = mutableListOf<PathPattern>()
     private val excludes = mutableListOf<PathPattern>()
 
     init {
-        for (entry in splitPatterns(input.replace('\\', '/'))) {
+        for (entry in splitPatterns(pattern.replace('\\', '/'))) {
             val exclude = entry.startsWith('!')
             val query = entry.removePrefix("!").trimStart().removeSurrounding("\"")
             if (query.isEmpty()) continue

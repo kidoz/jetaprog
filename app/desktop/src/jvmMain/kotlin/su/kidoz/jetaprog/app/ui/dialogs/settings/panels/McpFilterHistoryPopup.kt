@@ -69,6 +69,7 @@ private val moveDown = KeyboardShortcut(Key.DirectionDown, alt = true)
 internal fun McpFilterHistoryPopup(
     search: MergeSearch,
     anchor: IntSize,
+    groups: List<MergeResultGroup>,
     applyFilter: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -151,6 +152,7 @@ internal fun McpFilterHistoryPopup(
             PinEditor(
                 original = editor,
                 search = search,
+                groups = groups,
                 modifier = Modifier.width(width).popupChrome(Dimensions.cornerRadius.dp),
                 cancel = { editing = null },
             ) { saved ->
@@ -250,13 +252,15 @@ internal fun McpFilterHistoryPopup(
 private fun PinEditor(
     original: PinnedFileFilter,
     search: MergeSearch,
+    groups: List<MergeResultGroup>,
     modifier: Modifier,
     cancel: () -> Unit,
     onSave: (PinnedFileFilter) -> Unit,
 ) {
     var name by remember(original) { mutableStateOf(original.name) }
     var pattern by remember(original) { mutableStateOf(original.pattern) }
-    val error = remember(original, pattern, search.pins) { search.pinEditError(original, pattern) }
+    val filter = remember(pattern) { McpMergePathFilter(pattern) }
+    val error = search.pinEditError(original, filter)
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
 
@@ -293,6 +297,18 @@ private fun PinEditor(
             inputModifier = submit,
             error = error,
         )
+        if (error == null) {
+            val summary =
+                remember(groups, filter) {
+                    groups.filter { filter.match(it.path) != null }.resultSummary(groups.size)
+                }
+            Text(
+                "Preview · $summary",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = LocalIntelliJColors.current.textSecondary,
+                fontSize = 12.sp,
+            )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
             IntelliJButton("Cancel", cancel)
             IntelliJButton("Save", ::save, enabled = error == null, style = ButtonStyle.PRIMARY)

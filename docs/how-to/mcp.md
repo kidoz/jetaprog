@@ -258,6 +258,10 @@ changes to whitespace visible.
   Each pin needs a nonempty pattern distinct from the other pins.
   If the saved pin no longer matches the history search, the search
   clears so the edited pin stays visible.
+- As you edit the pattern, **Preview** shows how many files and matches
+  the filter would keep. It counts all current Find results, including
+  collapsed files and files hidden by the active file filter. A valid
+  pattern with zero matches can still be saved for another search.
 - To reorder two or more pins, open **Recent file filters** and drag a
   pin by its handle onto another pin. You can also highlight a pin with
   **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**

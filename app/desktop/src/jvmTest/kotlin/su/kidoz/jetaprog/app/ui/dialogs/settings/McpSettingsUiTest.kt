@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -615,12 +616,21 @@ class McpSettingsUiTest {
         dark: Boolean,
         theme: String,
     ) = runComposeUiTest {
-        val files = listOf(McpMergeDiff("src/App.kt", listOf("+ flag")), McpMergeDiff("README.md", listOf("+ flag")))
+        val files =
+            listOf(
+                McpMergeDiff("src/App.kt", listOf("+ flag flag")),
+                McpMergeDiff("src/tests/AppTest.kt", listOf("- flag")),
+                McpMergeDiff("README.md", listOf("+ flag")),
+                McpMergeDiff("src/Other.kt", listOf("+ unrelated")),
+            )
         setContent { JetaProgTheme(darkTheme = dark) { McpMergeBrowser(files, false) {} } }
         onNodeWithText("Find").performClick()
         onNodeWithContentDescription("Find in preview").performTextReplacement("flag")
-        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 4").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Results").performClick()
+        val app = onNode(hasText("src/App.kt") and hasText("2 matches"))
+        app.performClick()
+        onNodeWithText("Match 1").assertDoesNotExist()
         val filter = onNodeWithContentDescription("Filter files")
         val history = onNodeWithContentDescription("Recent file filters")
         val search = onNodeWithContentDescription("Search filters")
@@ -632,18 +642,32 @@ class McpSettingsUiTest {
             onNodeWithContentDescription("Pin file filter").performClick()
         }
         filter.performTextReplacement("draft")
+        onNodeWithText("0 of 3 files · 0 matches").assertIsDisplayed()
         history.performClick()
         onNodeWithContentDescription("Edit pinned filter src/*").performMouseInput { click() }
+        val summary = "1 of 3 files · 2 matches"
+        val preview = onNodeWithText("Preview · $summary")
+        preview.assertIsDisplayed()
         name.assertIsFocused().performTextReplacement("Kotlin sources")
+        preview.assertIsDisplayed()
         pattern.assertTextEquals("src/*").performTextReplacement(" , ! ")
         onNodeWithText("Enter a file pattern.").assertIsDisplayed()
+        onNodeWithText("Preview ·", substring = true).assertDoesNotExist()
         save.assertIsNotEnabled()
         pattern.performTextReplacement("*.md")
         pattern.performKeyInput { pressKey(Key.Enter) }
         onNodeWithText("This pattern is already pinned.").assertIsDisplayed()
+        onNodeWithText("Preview ·", substring = true).assertDoesNotExist()
         save.assertIsNotEnabled()
+        pattern.performTextReplacement("*")
+        onNodeWithText("Preview · 3 of 3 files · 4 matches").assertIsDisplayed()
+        pattern.performTextReplacement("!*.kt")
+        onNodeWithText("Preview · 1 of 3 files · 1 match").assertIsDisplayed()
+        pattern.performTextReplacement("*.kt, src/**")
+        onNodeWithText("Preview · 2 of 3 files · 3 matches").assertIsDisplayed()
         val updated = "src/**/*.kt, !*Test.kt"
         pattern.performTextReplacement(updated)
+        preview.assertIsDisplayed()
         onNode(isPopup() and hasAnyDescendant(hasText("Edit pinned filter"))).saveUiArtifacts("mcp-edit-pin-$theme")
         save.performClick()
         search.assertIsFocused()
@@ -656,11 +680,14 @@ class McpSettingsUiTest {
         search.performKeyInput { pressKey(Key.F2) }
         name.assertTextEquals("Kotlin sources").performTextReplacement("Canceled")
         pattern.performTextReplacement("*.txt")
+        onNodeWithText("Preview · 0 of 3 files · 0 matches").assertIsDisplayed()
+        save.assertIsEnabled()
         pattern.performKeyInput { pressKey(Key.Escape) }
         search.assertIsFocused()
         named.assertIsSelected()
         search.performKeyInput { pressKey(Key.F2) }
         pattern.assertTextEquals(updated)
+        preview.assertIsDisplayed()
         name.performTextReplacement("Production Kotlin")
         name.performKeyInput { pressKey(Key.Enter) }
         search.assertIsFocused()
@@ -672,6 +699,9 @@ class McpSettingsUiTest {
         search.performTextReplacement("production")
         search.performKeyInput { pressKey(Key.Enter) }
         filter.assertIsFocused().assertTextEquals(updated)
+        onNodeWithText(summary).assertIsDisplayed()
+        app.assertIsSelected()
+        onNodeWithText("Expand all").performClick()
         onNodeWithText("Match 1").assertIsSelected()
     }
 
@@ -765,7 +795,12 @@ class McpSettingsUiTest {
             setContent {
                 JetaProgTheme(darkTheme = false) {
                     val width = with(LocalDensity.current) { Dimensions.popupListWidth.dp.roundToPx() }
-                    McpFilterHistoryPopup(search, IntSize(width, 0), { error("Unexpected filter selection") }) {
+                    McpFilterHistoryPopup(
+                        search,
+                        IntSize(width, 0),
+                        emptyList(),
+                        { error("Unexpected filter selection") },
+                    ) {
                         error("Unexpected dismissal")
                     }
                 }
@@ -806,7 +841,7 @@ class McpSettingsUiTest {
             setContent {
                 JetaProgTheme(darkTheme = true) {
                     val width = with(LocalDensity.current) { Dimensions.popupListWidth.dp.roundToPx() }
-                    McpFilterHistoryPopup(search, IntSize(width, 0), { applied = it }) {}
+                    McpFilterHistoryPopup(search, IntSize(width, 0), emptyList(), { applied = it }) {}
                 }
             }
             val field = onNodeWithContentDescription("Search filters")

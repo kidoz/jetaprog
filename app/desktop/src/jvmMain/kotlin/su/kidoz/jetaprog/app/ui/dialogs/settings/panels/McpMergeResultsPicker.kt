@@ -91,6 +91,14 @@ internal data class MergeResultGroup(
     val count: Int,
 )
 
+/** Count Find occurrences even when a file's rows are collapsed. */
+internal fun List<MergeResultGroup>.resultSummary(totalFiles: Int? = null): String {
+    val count = sumOf { it.count }
+    val files = if (totalFiles == null) "$size files" else "$size of $totalFiles files"
+    val hits = if (count == 1) "1 match" else "$count matches"
+    return "$files · $hits"
+}
+
 /** One occurrence, resolved on demand from the visible files' match index. */
 internal class MergeSearchResult(
     val path: String,
@@ -342,9 +350,7 @@ private fun ResultFileFilter(
     setAll: (Boolean) -> Unit,
 ) {
     val groups = cursor.groups
-    val count = groups.sumOf { it.count }
-    val files = if (cursor.query.isEmpty()) "${groups.size} files" else "${groups.size} of ${cursor.all.size} files"
-    val hits = if (count == 1) "1 match" else "$count matches"
+    val totalFiles = cursor.all.size.takeIf { cursor.query.isNotEmpty() }
     LaunchedEffect(focus) { focus.requestFocus() }
     var anchor by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)) {
@@ -389,6 +395,7 @@ private fun ResultFileFilter(
             McpFilterHistoryPopup(
                 search = search,
                 anchor = anchor,
+                groups = cursor.all,
                 applyFilter = cursor::filter,
                 onDismiss = {
                     cursor.historyOpen = false
@@ -403,7 +410,7 @@ private fun ResultFileFilter(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "$files · $hits",
+            groups.resultSummary(totalFiles),
             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             color = LocalIntelliJColors.current.textSecondary,
             fontSize = 12.sp,
