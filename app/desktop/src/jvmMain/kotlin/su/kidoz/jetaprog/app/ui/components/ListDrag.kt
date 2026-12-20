@@ -1,4 +1,4 @@
-package su.kidoz.jetaprog.app.ui.debug
+package su.kidoz.jetaprog.app.ui.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,7 +33,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 
 /** Only keyed roots can start a drag. A child is a drop target for its entire group. */
-internal data class DebugDragKey(
+internal data class ListDragKey(
     val id: String,
     val child: Int = 0,
 )
@@ -46,14 +46,14 @@ private data class RowDrag(
 internal fun LazyListLayoutInfo.dragKeyAt(
     y: Float,
     allowTrailingSpace: Boolean = false,
-): DebugDragKey? {
+): ListDragKey? {
     val hit = visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
     val row = hit ?: if (allowTrailingSpace) visibleItemsInfo.lastOrNull() else null
-    return row?.key as? DebugDragKey
+    return row?.key as? ListDragKey
 }
 
 @Composable
-internal fun DebugDragHandle(description: String) {
+internal fun ListDragHandle(description: String) {
     Box(
         Modifier.size(Dimensions.compactActionSize.dp).pointerHoverIcon(PointerIcon.Hand),
         contentAlignment = Alignment.Center,
@@ -68,7 +68,7 @@ internal fun DebugDragHandle(description: String) {
 }
 
 @Composable
-internal fun Modifier.debugListDrag(
+internal fun Modifier.listDrag(
     list: LazyListState,
     ids: List<String>,
     editingId: String? = null,
@@ -81,7 +81,7 @@ internal fun Modifier.debugListDrag(
     val showSource by rememberUpdatedState(onDragSource)
     val grip = Dimensions.compactActionSize.dp
     var drag by remember(ids, editingId) { mutableStateOf<RowDrag?>(null) }
-    DebugDragScroll(list, drag?.position?.y, lastDropIndex)
+    ListDragScroll(list, drag?.position?.y, lastDropIndex)
     // Own the gesture on the viewport so the source can scroll out of the lazy list.
     return this
         .pointerInput(ids, editingId) {
@@ -126,7 +126,7 @@ internal fun Modifier.debugListDrag(
             }
             val layout = list.layoutInfo
             for (row in layout.visibleItemsInfo) {
-                if ((row.key as? DebugDragKey)?.id == source.id) {
+                if ((row.key as? ListDragKey)?.id == source.id) {
                     drawRect(
                         colors.treeSelectionBackground,
                         Offset(0f, row.offset.toFloat()),
@@ -140,9 +140,9 @@ internal fun Modifier.debugListDrag(
             val below = ids.indexOf(target.id) > ids.indexOf(source.id)
             val boundary =
                 if (below) {
-                    layout.visibleItemsInfo.lastOrNull { (it.key as? DebugDragKey)?.id == target.id }
+                    layout.visibleItemsInfo.lastOrNull { (it.key as? ListDragKey)?.id == target.id }
                 } else {
-                    layout.visibleItemsInfo.firstOrNull { (it.key as? DebugDragKey)?.id == target.id }
+                    layout.visibleItemsInfo.firstOrNull { (it.key as? ListDragKey)?.id == target.id }
                 } ?: return@drawWithContent
             val rule = Dimensions.activeRule.dp.toPx()
             val y = if (below) boundary.offset + boundary.size - rule else boundary.offset.toFloat()
@@ -152,7 +152,7 @@ internal fun Modifier.debugListDrag(
 
 /** Scroll while the pointer stays at an edge, even after the dragged item leaves the viewport. */
 @Composable
-internal fun DebugDragScroll(
+internal fun ListDragScroll(
     list: LazyListState,
     y: Float?,
     lastDropIndex: Int? = null,

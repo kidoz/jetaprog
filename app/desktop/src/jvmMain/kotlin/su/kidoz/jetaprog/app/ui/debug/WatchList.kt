@@ -23,7 +23,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.ListDragHandle
+import su.kidoz.jetaprog.app.ui.components.ListDragKey
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.components.listDrag
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -70,10 +73,10 @@ internal fun WatchList(
         }
     }
     val inset = if (ids.size > 1) Dimensions.compactActionSize.dp else Spacing.sm.dp
-    LazyColumn(modifier = modifier.debugListDrag(list, ids, editingId, onMove = move), state = list) {
+    LazyColumn(modifier = modifier.listDrag(list, ids, editingId, onMove = move), state = list) {
         watches.forEachIndexed { index, watch ->
             val editing = editingId == watch.id
-            item(key = DebugDragKey(watch.id)) {
+            item(key = ListDragKey(watch.id)) {
                 if (editing) {
                     WatchEditor(watch, watches, dispatch) {
                         if (editingId == watch.id) editingId = null
@@ -94,7 +97,7 @@ internal fun WatchList(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (ids.size > 1) {
-                            DebugDragHandle("Reorder watch ${watch.expr}")
+                            ListDragHandle("Reorder watch ${watch.expr}")
                         }
                         ToolWindowTooltip(if (watch.enabled) "Disable watch" else "Enable watch") {
                             IntelliJCheckbox(
@@ -123,7 +126,7 @@ internal fun WatchList(
                 }
             }
             if (!editing && watch.variables.size > 1) {
-                items(count = watch.variables.size - 1, key = { DebugDragKey(watch.id, it + 1) }) { row ->
+                items(count = watch.variables.size - 1, key = { ListDragKey(watch.id, it + 1) }) { row ->
                     Box(Modifier.padding(start = inset + Dimensions.iconLg.dp)) {
                         VariableRow(watch.variables[row + 1], actions) {
                             dispatch(DebugIntent.ToggleWatchVariable(watch.id, it))

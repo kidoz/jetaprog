@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import su.kidoz.jetaprog.app.ui.components.CommandPopup
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
+import su.kidoz.jetaprog.app.ui.components.ListDragHandle
+import su.kidoz.jetaprog.app.ui.components.ListDragKey
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.distinctTabNames
@@ -192,7 +194,7 @@ internal fun LazyListScope.dependencyRows(
     open: ((SourceLocation) -> Unit)?,
     toggle: (String) -> Unit,
 ) {
-    items(rows, key = { if (it is DependencyRow.Node) DebugDragKey(it.key) else it.key }) { row ->
+    items(rows, key = { if (it is DependencyRow.Node) ListDragKey(it.key) else it.key }) { row ->
         when (row) {
             is DependencyRow.Heading -> {
                 val colors = LocalIntelliJColors.current
@@ -302,7 +304,7 @@ private fun DependencyNode(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (bp.logMessage == null) {
-            DebugDragHandle("Drag ${node.label} to change trigger")
+            ListDragHandle("Drag ${node.label} to change trigger")
         } else {
             Spacer(Modifier.width(Dimensions.compactActionSize.dp))
         }

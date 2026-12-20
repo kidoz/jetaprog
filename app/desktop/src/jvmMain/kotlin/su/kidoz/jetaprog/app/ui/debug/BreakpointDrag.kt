@@ -31,6 +31,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.components.ListDragScroll
+import su.kidoz.jetaprog.app.ui.components.dragKeyAt
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 
@@ -86,7 +88,7 @@ internal class BreakpointDrag(
         val drop by rememberUpdatedState(commit)
         val active = source != null
         LaunchedEffect(active) { if (active) focus.requestFocus() }
-        DebugDragScroll(list, if (active && insideList(position)) position.y else null)
+        ListDragScroll(list, if (active && insideList(position)) position.y else null)
         return Modifier
             .onGloballyPositioned { origin = it.positionInWindow() }
             .onPreviewKeyEvent {

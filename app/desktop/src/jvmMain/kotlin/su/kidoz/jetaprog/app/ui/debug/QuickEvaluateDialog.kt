@@ -84,8 +84,11 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ListDragHandle
+import su.kidoz.jetaprog.app.ui.components.ListDragKey
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.listDrag
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
@@ -494,7 +497,7 @@ private fun ExpressionHistoryPopup(
             LazyColumn(
                 state = list,
                 modifier =
-                    Modifier.weight(1f, fill = false).debugListDrag(
+                    Modifier.weight(1f, fill = false).listDrag(
                         list,
                         visiblePins,
                         lastDropIndex = visiblePins.lastIndex,
@@ -517,7 +520,7 @@ private fun ExpressionHistoryPopup(
                     matches,
                     key = { index, entry ->
                         if (index in visiblePins.indices) {
-                            DebugDragKey(entry.text)
+                            ListDragKey(entry.text)
                         } else {
                             entry.text
                         }
@@ -528,7 +531,7 @@ private fun ExpressionHistoryPopup(
                     val movable = pinned && visiblePins.size > 1
                     var clipped by remember(size.width, movable) { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (movable) DebugDragHandle("Reorder pin $expression")
+                        if (movable) ListDragHandle("Reorder pin $expression")
                         val isSelected = highlighted == entry
                         PopupListRow(selected = isSelected, onClick = { activate(entry) }) {
                             HistoryLabel(
