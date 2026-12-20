@@ -36,6 +36,7 @@ public class McpDispatcher(
     private val resources: ResourcesManager = ResourcesManager(),
     private val prompts: PromptsRegistry = PromptsRegistry(),
     private val capabilities: CapabilitiesConfig = CapabilitiesConfig(),
+    private val streaming: Boolean = false,
 ) {
     /**
      * Handles one JSON-RPC [request], returning the response object, or `null` when
@@ -79,6 +80,7 @@ public class McpDispatcher(
                 }
 
                 "ping" -> {
+                    if (modern) return errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Use server/discover")
                     success(id, buildJsonObject {})
                 }
 
@@ -88,6 +90,29 @@ public class McpDispatcher(
 
                 "tools/call" -> {
                     toolsCall(id, params, modern)
+                }
+
+                "subscriptions/listen" -> {
+                    if (!modern || !streaming) return unavailable(id)
+                    return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Invalid subscription filter")
+                }
+
+                "skills/list", "skills/get" -> {
+                    if (!modern || !capabilities.resources) return unavailable(id)
+                    val entries = resources.skills()
+                    if (method == "skills/list") {
+                        success(id, buildJsonObject { putJsonArray("skills") { entries.values.forEach { add(it) } } })
+                    } else {
+                        val entry =
+                            entries[params.stringValue("uri")]
+                                ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Unknown skill URI")
+                        success(id, buildJsonObject { put("skill", entry) })
+                    }
+                }
+
+                "tasks/get", "tasks/update", "tasks/cancel" -> {
+                    if (!modern || !capabilities.tools || !params.supports(TASKS)) return unavailable(id)
+                    taskRequest(id, method, params)
                 }
 
                 "resources/list" -> {
@@ -120,10 +145,34 @@ public class McpDispatcher(
         val completed =
             buildJsonObject {
                 result.forEach { (key, value) -> put(key, value) }
-                put("resultType", "complete")
+                if ("resultType" !in result) put("resultType", "complete")
+                if (method in cacheableMethods) {
+                    put("cacheScope", "private")
+                    put("ttlMs", 0)
+                }
                 putJsonObject("_meta") { put("io.modelcontextprotocol/serverInfo", identity()) }
             }
         return success(id, completed)
+    }
+
+    private fun unavailable(id: JsonElement) = errorResponse(id, McpErrorCodes.METHOD_NOT_FOUND, "Method unavailable")
+
+    private suspend fun taskRequest(
+        id: JsonElement,
+        method: String,
+        params: JsonObject,
+    ): JsonObject {
+        val tasks = tools.tasks?.takeIf { it.available() } ?: return unavailable(id)
+        val handle = params.stringValue("taskId")
+        val snapshot =
+            handle?.let { tasks.get(it) }
+                ?: return errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Unknown or expired taskId.")
+        return when {
+            method == "tasks/get" -> success(id, snapshot)
+            method == "tasks/update" -> errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Task has no pending input.")
+            tasks.cancel(handle) -> success(id, buildJsonObject {})
+            else -> errorResponse(id, McpErrorCodes.INVALID_PARAMS, "Cancellation denied or task no longer running.")
+        }
     }
 
     private fun identity(): JsonObject =
@@ -133,34 +182,48 @@ public class McpDispatcher(
             serverInfo.title?.let { put("title", it) }
         }
 
-    private fun initializeResult(): JsonObject =
+    private fun initializeResult(modern: Boolean = false): JsonObject =
         buildJsonObject {
             put("protocolVersion", MCP_PROTOCOL_VERSION)
             putJsonObject("capabilities") {
-                if (capabilities.tools) putJsonObject("tools") { put("listChanged", false) }
+                if (capabilities.tools) putJsonObject("tools") { put("listChanged", modern && streaming) }
                 if (capabilities.resources) {
                     putJsonObject("resources") {
-                        put("subscribe", false)
-                        put("listChanged", false)
+                        put("subscribe", modern && streaming)
+                        put("listChanged", modern && streaming)
                     }
                 }
-                if (capabilities.prompts) putJsonObject("prompts") { put("listChanged", false) }
+                if (capabilities.prompts) putJsonObject("prompts") { put("listChanged", modern && streaming) }
+                if (modern) {
+                    putJsonObject("extensions") {
+                        if (capabilities.resources && resources.skills().isNotEmpty()) putJsonObject(SKILLS) {}
+                        if (capabilities.tools && tools.tasks?.available() == true) putJsonObject(TASKS) {}
+                    }
+                }
             }
             put("serverInfo", identity())
+            if (capabilities.tools) {
+                val names = tools.list().mapTo(mutableSetOf()) { it.name }
+                tools.instructions?.invoke(names)?.let { put("instructions", it) }
+            }
         }
 
     private fun discoverResult(): JsonObject =
         buildJsonObject {
-            val info = initializeResult()
+            val info = initializeResult(modern = true)
             putJsonArray("supportedVersions") {
                 add(MCP_REQUEST_VERSION)
                 add(MCP_PROTOCOL_VERSION)
             }
             put("capabilities", info.getValue("capabilities"))
+            info["instructions"]?.let { put("instructions", it) }
             putJsonObject("_meta") {
                 put("io.modelcontextprotocol/serverInfo", info.getValue("serverInfo"))
             }
         }
+
+    internal fun subscriptions(request: JsonObject): Subscription? =
+        if (streaming) Subscription.create(request, capabilities, tools, resources, prompts) else null
 
     private fun toolsListResult(): JsonObject =
         buildJsonObject {
@@ -188,19 +251,55 @@ public class McpDispatcher(
                 "Expected arguments object",
             )
         }
-        if (!tool.inputSchema.accepts(arguments)) {
-            val message = "Arguments do not match the input schema for $name"
+        val issue = tool.inputSchema.issue(arguments)
+        if (issue != null) {
+            val message = "$name $issue"
             return if (modern) {
                 success(id, ToolResult.Error(message).toToolCallResult())
             } else {
                 errorResponse(id, McpErrorCodes.INVALID_PARAMS, message)
             }
         }
-        val result = tools.execute(name, arguments)
+        val choice = tool.choice?.invoke(arguments)
+        val elicitation = params.clientCapabilities()?.get("elicitation") as? JsonObject
+        val form = modern && elicitation?.get("form") is JsonObject
+        val resolved =
+            when {
+                modern && "inputResponses" in params -> {
+                    val selected = choice?.selection(params)
+                    if (!form || choice == null || selected == null) {
+                        return success(
+                            id,
+                            ToolResult.Error("Selection cancelled or no longer available.").toToolCallResult(),
+                        )
+                    }
+                    JsonObject(arguments + (choice.field to JsonPrimitive(selected)))
+                }
+
+                choice != null && form -> {
+                    return success(id, choice.request())
+                }
+
+                choice != null -> {
+                    val message = "Pass ${choice.field}. Choices: ${choice.options}."
+                    return success(id, ToolResult.Error(message).toToolCallResult())
+                }
+
+                else -> {
+                    arguments
+                }
+            }
+        val result = tools.execute(name, resolved)
         if (result is ToolResult.Success && tool.outputSchema != null &&
             !tool.outputSchema.accepts(result.structuredContent)
         ) {
             return errorResponse(id, McpErrorCodes.INTERNAL_ERROR, "Invalid tool output")
+        }
+        if (modern && result is ToolResult.Success && params.supports(TASKS)) {
+            tools.tasks
+                ?.takeIf { it.available() }
+                ?.track(name, result)
+                ?.let { return success(id, it) }
         }
         return success(id, result.toToolCallResult())
     }
@@ -406,6 +505,18 @@ public class McpDispatcher(
             }
         }
 }
+
+private val cacheableMethods =
+    setOf(
+        "skills/list",
+        "skills/get",
+        "server/discover",
+        "tools/list",
+        "prompts/list",
+        "resources/list",
+        "resources/read",
+        "resources/templates/list",
+    )
 
 internal fun Tool.descriptor(): JsonObject =
     buildJsonObject {

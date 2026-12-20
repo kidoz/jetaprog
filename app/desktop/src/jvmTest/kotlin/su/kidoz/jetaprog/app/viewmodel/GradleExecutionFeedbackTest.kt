@@ -7,19 +7,25 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.app.mcp.McpBuildHistory
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
+import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.state.OutputType
+import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -29,13 +35,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class GradleExecutionFeedbackTest {
     private val service = mockk<GradleExecutionService>(relaxUnitFun = true)
+    private val history = McpBuildHistory()
     private lateinit var model: GradleViewModel
 
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         coEvery { service.discoverTasks(any()) } answers { Result.success(firstArg()) }
-        model = GradleViewModel(service)
+        model = GradleViewModel(service, MutableStateFlow(GradleState()), history)
         model.dispatch(GradleIntent.Initialize("/atlas"))
     }
 
@@ -46,7 +53,7 @@ class GradleExecutionFeedbackTest {
     }
 
     @Test
-    fun reviewedRunClaimsAnIdlePanelAndExpiresOnNextInvocation() =
+    fun reviewedRunClaimsAnIdlePanelAndRetainsItsOwnResult() =
         runTest {
             every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }
             val first = assertNotNull(model.startReviewedTask(":test"))
@@ -56,6 +63,12 @@ class GradleExecutionFeedbackTest {
             assertEquals(first, model.state.value.runId)
             model.dispatch(GradleIntent.RunTask(":test"))
             assertNotEquals(first, model.state.value.runId)
+            val snapshot = assertIs<ToolResult.Success>(history.lookup(model.state.value, first))
+            assertContains(snapshot.structuredContent.toString(), "cancelled")
+            assertFalse(model.cancelReviewedTask(first))
+            assertTrue(model.state.value.isRunning)
+            assertTrue(model.cancelReviewedTask(requireNotNull(model.state.value.runId)))
+            assertFalse(model.state.value.isRunning)
             coVerify(exactly = 0) { service.discoverTasks(any()) }
         }
 

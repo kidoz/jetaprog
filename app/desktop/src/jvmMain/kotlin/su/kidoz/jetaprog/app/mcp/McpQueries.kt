@@ -175,7 +175,7 @@ internal fun buildStatus(
     val data =
         buildJsonObject {
             put("runId", id)
-            put("task", state.runningTask ?: result?.taskPath ?: state.cancelledTask)
+            (state.runningTask ?: result?.taskPath ?: state.cancelledTask)?.let { put("task", it.bytePreview(512)) }
             val status =
                 when {
                     state.isRunning -> "running"

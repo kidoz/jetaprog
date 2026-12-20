@@ -22,7 +22,7 @@ internal val mcpInspection =
 internal val mcpJava = setOf("validate_java", "java_quick_fix", "java_quick_fix_batch")
 internal val mcpMandatoryReviews = setOf("rename_symbol", "edit_files")
 internal val mcpActions = setOf("write_file", "debug", "run_configurations", "run_gradle_task") + mcpMandatoryReviews
-internal val mcpResources = setOf("jetaprog://project/context", "jetaprog://editor/active")
+internal val mcpResources = setOf("jetaprog://project/context", "jetaprog://editor/active", JAVA_SKILL_URI)
 internal val mcpEntries = mcpInspection + mcpJava + mcpActions + mcpResources
 
 internal fun McpServerConfig.issue(): String? =

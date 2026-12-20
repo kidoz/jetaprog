@@ -179,7 +179,9 @@ class McpWorkflowTest {
                         put("startLine", 2)
                     },
                 )
-            assertEquals("buffer", editorRead.text())
+            val blocks = assertIs<ToolResult.Success>(editorRead).content
+            assertEquals("buffer", (blocks.first() as ToolContent.Text).text)
+            assertContains((blocks.last() as ToolContent.Text).text, sourceSha256("open\nbuffer"))
             assertEquals(
                 "editor",
                 editorRead
@@ -241,6 +243,7 @@ class McpWorkflowTest {
             assertContains(call("go_to_definition", args).text(), "Main.kt:3:5")
             val state = GradleState(runId = "second", lastBuildResult = BuildResult(false, 1, "test", 42))
             every { session.currentBuild() } returns state
+            every { session.gradle.history } returns McpBuildHistory()
             assertIs<ToolResult.Error>(call("build_status", buildJsonObject { put("runId", "first") }))
             assertContains(call("build_status", buildJsonObject { put("runId", "second") }).text(), "failed")
         }

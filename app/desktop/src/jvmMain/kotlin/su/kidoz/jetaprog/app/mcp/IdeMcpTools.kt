@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.resources.Resource
 import su.kidoz.jetaprog.mcp.server.resources.ResourceContent
 import su.kidoz.jetaprog.mcp.server.tools.Tool
+import su.kidoz.jetaprog.mcp.server.tools.ToolChoice
 import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
@@ -79,6 +80,8 @@ public fun registerIdeTools(
     editHistory: McpEditHistory? = null,
     approve: suspend (McpSensitiveAction, String) -> Boolean = { _, _ -> false },
 ) {
+    server.tools.instructions = ::agentInstructions
+    server.resources.registerJavaSkill()
     server.tools.groupReadOnly(
         name = "inspect",
         members = (mcpInspection + mcpJava) - setOf("project_info", "read_file", "search_text"),
@@ -109,9 +112,16 @@ public fun registerIdeTools(
         return (review || !requireReview(name)) && server.tools.get(name) != null
     }
 
+    server.tools.tasks =
+        McpGradleTasks(
+            currentSession,
+            { server.tools.get("run_gradle_task") != null && server.tools.get("build_status") != null },
+        ) { message -> authorize("run_gradle_task", McpSensitiveAction.RUN, message) }
+
     server.tools.register(
         Tool(
             name = "read_file",
+            outputSchema = readOutputSchema,
             annotations = ToolAnnotations(readOnlyHint = true),
             description = "Read a text file from the open project. Paths may be relative to the project root.",
             inputSchema =
@@ -437,6 +447,29 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "run_configurations",
+            choice = { args ->
+                if (args.string("action") == "select" && "id" !in args) {
+                    currentSession()
+                        ?.configurationViewModel
+                        ?.state
+                        ?.value
+                        ?.configurations
+                        ?.take(MAX_RUN_CONFIGURATIONS)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { choices ->
+                            ToolChoice(
+                                "id",
+                                "Choose a run configuration to select.",
+                                choices.associate {
+                                    it.id.value to
+                                        oneLine(it.name)
+                                },
+                            )
+                        }
+                } else {
+                    null
+                }
+            },
             description =
                 "List run configurations or select the active one. Does not start a program.",
             inputSchema =
@@ -553,12 +586,16 @@ public fun registerIdeTools(
     server.tools.register(
         Tool(
             name = "build_status",
-            description = "Read status, diagnostics and test failures for a run_gradle_task runId.",
+            outputSchema = buildOutputSchema,
+            description = "Read Gradle results by runId. Retains 16 past runs until project close.",
             annotations = ToolAnnotations(readOnlyHint = true),
             inputSchema = objectSchema("runId" to "Build invocation ID", required = listOf("runId")),
         ) { args ->
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
-            buildStatus(session.currentBuild(), args.sourceString("runId") ?: return@Tool missing("runId"))
+            session.gradle.history.lookup(
+                session.currentBuild(),
+                args.sourceString("runId") ?: return@Tool missing("runId"),
+            )
         },
     )
     navigationTools.forEach { (name, description) ->
@@ -636,6 +673,30 @@ public fun registerIdeTools(
             )
         },
     )
+
+    server.resources.observe("jetaprog://editor/active") {
+        currentSession()
+            ?.editorViewModel
+            ?.state
+            ?.value
+            ?.let { it.activeDocumentUri to it.content }
+    }
+    server.resources.observe("jetaprog://project/context") {
+        currentSession()?.let { session ->
+            val editor = session.editorViewModel.state.value
+            val build = session.currentBuild()
+            listOf(
+                session.gitViewModel.state.value.branch,
+                editor.activeDocumentUri,
+                editor.tabs.map { it.name },
+                editor.workspaceDiagnostics,
+                build.runId,
+                build.isRunning,
+                build.lastBuildResult,
+                build.testRun,
+            )
+        }
+    }
 
     server.prompts.register(
         Prompt(

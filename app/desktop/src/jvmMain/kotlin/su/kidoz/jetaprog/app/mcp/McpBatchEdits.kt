@@ -123,6 +123,7 @@ internal class McpBatchEdits(
                     "Send only action=apply and previewId for mandatory review and rollback on failure.",
             annotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true),
             inputSchema = batchSchema(),
+            outputSchema = editOutputSchema,
         ) { args ->
             val session = current() ?: return@Tool ToolResult.Error("No project is open.")
             if (!enabled()) return@Tool ToolResult.Error("Enable edit_files, read_file and write_file.")

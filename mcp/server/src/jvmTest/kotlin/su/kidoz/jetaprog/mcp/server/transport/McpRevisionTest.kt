@@ -88,6 +88,8 @@ class McpRevisionTest {
                 return response.body()
             }
             try {
+                assertContains(request("ping", status = 404), "-32601")
+                assertContains(request("ping", MCP_PROTOCOL_VERSION), "result")
                 val discovery = request("server/discover")
                 assertContains(discovery, "supportedVersions")
                 assertContains(discovery, "\"resultType\":\"complete\"")

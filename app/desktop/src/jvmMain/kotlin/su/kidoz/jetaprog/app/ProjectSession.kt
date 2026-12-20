@@ -1952,6 +1952,7 @@ public class ProjectSession(
         }
         agentSessionHost.shutdown()
         gradle.tools.dispose()
+        gradle.history.clear()
         executionOrchestrator.dispose()
         if (saveWorkspace) saveWorkspaceState()
         pluginRefreshJob?.cancelAndJoin()
@@ -1984,6 +1985,7 @@ public class ProjectSession(
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
         gradle.tools.dispose()
+        gradle.history.clear()
         debugger.dispose()
         sessionScope.cancel()
         kotlinSemanticAnalyzer.dispose()

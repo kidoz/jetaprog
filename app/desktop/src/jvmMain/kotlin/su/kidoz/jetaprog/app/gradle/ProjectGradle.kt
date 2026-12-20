@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import su.kidoz.jetaprog.app.FeatureLifecycleManager
+import su.kidoz.jetaprog.app.mcp.McpBuildHistory
 import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
@@ -29,6 +30,7 @@ internal class ProjectGradle(
     create: () -> GradleExecutionService,
 ) : GradleExecutionService {
     val state = MutableStateFlow(GradleState())
+    val history = McpBuildHistory()
     val syncState = MutableStateFlow<GradleSyncState>(GradleSyncState.Idle)
     private val trust by lazy { GradleTrust(projectPath, approve) }
     val tools =
@@ -37,7 +39,7 @@ internal class ProjectGradle(
             create = { _: Unit? ->
                 Tools(
                     TrustedGradleExecutionService(create(), trust),
-                    createPanel = { GradleViewModel(this, state) },
+                    createPanel = { GradleViewModel(this, state, history) },
                     createSync = { GradleImportCoordinator(projectPath, fileSystem, this, syncState) },
                 )
             },

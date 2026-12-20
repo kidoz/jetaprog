@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.protocol.accepts
 import su.kidoz.jetaprog.mcp.server.protocol.descriptor
+import su.kidoz.jetaprog.mcp.server.protocol.issue
 import su.kidoz.jetaprog.mcp.server.protocol.stringValue
 
 /** A stable catalog for clients that cache tools. Only suggestions depend on live context. */
@@ -62,9 +63,8 @@ internal class ReadOnlyGroup(
                         ?.takeIf(::includes) ?: return@Tool ToolResult.Error("Choose an available read-only tool.")
                 if ("arguments" !in args) return@Tool text(target.descriptor().toString())
                 val arguments = args["arguments"] as? JsonObject
-                if (arguments == null || !target.inputSchema.accepts(arguments)) {
-                    return@Tool ToolResult.Error("Invalid arguments for ${target.name}. Omit arguments for its schema.")
-                }
+                if (arguments == null) return@Tool ToolResult.Error("Expected an arguments object.")
+                target.inputSchema.issue(arguments)?.let { return@Tool ToolResult.Error("${target.name} $it") }
                 val result = registry.execute(target.name, arguments)
                 if (result is ToolResult.Success && target.outputSchema?.accepts(result.structuredContent) == false) {
                     return@Tool ToolResult.Error("Invalid tool output")

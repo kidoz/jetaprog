@@ -71,6 +71,33 @@ class McpDispatcherTest {
         }
 
     @Test
+    fun modernCatalogAndResourceReadsArePrivateAndImmediatelyStale() =
+        runTest {
+            val server = dispatcher()
+            val methods =
+                listOf(
+                    "server/discover",
+                    "tools/list",
+                    "prompts/list",
+                    "resources/list",
+                    "resources/templates/list",
+                    "resources/read",
+                )
+            for (method in methods) {
+                val params =
+                    buildJsonObject {
+                        putJsonObject("_meta") { put("io.modelcontextprotocol/protocolVersion", MCP_REQUEST_VERSION) }
+                        if (method == "resources/read") put("uri", "jetaprog://project")
+                    }
+                val result = server.handle(request(1, method, params))!!.getValue("result").jsonObject
+                assertEquals("private", result["cacheScope"]?.jsonPrimitive?.content, method)
+                assertEquals("0", result["ttlMs"]?.jsonPrimitive?.content, method)
+                assertEquals("complete", result["resultType"]?.jsonPrimitive?.content)
+            }
+            assertNull(server.handle(request(2, "tools/list"))!!.getValue("result").jsonObject["ttlMs"])
+        }
+
+    @Test
     fun initializeReportsProtocolAndServerInfo() =
         runTest {
             val response = dispatcher().handle(request(1, "initialize"))!!

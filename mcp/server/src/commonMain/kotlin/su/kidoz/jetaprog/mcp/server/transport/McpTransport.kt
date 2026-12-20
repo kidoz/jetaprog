@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.mcp.server.transport
 import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.mcp.server.McpDiagnostics
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
+import su.kidoz.jetaprog.mcp.server.protocol.McpDispatcher
 
 /**
  * A transport that exposes the MCP server to external clients.
@@ -28,4 +29,5 @@ public interface McpTransport {
 public expect fun createMcpTransport(
     config: McpServerConfig,
     diagnostics: McpDiagnostics = McpDiagnostics(),
+    dispatcher: McpDispatcher? = null,
 ): McpTransport?

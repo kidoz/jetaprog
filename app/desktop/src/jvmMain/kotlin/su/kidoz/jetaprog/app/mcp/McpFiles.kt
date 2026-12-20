@@ -6,6 +6,7 @@ import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.agent.computeReviewHunks
 import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import java.io.File
@@ -78,7 +79,9 @@ internal suspend fun ProjectSession.readMcpFile(
             put("clipped", clipped)
             if (clipped) put("nextCursor", "$next:$revision")
         }
-    return structured(data, if (clipped) "$preview\nnextCursor: $next:$revision" else preview)
+    // Preserve raw source in its own block for clients that cannot see structuredContent.
+    val details = JsonObject(data - "text")
+    return ToolResult.Success(listOf(ToolContent.Text(preview), ToolContent.Text(details.toString())), data)
 }
 
 /** Return a lossless UTF-8 page ending on a code point boundary. */

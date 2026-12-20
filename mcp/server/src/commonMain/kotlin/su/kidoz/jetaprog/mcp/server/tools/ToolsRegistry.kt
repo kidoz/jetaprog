@@ -24,6 +24,8 @@ public data class Tool(
     val outputSchema: JsonObject? = null,
     /** Advisory behavior hints. Policy is checked independently. */
     val annotations: ToolAnnotations? = null,
+    /** Optional missing field that a form-capable client can supply on retry. */
+    val choice: ((JsonObject) -> ToolChoice?)? = null,
     /**
      * The handler that executes the tool.
      */
@@ -89,6 +91,12 @@ public sealed interface ToolContent {
 public class ToolsRegistry(
     private val allowed: (String) -> Boolean = { true },
 ) {
+    /** Optional usage guidance based on the visible catalog at discovery time. */
+    public var instructions: ((Set<String>) -> String?)? = null
+
+    /** Optional task adapter for asynchronous operations. */
+    public var tasks: ToolTasks? = null
+
     private val tools = mutableMapOf<String, Tool>()
     private var group: ReadOnlyGroup? = null
 
@@ -126,6 +134,8 @@ public class ToolsRegistry(
     public fun clear() {
         tools.clear()
         group = null
+        instructions = null
+        tasks = null
     }
 
     /**

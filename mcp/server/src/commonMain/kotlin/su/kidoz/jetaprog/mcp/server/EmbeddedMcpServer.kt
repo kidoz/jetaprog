@@ -82,6 +82,7 @@ public class EmbeddedMcpServer(
                 resources = resourcesManager,
                 prompts = promptsRegistry,
                 capabilities = config.capabilities,
+                streaming = true,
             )
         // Publish the endpoint only after this instance owns the listening socket.
         val binding =
@@ -90,7 +91,7 @@ public class EmbeddedMcpServer(
             } else {
                 config
             }
-        val candidate = createMcpTransport(binding, diagnostics) ?: return
+        val candidate = createMcpTransport(binding, diagnostics, dispatcher) ?: return
         candidate.start { request -> dispatcher.handle(request) }
         transport = candidate
     }

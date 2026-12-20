@@ -14,10 +14,12 @@ import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,7 +36,9 @@ import su.kidoz.jetaprog.mcp.server.McpRequest
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.RequestLimits
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_REQUEST_VERSION
+import su.kidoz.jetaprog.mcp.server.protocol.McpDispatcher
 import su.kidoz.jetaprog.mcp.server.protocol.McpErrorCodes
+import su.kidoz.jetaprog.mcp.server.protocol.Subscription
 import java.net.BindException
 import java.util.ArrayDeque
 import kotlin.time.TimeSource
@@ -51,6 +55,7 @@ private const val RATE_WINDOW_MILLIS = 60_000L
 public actual fun createMcpTransport(
     config: McpServerConfig,
     diagnostics: McpDiagnostics,
+    dispatcher: McpDispatcher?,
 ): McpTransport? {
     if (!config.transports.sse.enabled) return null
     val rateLimit =
@@ -71,6 +76,7 @@ public actual fun createMcpTransport(
         maxRequestsPerMinute = rateLimit,
         diagnostics = diagnostics,
         limits = config.security.limits,
+        dispatcher = dispatcher,
     )
 }
 
@@ -91,6 +97,7 @@ public class HttpMcpTransport(
     private val maxRequestsPerMinute: Int? = null,
     private val diagnostics: McpDiagnostics = McpDiagnostics(),
     private val limits: RequestLimits = RequestLimits(),
+    private val dispatcher: McpDispatcher? = null,
 ) : McpTransport {
     private val json =
         Json {
@@ -100,6 +107,7 @@ public class HttpMcpTransport(
     private var server: EmbeddedServer<*, *>? = null
     private val requestTimes = ArrayDeque<Long>()
     private val rateLock = Any()
+    private val streams = ActiveRequests(4)
     private val active = ActiveRequests(limits.maxConcurrent)
 
     private var boundPort = port
@@ -116,6 +124,7 @@ public class HttpMcpTransport(
                 }
             }
         try {
+            streams.open()
             active.open()
             candidate.start(wait = false)
             if (port == 0) {
@@ -138,6 +147,7 @@ public class HttpMcpTransport(
         val body: ByteArray? = null,
         val code: Int? = null,
         val toolError: Boolean = false,
+        val subscription: Subscription? = null,
     )
 
     private suspend fun ApplicationCall.exchange(dispatch: suspend () -> Response) {
@@ -150,6 +160,19 @@ public class HttpMcpTransport(
             } catch (_: Exception) {
                 Response("POST", HttpStatusCode.InternalServerError)
             }
+        if (response.subscription != null) {
+            val served =
+                streams.run {
+                    respondBytesWriter(contentType = ContentType.Text.EventStream) {
+                        response.subscription.listen { event ->
+                            writeStringUtf8(event)
+                            flush()
+                        }
+                    }
+                }
+            if (served == null) respond(HttpStatusCode.ServiceUnavailable)
+            return
+        }
         diagnostics.record(
             McpRequest(
                 completedAt = System.currentTimeMillis(),
@@ -200,6 +223,9 @@ public class HttpMcpTransport(
         val error = request.metadataError(headers)
         val modern = headers[VERSION_HEADER] == MCP_REQUEST_VERSION
         if (error != null) return encode(operation, error, HttpStatusCode.BadRequest)
+        if (modern && operation == "subscriptions/listen") {
+            dispatcher?.subscriptions(request)?.let { return Response(operation, HttpStatusCode.OK, subscription = it) }
+        }
         return withTimeoutOrNull(limits.executionMillis) {
             val response = handler(request)
             currentCoroutineContext().ensureActive()
@@ -245,6 +271,7 @@ public class HttpMcpTransport(
     }
 
     override suspend fun stop() {
+        streams.close()
         active.close()
         server?.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
         server = null

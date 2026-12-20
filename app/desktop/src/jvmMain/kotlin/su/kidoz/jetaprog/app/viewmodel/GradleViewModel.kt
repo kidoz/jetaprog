@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.appendOutputLine
+import su.kidoz.jetaprog.app.mcp.McpBuildHistory
 import su.kidoz.jetaprog.build.gradle.GradleDiagnostic
 import su.kidoz.jetaprog.build.gradle.GradleDiagnosticsParser
 import su.kidoz.jetaprog.build.gradle.GradleOutput
@@ -35,6 +36,7 @@ import java.util.UUID
 public class GradleViewModel internal constructor(
     private val executionService: GradleExecutionService,
     buildState: MutableStateFlow<GradleState>,
+    private val history: McpBuildHistory = McpBuildHistory(),
 ) : Disposable {
     /** Standalone panel with its own build history. */
     public constructor(executionService: GradleExecutionService, initialProject: GradleProject? = null) :
@@ -99,6 +101,7 @@ public class GradleViewModel internal constructor(
         // Cancel any existing build
         buildJob?.cancelAndJoin()
 
+        history.remember(_state.value)
         val runId = UUID.randomUUID().toString()
         // Clear previous output and diagnostics
         _state.update {
@@ -226,6 +229,13 @@ public class GradleViewModel internal constructor(
         )
     }
 
+    internal suspend fun cancelReviewedTask(id: String): Boolean =
+        withContext(Dispatchers.Main) {
+            if (_state.value.runId != id || !_state.value.isRunning) return@withContext false
+            cancelTask()
+            true
+        }
+
     private suspend fun cancelTask() {
         val task = _state.value.runningTask ?: return
         val job = buildJob
@@ -240,6 +250,7 @@ public class GradleViewModel internal constructor(
     }
 
     private fun clearOutput() {
+        if (!_state.value.isRunning) history.remember(_state.value)
         _state.update { it.copy(output = emptyList(), diagnostics = emptyList(), testRun = null) }
     }
 
