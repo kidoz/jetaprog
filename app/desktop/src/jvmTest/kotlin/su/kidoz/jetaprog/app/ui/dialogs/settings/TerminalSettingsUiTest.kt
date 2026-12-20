@@ -1,0 +1,86 @@
+package su.kidoz.jetaprog.app.ui.dialogs.settings
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.v2.runComposeUiTest
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.TerminalSettingsPanel
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.settings.model.TerminalOptions
+import su.kidoz.jetaprog.settings.model.TerminalSettings
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+@OptIn(ExperimentalTestApi::class)
+class TerminalSettingsUiTest {
+    @Test
+    fun appearanceClipboardAndShellOptionsAreEditable() =
+        runComposeUiTest {
+            val settings = mutableStateOf(TerminalSettings())
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    TerminalSettingsPanel(settings.value) {
+                        settings.value = (it as SettingsIntent.SetTerminal).settings
+                    }
+                }
+            }
+            onNodeWithText("Enable shell integration").performScrollTo().performClick()
+            val scrollback = onNodeWithContentDescription("Scrollback lines")
+            scrollback.performScrollTo().performTextReplacement("100001")
+            waitForIdle()
+            assertNotNull(settings.value.issue())
+            scrollback.performTextReplacement("500")
+            onNodeWithText("Blink cursor").performScrollTo().performClick()
+            onNodeWithText("Copy on selection").performScrollTo().performClick()
+            waitForIdle()
+            assertNull(settings.value.issue())
+            assertEquals(
+                TerminalOptions(
+                    scrollbackLines = 500,
+                    blinkCursor = true,
+                    copyOnSelection = true,
+                    shellIntegration = false,
+                ),
+                settings.value.options,
+            )
+        }
+
+    @Test
+    fun customProfileValidatesArgumentsEnvironmentAndReset() =
+        runComposeUiTest {
+            val settings = mutableStateOf(TerminalSettings())
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    TerminalSettingsPanel(settings.value) {
+                        settings.value = (it as SettingsIntent.SetTerminal).settings
+                    }
+                }
+            }
+            onNodeWithText("Add profile").performClick()
+            assertNotNull(settings.value.issue())
+            onNodeWithContentDescription("Executable path").performTextReplacement("C:\\Tools\\My shell.exe")
+            onNodeWithContentDescription("Shell arguments").performTextReplacement("-a\none value")
+            onNodeWithContentDescription("Starting directory").performTextReplacement("src")
+            onNodeWithContentDescription("Environment variables").performTextReplacement("MISSING")
+            assertNotNull(settings.value.issue())
+            onNodeWithContentDescription("Environment variables").performTextReplacement("A=one\nB=two")
+            waitForIdle()
+            val profile = settings.value.defaultProfile()
+            assertEquals("C:\\Tools\\My shell.exe", profile.executable)
+            assertEquals("-a\none value", profile.arguments)
+            assertEquals("src", profile.directory)
+            assertEquals("A=one\nB=two", profile.environment)
+            assertNull(settings.value.issue())
+            onRoot().saveUiArtifacts("terminal-settings")
+            onNodeWithText("Restore defaults").performClick()
+            assertEquals(TerminalSettings(), settings.value)
+        }
+}

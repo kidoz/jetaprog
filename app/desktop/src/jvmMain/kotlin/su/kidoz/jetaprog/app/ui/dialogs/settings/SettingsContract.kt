@@ -27,6 +27,7 @@ import su.kidoz.jetaprog.settings.model.PluginUpdatePolicy
 import su.kidoz.jetaprog.settings.model.PluginsSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
+import su.kidoz.jetaprog.settings.model.TerminalSettings
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 
@@ -173,6 +174,12 @@ public sealed interface SettingsIntent : Intent {
 
     /** Open Java language levels for the current workspace from the status bar. */
     public data object ShowJavaLevels : SettingsIntent
+
+    public data object ShowTerminal : SettingsIntent
+
+    public data class SetTerminal(
+        val settings: TerminalSettings,
+    ) : SettingsIntent
 
     /** Replace a workspace Java level, or restore automatic detection with null. */
     public data class SetJavaLevel(

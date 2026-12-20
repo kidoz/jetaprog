@@ -72,6 +72,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.KeymapPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.LanguagesPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PerformancePanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PluginsPanel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.TerminalSettingsPanel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.ToolsPanel
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.Elevation
@@ -471,12 +472,23 @@ private fun SettingsPanel(
             }
 
             SettingsCategory.TOOLS -> {
-                ToolsPanel(
-                    settings = state.effectiveSettings.tools,
-                    editingServer = state.editingMcpServer,
-                    state = state,
-                    onIntent = onIntent,
-                )
+                if (state.selectedSubItem == "Terminal") {
+                    if (state.activeScope == SettingsScope.USER) {
+                        TerminalSettingsPanel(state.effectiveSettings.tools.terminal, onIntent)
+                    } else {
+                        Text(
+                            "Switch to User settings to configure terminal profiles on this computer.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                        )
+                    }
+                } else {
+                    ToolsPanel(
+                        settings = state.effectiveSettings.tools,
+                        editingServer = state.editingMcpServer,
+                        state = state,
+                        onIntent = onIntent,
+                    )
+                }
             }
 
             SettingsCategory.PERFORMANCE -> {

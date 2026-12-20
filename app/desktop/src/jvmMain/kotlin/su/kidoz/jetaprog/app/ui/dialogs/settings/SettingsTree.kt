@@ -257,7 +257,7 @@ private fun getSubItems(category: SettingsCategory): List<String> =
         SettingsCategory.APPEARANCE -> listOf("Theme", "Font", "UI Scale")
         SettingsCategory.EDITOR -> listOf("Tabs & Indentation", "Display", "Code Folding", "Editing", "Save Actions")
         SettingsCategory.LANGUAGES -> listOf(".NET", "Java", "Kotlin", "Vala", "LSP Servers")
-        SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools")
+        SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools", "Terminal")
         SettingsCategory.PLUGINS -> emptyList()
         SettingsCategory.PERFORMANCE -> emptyList()
         SettingsCategory.KEYMAP -> listOf("Shortcuts")
@@ -300,6 +300,9 @@ private val searchableRows =
 
 private fun String.searchKey(): String = filter { it.isLetterOrDigit() }.lowercase()
 
+private val terminalKeywords =
+    listOf("powershell", "cmd", "bash", "wsl", "shellprofile", "cursor", "scrollback", "clipboard", "conpty")
+
 internal fun matchingSettings(
     category: SettingsCategory,
     query: String,
@@ -310,6 +313,7 @@ internal fun matchingSettings(
         .distinct()
         .filter {
             needle in it.searchKey() ||
+                (it == "Terminal" && terminalKeywords.any { keyword -> needle in keyword }) ||
                 (it == PerformanceSettings.labels[SettingField.INDEX_HEAP] && needle in "memorypressure") ||
                 (it == PerformanceSettings.labels[SettingField.INDEX_IDLE] && needle in "symbolindexes") ||
                 (it == PerformanceSettings.labels[SettingField.AUTOMATIC_UNLOADING] && needle in "idletimeouts") ||

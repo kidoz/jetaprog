@@ -183,7 +183,7 @@ private fun ToolField(
     }
 }
 
-private fun chooseFile(
+internal fun chooseFile(
     label: String,
     path: String,
 ): String? {

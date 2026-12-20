@@ -18,6 +18,8 @@ import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
 import su.kidoz.jetaprog.settings.model.SettingField
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
 import su.kidoz.jetaprog.settings.model.Theme
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -109,6 +111,31 @@ public class SettingsViewModelScopeTest {
             viewModel.perform(SettingsIntent.Cancel)
             assertEquals(inherited, shown())
             viewModel.dispose()
+        }
+
+    @Test
+    fun terminalShortcutOpensUserSettingsAndRejectsAnInvalidProfile() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
+            coEvery { service.updateSettings(SettingsScope.USER, any()) } returns Result.success(Unit)
+            val model = SettingsViewModel(service)
+            model.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            val profile = TerminalProfile("test", "Test", "cmd.exe")
+            val settings = TerminalSettings(profile.id, listOf(profile))
+            model.perform(SettingsIntent.SetTerminal(settings))
+            assertNull(model.state.value.pendingChanges)
+            model.perform(SettingsIntent.ShowTerminal)
+            val state = model.state.value
+            assertEquals(SettingsScope.USER, state.activeScope)
+            assertEquals("Terminal", state.selectedSubItem)
+            model.perform(SettingsIntent.SetTerminal(settings.withProfile(profile.copy(environment = "missing"))))
+            model.perform(SettingsIntent.Apply)
+            assertEquals(TerminalSettings(), model.state.value.tools.terminal)
+            model.perform(SettingsIntent.SetTerminal(settings))
+            model.perform(SettingsIntent.Apply)
+            assertEquals(settings, model.state.value.tools.terminal)
+            model.dispose()
         }
 
     @Test

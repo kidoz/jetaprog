@@ -50,6 +50,24 @@ public class SettingsViewModel(
                 handleShow()
             }
 
+            SettingsIntent.ShowTerminal -> {
+                updateState {
+                    copy(
+                        isVisible = true,
+                        selectedCategory = SettingsCategory.TOOLS,
+                        selectedSubItem = "Terminal",
+                        searchQuery = "",
+                    )
+                }
+                handleSetScope(SettingsScope.USER)
+            }
+
+            is SettingsIntent.SetTerminal -> {
+                if (currentState.activeScope == SettingsScope.USER) {
+                    updateTools { copy(terminal = intent.settings) }
+                }
+            }
+
             SettingsIntent.ShowJavaLevels -> {
                 updateState {
                     copy(
@@ -773,6 +791,12 @@ public class SettingsViewModel(
 
     private suspend fun handleApply() {
         val pending = currentState.pendingChanges ?: return
+        if (currentState.activeScope == SettingsScope.USER) {
+            pending.tools.terminal.issue()?.let {
+                emitEffect(SettingsEffect.ShowError("Tools → Terminal — $it"))
+                return
+            }
+        }
         if (currentState.activeScope == SettingsScope.USER && !pending.languages.dotNet.validPaths()) {
             emitEffect(
                 SettingsEffect.ShowError("Use absolute paths or clear the fields in Languages & Frameworks → .NET."),
