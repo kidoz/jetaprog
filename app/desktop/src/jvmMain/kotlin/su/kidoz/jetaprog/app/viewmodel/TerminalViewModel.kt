@@ -9,9 +9,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,6 +24,11 @@ import su.kidoz.jetaprog.app.terminal.TerminalEmulator
 import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.common.Disposable
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.TerminalOptions
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
+import java.io.File
 
 private const val DEFAULT_TERMINAL_COLUMNS = 120
 private const val DEFAULT_TERMINAL_ROWS = 30
@@ -59,7 +66,25 @@ public data class TerminalTab(
     val terminalTitle: String? = null,
     val revision: Long = 0,
     val reportWheel: Boolean = false,
-)
+    val shellName: String? = null,
+    val options: TerminalOptions = TerminalOptions(),
+    val editorAppearance: AppearanceSettings? = null,
+    val reportedDirectory: String? = null,
+    val lastCommandExit: Int? = null,
+    val cursorRow: Int = 0,
+) {
+    internal val displayName: String
+        get() {
+            val label = if (shellName != null && name == "Terminal $id") "$shellName $id" else name
+            val folder = reportedDirectory?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
+            return when {
+                !folder.isNullOrBlank() -> "$label · $folder"
+                shellName == null -> terminalTitle ?: name
+                label == name || terminalTitle == null -> label
+                else -> "$label · $terminalTitle"
+            }
+        }
+}
 
 /**
  * State for the terminal panel.
@@ -126,6 +151,7 @@ public sealed interface TerminalIntent {
     public data class CreateTerminal(
         val name: String = "Terminal",
         val workingDirectory: String? = null,
+        val profile: TerminalProfile? = null,
     ) : TerminalIntent
 
     public data class CloseTerminal(
@@ -177,17 +203,22 @@ public sealed interface TerminalIntent {
  */
 public class TerminalViewModel(
     private val defaultWorkingDirectory: String = System.getProperty("user.dir"),
-    private val backendFactory: (String) -> Result<TerminalBackend> = { PtyTerminalBackend.start(it) },
+    private val backendFactory: ((String) -> Result<TerminalBackend>)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val settings: () -> TerminalSettings = { TerminalSettings() },
+    private val editorAppearance: () -> AppearanceSettings = { AppearanceSettings.DEFAULT },
 ) : Disposable {
     private var nextTabId = 1
     private var disposed = false
     private val terminalBackends = mutableMapOf<Int, TerminalBackend>()
+    private val inputQueues = mutableMapOf<Int, Channel<String>>()
     private val backendJobs = mutableMapOf<Int, Job>()
     private val terminalEmulators = mutableMapOf<Int, TerminalEmulator>()
 
     private val _state = MutableStateFlow(TerminalState())
     public val state: StateFlow<TerminalState> = _state.asStateFlow()
+
+    internal fun terminalSettings(): TerminalSettings = settings()
 
     private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -205,7 +236,7 @@ public class TerminalViewModel(
             is TerminalIntent.CloseTerminal -> closeTerminal(intent.tabId)
             is TerminalIntent.SwitchTerminal -> switchTerminal(intent.tabIndex)
             is TerminalIntent.RenameTerminal -> renameTerminal(intent.tabId, intent.newName)
-            is TerminalIntent.SendInput -> sendInput(intent.text)
+            is TerminalIntent.SendInput -> _state.value.activeTab?.let { inputQueues[it.id]?.trySend(intent.text) }
             is TerminalIntent.ClearOutput -> clearOutput()
             is TerminalIntent.ToggleVisibility -> toggleVisibility()
             is TerminalIntent.KillProcess -> killCurrentProcess()
@@ -222,14 +253,27 @@ public class TerminalViewModel(
 
     private suspend fun createTerminal(intent: TerminalIntent.CreateTerminal) {
         val id = nextTabId++
-        val cwd = intent.workingDirectory ?: defaultWorkingDirectory
-        val emulator = TerminalEmulator(columns = DEFAULT_TERMINAL_COLUMNS, rows = DEFAULT_TERMINAL_ROWS)
+        val preferences = settings()
+        val profile = intent.profile ?: preferences.defaultProfile()
+        val cwd = intent.workingDirectory ?: profile.workingDirectory(defaultWorkingDirectory)
+        val emulator =
+            TerminalEmulator(
+                columns = DEFAULT_TERMINAL_COLUMNS,
+                rows = DEFAULT_TERMINAL_ROWS,
+                maxScrollbackLines = preferences.options.scrollbackLines.coerceIn(0, 100_000),
+            )
         terminalEmulators[id] = emulator
+        // Accept keystrokes as soon as the tab is visible, even while the PTY is opening.
+        inputQueues[id] = Channel(Channel.UNLIMITED)
+        val name =
+            if (intent.name == "Terminal" && profile.id != TerminalProfile.AUTOMATIC) profile.name else intent.name
         val tab =
             TerminalTab(
                 id = id,
-                name = "${intent.name} $id",
+                name = "$name $id",
                 workingDirectory = cwd,
+                options = preferences.options,
+                editorAppearance = if (preferences.options.useEditorFont) editorAppearance() else null,
                 isRunning = true,
             ).applySnapshot(emulator.snapshot())
 
@@ -242,10 +286,21 @@ public class TerminalViewModel(
             )
         }
 
-        startTerminalBackend(id, cwd)
+        startTerminalBackend(id, cwd, profile, preferences)
+    }
+
+    private fun TerminalProfile.workingDirectory(root: String): String {
+        val path = directory.trim()
+        return when {
+            path.isBlank() -> root
+            path == "~" -> System.getProperty("user.home")
+            path.startsWith("~/") || path.startsWith("~\\") -> File(System.getProperty("user.home"), path.drop(2)).path
+            else -> File(root).resolve(path).normalize().path
+        }
     }
 
     private fun closeTerminal(tabId: Int) {
+        inputQueues.remove(tabId)?.cancel()
         terminalEmulators.remove(tabId)
         val backend = terminalBackends.remove(tabId)
         val backendJob = backendJobs.remove(tabId)
@@ -290,14 +345,30 @@ public class TerminalViewModel(
     private suspend fun startTerminalBackend(
         tabId: Int,
         workingDirectory: String,
+        profile: TerminalProfile,
+        preferences: TerminalSettings,
     ) {
         // Protect the return to Main too, so shutdown cannot discard a newly started backend
         // before the disposal check below takes ownership of it.
         val backendResult =
             withContext(NonCancellable) {
-                withContext(ioDispatcher) { backendFactory(workingDirectory) }
+                withContext(ioDispatcher) {
+                    backendFactory?.invoke(workingDirectory)
+                        ?: PtyTerminalBackend.start(
+                            workingDirectory,
+                            profile = profile,
+                            useConPty = preferences.useConPty,
+                            shellIntegration = preferences.options.shellIntegration,
+                        )
+                }
             }
+        val input = inputQueues[tabId]
+        if (input == null) {
+            backendResult.getOrNull()?.dispose()
+            return
+        }
         if (backendResult.isFailure) {
+            inputQueues.remove(tabId)?.cancel()
             appendError(
                 tabId = tabId,
                 message = "Failed to start terminal: ${backendResult.exceptionOrNull()?.message}",
@@ -307,59 +378,53 @@ public class TerminalViewModel(
         }
 
         val backend = backendResult.getOrThrow()
-        if (disposed || terminalEmulators[tabId] == null) {
-            backend.dispose()
-            return
-        }
         terminalBackends[tabId] = backend
+        updateTab(tabId) { it.copy(shellName = backend.shellName) }
         _state.value.tabs.firstOrNull { it.id == tabId }?.let { tab ->
             backend.resize(tab.columns, tab.rows)
         }
 
         val job =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    backend.output.collect { output ->
-                        when (output) {
-                            is TerminalBackendOutput.Text -> {
-                                applyTerminalOutput(tabId, output.value)
-                            }
-
-                            is TerminalBackendOutput.Error -> {
-                                appendError(tabId, output.message)
-                            }
-
-                            is TerminalBackendOutput.Exited -> {
-                                if (terminalBackends[tabId] === backend) {
-                                    updateTab(tabId) { it.copy(isRunning = false, exitCode = output.exitCode) }
-                                    terminalBackends.remove(tabId)
-                                    backendJobs.remove(tabId)
-                                    backend.dispose()
-                                }
-                            }
+                // One writer per tab serializes user input and terminal protocol replies across IO suspensions.
+                val writer =
+                    launch {
+                        for (text in input) {
+                            if (!backend.isAlive) break
+                            writeToBackend(tabId, backend, text.encodeToByteArray())
                         }
+                    }
+                try {
+                    val exit =
+                        backend.output.firstOrNull { output ->
+                            when (output) {
+                                is TerminalBackendOutput.Text -> applyTerminalOutput(tabId, output.value)
+                                is TerminalBackendOutput.Error -> appendError(tabId, output.message)
+                                is TerminalBackendOutput.Exited -> return@firstOrNull true
+                            }
+                            false
+                        }
+                    if (exit is TerminalBackendOutput.Exited) {
+                        updateTab(tabId) { it.copy(isRunning = false, exitCode = exit.exitCode) }
                     }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Exception) {
                     if (terminalBackends[tabId] === backend) {
                         appendError(tabId, "Terminal output failed: ${error.message ?: error.javaClass.simpleName}")
-                        updateTab(tabId) { it.copy(isRunning = false) }
-                        terminalBackends.remove(tabId)
+                    }
+                } finally {
+                    writer.cancel()
+                    inputQueues.remove(tabId)?.cancel()
+                    if (terminalBackends.remove(tabId) != null) {
                         backendJobs.remove(tabId)
+                        updateTab(tabId) { it.copy(isRunning = false) }
                         backend.dispose()
                     }
                 }
             }
         backendJobs[tabId] = job
         job.start()
-    }
-
-    private suspend fun sendInput(text: String) {
-        val activeTab = _state.value.activeTab ?: return
-        val backend = terminalBackends[activeTab.id] ?: return
-        if (!backend.isAlive) return
-        writeToBackend(activeTab.id, backend, text.encodeToByteArray())
     }
 
     private fun clearOutput() {
@@ -376,6 +441,7 @@ public class TerminalViewModel(
         val activeTab = _state.value.activeTab ?: return
         val backend = terminalBackends[activeTab.id]
 
+        inputQueues.remove(activeTab.id)?.cancel()
         updateTab(activeTab.id) { it.copy(isRunning = false) }
         backend?.kill()
     }
@@ -416,19 +482,14 @@ public class TerminalViewModel(
         }
     }
 
-    private suspend fun applyTerminalOutput(
+    private fun applyTerminalOutput(
         tabId: Int,
         text: String,
     ) {
         val emulator = terminalEmulators[tabId] ?: return
         val snapshot = emulator.accept(text)
         updateTab(tabId) { tab -> tab.applySnapshot(snapshot) }
-        val backend = terminalBackends[tabId]
-        if (backend != null && backend.isAlive) {
-            emulator.drainResponses().forEach { response ->
-                writeToBackend(tabId, backend, response.encodeToByteArray())
-            }
-        }
+        emulator.drainResponses().forEach { response -> inputQueues[tabId]?.trySend(response) }
     }
 
     private suspend fun writeToBackend(
@@ -462,6 +523,7 @@ public class TerminalViewModel(
             lines = snapshot.lines,
             styledLines = snapshot.styledLines,
             cursorLineIndex = snapshot.cursorLineIndex,
+            cursorRow = snapshot.cursorRow,
             cursorColumn = snapshot.cursorColumn,
             isCursorVisible = snapshot.isCursorVisible,
             applicationCursorKeys = snapshot.inputMode.applicationCursorKeys,
@@ -470,6 +532,8 @@ public class TerminalViewModel(
             reportWheel = snapshot.inputMode.reportWheel,
             applicationKeypad = snapshot.inputMode.applicationKeypad,
             terminalTitle = snapshot.title?.takeIf(String::isNotBlank),
+            reportedDirectory = snapshot.directory.takeIf { options.shellIntegration },
+            lastCommandExit = snapshot.lastCommandExit.takeIf { options.shellIntegration },
             revision = revision + 1,
         )
 
@@ -493,6 +557,8 @@ public class TerminalViewModel(
         val backends = terminalBackends.values.toList()
         val jobs = backendJobs.values.toList()
         terminalBackends.clear()
+        inputQueues.values.forEach { it.cancel() }
+        inputQueues.clear()
         backendJobs.clear()
         terminalEmulators.clear()
         jobs.forEach { it.cancel() }

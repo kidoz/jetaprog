@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +18,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
+import su.kidoz.jetaprog.settings.model.TerminalOptions
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -204,6 +209,117 @@ class TerminalViewModelTest {
         }
 
     @Test
+    fun optionsLimitScrollbackAndCanIgnoreShellMarkers() =
+        runTest {
+            val backend = FakeTerminalBackend()
+            val options = TerminalOptions(scrollbackLines = 2, shellIntegration = false)
+            val model =
+                TerminalViewModel(
+                    settings = { TerminalSettings(options = options) },
+                    backendFactory = { Result.success(backend) },
+                    ioDispatcher = UnconfinedTestDispatcher(),
+                )
+            model.dispatch(TerminalIntent.CreateTerminal())
+            model.dispatch(TerminalIntent.ResizeTerminal(80, 5))
+            backend.emit(TerminalBackendOutput.Text("\u001b]9;9;D:\\Work\u0007" + "line\r\n".repeat(12)))
+            val tab = checkNotNull(model.state.value.activeTab)
+            assertEquals(7, tab.lines.size)
+            assertEquals(4, tab.cursorRow)
+            assertEquals(null, tab.reportedDirectory)
+            model.dispose()
+        }
+
+    @Test
+    fun newTabsReadCurrentPreferencesWithoutChangingPreviousSessions() =
+        runTest {
+            val root = File("project").absolutePath
+            var settings = TerminalSettings()
+            val started = mutableListOf<String>()
+            val model =
+                TerminalViewModel(
+                    defaultWorkingDirectory = root,
+                    settings = { settings },
+                    backendFactory = {
+                        started += it
+                        Result.success(FakeTerminalBackend())
+                    },
+                    ioDispatcher = UnconfinedTestDispatcher(),
+                )
+            model.dispatch(TerminalIntent.CreateTerminal())
+            settings = settings.withProfile(TerminalProfile(directory = "src"))
+            model.dispatch(TerminalIntent.CreateTerminal())
+            model.dispatch(TerminalIntent.CreateTerminal(profile = TerminalProfile(directory = "tools")))
+            assertEquals(listOf(root, File(root, "src").path, File(root, "tools").path), started)
+            assertEquals(
+                started,
+                model.state.value.tabs
+                    .map { it.workingDirectory },
+            )
+            model.dispose()
+        }
+
+    @Test
+    fun startupInputStaysWithItsTabAndIsDiscardedOnKill() =
+        runTest {
+            val first = FakeTerminalBackend()
+            val second = FakeTerminalBackend()
+            val pending = ArrayDeque(listOf(first, second))
+            val model =
+                TerminalViewModel(
+                    backendFactory = { Result.success(pending.removeFirst()) },
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            model.dispatch(TerminalIntent.CreateTerminal())
+            model.dispatch(TerminalIntent.SendInput("echo first"))
+            model.dispatch(TerminalIntent.SendInput("\r"))
+            model.dispatch(TerminalIntent.CreateTerminal())
+            model.dispatch(TerminalIntent.SendInput("never run"))
+            model.dispatch(TerminalIntent.KillProcess)
+            runCurrent()
+            assertEquals(listOf("echo first", "\r"), first.writes)
+            assertTrue(second.writes.isEmpty())
+            assertEquals(1, second.disposeCount)
+            assertEquals(0, second.collectorCount)
+            model.dispose()
+        }
+
+    @Test
+    fun delayedWritePreservesInputAndReplyOrderWithoutBlockingOtherTabs() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            val first = FakeTerminalBackend(beforeWrite = { if (it == "a") release.await() })
+            val second = FakeTerminalBackend()
+            val model = viewModelWith(first, second)
+            model.dispatch(TerminalIntent.CreateTerminal())
+            val letters = ('a'..'z').map { it.toString() }
+            letters.forEach { model.dispatch(TerminalIntent.SendInput(it)) }
+            first.emit(TerminalBackendOutput.Text("\u001b[6n"))
+            model.dispatch(TerminalIntent.SendInput("\r"))
+            model.dispatch(TerminalIntent.CreateTerminal())
+            model.dispatch(TerminalIntent.SendInput("other"))
+            assertEquals(listOf("other"), second.writes)
+            assertTrue(first.writes.isEmpty())
+            release.complete(Unit)
+            assertEquals(letters + listOf("\u001b[1;1R", "\r"), first.writes)
+            model.dispose()
+        }
+
+    @Test
+    fun explicitTabNamesSurviveShellStartupAndTitleUpdates() =
+        runTest {
+            val backend = FakeTerminalBackend(shellName = "cmd.exe")
+            val model = viewModelWith(backend)
+            model.dispatch(TerminalIntent.CreateTerminal(name = "Build"))
+            backend.emit(TerminalBackendOutput.Text("\u001b]0;Windows\u0007"))
+            val initial = model.state.value.activeTab
+            assertEquals("Build 1", initial?.displayName)
+            model.dispatch(TerminalIntent.RenameTerminal(1, "Tools"))
+            val renamed = model.state.value.activeTab
+            assertEquals("Tools", renamed?.displayName)
+            model.dispose()
+        }
+
+    @Test
     fun writeFailureIsVisibleInTerminalErrors() =
         runTest {
             val backend = FakeTerminalBackend(writeFailure = IOException("broken pipe"))
@@ -246,6 +362,8 @@ class TerminalViewModelTest {
 
 internal class FakeTerminalBackend(
     private val writeFailure: IOException? = null,
+    override val shellName: String? = null,
+    private val beforeWrite: suspend (String) -> Unit = {},
 ) : TerminalBackend {
     private val events = Channel<TerminalBackendOutput>(Channel.UNLIMITED)
 
@@ -265,7 +383,9 @@ internal class FakeTerminalBackend(
 
     override suspend fun write(bytes: ByteArray) {
         writeFailure?.let { throw it }
-        writes += bytes.decodeToString()
+        val text = bytes.decodeToString()
+        beforeWrite(text)
+        writes += text
     }
 
     override fun resize(

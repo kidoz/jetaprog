@@ -908,7 +908,14 @@ public class ProjectSession(
         )
     }
 
-    private val terminalDelegate = lazy { TerminalViewModel(defaultWorkingDirectory = projectPath) }
+    private val terminalDelegate =
+        lazy {
+            TerminalViewModel(
+                defaultWorkingDirectory = projectPath,
+                settings = { settingsService.getCurrentSettings().tools.terminal },
+                editorAppearance = { settingsService.getCurrentSettings().appearance },
+            )
+        }
 
     /** The panel and terminal commands share one model until project shutdown. */
     public val terminalViewModel: TerminalViewModel by terminalDelegate
