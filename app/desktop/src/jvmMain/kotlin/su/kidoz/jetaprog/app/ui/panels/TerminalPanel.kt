@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuDataProvider
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -226,6 +227,7 @@ public fun TerminalPanel(
             tabs = state.tabs,
             activeTabIndex = state.activeTabIndex,
             onTabClick = { index -> onIntent(TerminalIntent.SwitchTerminal(index)) },
+            onTabRename = { id, name -> onIntent(TerminalIntent.RenameTerminal(id, name)) },
             onTabClose = { tabId ->
                 val tab = state.tabs.first { it.id == tabId }
                 if (tab.isRunning && tab.options.confirmClose) {
@@ -349,6 +351,7 @@ private fun TerminalTabBar(
     tabs: List<TerminalTab>,
     activeTabIndex: Int,
     onTabClick: (Int) -> Unit,
+    onTabRename: (Int, String) -> Unit,
     onTabClose: (Int) -> Unit,
     onNewTerminal: () -> Unit,
     profilePicker: @Composable () -> Unit,
@@ -379,13 +382,32 @@ private fun TerminalTabBar(
             Row(Modifier.weight(1f, fill = false).horizontalScroll(scroll)) {
                 tabs.forEachIndexed { index, tab ->
                     key(tab.id) {
-                        TerminalTabItem(
-                            tab = tab,
-                            viewport = scroll.viewportSize,
-                            isActive = index == activeTabIndex,
-                            onClick = { onTabClick(index) },
-                            onClose = { onTabClose(tab.id) },
-                        )
+                        var editing by remember { mutableStateOf(false) }
+                        if (editing) {
+                            TerminalNameField(tab.displayName) { name ->
+                                editing = false
+                                if (name != null) onTabRename(tab.id, name)
+                            }
+                        } else {
+                            ContextMenuArea(items = {
+                                listOf(
+                                    IdeContextMenuItem("Rename tab…", { editing = true }),
+                                    IdeContextMenuItem(
+                                        "Reset tab title",
+                                        { onTabRename(tab.id, "") },
+                                        enabled = tab.customName != null,
+                                    ),
+                                )
+                            }) {
+                                TerminalTabItem(
+                                    tab = tab,
+                                    viewport = scroll.viewportSize,
+                                    isActive = index == activeTabIndex,
+                                    onClick = { onTabClick(index) },
+                                    onClose = { onTabClose(tab.id) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -438,6 +460,43 @@ private fun TerminalTabBar(
             }
         }
     }
+}
+
+@Composable
+private fun TerminalNameField(
+    initial: String,
+    finish: (String?) -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BasicTextField(
+        value = value,
+        onValueChange = { value = it },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodySmall.copy(color = LocalIntelliJColors.current.textPrimary),
+        cursorBrush = SolidColor(LocalIntelliJColors.current.accent),
+        modifier =
+            Modifier
+                .width(Dimensions.toolWindowMinWidth.dp)
+                .background(LocalIntelliJColors.current.terminalBackground)
+                .padding(Spacing.xs.dp)
+                .semantics { contentDescription = "Terminal tab name" }
+                .focusRequester(focus)
+                .onFocusChanged {
+                    if (focused && !it.isFocused) finish(null)
+                    focused = it.isFocused
+                }.onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.Enter, Key.NumPadEnter -> finish(value.text)
+                        Key.Escape -> finish(null)
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+    )
 }
 
 @Composable

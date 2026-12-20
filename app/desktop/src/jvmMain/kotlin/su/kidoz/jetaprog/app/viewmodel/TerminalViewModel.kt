@@ -75,9 +75,11 @@ public data class TerminalTab(
     val lastCommandExit: Int? = null,
     val cursorRow: Int = 0,
     val runningProgram: String? = null,
+    val customName: String? = null,
 ) {
     internal val displayName: String
         get() {
+            customName?.let { return it }
             val label = if (shellName != null && name == "Terminal $id") "${shellName.programLabel()} $id" else name
             val folder = reportedDirectory?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
             val fallback = if (folder.isNullOrBlank()) label else "$label · $folder"
@@ -300,6 +302,7 @@ public class TerminalViewModel(
             TerminalTab(
                 id = id,
                 name = "$name $id",
+                customName = "$name $id".takeIf { intent.name != "Terminal" },
                 workingDirectory = cwd,
                 options = preferences.options,
                 editorAppearance = if (preferences.options.useEditorFont) editorAppearance() else null,
@@ -368,7 +371,7 @@ public class TerminalViewModel(
         tabId: Int,
         newName: String,
     ) {
-        updateTab(tabId) { it.copy(name = newName) }
+        updateTab(tabId) { it.copy(customName = newName.trim().ifEmpty { null }) }
     }
 
     private suspend fun startTerminalBackend(

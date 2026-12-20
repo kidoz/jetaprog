@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -14,6 +15,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.waitUntilExactlyOneExists
 import androidx.compose.ui.unit.dp
@@ -40,6 +46,34 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class TerminalTabBarUiTest {
+    @Test
+    fun tabMenuRenamesAndRestoresTheLiveTitle() =
+        runComposeUiTest {
+            val tab = mutableStateOf(TerminalTab(1, "Terminal 1", ".", terminalTitle = "Fix tests"))
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    TerminalPanel(
+                        TerminalState(listOf(tab.value), 0),
+                        onIntent = {
+                            if (it is TerminalIntent.RenameTerminal) {
+                                assertEquals(1, it.tabId)
+                                tab.value = tab.value.copy(customName = it.newName.ifBlank { null })
+                            }
+                        },
+                        embedded = true,
+                    )
+                }
+            }
+            onNodeWithText("Fix tests").performMouseInput { rightClick(center) }
+            onNodeWithText("Rename tab…").performClick()
+            val field = onNodeWithContentDescription("Terminal tab name")
+            field.assertIsFocused().performTextReplacement("Review")
+            field.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Review").performMouseInput { rightClick(center) }
+            onNodeWithText("Reset tab title").performClick()
+            onNodeWithText("Fix tests").assertIsSelected()
+        }
+
     @Test
     fun closingARunningShellRequiresConfirmation() =
         runComposeUiTest {

@@ -352,6 +352,33 @@ class TerminalViewModelTest {
         }
 
     @Test
+    fun profileTracksTitlesUntilRenamedAndResetsAtThePrompt() =
+        runTest {
+            val backend = FakeTerminalBackend(shellName = "powershell.exe")
+            val model = viewModelWith(backend)
+            val profile = TerminalProfile("ps", "Windows PowerShell", "powershell.exe")
+            model.dispatch(TerminalIntent.CreateTerminal(profile = profile))
+
+            fun title() =
+                model.state.value.activeTab
+                    ?.displayName
+
+            backend.emit(TerminalBackendOutput.Text("\u001b]9;9;D:\\work\u0007\u001b]2;Codex · Fix tests\u0007"))
+            assertEquals("Codex · Fix tests", title())
+            model.dispatch(TerminalIntent.RenameTerminal(1, "Review"))
+            backend.emit(TerminalBackendOutput.Text("\u001b]0;Claude · Review\u0007"))
+            assertEquals("Review", title())
+            model.dispatch(TerminalIntent.RenameTerminal(1, ""))
+            assertEquals("Claude · Review", title())
+            backend.emit(TerminalBackendOutput.Text("\u001b]133;A\u0007"))
+            assertEquals("Windows PowerShell 1 · work", title())
+            backend.emit(TerminalBackendOutput.Text("\u001b]2;Again\u0007"))
+            backend.emit(TerminalBackendOutput.Exited(0))
+            assertEquals("Windows PowerShell 1 · work", title())
+            model.dispose()
+        }
+
+    @Test
     fun explicitTabNamesSurviveShellStartupAndTitleUpdates() =
         runTest {
             val backend = FakeTerminalBackend(shellName = "cmd.exe")
