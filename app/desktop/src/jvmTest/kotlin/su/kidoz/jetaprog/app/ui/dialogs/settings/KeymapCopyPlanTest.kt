@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.resolveBindings
 import su.kidoz.jetaprog.app.keymap.toSpec
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.MergeDecision
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.planShortcutCopy
 import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
@@ -63,6 +64,47 @@ class KeymapCopyPlanTest {
         assertEquals(find, plan.after.owner(second))
         assertEquals(replace, plan.after.owner(first))
         assertFalse(target.planShortcutCopy(before, incoming, keep = true).compatible)
+    }
+
+    @Test
+    fun mixingDecisionsIgnoresSkippedIncomingKeysAndPreservesExistingAlternatives() {
+        val target = base.withShortcuts(file, listOf(first.toSpec()))
+        val before = target.resolveBindings()
+        val incoming = mapOf(find to listOf(second), replace to emptyList(), RunActions.RUN to listOf(first))
+        val choices =
+            mapOf(
+                find to MergeDecision.KEEP,
+                replace to MergeDecision.REPLACE,
+                RunActions.RUN to MergeDecision.SKIP,
+            )
+        val plan = target.planShortcutCopy(before, incoming, keep = true, decisions = choices)
+        assertTrue(plan.compatible)
+        assertFalse(plan.reassigning)
+        assertEquals(2, plan.changeCount)
+        assertEquals(1, plan.clearing)
+        assertEquals(before.keys(find) + second, plan.after.keys(find))
+        assertEquals(emptyList(), plan.after.keys(replace))
+        assertEquals(before.keys(RunActions.RUN), plan.after.keys(RunActions.RUN))
+        assertEquals(file, plan.after.owner(first))
+        assertFalse(RunActions.RUN in plan.updated.shortcuts)
+    }
+
+    @Test
+    fun skippedActionsCannotLoseKeysToAnotherRowOrProduceAnEditOnTheirOwn() {
+        val target = base.withShortcuts(file, listOf(first.toSpec()))
+        val before = target.resolveBindings()
+        val chord = first.copy(second = KeyboardShortcut(Key.X))
+        val incoming = mapOf(file to listOf(second), find to listOf(chord))
+        val choices = mapOf(file to MergeDecision.SKIP)
+        val conflict = target.planShortcutCopy(before, incoming, keep = false, decisions = choices)
+        assertEquals(setOf(file, find), conflict.unresolved)
+        assertFalse(conflict.compatible)
+        val skipAll = incoming.mapValues { MergeDecision.SKIP }
+        val skipped = target.planShortcutCopy(before, incoming, keep = false, decisions = skipAll)
+        assertEquals(target.snapshot(), skipped.updated)
+        assertFalse(skipped.changed)
+        assertFalse(skipped.reassigning)
+        assertEquals(0, skipped.clearing)
     }
 
     @Test

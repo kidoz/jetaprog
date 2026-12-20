@@ -180,9 +180,10 @@ preset that no longer follows changes to the user preset.
 ## Share a keymap
 
 Choose **Import…** and select a JetaProg JSON or IntelliJ IDEA XML file up to
-1 MiB. Review the suggested name, base layout and any skipped items. Select
-**Import**, then **Apply**. Existing names get a numbered suggestion to preserve
-the original. Conflicting custom shortcuts must be resolved in the source file.
+1 MiB. Review the suggested name, base layout and any skipped items. To create
+a new preset, select **Import**, then **Apply**. Existing names get a numbered
+suggestion to preserve the original. Conflicting custom shortcuts within the
+file must be resolved in the source file.
 
 Both export buttons write the displayed preset immediately, including pending edits.
 
@@ -203,6 +204,50 @@ gestures and unsupported keys during import, and reports skipped items in the
 preview. If every shortcut on an action is unsupported, the inherited keys stay
 in place. Unknown parent layouts fall back to IntelliJ IDEA. XML export reports
 omitted JetaProg-only overrides.
+
+### Merge shortcuts from a file
+
+1. In **Settings → Keymap**, choose **Import…**, open a JSON or XML keymap and
+   choose **Merge into preset…**. This option is available when the file contains
+   at least one supported action override.
+2. Choose a **Destination preset**. A local named preset is updated in place.
+   If the current layout is built-in or inherited, you can create a local copy
+   of it. Switching destinations clears the selection.
+3. Check individual actions or use the header checkbox to select all filtered
+   differences. Search by action or shortcut in either column. Selected actions
+   stay checked across searches. Matching bindings are disabled. The list
+   includes only entries saved in the file, regardless of its base layout.
+4. Choose **Review merge…** to see all changes, including other actions that
+   would lose or regain shortcuts. Use the menu under each selected action
+   to [choose how to merge its shortcuts](#choose-how-to-merge-each-action).
+5. Choose **Merge shortcuts**, **Reassign and merge** or **Unassign** to confirm.
+   **Cancel** returns to the selection. **Back to Import** returns to the full
+   import form without rereading the file.
+
+The active preset stays selected. Choose the destination in the preset list
+to activate it. **Undo keymap change** reverses the entire merge before you
+save with **Apply** or **OK**.
+
+#### Choose how to merge each action
+
+| Choice | Result |
+| --- | --- |
+| **Replace** (default) | Use the incoming shortcuts in file order. **Unassigned** clears the destination's shortcuts. |
+| **Keep both** | Keep the current primary shortcut and append new alternatives without duplicates. Available when both sides have shortcuts. |
+| **Skip** | Ignore this file entry and protect the action's existing shortcuts. |
+
+Use **Keep existing shortcuts** to set the batch preference before adjusting
+individual rows. Changing it reapplies the preference to all rows except those
+you explicitly skipped. **Reset choices** restores the original proposal.
+
+When an action has multiple incoming shortcuts, uncheck individual alternatives
+to leave them out. Keep at least one checked, or choose **Skip** for the whole
+action.
+
+If a row shows **Conflict**, change a choice or omit the conflicting shortcut.
+For example, if you skip **Go to File** to preserve **F4**, another action
+cannot take **F4** or use it to start a two-step shortcut. Confirmation stays
+disabled until all conflicts are resolved and at least one change remains.
 
 ## Two-step shortcuts
 

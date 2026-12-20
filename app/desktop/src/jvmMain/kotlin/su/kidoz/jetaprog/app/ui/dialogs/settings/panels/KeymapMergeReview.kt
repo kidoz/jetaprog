@@ -1,0 +1,80 @@
+package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
+
+/** Choices are local to the preview. A validated file assigns each shortcut to only one action. */
+internal data class MergeChoices(
+    val decisions: Map<String, MergeDecision> = emptyMap(),
+    val omitted: Set<KeyboardShortcut> = emptySet(),
+)
+
+/** Per-action choices stay available even when omitting a shortcut removes the associated conflict. */
+@Composable
+internal fun MergeActionOptions(
+    action: String,
+    keys: List<KeyboardShortcut>,
+    canKeep: Boolean,
+    decision: MergeDecision,
+    choices: MergeChoices,
+    onChange: (MergeChoices) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val label = ACTION_DISPLAY_NAMES.getValue(action)
+    val modes = MergeDecision.entries.filter { it != MergeDecision.KEEP || (canKeep && keys.isNotEmpty()) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp).padding(bottom = Spacing.sm.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        IntelliJDropdown(
+            selectedItem = decision,
+            items = modes,
+            onItemSelected = { onChange(choices.copy(decisions = choices.decisions + (action to it))) },
+            itemToString = { it.label },
+            accessibleLabel = "Merge choice for $label",
+            modifier = Modifier.width(Dimensions.settingsScopeWidth.dp),
+        )
+        val align = Modifier.align(Alignment.CenterVertically)
+        if (keys.size > 1) {
+            val included = keys.count { it !in choices.omitted }
+            for (key in keys) {
+                val text = key.toDisplayString(DefaultKeymap.isMac)
+                val checked = key !in choices.omitted
+                IntelliJCheckbox(
+                    checked = checked,
+                    onCheckedChange = {
+                        val omitted = if (it) choices.omitted - key else choices.omitted + key
+                        onChange(choices.copy(omitted = omitted))
+                    },
+                    label = text,
+                    accessibleLabel = "Include $text for $label",
+                    enabled = decision != MergeDecision.SKIP && (!checked || included > 1),
+                    modifier = align,
+                )
+            }
+        } else {
+            val binding = keys.firstOrNull()?.toDisplayString(DefaultKeymap.isMac) ?: "Unassigned"
+            Text("From file · $binding", align, color = colors.textSecondary, fontSize = 12.sp)
+        }
+    }
+    HorizontalDivider(thickness = Dimensions.dividerThickness.dp, color = colors.border)
+}

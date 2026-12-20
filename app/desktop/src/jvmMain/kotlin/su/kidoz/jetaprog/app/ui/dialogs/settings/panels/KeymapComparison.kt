@@ -125,13 +125,8 @@ internal fun KeymapComparison(
     val differences = remember(left, right) { ACTION_DISPLAY_NAMES.keys.filter { left.keys(it) != right.keys(it) } }
     val actions =
         remember(left, right, query, onlyDifferences) {
-            val term = query.trim()
             val candidates = if (onlyDifferences) differences else ACTION_DISPLAY_NAMES.keys
-            candidates.filter { action ->
-                ACTION_DISPLAY_NAMES.getValue(action).contains(term, ignoreCase = true) ||
-                    left.shortcutList(action).contains(term, ignoreCase = true) ||
-                    right.shortcutList(action).contains(term, ignoreCase = true)
-            }
+            filterShortcutActions(candidates, left, right, query)
         }
     val colors = LocalIntelliJColors.current
     val gap = Arrangement.spacedBy(Spacing.sm.dp)
@@ -265,8 +260,9 @@ internal fun KeymapComparison(
         } else {
             ShortcutComparisonTable(
                 actions = actions,
-                left = left,
-                right = right,
+                left = left::shortcutList,
+                right = right::shortcutList,
+                selectable = remember(actions, differences) { differences.intersect(actions.toSet()) },
                 leftLabel = first.label(parent),
                 rightLabel = second.label(parent),
                 modifier = Modifier.weight(1f),
@@ -279,24 +275,41 @@ internal fun KeymapComparison(
     }
 }
 
-/** Shared three-column view for preset comparison and the reset preview. */
+internal fun filterShortcutActions(
+    candidates: Collection<String>,
+    left: ResolvedKeymap,
+    right: ResolvedKeymap,
+    query: String,
+): List<String> {
+    val term = query.trim()
+    return candidates.filter { action ->
+        ACTION_DISPLAY_NAMES.getValue(action).contains(term, ignoreCase = true) ||
+            left.shortcutList(action).contains(term, ignoreCase = true) ||
+            right.shortcutList(action).contains(term, ignoreCase = true)
+    }
+}
+
+internal fun Set<String>.selectionSummary(visible: List<String>): String {
+    val hidden = count { it !in visible }
+    return if (hidden == 0) "$size selected" else "$size selected · $hidden hidden"
+}
+
+/** Three-column view shared by comparison and shortcut previews. */
 @Composable
 internal fun ShortcutComparisonTable(
     actions: List<String>,
-    left: ResolvedKeymap,
-    right: ResolvedKeymap,
+    left: (String) -> String,
+    right: (String) -> String,
     leftLabel: String,
     rightLabel: String,
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
+    selectable: Set<String> = emptySet(),
     selected: Set<String> = emptySet(),
     onSelect: ((Set<String>) -> Unit)? = null,
     onCopy: ((String, Boolean) -> Unit)? = null,
+    details: (@Composable (String) -> Unit)? = null,
 ) {
-    val selectable =
-        remember(actions, left, right, onSelect != null) {
-            if (onSelect == null) emptySet() else actions.filterTo(mutableSetOf()) { left.keys(it) != right.keys(it) }
-        }
     val showArrows = onCopy != null && selected.isEmpty()
     Column(modifier) {
         ShortcutRow(
@@ -317,8 +330,8 @@ internal fun ShortcutComparisonTable(
                 items(actions, key = { it }) { action ->
                     ShortcutRow(
                         ACTION_DISPLAY_NAMES[action] ?: action,
-                        left.shortcutList(action),
-                        right.shortcutList(action),
+                        left(action),
+                        right(action),
                         copySpace = showArrows,
                         checked = action in selected,
                         enabled = action in selectable,
@@ -333,6 +346,7 @@ internal fun ShortcutComparisonTable(
                                 null
                             },
                     )
+                    details?.invoke(action)
                 }
             }
             VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())

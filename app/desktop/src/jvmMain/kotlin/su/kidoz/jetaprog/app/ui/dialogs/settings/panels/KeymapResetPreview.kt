@@ -85,8 +85,8 @@ internal fun KeymapResetPreview(
         Text("${scope.label} · $target", color = colors.textSecondary, fontSize = 12.sp)
         ShortcutComparisonTable(
             actions = actions,
-            left = before,
-            right = after,
+            left = before::shortcutList,
+            right = after::shortcutList,
             leftLabel = "Current",
             rightLabel = "After reset",
             modifier = Modifier.weight(1f),

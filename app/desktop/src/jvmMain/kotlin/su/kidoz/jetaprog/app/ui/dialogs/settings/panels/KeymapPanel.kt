@@ -233,65 +233,66 @@ public fun KeymapPanel(
                 historyFocus.requestFocus()
                 filter = KeymapFilter(status = KeymapStatus.CONFLICTING)
             },
-        )
-        KeymapSearch(
-            filter = filter,
-            bindings = bindings,
-            onChange = { update -> filter = update(filter) },
-            onFilterFocus = { filtering = it },
-            onSearchFocus = {
-                searchFocused = it
-                if (it) recording = null
-            },
-        )
-        recording?.let { edit ->
-            val keys = bindings.keys(edit.action)
-            ShortcutRecorder(
-                edit = edit,
-                conflicts = { bindings.conflicts(it, keys.getOrNull(edit.index)) },
-                onCancel = { recording = null },
-                onRecorded = { shortcut, conflicts ->
-                    val updated = keys.toMutableList()
-                    if (edit.index == keys.size) updated.add(shortcut) else updated[edit.index] = shortcut
-                    save(edit.action, updated, conflicts)
+        ) {
+            KeymapSearch(
+                filter = filter,
+                bindings = bindings,
+                onChange = { update -> filter = update(filter) },
+                onFilterFocus = { filtering = it },
+                onSearchFocus = {
+                    searchFocused = it
+                    if (it) recording = null
                 },
             )
-        }
-        val rows =
-            ACTION_DISPLAY_NAMES.mapNotNull { (action, name) ->
-                val conflicts = conflictsByAction[action].orEmpty()
-                if (filter.matches(bindings, action, name, conflicts)) action to name else null
-            }
-        if (rows.isEmpty()) {
-            Text(filter.emptyMessage(), color = colors.textMuted, fontSize = 12.sp)
-        }
-        LazyColumn(
-            state = results,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
-        ) {
-            items(rows, key = { it.first }) { (action, name) ->
-                val keys = bindings.keys(action)
-                KeymapActionRow(
-                    name = name,
-                    keys = keys,
-                    isCustom = action in overrides,
-                    inheritedOverride = action in bindings.custom && action !in overrides,
-                    recordingIndex = recording?.takeIf { it.action == action }?.index,
-                    onEdit = { index ->
-                        val edit = ShortcutEdit(action, index)
-                        recording = if (recording == edit) null else edit
+            recording?.let { edit ->
+                val keys = bindings.keys(edit.action)
+                ShortcutRecorder(
+                    edit = edit,
+                    conflicts = { bindings.conflicts(it, keys.getOrNull(edit.index)) },
+                    onCancel = { recording = null },
+                    onRecorded = { shortcut, conflicts ->
+                        val updated = keys.toMutableList()
+                        if (edit.index == keys.size) updated.add(shortcut) else updated[edit.index] = shortcut
+                        save(edit.action, updated, conflicts)
                     },
-                    onRemove = { index -> save(action, keys.filterIndexed { i, _ -> i != index }) },
-                    onReset = { editKeymap(SettingsIntent.ResetShortcut(action)) },
                 )
-                for (conflict in conflictsByAction[action].orEmpty()) {
-                    Text(
-                        conflict.describe(action),
-                        color = colors.warning,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+            }
+            val rows =
+                ACTION_DISPLAY_NAMES.mapNotNull { (action, name) ->
+                    val conflicts = conflictsByAction[action].orEmpty()
+                    if (filter.matches(bindings, action, name, conflicts)) action to name else null
+                }
+            if (rows.isEmpty()) {
+                Text(filter.emptyMessage(), color = colors.textMuted, fontSize = 12.sp)
+            }
+            LazyColumn(
+                state = results,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+            ) {
+                items(rows, key = { it.first }) { (action, name) ->
+                    val keys = bindings.keys(action)
+                    KeymapActionRow(
+                        name = name,
+                        keys = keys,
+                        isCustom = action in overrides,
+                        inheritedOverride = action in bindings.custom && action !in overrides,
+                        recordingIndex = recording?.takeIf { it.action == action }?.index,
+                        onEdit = { index ->
+                            val edit = ShortcutEdit(action, index)
+                            recording = if (recording == edit) null else edit
+                        },
+                        onRemove = { index -> save(action, keys.filterIndexed { i, _ -> i != index }) },
+                        onReset = { editKeymap(SettingsIntent.ResetShortcut(action)) },
                     )
+                    for (conflict in conflictsByAction[action].orEmpty()) {
+                        Text(
+                            conflict.describe(action),
+                            color = colors.warning,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                        )
+                    }
                 }
             }
         }

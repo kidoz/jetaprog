@@ -30,10 +30,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeymapFile
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
@@ -50,7 +46,6 @@ import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import java.awt.FileDialog
 import java.awt.Frame
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
 
 private val builtIns = KeymapPreset.entries.associateBy { it.label }
@@ -73,6 +68,7 @@ private data class Draft(
     val name: String,
     val profile: KeymapProfile,
     val notices: List<String> = emptyList(),
+    val sourceName: String = name,
 )
 
 internal fun Set<String>.availableName(original: String): String =
@@ -95,6 +91,7 @@ internal fun KeymapPresetControls(
     conflictCount: Int = 0,
     onReviewConflicts: () -> Unit = {},
     chooseFile: (String?) -> Path? = ::chooseKeymapFile,
+    content: @Composable () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val colors = LocalIntelliJColors.current
@@ -102,50 +99,33 @@ internal fun KeymapPresetControls(
     val names = builtIns.keys + settings.profiles.keys
     val reserved = names + parent.profiles.keys
     val local = settings.activeProfile?.takeIf { it in settings.profiles }
-    var draft by remember(settings) { mutableStateOf<Draft?>(null) }
+    var draft by remember(settings, parent) { mutableStateOf<Draft?>(null) }
+    var merging by remember(settings, parent) { mutableStateOf(false) }
+    var merged by remember { mutableStateOf<SettingsIntent.CopyKeymapShortcuts?>(null) }
     var deleting by remember(settings) { mutableStateOf(false) }
-    var replace by remember(settings) { mutableStateOf<Path?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember(settings) { mutableStateOf<String?>(null) }
-    var exported by remember(settings) { mutableStateOf<String?>(null) }
-
-    val available = !busy && draft == null && !deleting && replace == null
+    val transfer = remember(settings, resolved) { KeymapTransfer(scope, KeymapFile(resolved.label, current)) }
+    val busy = transfer.busy
+    val available = !busy && draft == null && !deleting && transfer.replace == null
     SideEffect { onAvailabilityChange(available) }
 
-    fun transfer(
-        extension: String? = null,
-        existing: Path? = null,
-    ) {
-        replace = null
-        error = null
-        exported = null
-        val importing = existing == null && extension == null
-        val path = existing ?: chooseFile(extension?.let { "${resolved.label}.$it" }) ?: return
-        val notices = mutableListOf<String>()
-        busy = true
-        scope.launch {
-            try {
-                if (importing) {
-                    val file = withContext(Dispatchers.IO) { KeymapFile.read(path, notices::add) }
-                    draft = Draft(Mode.IMPORT, reserved.availableName(file.name.trim()), file.profile, notices)
-                } else {
-                    withContext(Dispatchers.IO) {
-                        KeymapFile(resolved.label, current).write(path, replace = existing != null, warn = notices::add)
-                    }
-                    exported = (listOf("Exported ${path.fileName}") + notices).joinToString(" · ")
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: FileAlreadyExistsException) {
-                replace = path
-            } catch (failure: Exception) {
-                error = failure.message ?: "Could not read or write this keymap."
-            } finally {
-                busy = false
-            }
-        }
+    val editing = draft
+    if (merging && editing != null) {
+        KeymapMerge(
+            sourceName = editing.sourceName,
+            profile = editing.profile,
+            notices = editing.notices,
+            settings = settings,
+            resolved = resolved,
+            onBack = { merging = false },
+            onConfirm = {
+                merging = false
+                draft = null
+                merged = it
+                onIntent(it)
+            },
+        )
+        return
     }
-
     PresetToolbar(
         selection = {
             IntelliJDropdown(
@@ -211,8 +191,6 @@ internal fun KeymapPresetControls(
             }
         Text(info, color = colors.textMuted, fontSize = 11.sp)
     }
-    val editing = draft
-    val destination = replace
     when {
         editing != null -> {
             ProfileForm(
@@ -223,6 +201,10 @@ internal fun KeymapPresetControls(
                     reserved
                 },
                 onCancel = { draft = null },
+                onMerge = { name ->
+                    draft = editing.copy(name = name)
+                    merging = true
+                },
                 onSave = { name, profile ->
                     draft = null
                     if (editing.mode == Mode.RENAME) {
@@ -241,10 +223,8 @@ internal fun KeymapPresetControls(
             }
         }
 
-        destination != null -> {
-            ConfirmAction("Replace “${destination.fileName}”?", "Replace", { replace = null }) {
-                transfer(existing = destination)
-            }
+        transfer.replace != null -> {
+            transfer.ConfirmReplacement()
         }
 
         else -> {
@@ -257,15 +237,23 @@ internal fun KeymapPresetControls(
                 IntelliJButton("Duplicate", {
                     draft = Draft(Mode.COPY, reserved.availableName("${resolved.label} copy"), current)
                 }, enabled = !busy)
-                IntelliJButton("Import…", { transfer() }, enabled = !busy)
-                IntelliJButton("Export JSON…", { transfer("json") }, enabled = !busy)
-                IntelliJButton("Export XML…", { transfer("xml") }, enabled = !busy)
+                IntelliJButton("Import…", {
+                    transfer.importFile(chooseFile) { file, notices ->
+                        val name = file.name.trim()
+                        draft = Draft(Mode.IMPORT, reserved.availableName(name), file.profile, notices, name)
+                    }
+                }, enabled = !busy)
+                IntelliJButton("Export JSON…", { transfer.export("json", chooseFile) }, enabled = !busy)
+                IntelliJButton("Export XML…", { transfer.export("xml", chooseFile) }, enabled = !busy)
                 if (local != null) IntelliJButton("Delete…", { deleting = true }, enabled = !busy)
             }
-            error?.let { Text(it, color = colors.error, fontSize = 12.sp, maxLines = 2) }
-            exported?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+            transfer.Feedback()
+            merged?.takeIf { settings.profiles[it.destination] == it.updated }?.let {
+                Text("Merged shortcuts into ${it.destination}.", color = colors.textSecondary, fontSize = 12.sp)
+            }
         }
     }
+    content()
 }
 
 @Composable
@@ -328,6 +316,7 @@ private fun ProfileForm(
     draft: Draft,
     reserved: Set<String>,
     onCancel: () -> Unit,
+    onMerge: (String) -> Unit,
     onSave: (String, KeymapProfile) -> Unit,
 ) {
     var name by remember(draft) { mutableStateOf(draft.name) }
@@ -394,10 +383,13 @@ private fun ProfileForm(
         IntelliJButton("Cancel", onCancel)
     }
     problem?.let { Text(it, color = LocalIntelliJColors.current.error, fontSize = 12.sp) }
+    if (draft.mode == Mode.IMPORT) {
+        IntelliJButton("Merge into preset…", { onMerge(name) }, enabled = profile.shortcuts.isNotEmpty())
+    }
 }
 
 @Composable
-private fun ConfirmAction(
+internal fun ConfirmAction(
     prompt: String,
     action: String,
     cancel: () -> Unit,
@@ -413,7 +405,7 @@ private fun ConfirmAction(
     }
 }
 
-private fun chooseKeymapFile(name: String?): Path? {
+internal fun chooseKeymapFile(name: String?): Path? {
     val importing = name == null
     val title = if (importing) "Import Keymap" else "Export Keymap"
     val dialog = FileDialog(null as Frame?, title, if (importing) FileDialog.LOAD else FileDialog.SAVE)

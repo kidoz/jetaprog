@@ -8,6 +8,14 @@ import su.kidoz.jetaprog.app.keymap.toSpec
 import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 
+internal enum class MergeDecision(
+    val label: String,
+) {
+    REPLACE("Replace"),
+    KEEP("Keep both"),
+    SKIP("Skip"),
+}
+
 /** The preview and the confirmed edit use the same destination snapshot. */
 internal data class KeymapCopyPlan(
     val updated: KeymapProfile,
@@ -16,28 +24,47 @@ internal data class KeymapCopyPlan(
     val reassigning: Boolean,
     val clearing: Int,
     val otherUnassigned: Int,
-    val compatible: Boolean,
-    val changed: Boolean,
-)
+    val unresolved: Set<String>,
+    val decisions: Map<String, MergeDecision>,
+    val changeCount: Int,
+) {
+    val compatible: Boolean get() = unresolved.isEmpty()
+    val changed: Boolean get() = changeCount > 0
+}
 
 /** Resolve all transfers together so swaps and shared sequence prefixes are independent of selection order. */
 internal fun KeymapSettings.planShortcutCopy(
     before: ResolvedKeymap,
     incoming: Map<String, List<KeyboardShortcut>>,
     keep: Boolean,
+    decisions: Map<String, MergeDecision> = emptyMap(),
 ): KeymapCopyPlan {
+    val modes =
+        incoming.mapValues { (action, keys) ->
+            decisions[action] ?: when {
+                !keep || before.keys(action).isEmpty() -> MergeDecision.REPLACE
+                keys.isEmpty() -> MergeDecision.SKIP
+                else -> MergeDecision.KEEP
+            }
+        }
     val requested =
         incoming.mapValues { (action, keys) ->
-            if (keep) (before.keys(action) + keys).distinct() else keys
+            val current = before.keys(action)
+            when (modes.getValue(action)) {
+                MergeDecision.SKIP -> current
+                MergeDecision.KEEP -> (current + keys).distinct()
+                MergeDecision.REPLACE -> keys
+            }
         }
     val changes = requested.filter { (action, keys) -> keys != before.keys(action) }
     val conflicts =
         buildMap {
             for ((action, keys) in incoming) {
+                if (modes.getValue(action) == MergeDecision.SKIP) continue
                 for (key in keys) putAll(before.conflicts(key, null).filterValues { it != action })
             }
         }
-    // A selected owner gets its own requested bindings. Only trim unselected owners.
+    // Even skipped rows retain their current bindings. A conflicting request must be resolved explicitly.
     val displaced = before.displacedOverrides(conflicts) - requested.keys
     val overrides = changes.mapValues { (_, keys) -> keys.map { it.toSpec() } }
     val profile = snapshot()
@@ -51,7 +78,20 @@ internal fun KeymapSettings.planShortcutCopy(
         reassigning = conflicts.isNotEmpty(),
         clearing = changes.values.count { it.isEmpty() },
         otherUnassigned = affected.count { after.keys(it).isEmpty() },
-        compatible = requested.all { (action, keys) -> after.keys(action) == keys },
-        changed = changes.isNotEmpty(),
+        unresolved = after.unresolvedActions(requested),
+        decisions = modes,
+        changeCount = changes.size,
     )
 }
+
+private fun ResolvedKeymap.unresolvedActions(requested: Map<String, List<KeyboardShortcut>>): Set<String> =
+    buildSet {
+        for ((action, expected) in requested) {
+            val actual = keys(action)
+            if (actual == expected) continue
+            add(action)
+            for (missing in expected - actual.toSet()) {
+                addAll(conflicts(missing, null).values)
+            }
+        }
+    }

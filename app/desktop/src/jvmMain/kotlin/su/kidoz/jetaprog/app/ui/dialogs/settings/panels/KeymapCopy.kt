@@ -46,7 +46,9 @@ internal fun KeymapCopy(
     localName: String?,
     onCancel: () -> Unit,
     onConfirm: (SettingsIntent.CopyKeymapShortcuts) -> Unit,
+    merging: Boolean = false,
 ) {
+    val verb = if (merging) "Merge" else "Copy"
     val profile = target.snapshot()
     val destination =
         localName ?: (target.profiles.keys + KeymapPreset.entries.map { it.label })
@@ -56,13 +58,23 @@ internal fun KeymapCopy(
     val alternatives = sourceKeys[single].orEmpty()
     var selected by remember { mutableStateOf<KeyboardShortcut?>(null) }
     var keep by remember { mutableStateOf(false) }
-    val plan =
-        remember(target, sourceKeys, selected, keep) {
+    var choices by remember { mutableStateOf(MergeChoices()) }
+    val incoming =
+        remember(sourceKeys, selected, choices.omitted) {
             val shortcut = selected
-            val incoming = if (single != null && shortcut != null) mapOf(single to listOf(shortcut)) else sourceKeys
-            target.planShortcutCopy(before, incoming, keep)
+            if (single != null && shortcut != null) {
+                mapOf(single to listOf(shortcut))
+            } else if (choices.omitted.isEmpty()) {
+                sourceKeys
+            } else {
+                sourceKeys.mapValues { (_, keys) -> keys.filterNot { it in choices.omitted } }
+            }
         }
-    val unassign = plan.clearing == sourceKeys.size
+    val plan =
+        remember(target, incoming, keep, choices.decisions) {
+            target.planShortcutCopy(before, incoming, keep, choices.decisions)
+        }
+    val unassign = plan.changed && plan.clearing == plan.changeCount
     val cancel = remember { FocusRequester() }
     val colors = LocalIntelliJColors.current
     val gap = Arrangement.spacedBy(Spacing.sm.dp)
@@ -78,9 +90,9 @@ internal fun KeymapCopy(
     ) {
         Text(
             if (single == null) {
-                "Copy shortcuts for ${sourceKeys.size} actions"
+                "$verb shortcuts for ${sourceKeys.size} actions"
             } else {
-                "Copy shortcuts for ${ACTION_DISPLAY_NAMES.getValue(single)}"
+                "$verb shortcuts for ${ACTION_DISPLAY_NAMES.getValue(single)}"
             },
             color = colors.textPrimary,
             fontWeight = FontWeight.SemiBold,
@@ -94,7 +106,7 @@ internal fun KeymapCopy(
                 fontSize = 12.sp,
             )
         }
-        if (alternatives.size > 1) {
+        if (!merging && alternatives.size > 1) {
             IntelliJDropdown(
                 selectedItem = selected,
                 items = listOf(null) + alternatives,
@@ -103,22 +115,41 @@ internal fun KeymapCopy(
                 accessibleLabel = "Shortcuts to copy",
             )
         }
-        if (sourceKeys.keys.any { before.keys(it).isNotEmpty() } && sourceKeys.values.any { it.isNotEmpty() }) {
-            IntelliJCheckbox(keep, { keep = it }, label = "Keep existing shortcuts")
+        val canKeep = sourceKeys.keys.any { before.keys(it).isNotEmpty() } && sourceKeys.values.any { it.isNotEmpty() }
+        val canReset = merging && (choices != MergeChoices() || keep)
+        if (canKeep || canReset) {
+            Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                if (canKeep) {
+                    IntelliJCheckbox(keep, { value ->
+                        keep = value
+                        val skipped = choices.decisions.filterValues { it == MergeDecision.SKIP }
+                        choices = choices.copy(decisions = skipped)
+                    }, label = "Keep existing shortcuts")
+                }
+                if (canReset) {
+                    IntelliJButton("Reset choices", {
+                        choices = MergeChoices()
+                        keep = false
+                    })
+                }
+            }
         }
         val notice =
             when {
+                merging && plan.decisions.values.all { it == MergeDecision.SKIP } -> "All actions are skipped."
                 !plan.changed -> "The destination already has all the requested shortcuts."
+                merging && !plan.compatible -> plan.conflictNotice()
                 !plan.compatible && keep -> "Shortcuts conflict. Clear Keep existing shortcuts or change the selection."
                 !plan.compatible -> "These shortcuts conflict. Change the selection and try again."
                 unassign && single != null -> "This will remove all shortcuts for this action in the destination."
+                unassign && merging -> "This will remove all shortcuts for the actions marked Replace."
                 unassign -> "This will remove all shortcuts for the selected actions in the destination."
                 plan.reassigning -> "Reassign the conflicting shortcuts shown below?"
                 else -> null
             }
         if (notice != null) Text(notice, color = colors.warning, fontSize = 12.sp)
         val total = plan.clearing + plan.otherUnassigned
-        if (!unassign && total > 0) {
+        if (!unassign && total > 0 && plan.compatible) {
             val count = if (total == 1) "1 action" else "$total actions"
             val warning =
                 when (plan.otherUnassigned) {
@@ -130,11 +161,23 @@ internal fun KeymapCopy(
         }
         ShortcutComparisonTable(
             actions = plan.actions,
-            left = before,
-            right = plan.after,
+            left = before::shortcutList,
+            right = { if (merging && it in plan.unresolved) "Conflict" else plan.after.shortcutList(it) },
             leftLabel = "Current",
-            rightLabel = "After copy",
+            rightLabel = if (merging) "After merge" else "After copy",
             modifier = Modifier.weight(1f),
+            details = { action ->
+                if (merging && action in sourceKeys) {
+                    MergeActionOptions(
+                        action = action,
+                        keys = sourceKeys.getValue(action),
+                        canKeep = before.keys(action).isNotEmpty(),
+                        decision = plan.decisions.getValue(action),
+                        choices = choices,
+                        onChange = { choices = it },
+                    )
+                }
+            },
         )
         Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
             Text("Save with Apply or OK", Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
@@ -142,8 +185,8 @@ internal fun KeymapCopy(
             val label =
                 when {
                     unassign -> "Unassign"
-                    plan.reassigning -> "Reassign and copy"
-                    else -> "Copy shortcuts"
+                    plan.reassigning -> if (merging) "Reassign and merge" else "Reassign and copy"
+                    else -> "$verb shortcuts"
                 }
             IntelliJButton(
                 label,
@@ -156,5 +199,14 @@ internal fun KeymapCopy(
                 style = if (unassign) ButtonStyle.DANGER else ButtonStyle.PRIMARY,
             )
         }
+    }
+}
+
+private fun KeymapCopyPlan.conflictNotice(): String {
+    val names = unresolved.map(ACTION_DISPLAY_NAMES::getValue)
+    return when (names.size) {
+        1 -> "Resolve shortcut conflicts for ${names.single()} before merging."
+        2 -> "Resolve shortcut conflicts between ${names.first()} and ${names.last()}."
+        else -> "Resolve shortcut conflicts on the ${names.size} marked actions before merging."
     }
 }
