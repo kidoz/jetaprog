@@ -371,7 +371,8 @@ and match navigation. They reset when you reopen history.
 The search field shows how many expressions match out of all pinned and
 recent entries. Each expression counts once, even if it contains several
 matches. The preview counts individual matches within the selected expression.
-Click **Clear search** (×) in the search field to show all entries again.
+Click **Clear search** (×) or press **Alt+X** (**⌘⌥X** on macOS) to show
+all entries again without closing history.
 The field stays focused, and your search options, draft, and result stay intact.
 
 Matches are highlighted in the list and the full preview.

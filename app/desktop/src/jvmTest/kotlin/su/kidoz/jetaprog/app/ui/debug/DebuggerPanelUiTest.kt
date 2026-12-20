@@ -345,6 +345,21 @@ class DebuggerPanelUiTest {
                 waitUntil(timeoutMillis = 5000) { onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
             }
 
+            fun openFilteredPreview() {
+                search.performTextReplacement("C.unt")
+                awaitText("1 of 3 expressions")
+                search.performKeyInput { pressKey(Key.F1) }
+                onNodeWithContentDescription("Expression preview").assertTextEquals("item.Count")
+            }
+
+            fun clearByShortcut() {
+                search.performKeyInput {
+                    withKeyDown(Key.AltLeft) {
+                        if (DefaultKeymap.isMac) withKeyDown(Key.MetaLeft) { pressKey(Key.X) } else pressKey(Key.X)
+                    }
+                }
+            }
+
             fun assertCleared() {
                 search.assertIsFocused()
                 assertEquals("", search.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
@@ -365,16 +380,19 @@ class DebuggerPanelUiTest {
             case.performClick()
             words.performClick()
             regex.performClick()
-            search.performTextReplacement("C.unt")
-            awaitText("1 of 3 expressions")
-            search.performKeyInput { pressKey(Key.F1) }
-            onNodeWithContentDescription("Expression preview").assertTextEquals("item.Count")
+            openFilteredPreview()
             clear.performMouseInput { click() }
+            assertCleared()
+            search.performKeyInput { pressKey(Key.F1) }
+            clearByShortcut()
+            onNodeWithContentDescription("Expression preview").assertTextEquals("other")
+            openFilteredPreview()
+            clearByShortcut()
             assertCleared()
             search.performTextReplacement("[")
             val error = "Invalid regular expression"
             awaitText(error)
-            clear.performClick()
+            clearByShortcut()
             onNodeWithText(error).assertDoesNotExist()
             assertCleared()
             search.performTextReplacement("missing")

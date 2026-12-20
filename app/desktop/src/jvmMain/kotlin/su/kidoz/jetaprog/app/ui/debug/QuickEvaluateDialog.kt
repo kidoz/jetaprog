@@ -209,6 +209,7 @@ private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
 private val matchCaseShortcut = KeyboardShortcut(Key.C, alt = true, meta = DefaultKeymap.isMac)
 private val wholeWordsShortcut = KeyboardShortcut(Key.W, alt = true, meta = DefaultKeymap.isMac)
 private val regexShortcut = KeyboardShortcut(Key.R, alt = true, meta = DefaultKeymap.isMac)
+private val clearSearchShortcut = KeyboardShortcut(Key.X, alt = true, meta = DefaultKeymap.isMac)
 private val previewShortcut = KeyboardShortcut(Key.F1)
 private val nextPreviewMatch = KeyboardShortcut(Key.F3)
 private val previousPreviewMatch = KeyboardShortcut(Key.F3, shift = true)
@@ -434,6 +435,7 @@ private fun ExpressionHistoryPopup(
     val toggleMatchCase = { applyOptions(filter.copy(caseSensitive = !filter.caseSensitive)) }
     val toggleWholeWords = { applyOptions(filter.copy(wholeWord = !filter.wholeWord)) }
     val toggleRegex = { applyOptions(filter.copy(regex = !filter.regex)) }
+    val clearSearch = { applyOptions(filter.copy(query = "")) }
 
     fun togglePreview(entry: HistoryRow.Expression) {
         select(entry)
@@ -516,6 +518,7 @@ private fun ExpressionHistoryPopup(
                 matchCaseShortcut.matches(event) -> toggleMatchCase()
                 wholeWordsShortcut.matches(event) -> toggleWholeWords()
                 regexShortcut.matches(event) -> toggleRegex()
+                query.isNotEmpty() && clearSearchShortcut.matches(event) -> clearSearch()
                 previewShortcut.matches(event) -> entry?.let(::togglePreview)
                 nextPreviewMatch.matches(event) -> moveMatch(1)
                 previousPreviewMatch.matches(event) -> moveMatch(-1)
@@ -570,7 +573,7 @@ private fun ExpressionHistoryPopup(
                             HistorySearchActions(
                                 count = matches.size.takeIf { results != null && results.error == null },
                                 total = pins.size + history.size,
-                                onClear = { applyOptions(filter.copy(query = "")) },
+                                onClear = clearSearch,
                             )
                         }
                     },
@@ -699,7 +702,12 @@ private fun HistorySearchActions(
                 maxLines = 1,
             )
         }
-        ToolWindowButton(Icons.Default.Close, onClear, "Clear search")
+        ToolWindowButton(
+            Icons.Default.Close,
+            onClear,
+            "Clear search",
+            tooltipText = "Clear search (${clearSearchShortcut.toDisplayString(DefaultKeymap.isMac)})",
+        )
     }
 }
 
