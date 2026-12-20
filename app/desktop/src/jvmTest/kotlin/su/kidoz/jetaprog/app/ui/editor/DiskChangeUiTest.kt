@@ -562,11 +562,19 @@ class DiskChangeUiTest {
             val reload = onNodeWithText("Reload from disk").assertIsDisplayed()
             val bounds = reload.fetchSemanticsNode().boundsInWindow
             captureReload("long")
+            onNodeWithText("PgUp / PgDn").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            val help = onNodeWithText("Up / Down").assertIsDisplayed()
+            assertTrue(help.fetchSemanticsNode().boundsInWindow.top > warning.bottom)
+            val last = onNodeWithText("Top / bottom").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            assertTrue(last.bottom < bounds.top)
+            captureReload("help")
             val range = message.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             assertTrue(range.maxValue() > 0f)
             val cancel = onNodeWithText("Cancel")
             cancel.performKeyInput { pressKey(Key.DirectionDown) }
             waitForIdle()
+            help.assertDoesNotExist()
             val oneLine = range.value()
             assertTrue(oneLine > 0f)
             assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)

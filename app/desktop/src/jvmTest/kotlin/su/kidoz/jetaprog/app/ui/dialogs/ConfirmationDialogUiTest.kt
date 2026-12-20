@@ -373,6 +373,131 @@ class ConfirmationDialogUiTest {
             assertTrue(actions.isEmpty())
         }
 
+    private fun ComposeUiTest.hoverHint(label: String = hint) {
+        onNodeWithText(label).performMouseInput { moveTo(center) }
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+    }
+
+    @Test
+    fun confirmationHelpWaitsForHoverAndLeavesLayoutAlone() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            val cancel = onNodeWithText("Cancel")
+            val bounds = cancel.fetchSemanticsNode().boundsInWindow
+            val track = onNodeWithContentDescription(bar).fetchSemanticsNode().boundsInWindow
+            val help = onNodeWithText("Up / Down")
+            onNodeWithText(hint).performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(100)
+            help.assertDoesNotExist()
+            onNodeWithText(title).performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            help.assertDoesNotExist()
+            hoverHint()
+            capture("help-dark")
+            help.assertIsDisplayed()
+            onNodeWithText("Page Up / Page Down").assertIsDisplayed()
+            for (label in listOf("One line", "One page", "Top / bottom")) {
+                onNodeWithText(label).assertIsDisplayed()
+            }
+            assertEquals(track, onNodeWithContentDescription(bar).fetchSemanticsNode().boundsInWindow)
+            assertEquals(bounds, cancel.assertIsFocused().fetchSemanticsNode().boundsInWindow)
+            assertEquals(0f, range().value())
+            onNodeWithText(files).performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            help.assertDoesNotExist()
+            capture("help-exit")
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationHelpFromStackedHintsClearsOnNavigation() =
+        runDesktopComposeUiTest(360, 340) {
+            open(dark = false)
+            press("Cancel", Key.Tab)
+            press("Review", Key.Tab)
+            hoverHint("Home / End")
+            capture("help-narrow")
+            val help = onNodeWithText("Up / Down").assertIsDisplayed()
+            val bottom = onNodeWithText("Top / bottom").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val track = onNodeWithContentDescription(bar).fetchSemanticsNode().boundsInWindow
+            assertTrue(bottom.bottom < track.bottom && bottom.right < track.left)
+            press("Discard", Key.DirectionDown)
+            mainClock.advanceTimeBy(500)
+            help.assertDoesNotExist()
+            assertEquals(lineStep(files), range().value())
+            capture("help-scroll")
+            press("Discard", Key.Tab)
+            onNodeWithText("Save all").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationHelpDismissesWithoutDismissingTheDialog() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = false)
+            hoverHint()
+            capture("help-light")
+            val help = onNodeWithText("Up / Down").assertIsDisplayed()
+            press("Cancel", Key.Escape)
+            mainClock.advanceTimeBy(500)
+            help.assertDoesNotExist()
+            assertTrue(actions.isEmpty())
+            capture("help-escape")
+            onNodeWithText(title).performMouseInput { moveTo(center) }
+            waitForIdle()
+            hoverHint()
+            help.assertIsDisplayed()
+            press("Cancel", Key.Tab)
+            help.assertDoesNotExist()
+            press("Review", Key.Enter)
+            assertEquals(listOf("review"), actions)
+        }
+
+    @Test
+    fun confirmationHelpStaysReadableWhileCrossingToTheTooltip() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            hoverHint()
+            val help = onNodeWithText("Up / Down").assertIsDisplayed()
+            onNodeWithText(title).performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(100)
+            help.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(1000)
+            help.assertIsDisplayed()
+            capture("help-hover")
+            onNodeWithText("Cancel").performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            help.assertDoesNotExist()
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationHelpCancelsPendingHoverAndClearsWhenTheMessageFits() =
+        runDesktopComposeUiTest(480, 340) {
+            val current = mutableStateOf(files)
+            open(dark = true) { current.value }
+            onNodeWithText(hint).performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(100)
+            press("Cancel", Key.PageDown)
+            mainClock.advanceTimeBy(500)
+            val help = onNodeWithText("Up / Down")
+            help.assertDoesNotExist()
+            assertTrue(range().value() > 0f)
+            onNodeWithText(title).performMouseInput { moveTo(center) }
+            waitForIdle()
+            hoverHint()
+            help.assertIsDisplayed()
+            runOnIdle { current.value = "Editor.kt contains unsaved changes." }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText(hint).assertDoesNotExist()
+            help.assertDoesNotExist()
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+            capture("help-short")
+        }
+
     @Test
     fun confirmationPagingIgnoresModifiedNavigationKeys() =
         runDesktopComposeUiTest(480, 340) {

@@ -1,14 +1,19 @@
 package su.kidoz.jetaprog.app.ui.dialogs
 
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
@@ -16,9 +21,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,9 +45,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -98,6 +108,17 @@ internal fun ConfirmationDialogWithNotice(
         val lineHeight = with(LocalDensity.current) { messageStyle.lineHeight.roundToPx().coerceAtLeast(1) }
         val scroll = key(message) { rememberScrollState() }
         val scrollable = scroll.viewportSize > 0 && scroll.maxValue > 0
+        val hints = remember(message) { MutableInteractionSource() }
+        val hovered by hints.collectIsHoveredAsState()
+        var dismissed by remember(hovered) { mutableStateOf(false) }
+        var helpVisible by remember(message, scrollable, dismissed) { mutableStateOf(false) }
+        if (scrollable && !dismissed && hovered != helpVisible) {
+            LaunchedEffect(hovered) {
+                // Let the pointer cross the gap between the header and the help.
+                delay(if (hovered) SCROLL_HELP_DELAY_MS else SCROLL_HELP_LEAVE_MS)
+                helpVisible = hovered
+            }
+        }
         val scope = rememberCoroutineScope()
         val inset = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl.dp)
         Column(
@@ -110,6 +131,10 @@ internal fun ConfirmationDialogWithNotice(
                             event.isMetaPressed || event.isShiftPressed
                         ) {
                             return@onPreviewKeyEvent false
+                        }
+                        if ((hovered || helpVisible) && event.type == KeyEventType.KeyDown) {
+                            dismissed = true
+                            if (helpVisible && event.key == Key.Escape) return@onPreviewKeyEvent true
                         }
                         // Leave some overlap so a line crossing the edge can be read in full.
                         val page = (scroll.viewportSize * 0.85f).roundToInt()
@@ -145,7 +170,7 @@ internal fun ConfirmationDialogWithNotice(
                     )
                     if (scrollable) {
                         FlowRow(
-                            modifier = Modifier.fillMaxWidth(0.4f),
+                            modifier = Modifier.fillMaxWidth(0.4f).hoverable(hints),
                             horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp, Alignment.End),
                         ) {
                             Text(
@@ -189,6 +214,12 @@ internal fun ConfirmationDialogWithNotice(
                         )
                     }
                 }
+                // Keep help inside the message so it never covers a recovery notice or a button.
+                if (helpVisible) {
+                    Box(Modifier.matchParentSize().padding(horizontal = Spacing.xl.dp)) {
+                        ScrollHelp(Modifier.align(Alignment.TopEnd).hoverable(hints))
+                    }
+                }
             }
             FlowRow(
                 modifier = inset,
@@ -216,5 +247,40 @@ internal fun ConfirmationDialogWithNotice(
                 }
             }
         }
+    }
+}
+
+private const val SCROLL_HELP_DELAY_MS = 350L
+private const val SCROLL_HELP_LEAVE_MS = 250L
+
+@Composable
+private fun ScrollHelp(modifier: Modifier) {
+    Column(
+        modifier
+            .width(IntrinsicSize.Max)
+            .popupChrome(Dimensions.cornerRadius.dp)
+            .padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        ScrollShortcut("One line", "Up / Down")
+        ScrollShortcut("One page", "Page Up / Page Down")
+        ScrollShortcut("Top / bottom", "Home / End")
+    }
+}
+
+@Composable
+private fun ScrollShortcut(
+    action: String,
+    keys: String,
+) {
+    val colors = LocalIntelliJColors.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
+        Text(
+            text = action,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(keys, color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
     }
 }
