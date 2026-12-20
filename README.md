@@ -348,8 +348,21 @@ Open **Expression history** in the input field or press **Alt+Down**
 (**⌥↓** on macOS). Type in **Search history** to match any part of an
 expression. Search ignores case by default. Click **Aa** (Match case) or
 press **Alt+C** (**⌘⌥C** on macOS) to distinguish `data.Count` from
-`data.count`. This setting applies to pinned and recent expressions, highlights,
-and match navigation. It resets when you reopen history.
+`data.count`. Click **W** (Whole words) or press **Alt+W** (**⌘⌥W** on
+macOS) to find `Count` in `data.Count` while skipping `Count2` and `_Count`.
+Click **`.*`** (Regular expression) or press **Alt+R** (**⌘⌥R** on macOS)
+to search with a pattern such as `items\[\d+\]`. An invalid pattern shows
+an error below the search field. Edit it or turn off regex mode to search
+for the same text literally. Matches that contain no text are skipped.
+
+All three options work together for pinned and recent expressions, highlights,
+and match navigation. They reset when you reopen history.
+
+The search field shows how many expressions match out of all pinned and
+recent entries. Each expression counts once, even if it contains several
+matches. The preview counts individual matches within the selected expression.
+Click **Clear search** (×) in the search field to show all entries again.
+The field stays focused, and your search options, draft, and result stay intact.
 
 Matches are highlighted in the list and the full preview.
 Long rows show the first match with nearby code, and the preview

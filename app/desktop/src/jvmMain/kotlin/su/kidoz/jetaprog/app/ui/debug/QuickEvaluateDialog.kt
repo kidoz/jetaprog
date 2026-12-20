@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +79,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
@@ -97,6 +102,9 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.editor.search.TextSearchMatcher
+import su.kidoz.jetaprog.editor.search.TextSearchQuery
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 internal fun QuickEvaluateDialog(
@@ -199,6 +207,8 @@ private val historyUpShortcut = KeyboardShortcut(Key.DirectionUp, alt = true)
 private val historyDownShortcut = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val removeHistoryShortcut = KeyboardShortcut(Key.Delete, shift = true)
 private val matchCaseShortcut = KeyboardShortcut(Key.C, alt = true, meta = DefaultKeymap.isMac)
+private val wholeWordsShortcut = KeyboardShortcut(Key.W, alt = true, meta = DefaultKeymap.isMac)
+private val regexShortcut = KeyboardShortcut(Key.R, alt = true, meta = DefaultKeymap.isMac)
 private val previewShortcut = KeyboardShortcut(Key.F1)
 private val nextPreviewMatch = KeyboardShortcut(Key.F3)
 private val previousPreviewMatch = KeyboardShortcut(Key.F3, shift = true)
@@ -269,16 +279,71 @@ private fun QuickEvaluateInput(
     }
 }
 
-private data class HistoryFilter(
-    val query: String = "",
-    val matchCase: Boolean = false,
-) {
-    fun matches(expression: String): Boolean = indexIn(expression, 0) >= 0
+private data class HistoryResults(
+    val hits: Map<String, List<IntRange>> = emptyMap(),
+    val error: String? = null,
+)
 
-    fun indexIn(
-        expression: String,
-        start: Int,
-    ): Int = expression.indexOf(query, start, ignoreCase = !matchCase)
+// Let cancellation interrupt backtracking within a single long expression.
+private class HistoryRegexInput(
+    private val text: String,
+    private val checkActive: () -> Unit,
+) : CharSequence by text {
+    private var reads = 0
+
+    override fun get(index: Int): Char {
+        if (++reads % 4096 == 0) checkActive()
+        return text[index]
+    }
+
+    override fun toString(): String = text
+}
+
+private fun matchHistory(
+    expressions: Set<String>,
+    filter: TextSearchQuery,
+    checkActive: () -> Unit = {},
+): HistoryResults {
+    if (filter.query.isEmpty()) return HistoryResults(expressions.associateWith { emptyList() })
+    val pattern = TextSearchMatcher.compile(filter) ?: return HistoryResults(error = "Invalid regular expression")
+    val hits = mutableMapOf<String, List<IntRange>>()
+    for (expression in expressions) {
+        checkActive()
+        val input = if (filter.regex) HistoryRegexInput(expression, checkActive) else expression
+        val ranges =
+            pattern
+                .findAll(input)
+                .map { it.range }
+                .filterNot { it.isEmpty() }
+                .toList()
+        if (ranges.isNotEmpty()) hits[expression] = ranges
+    }
+    return HistoryResults(hits)
+}
+
+@Composable
+private fun historyResults(
+    history: List<String>,
+    pins: List<String>,
+    filter: TextSearchQuery,
+): HistoryResults? {
+    val expressions = remember(history, pins) { (history + pins).toSet() }
+    if (!filter.regex || filter.query.isEmpty()) {
+        return remember(expressions, filter) { matchHistory(expressions, filter) }
+    }
+    var results by remember(expressions, filter) { mutableStateOf<HistoryResults?>(null) }
+    LaunchedEffect(expressions, filter) {
+        results =
+            withContext(Dispatchers.Default) {
+                try {
+                    withTimeoutOrNull(2.seconds) { matchHistory(expressions, filter) { ensureActive() } }
+                        ?: HistoryResults(error = "Search timed out. Simplify the expression.")
+                } catch (_: StackOverflowError) {
+                    HistoryResults(error = "Regular expression is too complex")
+                }
+            }
+    }
+    return results
 }
 
 private sealed interface HistoryRow {
@@ -324,19 +389,28 @@ private fun ExpressionHistoryPopup(
     rowActions: DebugRowActions,
     onDismiss: () -> Unit,
 ) {
-    var filter by remember { mutableStateOf(HistoryFilter()) }
+    var filter by remember { mutableStateOf(TextSearchQuery("")) }
     val query = filter.query
-    val visiblePins = remember(pins, filter) { pins.filter(filter::matches) }
+    val results = historyResults(history, pins, filter)
+    val hits = results?.hits.orEmpty()
+    val visiblePins = remember(pins, hits) { pins.filter { it in hits } }
     val matches =
-        remember(history, visiblePins, filter) {
-            val recent = history.filter(filter::matches)
-            (visiblePins + recent).map { HistoryRow.Expression(it) }
+        remember(history, visiblePins, hits) {
+            (visiblePins + history.filter { it in hits }).map { HistoryRow.Expression(it) }
         }
     val actions = historyActions(query, pins.isNotEmpty(), history.isNotEmpty())
     val rows = matches + actions
-    // Keep the same expression selected when pinning moves it. Commands have their own identities.
-    var selection by remember(query) { mutableStateOf<HistoryRow?>(matches.firstOrNull()) }
-    var preview by remember(query) { mutableStateOf<HistoryRow.Expression?>(null) }
+    // Keep the selected expression across option changes, but never activate stale results while searching.
+    var requested by remember(query) { mutableStateOf<HistoryRow?>(null) }
+    var previewEntry by remember(query) { mutableStateOf<HistoryRow.Expression?>(null) }
+    val selection = requested?.takeIf { it in rows } ?: matches.firstOrNull()
+    val preview = previewEntry?.takeIf { it == selection }
+    LaunchedEffect(rows, results != null) {
+        if (results != null && requested != selection) {
+            requested = selection
+            previewEntry = null
+        }
+    }
     val previewScroll = remember(preview) { ScrollState(0) }
     // A step can reveal a single match again after manual scrolling.
     var previewStep by remember(preview, filter) { mutableIntStateOf(0) }
@@ -347,26 +421,23 @@ private fun ExpressionHistoryPopup(
     val dispatch = rowActions.dispatch
 
     fun select(row: HistoryRow?) {
-        if (row != preview) preview = null
-        selection = row
+        if (row != previewEntry) previewEntry = null
+        requested = row
         search.requestFocus()
     }
 
-    val toggleMatchCase: () -> Unit = {
-        val next = filter.copy(matchCase = !filter.matchCase)
+    fun applyOptions(next: TextSearchQuery) {
         filter = next
-        val current = selection as? HistoryRow.Expression
-        if (next.query.isNotEmpty() && (current == null || !next.matches(current.text))) {
-            val first = pins.firstOrNull(next::matches) ?: history.firstOrNull(next::matches)
-            select(first?.let { HistoryRow.Expression(it) })
-        } else {
-            search.requestFocus()
-        }
+        search.requestFocus()
     }
+
+    val toggleMatchCase = { applyOptions(filter.copy(caseSensitive = !filter.caseSensitive)) }
+    val toggleWholeWords = { applyOptions(filter.copy(wholeWord = !filter.wholeWord)) }
+    val toggleRegex = { applyOptions(filter.copy(regex = !filter.regex)) }
 
     fun togglePreview(entry: HistoryRow.Expression) {
         select(entry)
-        preview = if (preview == entry) null else entry
+        previewEntry = if (preview == entry) null else entry
     }
 
     fun moveMatch(direction: Int) {
@@ -443,10 +514,12 @@ private fun ExpressionHistoryPopup(
                 historyDownShortcut.matches(event) -> movePin(selected, selected + 1)
                 watchShortcut.matches(event) || watchNumPadShortcut.matches(event) -> entry?.let(::addDisabledWatch)
                 matchCaseShortcut.matches(event) -> toggleMatchCase()
+                wholeWordsShortcut.matches(event) -> toggleWholeWords()
+                regexShortcut.matches(event) -> toggleRegex()
                 previewShortcut.matches(event) -> entry?.let(::togglePreview)
                 nextPreviewMatch.matches(event) -> moveMatch(1)
                 previousPreviewMatch.matches(event) -> moveMatch(-1)
-                preview != null && event.key == Key.Escape -> preview = null
+                preview != null && event.key == Key.Escape -> previewEntry = null
                 preview != null && event.key == Key.PageDown -> pagePreview(1)
                 preview != null && event.key == Key.PageUp -> pagePreview(-1)
                 event.isCopyExpressionShortcut() -> entry?.let(::copyExpression)
@@ -489,10 +562,22 @@ private fun ExpressionHistoryPopup(
                     value = query,
                     onValueChange = { filter = filter.copy(query = it) },
                     placeholder = "Search history",
+                    error = results?.error,
                     inputModifier = Modifier.focusRequester(search).semantics { contentDescription = "Search history" },
                     modifier = Modifier.weight(1f),
+                    trailingContent = {
+                        if (query.isNotEmpty()) {
+                            HistorySearchActions(
+                                count = matches.size.takeIf { results != null && results.error == null },
+                                total = pins.size + history.size,
+                                onClear = { applyOptions(filter.copy(query = "")) },
+                            )
+                        }
+                    },
                 )
-                SearchOptionToggle("Aa", "Match case", filter.matchCase, toggleMatchCase)
+                SearchOptionToggle("Aa", "Match case", filter.caseSensitive, toggleMatchCase)
+                SearchOptionToggle("W", "Whole words", filter.wholeWord, toggleWholeWords)
+                SearchOptionToggle(".*", "Regular expression", filter.regex, toggleRegex)
             }
             LazyColumn(
                 state = list,
@@ -507,10 +592,10 @@ private fun ExpressionHistoryPopup(
                         dispatch(DebugIntent.MovePinnedEvaluation(source, target, visiblePins))
                     },
             ) {
-                if (matches.isEmpty()) {
+                if (matches.isEmpty() && results?.error == null) {
                     item {
                         Text(
-                            "No matching expressions",
+                            if (results == null) "Searching…" else "No matching expressions",
                             color = colors.textSecondary,
                             modifier = Modifier.padding(Spacing.sm.dp),
                         )
@@ -535,7 +620,7 @@ private fun ExpressionHistoryPopup(
                         val isSelected = highlighted == entry
                         PopupListRow(selected = isSelected, onClick = { activate(entry) }) {
                             HistoryLabel(
-                                historyText(expression, historyMatches(expression, filter), isSelected),
+                                historyText(expression, hits.getValue(expression), isSelected),
                                 Modifier.weight(1f),
                             ) { clipped = it }
                             val expanded = preview == entry
@@ -587,27 +672,36 @@ private fun ExpressionHistoryPopup(
                     }
                 }
             }
-            preview?.let { HistoryPreview(it.text, filter, previewScroll, previewStep, ::moveMatch) }
+            preview?.let {
+                HistoryPreview(it.text, hits.getValue(it.text), filter, previewScroll, previewStep, ::moveMatch)
+            }
         }
     }
 }
 
 @Composable
-private fun historyMatches(
-    expression: String,
-    filter: HistoryFilter,
-): List<IntRange> =
-    remember(expression, filter) {
-        buildList {
-            if (filter.query.isEmpty()) return@buildList
-            var start = filter.indexIn(expression, 0)
-            while (start >= 0) {
-                val end = start + filter.query.length
-                add(start until end)
-                start = filter.indexIn(expression, end)
-            }
+private fun HistorySearchActions(
+    count: Int?,
+    total: Int,
+    onClear: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        if (count != null) {
+            val noun = if (total == 1) "expression" else "expressions"
+            Text(
+                "$count of $total $noun",
+                modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                color = LocalIntelliJColors.current.textSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+            )
         }
+        ToolWindowButton(Icons.Default.Close, onClear, "Clear search")
     }
+}
 
 @Composable
 private fun historyText(
@@ -696,16 +790,17 @@ private fun HistoryLabel(
 @Composable
 private fun HistoryPreview(
     expression: String,
-    filter: HistoryFilter,
+    matches: List<IntRange>,
+    filter: TextSearchQuery,
     scroll: ScrollState,
     step: Int,
     move: (Int) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val matches = historyMatches(expression, filter)
     val current = if (matches.isEmpty()) null else step.mod(matches.size)
     val text = historyText(expression, matches, selected = true, current = current)
     var layout by remember(scroll) { mutableStateOf<TextLayoutResult?>(null) }
+    // An option change should reveal the current hit even if its offsets are unchanged.
     LaunchedEffect(scroll, layout, step, filter) {
         val result = layout ?: return@LaunchedEffect
         if (current == null) return@LaunchedEffect
