@@ -415,6 +415,19 @@ public class DebugViewModel internal constructor(
                 persist()
             }
 
+            is DebugIntent.MoveBreakpointFilterFavorite -> {
+                _state.update { current ->
+                    val favorites = current.favoriteBreakpointFilters
+                    if (favorites != intent.favorites) return
+                    val from = favorites.indexOf(intent.name)
+                    val to = favorites.indexOf(intent.target)
+                    if (from < 0 || to < 0 || from == to) return
+                    val reordered = favorites.toMutableList().apply { add(to, removeAt(from)) }
+                    current.copy(favoriteBreakpointFilters = reordered)
+                }
+                persist()
+            }
+
             is DebugIntent.RemoveBreakpointFilter -> {
                 _state.update { current ->
                     if (current.breakpointFilters[intent.name] != intent.previous) return

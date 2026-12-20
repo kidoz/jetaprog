@@ -315,6 +315,39 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun breakpointPresetsMoveOnlyCurrentFavoritesAndRestoreTheirSlotsOnReload() =
+        withEditor { _, debug, source ->
+            debug.perform(DebugIntent.ToggleBreakpoint(source.path, 2))
+            val favorites = listOf("API", "UI", "Billing")
+            for (name in favorites + "Other") {
+                val filter = BreakpointFilter(name)
+                debug.perform(DebugIntent.SaveBreakpointFilter(name, filter))
+                if (name in favorites) debug.perform(DebugIntent.SetBreakpointFilterFavorite(name, true, filter))
+            }
+            val before = debug.state.value
+            val move = DebugIntent.MoveBreakpointFilterFavorite("API", "Billing", favorites)
+            assertEquals(before, debug.perform(move.copy(name = "Other")))
+            assertEquals(before, debug.perform(move.copy(target = "Other")))
+            assertEquals(before, debug.perform(move.copy(target = "API")))
+            val order = listOf("UI", "Billing", "API")
+            val moved = debug.perform(move)
+            assertEquals(before.copy(favoriteBreakpointFilters = order), moved)
+            assertEquals(moved, debug.perform(move.copy(name = "UI")))
+            assertEquals(order, debug.idleState().favoriteBreakpointFilters)
+            val reopened = DebugViewModel(debug.debugService, source.parent, JvmFileSystem())
+            try {
+                withTimeout(5_000) { reopened.pending.first { it == 0 } }
+                assertEquals(order, reopened.state.value.favoriteBreakpointFilters)
+                assertEquals(before.breakpointFilters, reopened.state.value.breakpointFilters)
+                val restored = reopened.perform(move.copy(target = "UI", favorites = order))
+                assertEquals(favorites, restored.favoriteBreakpointFilters)
+                assertEquals(before.breakpoints, restored.breakpoints)
+            } finally {
+                reopened.dispose()
+            }
+        }
+
+    @Test
     fun breakpointPresetsIgnoreUnknownStatusesWithoutDiscardingOtherPreferences() =
         withEditor { _, debug, source ->
             withTimeout(5_000) { debug.pending.first { it == 0 } }

@@ -5,9 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
@@ -22,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,14 +50,20 @@ import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.ListDragHandle
+import su.kidoz.jetaprog.app.ui.components.ListDragKey
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.components.listDrag
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
+private val moveFavoriteUp = KeyboardShortcut(Key.DirectionUp, alt = true)
+private val moveFavoriteDown = KeyboardShortcut(Key.DirectionDown, alt = true)
 private val digits = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 
 internal data class BreakpointPresetItem(
@@ -141,6 +151,7 @@ internal fun BreakpointPresets(
                 }
                 return@PopupChromeMenu
             }
+            val favorites = remember(presets) { presets.filter { it.favorite }.map { it.name } }
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -169,6 +180,17 @@ internal fun BreakpointPresets(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    if (favorites.size > 1) {
+                        val mac = editorBindings().mac
+                        val up = moveFavoriteUp.toDisplayString(mac)
+                        val down = moveFavoriteDown.toDisplayString(mac)
+                        Text(
+                            "Move favorite  $up / $down",
+                            Modifier.padding(end = Spacing.sm.dp),
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     ToolWindowButton(
                         Icons.Default.Add,
                         { editing = PresetEdit(PresetAction.CREATE) },
@@ -187,13 +209,83 @@ internal fun BreakpointPresets(
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                } else {
+                    PresetList(presets, favorites, filter, files, dispatch, ::apply) { editing = it }
                 }
-                for (item in presets) {
-                    key(item.name) {
-                        PresetRow(item, filter, files, { apply(item) }, { editing = PresetEdit(it, item) }) {
-                            dispatch(DebugIntent.SetBreakpointFilterFavorite(item.name, !item.favorite, item.filter))
+            }
+        }
+    }
+}
+
+private data class FavoriteMove(
+    val name: String,
+    val firstIndex: Int,
+    val scrollOffset: Int,
+)
+
+@Composable
+private fun PresetList(
+    presets: List<BreakpointPresetItem>,
+    favorites: List<String>,
+    filter: BreakpointFilter,
+    files: Map<String, String>,
+    dispatch: (DebugIntent) -> Unit,
+    select: (BreakpointPresetItem) -> Unit,
+    edit: (PresetEdit) -> Unit,
+) {
+    val list = rememberLazyListState()
+    var pending by remember { mutableStateOf<FavoriteMove?>(null) }
+    val move = { name: String, target: String ->
+        pending = FavoriteMove(name, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        dispatch(DebugIntent.MoveBreakpointFilterFavorite(name, target, favorites))
+    }
+    LaunchedEffect(favorites) {
+        val moved = pending ?: return@LaunchedEffect
+        pending = null
+        val index = favorites.indexOf(moved.name)
+        if (index < 0) return@LaunchedEffect
+        // LazyColumn follows the first visible key when it moves. Keep the viewport at the drop position.
+        list.scrollToItem(moved.firstIndex, moved.scrollOffset)
+        list.revealSelection(index)
+    }
+    // Leave room for the fixed header and menu padding inside the scrollable popup.
+    val maxHeight = Dimensions.popupListMaxHeight - Dimensions.panelHeaderHeight - Spacing.sm
+    LazyColumn(
+        modifier =
+            Modifier.heightIn(max = maxHeight.dp).listDrag(
+                list,
+                favorites,
+                lastDropIndex = favorites.lastIndex,
+                onMove = move,
+            ),
+        state = list,
+    ) {
+        itemsIndexed(
+            presets,
+            key = { _, item -> if (item.favorite) ListDragKey(item.name) else item.name },
+        ) { index, item ->
+            val movable = item.favorite && favorites.size > 1
+            Row(
+                Modifier.onPreviewKeyEvent { event ->
+                    if (!movable || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val target =
+                        when {
+                            moveFavoriteUp.matches(event) -> index - 1
+                            moveFavoriteDown.matches(event) -> index + 1
+                            else -> return@onPreviewKeyEvent false
                         }
-                    }
+                    favorites.getOrNull(target)?.let { move(item.name, it) }
+                    true
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (movable) {
+                    ListDragHandle("Reorder favorite ${item.name}")
+                } else if (favorites.size > 1) {
+                    Spacer(Modifier.width(Dimensions.compactActionSize.dp))
+                }
+                PresetRow(item, filter, files, { select(item) }, { edit(PresetEdit(it, item)) }) {
+                    dispatch(DebugIntent.SetBreakpointFilterFavorite(item.name, !item.favorite, item.filter))
                 }
             }
         }

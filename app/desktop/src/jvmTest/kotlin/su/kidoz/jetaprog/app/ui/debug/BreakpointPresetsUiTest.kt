@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -85,6 +86,147 @@ class BreakpointPresetsUiTest {
             assertEquals(DebugIntent.RenameBreakpointFilter("Pending payments", "Billing", waiting), commands.last())
             field.assertTextContains("api")
             onNodeWithText("Order.kt:2").assertIsDisplayed()
+        }
+
+    @Test
+    fun dragChangesShortcutOrderOnDropAndLeavesTheSearchAlone() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val favorites = listOf("Pending payments", "API orders")
+            val current = mutableStateOf(state.copy(favoriteBreakpointFilters = favorites))
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    DebugSidePanel(current.value, commands::add, Modifier.size(264.dp, 520.dp))
+                }
+            }
+            onNodeWithContentDescription("Search breakpoints").performClick()
+            val field = onNodeWithContentDescription("Search breakpoint locations")
+            field.performTextReplacement("pay")
+            onNodeWithContentDescription("Breakpoint filter presets").performClick()
+            val menu = onNodeWithText("Filter presets").onParent()
+            val grip = onNodeWithContentDescription("Reorder favorite Pending payments")
+            val from = grip.fetchSemanticsNode().boundsInRoot.center
+            onNodeWithContentDescription("Reorder favorite Disabled stops").assertDoesNotExist()
+            for (name in listOf("Disabled stops", "Filter presets", "Pending payments")) {
+                val to = onNodeWithText(name).fetchSemanticsNode().boundsInRoot.center
+                grip.performMouseInput {
+                    updatePointerTo(center)
+                    press()
+                    moveTo(center + (to - from))
+                    release()
+                }
+            }
+            val to =
+                onNodeWithContentDescription(
+                    "Reorder favorite API orders",
+                ).fetchSemanticsNode().boundsInRoot.center
+            grip.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center + (to - from))
+            }
+            runOnIdle { assertEquals(emptyList(), commands) }
+            menu.saveUiArtifacts("breakpoint-favorite-drag")
+            menu.performMouseInput { release() }
+            runOnIdle {
+                assertEquals(
+                    DebugIntent.MoveBreakpointFilterFavorite("Pending payments", "API orders", favorites),
+                    commands.single(),
+                )
+                current.value = state.copy(favoriteBreakpointFilters = favorites.reversed())
+            }
+            field.assertTextContains("pay")
+            val api = onNodeWithText("API orders")
+            api.assertTextContains(if (DefaultKeymap.isMac) "⌥⌘1" else "Ctrl+Shift+1")
+            menu.saveUiArtifacts("breakpoint-favorite-order-dark")
+            runOnIdle { dark.value = false }
+            menu.saveUiArtifacts("breakpoint-favorite-order-light")
+            api.performKeyInput {
+                withKeyDown(if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft) {
+                    withKeyDown(if (DefaultKeymap.isMac) Key.AltLeft else Key.ShiftLeft) { pressKey(Key.One) }
+                }
+            }
+            onNodeWithText("Filter presets").assertDoesNotExist()
+            onNodeWithText("Order.kt:2").assertIsDisplayed()
+            assertEquals(1, commands.size)
+        }
+
+    @Test
+    fun draggingPastTheNinthShortcutScrollsOnlyAsFarAsTheLastFavorite() =
+        runComposeUiTest {
+            val favorites = List(16) { "Favorite $it" }
+            val all = state.breakpointFilters + favorites.associateWith { BreakpointFilter(it) }
+            val current = mutableStateOf(state.copy(breakpointFilters = all, favoriteBreakpointFilters = favorites))
+            setContent {
+                JetaProgTheme {
+                    DebugSidePanel(current.value, commands::add, Modifier.size(264.dp, 520.dp))
+                }
+            }
+            onNodeWithContentDescription("Search breakpoints").performClick()
+            onNodeWithContentDescription("Breakpoint filter presets").performClick()
+            val grip = onNodeWithContentDescription("Reorder favorite Favorite 0")
+            val list = grip.onParent()
+            val start = grip.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+            list.performMouseInput {
+                updatePointerTo(start)
+                press()
+                moveTo(bottomCenter)
+            }
+            mainClock.advanceTimeBy(2_000)
+            onNodeWithText(favorites.last()).assertIsDisplayed()
+            onNodeWithText("Filter presets").assertIsDisplayed()
+            onNodeWithText(favorites.last()).onParent().performMouseInput { release() }
+            runOnIdle {
+                val expected = DebugIntent.MoveBreakpointFilterFavorite(favorites.first(), favorites.last(), favorites)
+                assertEquals(expected, commands.single())
+                current.value = current.value.copy(favoriteBreakpointFilters = favorites.drop(1) + favorites.first())
+            }
+            grip.assertIsDisplayed()
+        }
+
+    @Test
+    fun keyboardMovesFollowFocusedFavoriteAndStopAtTheBoundary() =
+        runComposeUiTest {
+            val favorites = listOf("Pending payments", "API orders")
+            val presets = state.breakpointFilters + (1..12).associate { "Filter $it" to BreakpointFilter("$it") }
+            val current = mutableStateOf(state.copy(breakpointFilters = presets, favoriteBreakpointFilters = favorites))
+            setContent {
+                JetaProgTheme {
+                    DebugSidePanel(current.value, commands::add, Modifier.size(264.dp, 520.dp))
+                }
+            }
+            onNodeWithContentDescription("Search breakpoints").performClick()
+            onNodeWithContentDescription("Breakpoint filter presets").performClick()
+            val api = onNodeWithText("API orders").requestFocus()
+            api.performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    pressKey(Key.DirectionDown)
+                    pressKey(Key.DirectionUp)
+                }
+            }
+            runOnIdle {
+                assertEquals(
+                    DebugIntent.MoveBreakpointFilterFavorite("API orders", "Pending payments", favorites),
+                    commands.single(),
+                )
+                current.value = current.value.copy(favoriteBreakpointFilters = favorites.reversed())
+            }
+            api.assertIsDisplayed().assertIsFocused().performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    pressKey(Key.DirectionUp)
+                    pressKey(Key.DirectionDown)
+                }
+            }
+            assertEquals(2, commands.size)
+            assertEquals(
+                DebugIntent.MoveBreakpointFilterFavorite("API orders", "Pending payments", favorites.reversed()),
+                commands.last(),
+            )
+            runOnIdle { current.value = current.value.copy(favoriteBreakpointFilters = favorites) }
+            onNodeWithText("Pending payments").assertIsDisplayed()
+            api.assertIsDisplayed().assertIsFocused()
+            runOnIdle { current.value = state.copy(favoriteBreakpointFilters = listOf("API orders")) }
+            onNodeWithContentDescription("Reorder favorite API orders").assertDoesNotExist()
         }
 
     @Test

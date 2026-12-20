@@ -117,10 +117,12 @@ and press **Enter**. Select a preset to restore its text, file, group,
 and status in either view. A filled bookmark means the current search
 matches a saved preset.
 
-Click the star beside a preset to move it to the top of the list.
-Favorites appear in the order you star them, followed by the other
-presets in alphabetical order. Use the pencil to rename a preset.
-Renaming a favorite keeps its position.
+Click the star beside a preset to add it to the end of your favorites.
+Favorites appear first, followed by the other presets in alphabetical
+order. With two or more favorites, drag a handle or focus a favorite
+and press **Alt+↑** or **Alt+↓** (**Option+↑** or **Option+↓** on macOS).
+The project saves the new order and updates the numbered shortcuts
+immediately. Renaming a favorite with the pencil keeps its position.
 
 With focus in the Breakpoints panel, editor, or preset list, press
 **Ctrl+Shift+1** through **Ctrl+Shift+9** (**⌥⌘1** through **⌥⌘9** on
