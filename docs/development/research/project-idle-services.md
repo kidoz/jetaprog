@@ -238,9 +238,16 @@ requests the project model for classpaths and compiler settings. Reloading
 that model also works with the Build panel closed. Neither operation runs
 `gradlew tasks --all`. A command with a known task path can run directly.
 
-The [Build panel](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/gradle/ProjectGradle.kt)
-requests the task list when it opens. Repeated requests share an active
-discovery. A successful list, even an empty one, survives idle unloading
+The [Gradle tools](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/gradle/ProjectGradle.kt)
+create the import coordinator and Build panel view model independently.
+An editor import leaves the panel uninitialized. A direct call to the
+execution service uses only the backend. Opening the panel or running a
+build through it creates the view model. Idle unloading and project
+shutdown release the backend and any active panel. The project retains
+build history, favorites and the last sync result across idle unloading.
+
+The Build panel requests the task list when it opens. Repeated requests
+share an active discovery. Even an empty list survives idle unloading
 until the project closes. Reopening retries a failed first discovery.
 The refresh button requests fresh tasks and a model sync. All Gradle
 operations still use the same project trust decision.

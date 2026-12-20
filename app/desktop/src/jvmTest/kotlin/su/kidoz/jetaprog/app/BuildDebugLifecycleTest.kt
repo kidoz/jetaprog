@@ -11,6 +11,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -26,6 +27,7 @@ import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.GradleTask
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugSession
@@ -35,6 +37,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -56,6 +59,55 @@ class BuildDebugLifecycleTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun successfulImportAndShutdownNeverCreateThePanel() =
+        runTest {
+            val backend = mockk<GradleExecutionService>(relaxUnitFun = true)
+            val gradle = ProjectGradle(backgroundScope, "/project", files, { true }) { backend }
+            val model = GradleImportModel("sample")
+            coEvery { backend.importModel("/project") } returns Result.success(model)
+            val tools = assertNotNull(gradle.tools.activate())
+            try {
+                assertFalse(tools.syncInitialized)
+                assertFalse(tools.panelInitialized)
+                assertEquals(model, tools.sync.importModel().getOrThrow())
+                assertEquals(GradleSyncState.Synchronized(0), gradle.syncState.value)
+                gradle.hidePanel()
+                assertFalse(tools.panelInitialized)
+            } finally {
+                gradle.tools.dispose()
+            }
+            assertFalse(tools.panelInitialized)
+            assertNull(gradle.tools.activate())
+            verify(exactly = 1) { backend.cancel() }
+        }
+
+    @Test
+    fun directExecutionUsesOnlyTheBackendAndReviewedBuildsCreateOnlyThePanel() =
+        runTest {
+            val backend = mockk<GradleExecutionService>(relaxUnitFun = true)
+            val gradle = ProjectGradle(backgroundScope, "/project", files, { true }) { backend }
+            val project = GradleProject("/project")
+            val finished = GradleExecutionEvent.Output(GradleOutput.BuildFinished(true, 0))
+            every { backend.runTask(project, "verify", any(), any()) } returns flow { emit(finished) }
+            try {
+                gradle.state.value = gradle.state.value.copy(project = project)
+                assertEquals(finished, gradle.runTask(project, "verify").single())
+                val tools = assertNotNull(gradle.tools.current.value)
+                assertFalse(tools.panelInitialized)
+                assertFalse(tools.syncInitialized)
+                val runId = assertNotNull(tools.panel.startReviewedTask("verify"))
+                runCurrent()
+                assertEquals(runId, gradle.state.value.runId)
+                assertTrue(assertNotNull(gradle.state.value.lastBuildResult).success)
+                assertTrue(tools.panelInitialized)
+                assertFalse(tools.syncInitialized)
+                coVerify(exactly = 0) { backend.discoverTasks(any()) }
+            } finally {
+                gradle.tools.dispose()
+            }
+        }
 
     @Test
     fun gradleKeepsTrustAndHistoryButReleasesBackendAfterReportCollection() =
@@ -86,8 +138,11 @@ class BuildDebugLifecycleTest {
                 gradle.showPanel()
                 val tools = assertNotNull(gradle.tools.current.value)
                 assertTrue(gradle.state.value.isVisible)
-                tools.panel.dispatch(GradleIntent.AddFavorite("verify"))
-                tools.panel.dispatch(GradleIntent.RunTask("verify"))
+                assertTrue(tools.panelInitialized)
+                assertFalse(tools.syncInitialized)
+                val firstPanel = tools.panel
+                firstPanel.dispatch(GradleIntent.AddFavorite("verify"))
+                firstPanel.dispatch(GradleIntent.RunTask("verify"))
                 gradle.hidePanel()
                 assertFalse(gradle.state.value.isVisible)
                 advanceTimeBy(6.minutes)
@@ -112,8 +167,11 @@ class BuildDebugLifecycleTest {
                 assertNull(gradle.tools.current.value)
                 gradle.showPanel()
                 val reopened = assertNotNull(gradle.tools.current.value)
-                assertNotSame(tools.panel, reopened.panel)
-                assertNotSame(tools.sync, reopened.sync)
+                assertNotSame(firstPanel, reopened.panel)
+                firstPanel.dispatch(GradleIntent.RemoveFavorite("verify"))
+                runCurrent()
+                assertFalse(tools.syncInitialized)
+                assertFalse(reopened.syncInitialized)
                 assertTrue("verify" in reopened.panel.state.value.favoriteTasks)
                 assertTrue(assertNotNull(reopened.panel.state.value.lastBuildResult).success)
                 assertTrue(reopened.panel.state.value.tasksDiscovered)
@@ -146,6 +204,7 @@ class BuildDebugLifecycleTest {
                 gradle.state.value = gradle.state.value.copy(project = project)
                 val tools = assertNotNull(gradle.tools.activate())
                 assertTrue(tools.sync.importModel().isFailure)
+                assertFalse(tools.panelInitialized)
                 coVerify(exactly = 0) { backend.discoverTasks(any()) }
 
                 gradle.showPanel()
@@ -180,7 +239,8 @@ class BuildDebugLifecycleTest {
             }
             coEvery { backend.importModel(any()) } returns Result.failure(IllegalStateException("Import failed"))
             try {
-                val sync = assertNotNull(gradle.tools.activate()).sync
+                val tools = assertNotNull(gradle.tools.activate())
+                val sync = tools.sync
                 val imported = async { sync.importModel() }
                 val discovered = async { gradle.discoverTasks(project) }
                 advanceTimeBy(6.minutes)
@@ -203,6 +263,12 @@ class BuildDebugLifecycleTest {
                 runCurrent()
                 assertNull(gradle.tools.current.value)
                 assertEquals(GradleSyncState.Failed("Import failed"), gradle.syncState.value)
+                assertFalse(tools.panelInitialized)
+                assertFailsWith<IllegalStateException> { tools.panel }
+                assertFalse(tools.panelInitialized)
+                val reopened = assertNotNull(gradle.tools.activate())
+                assertNotSame(sync, reopened.sync)
+                assertFalse(reopened.panelInitialized)
             } finally {
                 gradle.tools.dispose()
             }

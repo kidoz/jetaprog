@@ -521,13 +521,14 @@ class SessionFeaturesTest {
             session.editorViewModel.perform(EditorIntent.OpenFile(source.path))
             withTimeout(10_000) { session.gradle.syncState.first { it == GradleSyncState.Syncing } }
             val tools = assertNotNull(session.gradle.tools.current.value)
-            assertSame(session.gradleViewModel, tools.panel)
+            assertTrue(tools.syncInitialized)
             assertSame(session.gradleImportCoordinator, tools.sync)
             assertFalse(session.currentBuild().isVisible)
             assertFalse(session.currentBuild().tasksDiscovered)
-            // Synchronization is waiting for trust. Discovery would also be pending if it had started.
-            withContext(Dispatchers.Main) { assertFalse(tools.panel.isDiscoveringTasks) }
+            assertFalse(tools.panelInitialized)
             session.gradle.showPanel()
+            assertTrue(tools.panelInitialized)
+            assertSame(session.gradleViewModel, tools.panel)
             withContext(Dispatchers.Main) { assertTrue(tools.panel.isDiscoveringTasks) }
         }
 

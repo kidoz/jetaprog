@@ -37,8 +37,8 @@ internal class ProjectGradle(
             create = { _: Unit? ->
                 Tools(
                     TrustedGradleExecutionService(create(), trust),
-                    GradleViewModel(this, state),
-                    GradleImportCoordinator(projectPath, fileSystem, this, syncState),
+                    createPanel = { GradleViewModel(this, state) },
+                    createSync = { GradleImportCoordinator(projectPath, fileSystem, this, syncState) },
                 )
             },
             save = { Unit },
@@ -61,11 +61,30 @@ internal class ProjectGradle(
 
     class Tools(
         val backend: GradleExecutionService,
-        val panel: GradleViewModel,
-        val sync: GradleImportCoordinator,
+        createPanel: () -> GradleViewModel,
+        createSync: () -> GradleImportCoordinator,
     ) : Disposable {
+        private val panelModel = lazy(createPanel)
+        private val coordinator = lazy(createSync)
+        private var disposed = false
+
+        val panelInitialized: Boolean get() = panelModel.isInitialized()
+        val syncInitialized: Boolean get() = coordinator.isInitialized()
+        val panel: GradleViewModel get() = active(panelModel)
+        val sync: GradleImportCoordinator get() = active(coordinator)
+
+        // Project shutdown and idle unloading must not race a first request.
+        @Synchronized
+        private fun <T> active(component: Lazy<T>): T {
+            check(!disposed) { "Gradle tools already released" }
+            return component.value
+        }
+
+        @Synchronized
         override fun dispose() {
-            panel.dispose()
+            if (disposed) return
+            disposed = true
+            if (panelInitialized) panelModel.value.dispose()
             backend.cancel()
         }
     }
