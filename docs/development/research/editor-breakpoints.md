@@ -1,10 +1,16 @@
 # Adding line breakpoints in JetaProg
 
-**Recommendation** — Reserve a narrow, always available breakpoint column to the left of the line numbers in file editors. Show a preview ring under the pointer. One click adds a breakpoint without moving the caret or opening the Debug tool window. Give the same action a shortcut and a Run menu entry. Keep folding, running tests and showing the current execution location independent.
+**Implemented design** — Following [Rider’s gutter layout](https://www.jetbrains.com/help/rider/Editor-gutter.html), the line number becomes a translucent red dot on hover. The **Add Breakpoint** tooltip appears underneath. Click to set a breakpoint without moving the caret. Moving away restores the number on unmarked lines. A compact target stays available when numbers are hidden. Folding, running tests and showing the current execution location have independent positions.
+
+**Alt-click** an existing marker (**Option-click** on macOS) to toggle its enabled state. A regular click removes an enabled plain breakpoint and preserves the settings of configured breakpoints by toggling them. See the [usage guide](../../../README.md#line-breakpoints).
+
+## Original proposal and trade-offs
+
+The initial proposal below reserved a separate breakpoint column. The overlay now saves that space while keeping the line number in the accessible action label.
 
 This is a design proposal based on desktop source inspection and published IDE behavior. The interaction choices still need usability testing.
 
-## What breaks today
+## Initial findings
 
 | Observation | Consequence |
 | --- | --- |

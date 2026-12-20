@@ -106,6 +106,7 @@ internal fun ToolWindowTooltip(
     beside: Boolean = false,
     enabled: Boolean = true,
     positionProvider: PopupPositionProvider? = null,
+    tooltipModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -126,6 +127,7 @@ internal fun ToolWindowTooltip(
         enableUserInput = enabled,
         tooltip = {
             PlainTooltip(
+                modifier = tooltipModifier,
                 shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
                 containerColor = colors.popupBackground,
                 contentColor = colors.textPrimary,

@@ -7,19 +7,26 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -35,6 +42,7 @@ import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
 import su.kidoz.jetaprog.app.ui.debug.BreakpointProperties
@@ -73,7 +81,7 @@ public class EditorBreakpoints(
     internal fun toggle(line: Int) = dispatch(DebugIntent.ToggleLineBreakpoint(file, line))
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun BreakpointTarget(
     line: Int,
@@ -82,6 +90,8 @@ internal fun BreakpointTarget(
     toggle: (Int) -> Unit,
     menu: ((Int) -> Unit)?,
     tooltipPosition: PopupPositionProvider,
+    showNumbers: Boolean,
+    number: @Composable () -> Unit,
 ) {
     val bp = controls?.byLine?.get(line)
     val mark =
@@ -109,15 +119,25 @@ internal fun BreakpointTarget(
             bp?.description(mark, controls.projectMarkers),
             bp?.group?.let { "Group $it" },
         ).joinToString(" · ").ifEmpty { null }
-    val hint = listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
+    val adding = mark == BreakpointMark.PREVIEW && !destination
+    val hint =
+        if (adding) {
+            "Add Breakpoint"
+        } else {
+            listOfNotNull(status, label, controls?.shortcutLabel).joinToString("  ")
+        }
+    var altClick by remember(line) { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    ToolWindowTooltip(hint, positionProvider = tooltipPosition) {
+    ToolWindowTooltip(
+        hint,
+        positionProvider = if (adding) addTooltipPosition else tooltipPosition,
+        tooltipModifier = Modifier.padding(Spacing.xs.dp).popupChrome(Dimensions.cornerRadiusSmall.dp),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .width(Spacing.xl.dp)
-                    .fillMaxHeight()
+                    .fillMaxSize()
                     .focusProperties { canFocus = false }
                     .semantics {
                         contentDescription = label
@@ -125,30 +145,48 @@ internal fun BreakpointTarget(
                     }.hoverable(interaction)
                     .then(
                         if (menu == null) Modifier else Modifier.contextMenuOpenDetector(line) { menu(line) },
-                    ).clickable { toggle(line) },
-            contentAlignment = Alignment.Center,
+                    ).onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
+                        altClick = it.keyboardModifiers.isAltPressed
+                    }.clickable {
+                        if (altClick && bp != null) {
+                            controls.dispatch(DebugIntent.SetBreakpointEnabled(bp.id, !bp.enabled))
+                        } else {
+                            toggle(line)
+                        }
+                        altClick = false
+                    },
+            contentAlignment = if (showNumbers) Alignment.CenterEnd else Alignment.Center,
         ) {
-            if (destination) {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(Dimensions.iconLg.dp),
-                    tint = LocalIntelliJColors.current.success,
-                )
-            } else if (hovered || mark != BreakpointMark.PREVIEW) {
-                BreakpointMarker(
-                    mark,
-                    bp?.condition != null,
-                    logpoint = bp?.logMessage != null,
-                    temporary = bp?.temporary == true,
-                    counted = bp?.hitCount != null,
-                )
+            if (adding && !hovered) {
+                number()
+                return@Box
+            }
+            Box(if (showNumbers) Modifier.padding(end = Spacing.sm.dp) else Modifier) {
+                if (destination) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(Dimensions.iconLg.dp),
+                        tint = LocalIntelliJColors.current.success,
+                    )
+                } else {
+                    BreakpointMarker(
+                        mark,
+                        bp?.condition != null,
+                        logpoint = bp?.logMessage != null,
+                        temporary = bp?.temporary == true,
+                        counted = bp?.hitCount != null,
+                    )
+                }
             }
         }
     }
 }
 
-/** Keep the hovered line and adjacent gutter controls clear, including near the viewport bottom. */
+// Keep the short add hint under the number. Longer status messages start beyond the gutter.
+private val addTooltipPosition = BreakpointTooltipPosition(0)
+
+/** Place the tooltip below its line, or above it near the viewport bottom. */
 internal class BreakpointTooltipPosition(
     private val gutterWidth: Int,
 ) : PopupPositionProvider {
@@ -165,7 +203,7 @@ internal class BreakpointTooltipPosition(
             } else {
                 anchorBounds.top - popupContentSize.height
             }
-        return IntOffset(x.coerceAtLeast(anchorBounds.right), y.coerceAtLeast(0))
+        return IntOffset(x.coerceAtLeast(0), y.coerceAtLeast(0))
     }
 }
 

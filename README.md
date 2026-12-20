@@ -63,9 +63,21 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Git integration: status, staging, commit, push/pull, branches, diffs,
   commit history, and per-gutter line-change markers
 
+#### Line breakpoints
+
+Hover over a line number to preview a breakpoint. Click the translucent
+dot to add a breakpoint. Click a plain red dot again to remove it.
+With line numbers hidden, use the same action in the narrow left gutter.
+You can also use **Run → Toggle Line Breakpoint** at the caret
+(**Ctrl+F8**, **⌘F8** on macOS).
+
+**Alt-click** a marker (**Option-click** on macOS) to disable or re-enable
+it. Clicking a configured breakpoint also toggles its enabled state to
+preserve its settings. To delete it, right-click and choose **Remove Breakpoint**.
+
 #### Breakpoint properties
 
-Right-click the gutter beside a line number and choose **Breakpoint Properties…**.
+Right-click a line number or marker and choose **Breakpoint Properties…**.
 With the caret on a line, **Shift+Enter** opens the same gutter menu. You can
 start on an empty line or edit an existing breakpoint.
 
@@ -195,7 +207,7 @@ If the debugger cannot verify the selected line, execution stays paused.
 
 #### Hit count breakpoints
 
-Right-click the gutter beside a line number and choose **Add Hit Count
+Right-click a line number and choose **Add Hit Count
 Breakpoint…** or **Set Hit Count…** on an existing breakpoint. Enter a
 positive whole number and press **Enter**. In the bundled JVM debugger,
 `3` pauses only on the third visit. The count starts over when you restart
@@ -209,8 +221,7 @@ inactive and show an explanation.
 
 #### Temporary breakpoints
 
-Right-click an empty breakpoint slot to the left of the line number and
-choose **Add Temporary Breakpoint**. A small clock marks the breakpoint.
+Right-click a line number and choose **Add Temporary Breakpoint**. A small clock marks the breakpoint.
 On the first hit, execution pauses and the marker disappears. Resume to
 continue past that line on later iterations.
 
@@ -220,8 +231,7 @@ Unused temporary breakpoints last until you remove them or close the project.
 
 #### Logpoints
 
-Right-click an empty breakpoint slot to the left of the line number and
-choose **Add Logpoint…**. Enter a message such as `User {user.id}, count {count}`
+Right-click a line number and choose **Add Logpoint…**. Enter a message such as `User {user.id}, count {count}`
 and press **Enter**. In the **Debugger** panel, choose **Debug Console**
 (the terminal icon) to see messages without pausing. Click a source link
 to return to the line.
@@ -339,10 +349,6 @@ To run the live integration tests with both SDKs installed, set
 `./gradlew :app:desktop:jvmTest --tests '*RoslynLiveTest'`.
 
 #### C# breakpoints
-
-Click to the left of a line number or use **Run → Toggle Line Breakpoint**
-(**Ctrl+F8**, **⌘F8** on macOS) at the caret. Click again to remove a plain
-breakpoint. The column stays available when line numbers are hidden.
 
 Breakpoints follow their lines as you edit. Deleting a marked line removes
 its breakpoint. Undo restores the line, the condition and the enabled state.

@@ -93,8 +93,13 @@ public fun LineNumbers(
     val digitWidth = with(LocalDensity.current) { (grid.fontSize * 0.65f).toDp() }
     val numberWidth = maxOf(Dimensions.gutterDigitWidth.dp, digitWidth) * digits + Dimensions.gutterInsets.dp
     val hasDebugger = onToggleBreakpoint != null || executionLine != null || breakpointLines.isNotEmpty()
-    val baseWidth = if (showNumbers) numberWidth else Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
-    val debugWidth = if (hasDebugger) baseWidth + Spacing.xl.dp + Dimensions.iconMd.dp else baseWidth
+    val baseWidth =
+        when {
+            showNumbers -> numberWidth
+            hasDebugger -> Spacing.xl.dp + Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
+            else -> Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
+        }
+    val debugWidth = if (hasDebugger) baseWidth + Dimensions.iconMd.dp else baseWidth
     val gutterWidth = if (testTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
     val widthPx = with(LocalDensity.current) { gutterWidth.roundToPx() }
     val tooltipPosition = remember(widthPx) { BreakpointTooltipPosition(widthPx) }
@@ -121,20 +126,67 @@ public fun LineNumbers(
             val foldRegion = foldRegions.find { it.startLine == lineNumber }
             val background = if (isCurrentLine) LocalIntelliJColors.current.editorCaretRow else Color.Transparent
             Row(Modifier.fillMaxWidth().height(rowHeight).background(background)) {
-                if (hasDebugger) {
-                    if (onToggleBreakpoint == null) {
-                        Box(Modifier.width(Spacing.xl.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                            if (lineNumber in breakpointLines) BreakpointMarker(BreakpointMark.ENABLED, false)
-                        }
-                    } else {
-                        BreakpointTarget(
-                            lineNumber,
-                            breakpoints,
-                            lineNumber in breakpointLines,
-                            onToggleBreakpoint,
-                            onBreakpointMenu,
-                            tooltipPosition,
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    lineChangeMarkers[lineNumber - 1]?.let { marker ->
+                        val deleted = marker == LineChangeMarker.DELETED
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(if (deleted) Alignment.BottomStart else Alignment.CenterStart)
+                                    .width(Dimensions.gutterChangeWidth.dp)
+                                    .height(if (deleted) Dimensions.gutterDeletionHeight.dp else rowHeight)
+                                    .background(marker.toGutterColor(LocalIntelliJColors.current)),
                         )
+                    }
+                    val number: @Composable () -> Unit = {
+                        if (showNumbers) {
+                            Text(
+                                text = lineNumber.toString(),
+                                style = grid,
+                                color =
+                                    if (isCurrentLine) {
+                                        LocalIntelliJColors.current.lineNumberForegroundActive
+                                    } else {
+                                        LocalIntelliJColors.current.lineNumberForeground
+                                    },
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                modifier = Modifier.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
+                            )
+                        }
+                    }
+                    when {
+                        onToggleBreakpoint != null -> {
+                            BreakpointTarget(
+                                lineNumber,
+                                breakpoints,
+                                lineNumber in breakpointLines,
+                                onToggleBreakpoint,
+                                onBreakpointMenu,
+                                tooltipPosition,
+                                showNumbers,
+                                number,
+                            )
+                        }
+
+                        lineNumber in breakpointLines -> {
+                            val placement =
+                                if (showNumbers) {
+                                    Modifier.padding(end = Spacing.sm.dp)
+                                } else {
+                                    Modifier.align(Alignment.Center)
+                                }
+                            Box(placement) {
+                                BreakpointMarker(BreakpointMark.ENABLED, false)
+                            }
+                        }
+
+                        else -> {
+                            number()
+                        }
                     }
                 }
                 if (testTargets.isNotEmpty()) {
@@ -160,37 +212,6 @@ public fun LineNumbers(
                                 }
                             }
                         }
-                    }
-                }
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    lineChangeMarkers[lineNumber - 1]?.let { marker ->
-                        val deleted = marker == LineChangeMarker.DELETED
-                        Box(
-                            modifier =
-                                Modifier
-                                    .align(if (deleted) Alignment.BottomStart else Alignment.CenterStart)
-                                    .width(Dimensions.gutterChangeWidth.dp)
-                                    .height(if (deleted) Dimensions.gutterDeletionHeight.dp else rowHeight)
-                                    .background(marker.toGutterColor(LocalIntelliJColors.current)),
-                        )
-                    }
-                    if (showNumbers) {
-                        Text(
-                            text = lineNumber.toString(),
-                            style = grid,
-                            color =
-                                if (isCurrentLine) {
-                                    LocalIntelliJColors.current.lineNumberForegroundActive
-                                } else {
-                                    LocalIntelliJColors.current.lineNumberForeground
-                                },
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            modifier = Modifier.padding(start = Spacing.xs.dp, end = Spacing.sm.dp),
-                        )
                     }
                 }
                 FoldTarget(foldRegion, onToggleFold)

@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -40,6 +41,8 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.SourceLocation
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
@@ -71,6 +74,100 @@ class EditorBreakpointsUiTest {
         EditorDebugInfo(markers.byLine.keys, 2, emptyMap(), false, markers::toggle, breakpoints = markers)
 
     @Test
+    fun hoveringTheNumberPreviewsAndClickingTogglesWithoutMovingCodeOrCaret() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val added = mutableStateOf(false)
+            val source = "var cart = LoadCart();\nvar total = cart.Total;\nAssert.True(total > 0);\nreturn total;"
+            val state = EditorState(content = source, cursor = Cursor(TextPosition(2, 0)))
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(420.dp, 120.dp).testTag("editor")) {
+                        val lines = if (added.value) setOf(3) else emptySet()
+                        val info = EditorDebugInfo(lines, null, emptyMap(), false, markers::toggle)
+                        CodeEditor(state, onContentChange = { error("Unexpected edit") }, debug = info)
+                    }
+                }
+            }
+            val field = onNode(hasSetTextAction()).requestFocus()
+            val bounds = field.fetchSemanticsNode().boundsInRoot
+            val caret = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            val number = onNodeWithText("3")
+            val target = onNodeWithContentDescription("Set breakpoint on line 3")
+            assertEquals(number.fetchSemanticsNode().boundsInRoot, target.fetchSemanticsNode().boundsInRoot)
+            number.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(600)
+            number.assertDoesNotExist()
+            onNodeWithText("Add Breakpoint").assertIsDisplayed()
+            val editor = onNodeWithTag("editor")
+            editor.saveUiArtifacts("breakpoint-hover-dark")
+            runOnIdle { dark.value = false }
+            editor.saveUiArtifacts("breakpoint-hover-light")
+            onNodeWithContentDescription("Set breakpoint on line 4").performMouseInput { moveTo(center) }
+            number.assertIsDisplayed()
+            assertEquals(emptyList(), intents)
+            number.performMouseInput { click() }
+            runOnIdle {
+                assertEquals(DebugIntent.ToggleLineBreakpoint(file, 3), intents.single())
+                added.value = true
+                dark.value = true
+            }
+            field.performMouseInput { moveTo(center) }
+            number.assertDoesNotExist()
+            val marker = onNodeWithContentDescription("Remove breakpoint on line 3")
+            marker.assertIsDisplayed()
+            editor.saveUiArtifacts("breakpoint-added-dark")
+            marker.performMouseInput { click() }
+            runOnIdle {
+                assertEquals(List(2) { DebugIntent.ToggleLineBreakpoint(file, 3) }, intents.toList())
+                added.value = false
+            }
+            field.performMouseInput { moveTo(center) }
+            number.assertIsDisplayed()
+            field.assertIsFocused()
+            assertEquals(bounds, field.fetchSemanticsNode().boundsInRoot)
+            assertEquals(caret, field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }
+
+    @Test
+    fun altClickDisablesAndEnablesAPlainMarkerWithoutRemovingIt() =
+        runComposeUiTest {
+            val enabled = mutableStateOf(true)
+            val bp = BreakpointView(file, 2, true, true, null)
+            setContent {
+                JetaProgTheme {
+                    val controls =
+                        EditorBreakpoints(
+                            file,
+                            mapOf(2 to bp.copy(enabled = enabled.value)),
+                            live = false,
+                            muted = false,
+                            shortcut = null,
+                            dispatch = intents::add,
+                            showAll = {},
+                        )
+                    LineNumbers(3, 1, ScrollState(0), breakpoints = controls, onToggleBreakpoint = controls::toggle)
+                }
+            }
+            for (action in listOf("Remove", "Enable")) {
+                onNodeWithContentDescription("$action breakpoint on line 2").performMultiModalInput {
+                    key { keyDown(Key.AltLeft) }
+                    mouse { click() }
+                    key { keyUp(Key.AltLeft) }
+                }
+                runOnIdle {
+                    enabled.value = !enabled.value
+                    assertEquals(DebugIntent.SetBreakpointEnabled(bp.id, enabled.value), intents.last())
+                }
+            }
+            onNodeWithContentDescription("Remove breakpoint on line 2").performMouseInput { click() }
+            runOnIdle {
+                assertEquals(3, intents.size)
+                assertEquals(DebugIntent.ToggleLineBreakpoint(file, 2), intents.last())
+            }
+        }
+
+    @Test
     fun foldTestExecutionAndBreakpointTargetsCoexist() =
         runComposeUiTest {
             val fold = FoldRegion(2, 4, false, "method")
@@ -91,13 +188,17 @@ class EditorBreakpointsUiTest {
                 }
             }
             onNodeWithContentDescription("Execution line").assertIsDisplayed()
-            onNodeWithContentDescription("Run or debug test").assertIsDisplayed()
+            val test = onNodeWithContentDescription("Run or debug test")
+            test.assertIsDisplayed()
             onNodeWithContentDescription("Disable conditional breakpoint on line 2").performMouseInput { click() }
             runOnIdle {
                 assertTrue(folded.isEmpty())
                 assertEquals(listOf<DebugIntent>(DebugIntent.ToggleLineBreakpoint(file, 2)), intents)
             }
             onNodeWithContentDescription("Collapse method").performMouseInput { click() }
+            test.performMouseInput { click() }
+            onNodeWithText("Run test").assertIsDisplayed()
+            onNodeWithText("Debug test").assertIsDisplayed()
             runOnIdle {
                 assertEquals(listOf(fold), folded)
                 assertEquals(1, intents.size)
