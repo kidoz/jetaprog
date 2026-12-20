@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -47,8 +48,10 @@ internal class ProjectGradle(
         )
 
     fun showPanel() {
-        if (state.value.project == null || tools.activate(showPanel = true) == null) return
+        if (state.value.project == null) return
+        val active = tools.activate(showPanel = true) ?: return
         state.update { it.copy(isVisible = true) }
+        active.panel.dispatch(GradleIntent.LoadTasks)
     }
 
     fun hidePanel() {

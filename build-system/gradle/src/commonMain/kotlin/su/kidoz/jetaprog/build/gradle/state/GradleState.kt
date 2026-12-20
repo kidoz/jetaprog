@@ -30,6 +30,8 @@ public data class GradleState(
     val cancelledTask: String? = null,
     /** Favorite/pinned tasks for quick access. */
     val favoriteTasks: List<String> = listOf(":app:desktop:run", "build", "test", "ktlintCheck", "detekt"),
+    /** A successful discovery can also return an empty task list. */
+    val tasksDiscovered: Boolean = false,
 )
 
 /**
@@ -87,7 +89,10 @@ public sealed interface GradleIntent {
     /** Toggle panel visibility. */
     public data object ToggleVisibility : GradleIntent
 
-    /** Refresh/discover tasks. */
+    /** Load the task picker on first use, reusing a successful discovery. */
+    public data object LoadTasks : GradleIntent
+
+    /** Refresh the task picker even when a previous discovery succeeded. */
     public data object RefreshTasks : GradleIntent
 
     /** Add a task to favorites. */

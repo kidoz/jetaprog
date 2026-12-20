@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -22,6 +23,7 @@ import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.viewmodel.debuggerFeature
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
+import su.kidoz.jetaprog.build.gradle.GradleTask
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
@@ -74,6 +76,7 @@ class BuildDebugLifecycleTest {
                     emit(GradleExecutionEvent.Output(GradleOutput.BuildFinished(true, 0)))
                     finishReports.await()
                 }
+            coEvery { first.discoverTasks(project) } returns Result.success(project)
             coEvery { second.discoverTasks(project) } returns Result.success(project)
             try {
                 gradle.cancel()
@@ -113,10 +116,51 @@ class BuildDebugLifecycleTest {
                 assertNotSame(tools.sync, reopened.sync)
                 assertTrue("verify" in reopened.panel.state.value.favoriteTasks)
                 assertTrue(assertNotNull(reopened.panel.state.value.lastBuildResult).success)
-                assertTrue(gradle.discoverTasks(project).isSuccess)
+                assertTrue(reopened.panel.state.value.tasksDiscovered)
+                coVerify(exactly = 1) { first.discoverTasks(project) }
+                coVerify(exactly = 0) { second.discoverTasks(any()) }
+                reopened.panel.dispatch(GradleIntent.RefreshTasks)
+                coVerify(exactly = 1) { second.discoverTasks(project) }
                 assertEquals(1, approvals)
                 advanceTimeBy(6.minutes)
                 assertSame(reopened, gradle.tools.current.value)
+            } finally {
+                gradle.tools.dispose()
+            }
+        }
+
+    @Test
+    fun modelImportLeavesTasksColdUntilPanelOpensAndReopensShareDiscovery() =
+        runTest {
+            val backend = mockk<GradleExecutionService>(relaxUnitFun = true)
+            val gradle = ProjectGradle(backgroundScope, "/project", files, { true }) { backend }
+            val project = GradleProject("/project")
+            val discovered = project.copy(tasks = listOf(GradleTask(":verify", "verify")))
+            val release = CompletableDeferred<Unit>()
+            coEvery { backend.importModel(any()) } returns Result.failure(IllegalStateException("Import failed"))
+            coEvery { backend.discoverTasks(project) } coAnswers {
+                release.await()
+                Result.success(discovered)
+            }
+            try {
+                gradle.state.value = gradle.state.value.copy(project = project)
+                val tools = assertNotNull(gradle.tools.activate())
+                assertTrue(tools.sync.importModel().isFailure)
+                coVerify(exactly = 0) { backend.discoverTasks(any()) }
+
+                gradle.showPanel()
+                gradle.hidePanel()
+                advanceTimeBy(6.minutes)
+                assertSame(tools, gradle.tools.current.value)
+                gradle.showPanel()
+                tools.panel.dispatch(GradleIntent.RefreshTasks)
+                release.complete(Unit)
+                runCurrent()
+                assertEquals(discovered, gradle.state.value.project)
+                assertTrue(gradle.state.value.tasksDiscovered)
+                gradle.hidePanel()
+                gradle.showPanel()
+                coVerify(exactly = 1) { backend.discoverTasks(any()) }
             } finally {
                 gradle.tools.dispose()
             }

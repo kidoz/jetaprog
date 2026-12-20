@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,35 @@ class GradleExecutionFeedbackTest {
             assertEquals(first, model.state.value.runId)
             model.dispatch(GradleIntent.RunTask(":test"))
             assertNotEquals(first, model.state.value.runId)
+            coVerify(exactly = 0) { service.discoverTasks(any()) }
         }
+
+    @Test
+    fun discoveryRetriesAfterFailureAndResetsForAnotherProject() {
+        var attempts = 0
+        coEvery { service.discoverTasks(any()) } coAnswers {
+            attempts++
+            if (attempts == 1) {
+                Result.failure(IllegalStateException("Missing wrapper"))
+            } else {
+                Result.success(firstArg())
+            }
+        }
+        model.dispatch(GradleIntent.ToggleVisibility)
+        assertFalse(model.state.value.tasksDiscovered)
+        model.dispatch(GradleIntent.ToggleVisibility)
+        model.dispatch(GradleIntent.ToggleVisibility)
+        assertTrue(model.state.value.tasksDiscovered)
+        coVerify(exactly = 2) { service.discoverTasks(match { it.rootPath == "/atlas" }) }
+
+        model.dispatch(GradleIntent.ToggleVisibility)
+        model.dispatch(GradleIntent.Initialize("/other"))
+        assertFalse(model.state.value.tasksDiscovered)
+        coVerify(exactly = 0) { service.discoverTasks(match { it.rootPath == "/other" }) }
+        model.dispatch(GradleIntent.RefreshTasks)
+        assertTrue(model.state.value.tasksDiscovered)
+        coVerify(exactly = 1) { service.discoverTasks(match { it.rootPath == "/other" }) }
+    }
 
     @Test
     fun launchFailureIsReportedAsFailed() {

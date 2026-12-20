@@ -777,7 +777,7 @@ private fun MainScreenContent(
     if (selectedBottomTab == BottomTab.BUILD && gradleState.project != null) {
         DisposableEffect(session.gradle) {
             session.gradle.showPanel()
-            session.requestGradle()
+            session.requestGradleModel()
             onDispose { session.gradle.hidePanel() }
         }
     }

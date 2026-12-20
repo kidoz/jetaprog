@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,9 @@ public class GradleViewModel internal constructor(
             kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main,
         )
 
+    private var discoveryJob: Job? = null
+    internal val isDiscoveringTasks: Boolean get() = discoveryJob?.isActive == true
+
     private var buildJob: Job? = null
     private var buildStartTime: Long = 0
 
@@ -63,23 +67,17 @@ public class GradleViewModel internal constructor(
             is GradleIntent.CancelTask -> cancelTask()
             is GradleIntent.ClearOutput -> clearOutput()
             is GradleIntent.ToggleVisibility -> toggleVisibility()
-            is GradleIntent.RefreshTasks -> refreshTasks()
+            is GradleIntent.LoadTasks -> loadTasks()
+            is GradleIntent.RefreshTasks -> loadTasks(force = true)
             is GradleIntent.AddFavorite -> addFavorite(intent.taskPath)
             is GradleIntent.RemoveFavorite -> removeFavorite(intent.taskPath)
         }
     }
 
-    private suspend fun initialize(projectPath: String) {
-        val project = GradleProject(rootPath = projectPath)
-
-        _state.update { it.copy(project = project) }
-
-        // Discover tasks in background
-        viewModelScope.launch {
-            executionService.discoverTasks(project).onSuccess { updatedProject ->
-                _state.update { it.copy(project = updatedProject) }
-            }
-        }
+    private fun initialize(projectPath: String) {
+        discoveryJob?.cancel()
+        _state.update { it.copy(project = GradleProject(rootPath = projectPath), tasksDiscovered = false) }
+        if (_state.value.isVisible) loadTasks()
     }
 
     /** Claim an idle panel on its owning dispatcher. Never cancel a build started during approval. */
@@ -247,14 +245,20 @@ public class GradleViewModel internal constructor(
 
     private fun toggleVisibility() {
         _state.update { it.copy(isVisible = !it.isVisible) }
+        if (_state.value.isVisible) loadTasks()
     }
 
-    private suspend fun refreshTasks() {
-        val project = _state.value.project ?: return
-
-        executionService.discoverTasks(project).onSuccess { updatedProject ->
-            _state.update { it.copy(project = updatedProject) }
-        }
+    private fun loadTasks(force: Boolean = false) {
+        val current = _state.value
+        val project = current.project ?: return
+        if (isDiscoveringTasks || (!force && current.tasksDiscovered)) return
+        discoveryJob =
+            viewModelScope.launch {
+                executionService.discoverTasks(project).onSuccess { discovered ->
+                    ensureActive()
+                    _state.update { it.copy(project = discovered, tasksDiscovered = true) }
+                }
+            }
     }
 
     private fun addFavorite(taskPath: String) {

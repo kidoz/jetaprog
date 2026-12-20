@@ -231,6 +231,20 @@ checks an unused session, an actual replacement and a subsequent reopen.
 The startup benchmark checks that opening and closing an idle project
 leaves the model uninitialized.
 
+## Gradle task discovery
+
+Opening the first Java, Kotlin or Groovy document in a Gradle workspace
+requests the project model for classpaths and compiler settings. Reloading
+that model also works with the Build panel closed. Neither operation runs
+`gradlew tasks --all`. A command with a known task path can run directly.
+
+The [Build panel](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/gradle/ProjectGradle.kt)
+requests the task list when it opens. Repeated requests share an active
+discovery. A successful list, even an empty one, survives idle unloading
+until the project closes. Reopening retries a failed first discovery.
+The refresh button requests fresh tasks and a model sync. All Gradle
+operations still use the same project trust decision.
+
 ## Java language levels
 
 The [session](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/build/java/SessionJavaLevels.kt)

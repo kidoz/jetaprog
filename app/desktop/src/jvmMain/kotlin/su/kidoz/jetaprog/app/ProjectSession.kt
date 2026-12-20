@@ -143,7 +143,6 @@ import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.JvmGradleExecutionService
 import su.kidoz.jetaprog.build.gradle.importer.GradleClasspathResolver
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
-import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.CompletionStatistics
@@ -926,16 +925,11 @@ public class ProjectSession(
 
     internal fun currentBuild(): GradleState = gradle.state.value
 
-    private val gradleStartup =
-        lazy {
-            sessionScope.launch(start = CoroutineStart.LAZY) {
-                gradleViewModel.dispatch(GradleIntent.RefreshTasks)
-                loadGradleModel()
-            }
-        }
+    private val initialGradleImport =
+        lazy { sessionScope.launch(start = CoroutineStart.LAZY) { loadGradleModel() } }
 
-    internal fun requestGradle() {
-        if (gradle.state.value.project != null && !dotNet.explicitSelection) gradleStartup.value.start()
+    internal fun requestGradleModel() {
+        if (gradle.state.value.project != null && !dotNet.explicitSelection) initialGradleImport.value.start()
     }
 
     /**
@@ -1416,7 +1410,7 @@ public class ProjectSession(
                 languageRegistry.openDocuments.first { documents ->
                     documents.values.any { it == "java" || it == "kotlin" || it == "groovy" }
                 }
-                requestGradle()
+                requestGradleModel()
             }
         }
 
@@ -1829,8 +1823,8 @@ public class ProjectSession(
      * The previous successful model remains active if synchronization fails.
      */
     public fun syncGradleProject() {
-        if (!gradleStartup.isInitialized() && gradle.state.value.project != null) {
-            requestGradle()
+        if (!initialGradleImport.isInitialized() && gradle.state.value.project != null) {
+            requestGradleModel()
         } else {
             sessionScope.launch { loadGradleModel() }
         }

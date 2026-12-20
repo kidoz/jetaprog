@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
+import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.keyDown
@@ -516,14 +517,18 @@ class SessionFeaturesTest {
         }) { session, root ->
             assertEquals(root.path, session.currentBuild().project?.rootPath)
             assertNull(session.gradle.tools.current.value)
-            session.requestGradle()
-            val tools =
-                withTimeout(5000) {
-                    session.gradle.tools.current
-                        .first { it != null }
-                }
-            assertSame(session.gradleViewModel, tools?.panel)
-            assertSame(session.gradleImportCoordinator, tools?.sync)
+            val source = root.resolve("App.kt").apply { writeText("class App") }
+            session.editorViewModel.perform(EditorIntent.OpenFile(source.path))
+            withTimeout(10_000) { session.gradle.syncState.first { it == GradleSyncState.Syncing } }
+            val tools = assertNotNull(session.gradle.tools.current.value)
+            assertSame(session.gradleViewModel, tools.panel)
+            assertSame(session.gradleImportCoordinator, tools.sync)
+            assertFalse(session.currentBuild().isVisible)
+            assertFalse(session.currentBuild().tasksDiscovered)
+            // Synchronization is waiting for trust. Discovery would also be pending if it had started.
+            withContext(Dispatchers.Main) { assertFalse(tools.panel.isDiscoveringTasks) }
+            session.gradle.showPanel()
+            withContext(Dispatchers.Main) { assertTrue(tools.panel.isDiscoveringTasks) }
         }
 
     @Test
