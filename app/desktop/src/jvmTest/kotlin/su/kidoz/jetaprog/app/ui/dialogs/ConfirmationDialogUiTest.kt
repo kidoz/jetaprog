@@ -1,0 +1,279 @@
+package su.kidoz.jetaprog.app.ui.dialogs
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.withKeyDown
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class ConfirmationDialogUiTest {
+    private val title = "Discard unsaved changes?"
+    private val files = (1..36).joinToString("\n") { "/project/src/feature/Editor$it.kt" }
+    private val bar = "Confirmation message scrollbar"
+    private val hint = "PgUp / PgDn"
+    private val actions = mutableListOf<String>()
+
+    private fun ComposeUiTest.open(
+        dark: Boolean,
+        message: () -> String = { files },
+    ) {
+        setContent {
+            JetaProgTheme(darkTheme = dark) {
+                ConfirmationDialog(
+                    title = title,
+                    message = message(),
+                    confirmLabel = "Discard",
+                    onConfirm = { actions += "discard" },
+                    onDismiss = { actions += "cancel" },
+                    onReview = { actions += "review" },
+                    alternateLabel = "Save all",
+                    onAlternate = { actions += "save" },
+                )
+            }
+        }
+        onNodeWithText("Cancel").assertIsFocused()
+    }
+
+    private fun ComposeUiTest.capture(name: String) {
+        onNode(isRoot() and hasAnyDescendant(hasText(title)), useUnmergedTree = true)
+            .saveUiArtifacts("confirmation-$name")
+    }
+
+    private fun ComposeUiTest.press(
+        button: String,
+        key: Key,
+    ) {
+        onNodeWithText(button).assertIsFocused().performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.range() =
+        onNodeWithText(files).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+
+    @Test
+    fun confirmationPagingShowsAScrollbarOnlyInTheMessageGutter() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            capture("start")
+            val text = onNodeWithText(files).fetchSemanticsNode().boundsInWindow
+            val track = onNodeWithContentDescription(bar).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            assertTrue(track.left > text.right)
+            assertEquals(text.top, track.top)
+            assertEquals(text.bottom, track.bottom)
+            assertTrue(track.bottom < onNodeWithText("Cancel").fetchSemanticsNode().boundsInWindow.top)
+            onNodeWithText(hint).assertIsDisplayed()
+            onNodeWithContentDescription("Scroll with Page Up and Page Down").assertIsDisplayed()
+            assertEquals(0f, range().value())
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationPagingMovesInBothDirectionsAndPreservesCancel() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = false)
+            val axis = range()
+            val cancel = onNodeWithText("Cancel")
+            val bounds = cancel.fetchSemanticsNode().boundsInWindow
+            val height = onNodeWithText(files).fetchSemanticsNode().boundsInWindow.height
+            capture("light")
+            press("Cancel", Key.PageDown)
+            assertTrue(axis.value() > height / 2 && axis.value() < height)
+            capture("page")
+            press("Cancel", Key.PageUp)
+            assertEquals(0f, axis.value())
+            press("Cancel", Key.PageUp)
+            assertEquals(0f, axis.value())
+            repeat(8) { press("Cancel", Key.PageDown) }
+            assertEquals(axis.maxValue(), axis.value())
+            assertEquals(bounds, cancel.assertIsFocused().fetchSemanticsNode().boundsInWindow)
+            assertTrue(actions.isEmpty())
+            capture("end")
+            press("Cancel", Key.Enter)
+            assertEquals(listOf("cancel"), actions)
+        }
+
+    @Test
+    fun confirmationPagingPreservesReviewDiscardAndSaveFocus() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            press("Cancel", Key.Tab)
+            press("Review", Key.PageDown)
+            capture("review")
+            val first = range().value()
+            assertTrue(first > 0f)
+            press("Review", Key.Tab)
+            press("Discard", Key.PageDown)
+            assertTrue(range().value() > first)
+            capture("discard")
+            press("Discard", Key.Tab)
+            press("Save all", Key.PageUp)
+            assertEquals(first, range().value())
+            capture("save")
+            assertTrue(actions.isEmpty())
+            press("Save all", Key.Enter)
+            assertEquals(listOf("save"), actions)
+        }
+
+    @Test
+    fun confirmationPagingSharesTheThumbWheelAndKeyboardPosition() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            val axis = range()
+            val scrollbar = onNodeWithContentDescription(bar).assertIsDisplayed()
+            scrollbar.performMouseInput {
+                updatePointerTo(Offset(center.x, center.y / 8))
+                press()
+                moveTo(center)
+                release()
+            }
+            waitForIdle()
+            val dragged = axis.value()
+            assertTrue(dragged > 0f && dragged < axis.maxValue())
+            capture("drag")
+            press("Cancel", Key.PageUp)
+            val paged = axis.value()
+            assertTrue(paged < dragged)
+            val message = onNodeWithText(files)
+            message.performMouseInput { moveTo(center) }
+            waitForIdle()
+            message.performMouseInput { scroll(120f) }
+            waitForIdle()
+            assertTrue(axis.value() > paged, "Wheel over text must advance from $paged, got ${axis.value()}")
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationPagingResetsForNewContentAndHidesForShortMessages() =
+        runDesktopComposeUiTest(480, 340) {
+            val current = mutableStateOf(files)
+            open(dark = false) { current.value }
+            press("Cancel", Key.PageDown)
+            assertTrue(range().value() > 0f)
+            runOnIdle { current.value = "Another project\n$files" }
+            val replacement = onNodeWithText(current.value).assertIsDisplayed()
+            val axis = replacement.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals(0f, axis.value())
+            onNodeWithContentDescription(bar).assertIsDisplayed()
+            capture("changed")
+            runOnIdle { current.value = "Editor.kt contains unsaved changes." }
+            onNodeWithText(current.value).assertIsDisplayed()
+            onNodeWithContentDescription(bar).assertDoesNotExist()
+            onNodeWithText(hint).assertDoesNotExist()
+            onNodeWithText("Home / End").assertDoesNotExist()
+            capture("short")
+            press("Cancel", Key.MoveHome)
+            press("Cancel", Key.MoveEnd)
+            press("Cancel", Key.PageDown)
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationJumpEndAndHomeKeepCancelFocused() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            val axis = range()
+            val cancel = onNodeWithText("Cancel")
+            val bounds = cancel.fetchSemanticsNode().boundsInWindow
+            press("Cancel", Key.MoveEnd)
+            capture("jump-end")
+            assertTrue(axis.maxValue() > 0f)
+            assertEquals(axis.maxValue(), axis.value())
+            press("Cancel", Key.MoveEnd)
+            assertEquals(axis.maxValue(), axis.value())
+            press("Cancel", Key.PageUp)
+            assertTrue(axis.value() > 0f && axis.value() < axis.maxValue())
+            capture("jump-page")
+            press("Cancel", Key.MoveHome)
+            assertEquals(0f, axis.value())
+            press("Cancel", Key.MoveHome)
+            assertEquals(0f, axis.value())
+            capture("jump-home")
+            assertEquals(bounds, cancel.assertIsFocused().fetchSemanticsNode().boundsInWindow)
+            assertTrue(actions.isEmpty())
+            press("Cancel", Key.Enter)
+            assertEquals(listOf("cancel"), actions)
+        }
+
+    @Test
+    fun confirmationJumpHomeFromDiscardLeavesActionsUntouched() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = false)
+            press("Cancel", Key.Tab)
+            press("Review", Key.PageDown)
+            val axis = range()
+            assertTrue(axis.value() > 0f)
+            press("Review", Key.Tab)
+            press("Discard", Key.MoveHome)
+            capture("jump-discard")
+            assertEquals(0f, axis.value())
+            press("Discard", Key.MoveEnd)
+            assertEquals(axis.maxValue(), axis.value())
+            capture("jump-last")
+            press("Discard", Key.Tab)
+            press("Save all", Key.MoveHome)
+            assertEquals(0f, axis.value())
+            assertTrue(actions.isEmpty())
+            press("Save all", Key.Enter)
+            assertEquals(listOf("save"), actions)
+        }
+
+    @Test
+    fun confirmationJumpHintsFitBesideTheTitleInANarrowDialog() =
+        runDesktopComposeUiTest(360, 340) {
+            open(dark = true)
+            capture("jump-narrow")
+            val heading = onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val paging = onNodeWithText(hint).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val jump = onNodeWithText("Home / End").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            assertTrue(jump.left > heading.right && paging.left > heading.right)
+            assertTrue(jump.top >= paging.bottom)
+            assertTrue(jump.bottom < onNodeWithText(files).fetchSemanticsNode().boundsInWindow.top)
+            onNodeWithContentDescription("Home scrolls to the top. End scrolls to the bottom.").assertIsDisplayed()
+            press("Cancel", Key.MoveEnd)
+            assertEquals(range().maxValue(), range().value())
+            onNodeWithText("Cancel").assertIsFocused()
+            capture("jump-narrow-end")
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationPagingIgnoresModifiedNavigationKeys() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            press("Cancel", Key.PageDown)
+            val initial = range().value()
+            assertTrue(initial > 0f)
+            for (modifier in listOf(Key.CtrlLeft, Key.ShiftLeft, Key.AltLeft, Key.MetaLeft)) {
+                for (key in listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd)) {
+                    onNodeWithText("Cancel").performKeyInput {
+                        withKeyDown(modifier) { pressKey(key) }
+                    }
+                    waitForIdle()
+                    assertEquals(initial, range().value(), "Unexpected scroll for $modifier + $key")
+                }
+            }
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+}
