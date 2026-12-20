@@ -12,13 +12,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -54,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -64,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -293,7 +302,23 @@ internal fun DiskComparison(
             false
         }
 
-    var copyStatus by remember(local, disk) { mutableStateOf("Copy local text") }
+    var copyStatus by remember(filePath, local, disk) { mutableStateOf<LocalCopyStatus?>(null) }
+    var copyJob by remember { mutableStateOf<Job?>(null) }
+
+    fun copyLocal() {
+        copyJob?.cancel()
+        copyJob =
+            scope.launch {
+                if (copyText(local)) {
+                    copyStatus = LocalCopyStatus.COPIED
+                    delay(COPY_CONFIRMATION_MS)
+                    copyStatus = null
+                } else {
+                    copyStatus = LocalCopyStatus.BUSY
+                }
+            }
+    }
+
     IntelliJDialog(
         onDismissRequest = keep,
         minWidth = Dimensions.dialogMinWidth.dp,
@@ -485,19 +510,7 @@ internal fun DiskComparison(
                 },
                 color = colors.textSecondary,
             )
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                IntelliJButton(
-                    copyStatus,
-                    {
-                        scope.launch {
-                            copyStatus = if (copyText(local)) "Copied" else "Retry copy"
-                        }
-                    },
-                )
+            ComparisonActions(copyStatus, ::copyLocal) {
                 IntelliJButton("Reload…", reload)
                 if (saveCopy == null) {
                     IntelliJButton("Keep editing", keep, Modifier.focusRequester(safe), style = ButtonStyle.PRIMARY)
@@ -511,6 +524,82 @@ internal fun DiskComparison(
                 }
             }
         }
+    }
+}
+
+private const val COPY_CONFIRMATION_MS = 2000L
+
+private enum class LocalCopyStatus(
+    val description: String,
+) {
+    BUSY("Clipboard busy. Local text was not copied."),
+    COPIED("Local text copied"),
+}
+
+@Composable
+private fun ComparisonActions(
+    status: LocalCopyStatus?,
+    onCopy: () -> Unit,
+    actions: @Composable () -> Unit,
+) {
+    val copyFocus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val spacing = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = spacing,
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        status?.let { LocalCopyNotice(it, focused) }
+        // Wrap the notice separately so the actions keep their order and spacing.
+        FlowRow(horizontalArrangement = spacing, verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            IntelliJButton(
+                "Copy local text",
+                {
+                    copyFocus.requestFocus()
+                    onCopy()
+                },
+                Modifier
+                    .focusRequester(copyFocus)
+                    .onFocusChanged { focused = it.isFocused }
+                    .semantics { if (status != null) stateDescription = status.description },
+            )
+            actions()
+        }
+    }
+}
+
+@Composable
+private fun LocalCopyNotice(
+    status: LocalCopyStatus,
+    focused: Boolean,
+) {
+    val colors = LocalIntelliJColors.current
+    val busy = status == LocalCopyStatus.BUSY
+    val message =
+        when {
+            !busy -> "Copied"
+            focused -> "Clipboard busy. Press Enter to retry."
+            else -> "Clipboard busy. Choose Copy local text to retry."
+        }
+    Row(
+        Modifier
+            .background(
+                if (busy) colors.warningMuted else colors.successMuted,
+                RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
+            ).padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Icon(
+            if (busy) Icons.Filled.Warning else Icons.Filled.Check,
+            null,
+            Modifier.size(Dimensions.iconMd.dp),
+            tint = if (busy) colors.warning else colors.success,
+        )
+        Text(message, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

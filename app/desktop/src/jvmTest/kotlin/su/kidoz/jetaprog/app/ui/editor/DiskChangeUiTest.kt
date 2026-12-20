@@ -9,11 +9,13 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.asAwtTransferable
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -22,8 +24,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -59,6 +64,7 @@ class DiskChangeUiTest {
         )
     private val copied = mutableListOf<String>()
     private val requests = mutableListOf<EditorIntent.ReloadComparedFile>()
+    private var clipboardBusy = false
     private val board =
         object : Clipboard {
             @Deprecated("Use awtClipboard")
@@ -67,6 +73,7 @@ class DiskChangeUiTest {
             override suspend fun getClipEntry(): ClipEntry? = null
 
             override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                check(!clipboardBusy)
                 copied += checkNotNull(clipEntry?.asAwtTransferable).getTransferData(DataFlavor.stringFlavor) as String
             }
         }
@@ -192,5 +199,195 @@ class DiskChangeUiTest {
             onNodeWithText("Copy local text").performClick()
             onNodeWithText("Copied").assertIsDisplayed()
             assertEquals(listOf(raw), copied)
+        }
+
+    private fun ComposeUiTest.captureCopy(name: String) {
+        onNode(isRoot() and hasAnyDescendant(hasText("On disk")), useUnmergedTree = true)
+            .saveUiArtifacts("local-copy-$name")
+    }
+
+    private val retry = "Clipboard busy. Press Enter to retry."
+    private val chooseCopy = "Clipboard busy. Choose Copy local text to retry."
+
+    @Test
+    fun localCopyRecoversTheDraftWithoutReloadingOrMovingTheButtons() =
+        runComposeUiTest {
+            open(dark = true)
+            val button = onNodeWithText("Copy local text")
+            val reload = onNodeWithText("Reload…")
+            val buttonBounds = button.fetchSemanticsNode().boundsInWindow
+            val reloadBounds = reload.fetchSemanticsNode().boundsInWindow
+            captureCopy("ready")
+            clipboardBusy = true
+            button.performMouseInput { click() }
+            captureCopy("busy")
+            onNodeWithText(retry).assertIsDisplayed()
+            button.assertIsFocused()
+            assertEquals(buttonBounds, button.fetchSemanticsNode().boundsInWindow)
+            assertEquals(reloadBounds, reload.fetchSemanticsNode().boundsInWindow)
+            mainClock.advanceTimeBy(5000)
+            onNodeWithText(retry).assertIsDisplayed()
+            button.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText(retry).assertIsDisplayed()
+            assertEquals(emptyList(), copied)
+            assertEquals(emptyList(), requests)
+            clipboardBusy = false
+            button.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Copied").assertIsDisplayed()
+            onNodeWithText(retry).assertDoesNotExist()
+            assertEquals(listOf(local + suffix), copied)
+            assertEquals(buttonBounds, button.assertIsFocused().fetchSemanticsNode().boundsInWindow)
+            assertEquals(reloadBounds, reload.fetchSemanticsNode().boundsInWindow)
+            captureCopy("success")
+            mainClock.advanceTimeBy(2500)
+            onNodeWithText("Copied").assertDoesNotExist()
+            button.assertIsFocused()
+            onNodeWithText("Keep editing").performClick()
+            val field = onNode(hasSetTextAction()).assertIsFocused()
+            assertEquals(TextRange(7), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            assertEquals(local + suffix, displayedEditorText().text)
+            assertEquals(emptyList(), requests)
+        }
+
+    @Test
+    fun localCopyChangesTheHintWhenReloadHasFocus() =
+        runComposeUiTest {
+            open(dark = false)
+            clipboardBusy = true
+            val button = onNodeWithText("Copy local text")
+            button.performClick()
+            captureCopy("light")
+            onNodeWithText(retry).assertIsDisplayed()
+            button.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+            val reload = onNodeWithText("Reload…").assertIsFocused()
+            onNodeWithText(retry).assertDoesNotExist()
+            onNodeWithText(chooseCopy).assertIsDisplayed()
+            captureCopy("away")
+            reload.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+            onNodeWithText(chooseCopy).assertDoesNotExist()
+            onNodeWithText(retry).assertIsDisplayed()
+            clipboardBusy = false
+            button.assertIsFocused().performKeyInput { pressKey(Key.Spacebar) }
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(local + suffix), copied)
+            assertEquals(emptyList(), requests)
+            captureCopy("light-ok")
+        }
+
+    @Test
+    fun localCopyKeepsSaveDraftAvailableInANarrowDialog() =
+        runDesktopComposeUiTest(480, 640) {
+            var saves = 0
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        DiskComparison(
+                            "Editor.kt",
+                            local + suffix,
+                            disk + suffix,
+                            draft = true,
+                            reload = { error("Unexpected reload") },
+                            keep = { error("Unexpected dismissal") },
+                            saveCopy = { saves++ },
+                        )
+                    }
+                }
+            }
+            onNodeWithText("Back").assertIsFocused()
+            captureCopy("narrow-ready")
+            clipboardBusy = true
+            onNodeWithText("Copy local text").performClick()
+            captureCopy("narrow")
+            onNodeWithText(retry).assertIsDisplayed()
+            onNodeWithText("Copy local text").assertIsFocused()
+            onNodeWithText("Reload…").assertIsDisplayed()
+            onNodeWithText("Back").assertIsDisplayed()
+            onNodeWithText("Save draft as…").assertIsDisplayed().performClick()
+            waitForIdle()
+            assertEquals(1, saves)
+            assertEquals(emptyList(), copied)
+        }
+
+    @Test
+    fun localCopyDoesNotBypassReloadConfirmationAfterFailure() =
+        runComposeUiTest {
+            open(dark = false)
+            clipboardBusy = true
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText(retry).assertIsDisplayed()
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText("Cancel").assertIsFocused()
+            onNode(isRoot() and hasAnyDescendant(hasText("Reload from disk?")), useUnmergedTree = true)
+                .saveUiArtifacts("local-copy-confirm")
+            onNodeWithText("Cancel").performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Keep editing").assertIsFocused()
+            onNodeWithText(local, useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Copied").assertDoesNotExist()
+            captureCopy("cancel")
+            onNodeWithText("Keep editing").performClick()
+            assertEquals(local + suffix, displayedEditorText().text)
+            assertEquals(emptyList(), copied)
+            assertEquals(emptyList(), requests)
+        }
+
+    @Test
+    fun localCopyDropsOldFeedbackWhenTheComparisonChanges() =
+        runComposeUiTest {
+            open(dark = true)
+            clipboardBusy = true
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText(retry).assertIsDisplayed()
+            change("another revision")
+            onNodeWithText("another revision", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Clipboard busy", substring = true).assertDoesNotExist()
+            onNodeWithText("Keep editing").assertIsFocused()
+            captureCopy("revision")
+            clipboardBusy = false
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText("Copied").assertIsDisplayed()
+            change("third revision")
+            onNodeWithText("third revision", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Copied").assertDoesNotExist()
+            onNodeWithText("Keep editing").assertIsFocused()
+            assertEquals(listOf(local + suffix), copied)
+            assertEquals(emptyList(), requests)
+        }
+
+    @Test
+    fun localCopyRetriesRawTextAndRestartsTheSuccessTimeout() =
+        runDesktopComposeUiTest(600, 640) {
+            val raw = "\tval item = 1  \r\n\rnext()\n"
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        DiskComparison("Retry.kt", raw, "next()", false, {}, {})
+                    }
+                }
+            }
+            onNodeWithText("Show whitespace").performClick()
+            onNodeWithText("→val·item·=·1··").assertIsDisplayed()
+            clipboardBusy = true
+            val button = onNodeWithText("Copy local text")
+            button.performMouseInput { click() }
+            val notice = onNodeWithText(retry).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(LiveRegionMode.Polite, notice.config[SemanticsProperties.LiveRegion])
+            val failed = button.assertIsFocused().fetchSemanticsNode().config
+            assertEquals("Clipboard busy. Local text was not copied.", failed[SemanticsProperties.StateDescription])
+            captureCopy("raw")
+            clipboardBusy = false
+            button.performMouseInput { click() }
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(raw), copied)
+            assertEquals("Local text copied", button.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            mainClock.advanceTimeBy(1300)
+            button.performKeyInput { pressKey(Key.NumPadEnter) }
+            waitForIdle()
+            mainClock.advanceTimeBy(1100)
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(raw, raw), copied)
+            captureCopy("raw-ok")
+            mainClock.advanceTimeBy(1200)
+            onNodeWithText("Copied").assertDoesNotExist()
+            onNodeWithText("→val·item·=·1··").assertIsDisplayed()
         }
 }
