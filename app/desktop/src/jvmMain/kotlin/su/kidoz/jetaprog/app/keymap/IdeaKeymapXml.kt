@@ -107,13 +107,14 @@ internal object IdeaKeymapXml {
         name: String,
         base: KeymapPreset,
         keys: Map<String, List<KeyboardShortcut>>,
+        selectionOnly: Boolean,
         warn: (String) -> Unit,
     ): ByteArray {
         val mac = DefaultKeymap.isMac
         val mapped = keys.filterKeys { it in ideaActions.values }
         if (keys.size > mapped.size) warn("Skipped JetaProg-only overrides (${keys.size - mapped.size}).")
-        val actual = ResolvedKeymap(base, mapped, mac)
-        val defaults = ResolvedKeymap(KeymapPreset.INTELLIJ, emptyMap(), mac)
+        require(!selectionOnly || mapped.isNotEmpty()) { "No selected actions support IntelliJ IDEA XML." }
+        val entries = if (selectionOnly) mapped else layoutOverrides(base, mapped, mac)
         val output = StringWriter()
         val writer = XMLOutputFactory.newDefaultFactory().createXMLStreamWriter(output)
         with(writer) {
@@ -122,8 +123,7 @@ internal object IdeaKeymapXml {
             writeAttribute("name", name)
             writeAttribute("parent", if (mac) MAC else DEFAULT)
             for ((id, action) in ideaActions) {
-                val bindings = actual.keys(action)
-                if (action !in mapped && bindings == defaults.keys(action)) continue
+                val bindings = entries[action] ?: continue
                 writeCharacters("\n  ")
                 writeStartElement("action")
                 writeAttribute("id", id)
@@ -136,6 +136,19 @@ internal object IdeaKeymapXml {
             close()
         }
         return output.toString().encodeToByteArray()
+    }
+
+    // Only full presets need to translate their base layout and any displaced defaults.
+    private fun layoutOverrides(
+        base: KeymapPreset,
+        mapped: Map<String, List<KeyboardShortcut>>,
+        mac: Boolean,
+    ): Map<String, List<KeyboardShortcut>> {
+        val actual = ResolvedKeymap(base, mapped, mac)
+        val defaults = ResolvedKeymap(KeymapPreset.INTELLIJ, emptyMap(), mac)
+        return ideaActions.values
+            .filter { it in mapped || actual.keys(it) != defaults.keys(it) }
+            .associateWith(actual::keys)
     }
 
     private fun XMLStreamWriter.writeShortcut(binding: KeyboardShortcut) {

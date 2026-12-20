@@ -25,12 +25,13 @@ internal data class KeymapFile(
     fun write(
         destination: Path,
         replace: Boolean = false,
+        selectionOnly: Boolean = false,
         warn: (String) -> Unit = {},
     ) {
         val keys = validate()
         val data =
             if (destination.isXml()) {
-                IdeaKeymapXml.encode(name, profile.base, keys, warn)
+                IdeaKeymapXml.encode(name, profile.base, keys, selectionOnly, warn)
             } else {
                 format.encodeToString(this).encodeToByteArray()
             }
@@ -69,6 +70,17 @@ internal data class KeymapFile(
     }
 
     companion object {
+        /** Store exactly the displayed bindings, including inherited keys and explicit removals. */
+        fun fromSelection(
+            name: String,
+            source: ResolvedKeymap,
+            actions: List<String>,
+        ): KeymapFile {
+            require(actions.isNotEmpty()) { "Select at least one action." }
+            val overrides = actions.associateWith { action -> source.keys(action).map { it.toSpec() } }
+            return KeymapFile("$name selection", KeymapProfile(source.preset, overrides))
+        }
+
         fun read(
             path: Path,
             warn: (String) -> Unit = {},

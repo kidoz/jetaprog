@@ -46,6 +46,65 @@ class KeymapFilesTest {
         }
 
     @Test
+    fun selectionRoundTripsOnlyTheDisplayedKeysWithoutAddingBaseDifferencesOrDisplacedDefaults() =
+        withFile { path ->
+            val continuation = sequence.copy(second = KeyboardShortcut(Key.X))
+            val custom = listOf(KeyboardShortcut(Key.F2).toSpec(), continuation.toSpec())
+            val source =
+                user
+                    // Go to File already owns sequence, so the comparison hides this blocked alternative.
+                    .withShortcuts(EditorActions.FIND, custom + sequence.toSpec())
+                    .unassign(EditorActions.REPLACE)
+                    .resolveBindings()
+            assertEquals(action, source.owner(sequence))
+            val included = listOf(EditorActions.FIND, EditorActions.REPLACE, RunActions.DEBUG, ToolWindowActions.AGENT)
+            val file = KeymapFile.fromSelection("Travel", source, included)
+            file.write(path, selectionOnly = true)
+            val json = KeymapFile.read(path)
+            assertEquals("Travel selection", json.name)
+            assertEquals(KeymapPreset.VS_CODE, json.profile.base)
+            assertEquals(included.toSet(), json.profile.shortcuts.keys)
+            assertEquals(custom, json.profile.shortcuts[EditorActions.FIND])
+            assertEquals(emptyList(), json.profile.shortcuts[EditorActions.REPLACE])
+            assertEquals(listOf(KeyboardShortcut(Key.F5).toSpec()), json.profile.shortcuts[RunActions.DEBUG])
+
+            val xml = path.resolveSibling("selected.xml")
+            val warnings = mutableListOf<String>()
+            file.write(xml, selectionOnly = true, warn = warnings::add)
+            assertTrue(warnings.single().contains("JetaProg-only"))
+            val imported = KeymapFile.read(xml) { error(it) }
+            assertEquals(KeymapPreset.INTELLIJ, imported.profile.base)
+            assertEquals(json.profile.shortcuts - ToolWindowActions.AGENT, imported.profile.shortcuts)
+        }
+
+    @Test
+    fun selectionRejectsEmptyExportsAndPreservesAnExistingFileIfNoActionsMapToXml() =
+        withFile { path ->
+            val source = user.resolveBindings()
+            assertFailsWith<IllegalArgumentException> { KeymapFile.fromSelection("Work", source, emptyList()) }
+            val file = KeymapFile.fromSelection("Work", source, listOf(ToolWindowActions.AGENT))
+            val xml = path.resolveSibling("old.xml")
+            Files.writeString(xml, "untouched")
+            assertFailsWith<IllegalArgumentException> { file.write(xml, replace = true, selectionOnly = true) }
+            assertEquals("untouched", Files.readString(xml))
+        }
+
+    @Test
+    fun allBuiltInBindingsCanBeExportedAsExplicitSelections() =
+        withFile { path ->
+            val xml = path.resolveSibling("actions.xml")
+            for (base in KeymapPreset.entries) {
+                val source = KeymapSettings(preset = base).resolveBindings()
+                val file = KeymapFile.fromSelection(base.label, source, ACTION_DISPLAY_NAMES.keys.toList())
+                file.write(path, replace = true, selectionOnly = true)
+                assertEquals(file, KeymapFile.read(path))
+                file.write(xml, replace = true, selectionOnly = true)
+                val mapped = file.profile.shortcuts.filterKeys { it in ideaActions.values }
+                assertEquals(mapped, KeymapFile.read(xml).profile.shortcuts)
+            }
+        }
+
+    @Test
     fun existingFilesRequireAnExplicitReplacement() =
         withFile { path ->
             Files.writeString(path, "old")

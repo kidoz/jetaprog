@@ -86,6 +86,27 @@ for the batch. This keeps shared overrides and the parent preset intact.
 The new preset appears in the destination column. To activate it, return
 to **Keymap** and select it from the preset list.
 
+### Export selected differences
+
+1. In **Compare…**, check the actions to share. The header checkbox selects
+   all differences matching the current filter. Selections hidden by a later
+   search are included too.
+2. Choose **Export…**. Under **Export from**, choose the left or right preset.
+   The preview shows each selected action's shortcuts in both file formats.
+   **Unassigned** clears inherited shortcuts for that action. **Skipped** means
+   the action will be omitted from XML.
+3. Choose **Export JSON…** to keep the source's built-in base or **Export XML…**
+   to use the platform's IntelliJ IDEA base. XML is unavailable if none of the
+   selected actions have an IntelliJ equivalent.
+
+The file contains only the selected overrides, including alternatives and
+two-step shortcuts. Import it as a new preset or [merge selected actions](#merge-shortcuts-from-a-file)
+into an existing one. To copy between two presets already in JetaProg, use
+**Copy left** or **Copy right**.
+
+Export writes the file immediately and leaves pending settings unchanged.
+**Back to Compare** returns to the same selection and search.
+
 ## Reset all shortcuts
 
 Choose **Reset All Shortcuts…** beside the preset selector to compare the

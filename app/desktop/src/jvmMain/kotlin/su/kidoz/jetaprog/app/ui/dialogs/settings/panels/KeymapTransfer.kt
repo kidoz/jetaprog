@@ -20,6 +20,7 @@ import java.nio.file.Path
 internal class KeymapTransfer(
     private val scope: CoroutineScope,
     private val file: KeymapFile,
+    private val selectionOnly: Boolean = false,
 ) {
     var busy by mutableStateOf(false)
         private set
@@ -53,7 +54,7 @@ internal class KeymapTransfer(
     ) {
         transfer(path) { notices ->
             withContext(Dispatchers.IO) {
-                file.write(path, replace = overwrite, warn = notices::add)
+                file.write(path, replace = overwrite, selectionOnly = selectionOnly, warn = notices::add)
             }
             exported = (listOf("Exported ${path.fileName}") + notices).joinToString(" · ")
         }

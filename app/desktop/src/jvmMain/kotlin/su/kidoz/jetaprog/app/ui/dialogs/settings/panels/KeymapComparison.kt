@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +62,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.settings.model.KeymapPreset
 import su.kidoz.jetaprog.settings.model.KeymapSettings
+import java.nio.file.Path
 
 /** Stable selection across edits. Undoing a new copy restores its original column. */
 private data class ComparisonSelection(
@@ -89,6 +91,7 @@ internal fun KeymapComparison(
     onIntent: (SettingsIntent) -> Unit,
     onBack: () -> Unit,
     onHistoryBlocked: (Boolean) -> Unit,
+    chooseFile: (String?) -> Path? = ::chooseKeymapFile,
 ) {
     val options =
         remember(settings.profiles.keys, parent) {
@@ -120,6 +123,7 @@ internal fun KeymapComparison(
     val right = remember(rightSettings) { rightSettings.resolveBindings() }
     var request by remember(settings, first, second) { mutableStateOf<CopyRequest?>(null) }
     var selected by remember(settings, first, second) { mutableStateOf(emptySet<String>()) }
+    var exporting by remember(settings, first, second) { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var onlyDifferences by remember { mutableStateOf(true) }
     val differences = remember(left, right) { ACTION_DISPLAY_NAMES.keys.filter { left.keys(it) != right.keys(it) } }
@@ -135,11 +139,26 @@ internal fun KeymapComparison(
     var copied by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(query, onlyDifferences, first, second) { list.scrollToItem(0) }
-    request?.let { copy ->
+    val checked = differences.filter { it in selected }
+    if (request != null || exporting) {
         DisposableEffect(Unit) {
             onHistoryBlocked(true)
             onDispose { onHistoryBlocked(false) }
         }
+    }
+    if (exporting) {
+        KeymapSelectionExport(
+            actions = checked,
+            left = left,
+            right = right,
+            leftLabel = first.label(parent),
+            rightLabel = second.label(parent),
+            chooseFile = chooseFile,
+            onBack = { exporting = false },
+        )
+        return
+    }
+    request?.let { copy ->
         val source = if (copy.toRight) first else second
         val target = if (copy.toRight) second else first
         KeymapCopy(
@@ -241,13 +260,19 @@ internal fun KeymapComparison(
                 fontSize = 12.sp,
             )
         } else {
-            val hidden = selected.count { it !in actions }
-            val summary = if (hidden == 0) "${selected.size} selected" else "${selected.size} selected · $hidden hidden"
-            Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
-                Text(summary, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
+            FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
+                Text(
+                    selected.selectionSummary(actions),
+                    Modifier.align(Alignment.CenterVertically),
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                )
                 IntelliJButton("Clear", { selected = emptySet() })
-                IntelliJButton("Copy left", { request = CopyRequest(differences.filter { it in selected }, false) })
-                IntelliJButton("Copy right", { request = CopyRequest(differences.filter { it in selected }, true) })
+                Row(horizontalArrangement = gap) {
+                    IntelliJButton("Copy left", { request = CopyRequest(checked, false) })
+                    IntelliJButton("Copy right", { request = CopyRequest(checked, true) })
+                    IntelliJButton("Export…", { exporting = true })
+                }
             }
         }
         if (actions.isEmpty()) {
