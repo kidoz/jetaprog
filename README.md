@@ -318,8 +318,13 @@ adapter determines which members appear. For example, netcoredbg can show a
 
 Open **Expression history** in the input field or press **Alt+Down**
 (**⌥↓** on macOS). Type in **Search history** to match any part of an
-expression, ignoring case. Matches are highlighted in the list and the full
-preview. Long rows show the first match with nearby code, and the preview
+expression. Search ignores case by default. Click **Aa** (Match case) or
+press **Alt+C** (**⌘⌥C** on macOS) to distinguish `data.Count` from
+`data.count`. This setting applies to pinned and recent expressions, highlights,
+and match navigation. It resets when you reopen history.
+
+Matches are highlighted in the list and the full preview.
+Long rows show the first match with nearby code, and the preview
 scrolls to that match when needed. Use the arrow keys and
 **Enter** or click a match to edit the original expression. Recalling it does not
 run it. Press **Escape** to keep your draft. Each time you open history,

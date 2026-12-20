@@ -313,6 +313,81 @@ class DebuggerPanelUiTest {
             assertEquals(DebugIntent.OpenQuickEvaluate("data.Next + 1"), commands.single())
         }
 
+    private fun SemanticsNodeInteraction.historyHighlights(): List<String> {
+        val text = fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        return text.spanStyles.map { text.text.substring(it.start, it.end) }
+    }
+
+    @Test
+    fun historyMatchCaseUpdatesPinsAndRecentRowsAndKeepsTheMatchingPreview() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val mixed = "data.Count + data.count + other.Count"
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft", result = "42"),
+                        dispatch = { error("Unexpected command $it") },
+                        watchedExpressions = emptySet(),
+                        history = listOf("other.COUNT", mixed),
+                        pins = listOf("data.count", "input.Count"),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val button = onNodeWithContentDescription("Expression history")
+            val search = onNodeWithContentDescription("Search history")
+            val case = onNodeWithContentDescription("Match case")
+            val preview = onNodeWithContentDescription("Expression preview")
+            val popup = onNode(isRoot() and hasAnyDescendant(hasText("input.Count")))
+            val row = onNodeWithText(mixed)
+            val exact = listOf(".Count", ".Count")
+            button.performClick()
+            case.assertIsOff()
+            search.performTextReplacement(".Count")
+            onNodeWithText("data.count").assertIsSelected()
+            search.performKeyInput { pressKey(Key.F1) }
+            case.performClick().assertIsOn()
+            preview.assertDoesNotExist()
+            search.assertIsFocused().assertTextEquals(".Count")
+            onNodeWithText("data.count").assertDoesNotExist()
+            onNodeWithText("other.COUNT").assertDoesNotExist()
+            onNodeWithText("input.Count").assertIsSelected()
+            assertEquals(exact, row.historyHighlights())
+            search.performKeyInput { pressKey(Key.DirectionDown) }
+            search.performKeyInput { pressKey(Key.F1) }
+            assertEquals(exact, preview.historyHighlights())
+            search.performKeyInput { pressKey(Key.F3) }
+            onNodeWithText("2 of 2").assertIsDisplayed()
+            popup.saveUiArtifacts("history-case-dark")
+            search.performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    if (DefaultKeymap.isMac) withKeyDown(Key.MetaLeft) { pressKey(Key.C) } else pressKey(Key.C)
+                }
+            }
+            case.assertIsOff()
+            search.assertIsFocused().assertTextEquals(".Count")
+            onNodeWithText("1 of 3").assertIsDisplayed()
+            assertEquals(listOf(".Count", ".count", ".Count"), preview.historyHighlights())
+            onNodeWithText("other.COUNT").assertIsDisplayed()
+            case.performClick().assertIsOn()
+            onNodeWithText("1 of 2").assertIsDisplayed()
+            dark.value = false
+            popup.saveUiArtifacts("history-case-light")
+            search.performTextReplacement(".cOuNt")
+            onNodeWithText("No matching expressions").assertIsDisplayed()
+            search.performKeyInput { pressKey(Key.Enter) }
+            case.performClick().assertIsOff()
+            onNodeWithText("data.count").assertIsSelected()
+            case.performClick().assertIsOn()
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
+            onNodeWithText("42").assertIsDisplayed()
+            button.performClick()
+            case.assertIsOff()
+            search.assertIsFocused().performTextReplacement(".cOuNt")
+            onNodeWithText("data.count").assertIsSelected()
+        }
+
     @Test
     fun historyHighlightsLiteralMatchesInRowsAndPreviewsAndRecallsTheOriginalExpression() =
         runComposeUiTest {
@@ -332,11 +407,6 @@ class DebuggerPanelUiTest {
                 }
             }
 
-            fun SemanticsNodeInteraction.matches(): List<String> {
-                val text = fetchSemanticsNode().config[SemanticsProperties.Text].single()
-                return text.spanStyles.map { text.text.substring(it.start, it.end) }
-            }
-
             val search = onNodeWithContentDescription("Search history")
             val preview = onNodeWithContentDescription("Expression preview")
             val popup = onNode(isRoot() and hasAnyDescendant(hasText(pinned)))
@@ -344,20 +414,20 @@ class DebuggerPanelUiTest {
             val row = onNodeWithText(recent)
             val hits = listOf("[0].Name", "[0].NAME")
             onNodeWithContentDescription("Expression history").performClick()
-            assertTrue(pin.matches().isEmpty())
+            assertTrue(pin.historyHighlights().isEmpty())
             search.performTextReplacement("[0].nAmE")
-            assertEquals(hits, pin.matches())
+            assertEquals(hits, pin.historyHighlights())
             search.performTextReplacement("[0].NAME")
             onNodeWithContentDescription("Preview $pinned").assertDoesNotExist()
-            assertEquals(listOf("[0].name"), row.matches())
+            assertEquals(listOf("[0].name"), row.historyHighlights())
             search.performKeyInput { pressKey(Key.F1) }
-            assertEquals(hits, preview.matches())
+            assertEquals(hits, preview.historyHighlights())
             popup.saveUiArtifacts("history-highlight-dark")
             search.performKeyInput { pressKey(Key.DirectionDown) }
             row.assertIsSelected()
             search.performKeyInput { pressKey(Key.F1) }
             preview.assertTextEquals(recent)
-            assertEquals(listOf("[0].name"), preview.matches())
+            assertEquals(listOf("[0].name"), preview.historyHighlights())
             val range = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             assertTrue(range.value() > 0f)
             dark.value = false
@@ -369,9 +439,9 @@ class DebuggerPanelUiTest {
             preview.assertIsDisplayed()
             assertEquals(range.maxValue(), range.value())
             search.performTextReplacement("items")
-            assertEquals(listOf("items", "items"), pin.matches())
+            assertEquals(listOf("items", "items"), pin.historyHighlights())
             search.performTextReplacement("")
-            assertTrue(pin.matches().isEmpty())
+            assertTrue(pin.historyHighlights().isEmpty())
             search.performTextReplacement("[0].name")
             row.performClick()
             onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals(recent)
@@ -570,6 +640,13 @@ class DebuggerPanelUiTest {
             search.performKeyInput { pressKey(Key.F1) }
             preview.assertDoesNotExist()
             search.assertIsFocused().assertTextEquals("Children")
+            search.performTextReplacement(".Name")
+            search.performKeyInput { pressKey(Key.F1) }
+            assertTrue(offset() > 0f)
+            search.performKeyInput { pressKey(Key.PageUp) }
+            onNodeWithContentDescription("Match case").performClick()
+            val range = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals(range.maxValue(), offset())
         }
 
     @OptIn(ExperimentalComposeUiApi::class)
