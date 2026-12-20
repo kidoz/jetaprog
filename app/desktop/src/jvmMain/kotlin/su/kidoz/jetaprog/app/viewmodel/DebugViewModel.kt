@@ -100,6 +100,7 @@ public class DebugViewModel internal constructor(
                 _state.update {
                     it.copy(
                         breakpoints = prefs.breakpoints,
+                        breakpointFilters = prefs.breakpointFilters,
                         dotNetExceptions = prefs.dotNetExceptions,
                         watches =
                             prefs.watches.distinct().map { expr ->
@@ -369,6 +370,26 @@ public class DebugViewModel internal constructor(
                 if (bp != null) removeBreakpoint(bp)
             }
 
+            is DebugIntent.SaveBreakpointFilter -> {
+                val name = intent.name.trim()
+                if (name.isEmpty() || !intent.filter.active || intent.filter == intent.previous) return
+                _state.update { current ->
+                    val saved = current.breakpointFilters
+                    if (saved[name] != intent.previous) return
+                    if (intent.previous == null && saved.keys.any { it.equals(name, ignoreCase = true) }) return
+                    current.copy(breakpointFilters = saved + (name to intent.filter))
+                }
+                persist()
+            }
+
+            is DebugIntent.RemoveBreakpointFilter -> {
+                _state.update { current ->
+                    if (current.breakpointFilters[intent.name] != intent.previous) return
+                    current.copy(breakpointFilters = current.breakpointFilters - intent.name)
+                }
+                persist()
+            }
+
             is DebugIntent.SetBreakpointProperties -> {
                 setBreakpointProperties(intent)
             }
@@ -431,7 +452,11 @@ public class DebugViewModel internal constructor(
 
             is DebugIntent.SetBreakpointGroupEnabled -> {
                 val current = state.value
-                val members = current.breakpoints.filter { it.group == intent.group && it.enabled != intent.enabled }
+                val members =
+                    current.breakpoints.filter {
+                        it.group == intent.group && it.enabled != intent.enabled &&
+                            (intent.ids == null || it.id in intent.ids)
+                    }
                 if (members.isEmpty()) return
                 val changes = members.map { it.copy(enabled = intent.enabled) }
                 applyBreakpoints(DebugIntent.ApplyBreakpoints(changes, current.dotNetExceptions))
@@ -1134,6 +1159,7 @@ public class DebugViewModel internal constructor(
             prefsStore.save(
                 DebugPrefs(
                     breakpoints = st.breakpoints,
+                    breakpointFilters = st.breakpointFilters,
                     watches = st.watches.map { it.expr },
                     showInlineValues = st.showInlineValues,
                     dotNetExceptions = st.dotNetExceptions,
@@ -1151,6 +1177,7 @@ public class DebugViewModel internal constructor(
         return DebugUiState(
             breakpoints = current.breakpoints.map { it.copy(verified = false, message = null, activated = false) },
             breakpointsMuted = current.breakpointsMuted,
+            breakpointFilters = current.breakpointFilters,
             dotNetExceptions = current.dotNetExceptions,
             watches = current.resetWatches(paused = false),
             showInlineValues = current.showInlineValues,

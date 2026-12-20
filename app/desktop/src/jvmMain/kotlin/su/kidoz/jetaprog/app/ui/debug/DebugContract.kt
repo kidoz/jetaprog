@@ -266,6 +266,8 @@ public data class DebugUiState(
     val pinnedEvaluationHistory: List<String> = emptyList(),
     /** Recent output from the current or most recently finished debug session. */
     val console: List<DebugOutput> = emptyList(),
+    /** Named searches shared between breakpoint views in the current project. */
+    val breakpointFilters: Map<String, BreakpointFilter> = emptyMap(),
 ) {
     /** Whether the adapter has a paused frame for on-demand watch evaluation. */
     public val canRefreshWatches: Boolean
@@ -428,6 +430,19 @@ public sealed interface DebugIntent {
         val id: String,
     ) : DebugIntent
 
+    /** Create a named search or replace the exact preset the user reviewed. */
+    public data class SaveBreakpointFilter(
+        val name: String,
+        val filter: BreakpointFilter,
+        val previous: BreakpointFilter? = null,
+    ) : DebugIntent
+
+    /** Remove a preset only if it still matches the confirmation. */
+    public data class RemoveBreakpointFilter(
+        val name: String,
+        val previous: BreakpointFilter,
+    ) : DebugIntent
+
     /** Save one gutter draft. An edit cannot recreate a marker removed while the popup was open. */
     public data class SetBreakpointProperties(
         val file: String,
@@ -475,6 +490,8 @@ public sealed interface DebugIntent {
     public data class SetBreakpointGroupEnabled(
         val group: String,
         val enabled: Boolean,
+        /** Limit the change to the matching rows when the panel is filtered. */
+        val ids: Set<String>? = null,
     ) : DebugIntent
 
     /** Apply the edited markers, group removals and exception filters together. */

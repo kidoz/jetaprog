@@ -101,6 +101,27 @@ Click a chevron to toggle a branch. With the branch focused, press **Left**
 to collapse it or **Right** to expand it. Each view keeps its own expanded
 branches while you switch between them.
 
+Select **Search breakpoints** in the sidebar or breakpoint editor, or use
+**Ctrl+F** (**⌘F** on macOS) while it has focus. Type part of a path,
+a location such as `Cart.kt:8`, or a group name. Select **Filter breakpoints**
+to combine an exact file, group, and status. **Enabled** includes enabled
+breakpoints that are waiting or muted.
+
+The count excludes parent triggers shown for context in **Dependencies**.
+Group actions affect only matches. Press **Escape** to clear the search and
+restore collapsed branches, then press it again to close search.
+
+To reuse a search, open **Breakpoint filter presets** (the bookmark icon)
+beside the filter button. Choose **Save current filter**, enter a name,
+and press **Enter**. Select a preset to restore its text, file, group,
+and status in either view. A filled bookmark means the current search
+matches a saved preset.
+
+To update a preset, adjust the search and choose **Replace preset** on
+its row. Confirm **Replace** or **Delete** to make the change. Presets
+are saved immediately for this project, independently of **Apply** in
+the breakpoint editor. Deleting a preset leaves the current search intact.
+
 Drag a breakpoint by its left handle onto the breakpoint that should
 activate it. Release when the target says **Set trigger**. The entire
 branch moves with its conditions, hit counts, and groups intact. Hold

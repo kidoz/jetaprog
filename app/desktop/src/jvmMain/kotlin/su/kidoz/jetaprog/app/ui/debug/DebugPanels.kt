@@ -161,7 +161,9 @@ public fun DebugSidePanel(
         }
         if (state.threads.isNotEmpty()) ThreadSelector(state, dispatch)
         BoxWithConstraints(Modifier.weight(1f)) {
-            val cap = (maxHeight / 2).coerceAtMost(Dimensions.breakpointListMaxHeight.dp)
+            val search = remember { BreakpointSearch() }
+            val extra = if (search.open) Dimensions.inputHeight + Dimensions.treeNodeHeight else 0
+            val cap = (maxHeight / 2).coerceAtMost((Dimensions.breakpointListMaxHeight + extra).dp)
             Column {
                 Box(Modifier.weight(1f)) {
                     if (!state.hasSession && onConfigure != null) {
@@ -182,7 +184,14 @@ public fun DebugSidePanel(
                         CallStack(state, dispatch, onOpenLocation)
                     }
                 }
-                BreakpointsSection(state, dispatch, onShowBreakpoints, onOpenLocation, Modifier.heightIn(max = cap))
+                BreakpointsSection(
+                    state,
+                    dispatch,
+                    onShowBreakpoints,
+                    onOpenLocation,
+                    search,
+                    Modifier.heightIn(max = cap),
+                )
             }
         }
     }
@@ -425,15 +434,29 @@ private fun BreakpointsSection(
     dispatch: (DebugIntent) -> Unit,
     onShowBreakpoints: (() -> Unit)?,
     onOpenLocation: ((SourceLocation) -> Unit)?,
+    search: BreakpointSearch,
     modifier: Modifier,
 ) {
     var view by remember { mutableStateOf(BreakpointListView.GROUPED) }
-    var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
-    var collapsedTriggers by remember { mutableStateOf(emptySet<String>()) }
+    var collapsedGroups by search.collapsed()
+    var collapsedTriggers by search.collapsed()
+    val filter = search.filter
+    val live = state.status != DebugStatus.TERMINATED
+    val matches =
+        remember(state.breakpoints, filter, live, state.breakpointsMuted) {
+            filter.matches(state.breakpoints, live, state.breakpointsMuted)
+        }
     val groupScroll = rememberLazyListState()
     val treeScroll = rememberLazyListState()
     val drag = remember(treeScroll) { BreakpointDrag(treeScroll) }
-    Column(modifier = modifier.fillMaxWidth()) {
+    val scroll = if (view == BreakpointListView.GROUPED) groupScroll else treeScroll
+    LaunchedEffect(filter, scroll) { if (filter.active) scroll.scrollToItem(0) }
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(if (drag.source == null) search.shortcuts() else Modifier),
+    ) {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
         val headerColor = if (drag.clearing) LocalIntelliJColors.current.treeSelectionBackground else Color.Transparent
         Row(
@@ -443,7 +466,7 @@ private fun BreakpointsSection(
                     .height(Dimensions.panelHeaderHeight.dp)
                     .onGloballyPositioned { drag.header = it.boundsInWindow() }
                     .background(headerColor)
-                    .padding(horizontal = Spacing.md.dp),
+                    .padding(horizontal = Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (drag.source != null) {
@@ -454,6 +477,7 @@ private fun BreakpointsSection(
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 BreakpointViewPicker(view) { view = it }
             }
+            search.Toggle()
             ToolWindowButton(
                 Icons.Default.DoNotDisturbOn,
                 { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
@@ -468,10 +492,13 @@ private fun BreakpointsSection(
             )
             onShowBreakpoints?.let { ToolWindowButton(Icons.Default.Tune, it, "View breakpoints") }
         }
+        search.Bar(state.breakpoints, matches.size, state.breakpointFilters, dispatch)
         state.pausedException?.let {
             Text(it, color = LocalIntelliJColors.current.debugPausedText, modifier = Modifier.padding(Spacing.sm.dp))
         }
-        if (state.breakpoints.isEmpty() && state.dotNetExceptions.isEmpty()) {
+        if (filter.active && matches.isEmpty()) {
+            NoBreakpointMatches()
+        } else if (state.breakpoints.isEmpty() && state.dotNetExceptions.isEmpty()) {
             Text(
                 "No breakpoints. Click the gutter to add one.",
                 color = LocalIntelliJColors.current.textMuted,
@@ -481,14 +508,13 @@ private fun BreakpointsSection(
         } else {
             val tree =
                 if (view == BreakpointListView.DEPENDENCIES) {
-                    remember(state.breakpoints, collapsedTriggers) {
-                        breakpointTree(state.breakpoints, collapsedTriggers)
+                    remember(state.breakpoints, collapsedTriggers, matches) {
+                        breakpointTree(state.breakpoints, collapsedTriggers, matches)
                     }
                 } else {
                     null
                 }
-            val groups = remember(state.breakpoints) { state.breakpoints.groupBy { it.group } }
-            val live = state.status != DebugStatus.TERMINATED
+            val groups = remember(matches) { matches.groupBy { it.group } }
             val gesture =
                 if (tree == null) {
                     Modifier
@@ -500,11 +526,11 @@ private fun BreakpointsSection(
                 }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().then(gesture),
-                state = if (tree == null) groupScroll else treeScroll,
+                state = scroll,
             ) {
-                items(state.dotNetExceptions.toList()) { filter ->
+                items(if (filter.active) emptyList() else state.dotNetExceptions.toList()) { exception ->
                     Text(
-                        filter.label(),
+                        exception.label(),
                         color = LocalIntelliJColors.current.textPrimary,
                         modifier = Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                     )
@@ -518,7 +544,11 @@ private fun BreakpointsSection(
                         groups,
                         collapsedGroups,
                         toggle = { collapsedGroups = collapsedGroups.toggle(it) },
-                        enable = { name, _, enabled -> dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled)) },
+                        filtered = filter.active,
+                        enable = { name, members, enabled ->
+                            val ids = if (filter.active) members.mapTo(mutableSetOf()) { it.id } else null
+                            dispatch(DebugIntent.SetBreakpointGroupEnabled(name, enabled, ids))
+                        },
                     ) { bp ->
                         val mark = bp.mark(live, state.breakpointsMuted)
                         BreakpointRow(bp, mark, state.breakpoints, dispatch, onOpenLocation)
@@ -1664,29 +1694,48 @@ internal fun BreakpointEditor(
     val colors = LocalIntelliJColors.current
     var edits by remember { mutableStateOf(emptyMap<String, BreakpointView>()) }
     var hitCounts by remember { mutableStateOf(emptyMap<String, String>()) }
-    var collapsed by remember { mutableStateOf(emptySet<String>()) }
+    val search = remember { BreakpointSearch() }
+    var collapsed by search.collapsed()
     var removed by remember { mutableStateOf(emptySet<String>()) }
     val visible =
         state.breakpoints.mapNotNull { current ->
             if (current.id in removed) return@mapNotNull null
             val draft = edits[current.id] ?: return@mapNotNull current
-            draft.copy(verified = current.verified, message = current.message)
+            draft.copy(verified = current.verified, message = current.message, activated = current.activated)
         }
-    val groups = visible.groupBy { it.group }
-    val names = groups.keys.filterNotNull().sorted()
+    val live = state.status != DebugStatus.TERMINATED
+    val matches = search.filter.matches(visible, live, state.breakpointsMuted)
+    val groups = matches.groupBy { it.group }
+    val names = visible.mapNotNull { it.group }.distinct().sorted()
     val invalid = visible.firstOrNull { it.logMessage?.isBlank() == true || hitCounts[it.id]?.hitCountError() != null }
     var filters by remember(state.dotNetExceptions) { mutableStateOf(state.dotNetExceptions) }
     val dotNet =
         dotNetWorkspace || state.dotNetSession || state.dotNetExceptions.isNotEmpty() ||
             state.breakpoints.any { it.file.endsWith(".cs", true) }
-    Column(Modifier.fillMaxWidth().padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
-        Text("Breakpoints", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    val scroll = rememberLazyListState()
+    LaunchedEffect(search.filter) { if (search.filter.active) scroll.scrollToItem(0) }
+    Column(
+        Modifier.fillMaxWidth().then(search.shortcuts()).padding(Spacing.lg.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Breakpoints",
+                Modifier.weight(1f),
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            search.Toggle()
+        }
+        search.Bar(visible, matches.size, state.breakpointFilters, dispatch)
         HorizontalDivider(color = colors.border)
         LazyColumn(
+            state = scroll,
             modifier = Modifier.fillMaxWidth().heightIn(max = Dimensions.dialogFilePickerListHeight.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
         ) {
-            if (dotNet) {
+            if (dotNet && !search.filter.active) {
                 item {
                     Column {
                         Text(".NET exceptions", color = colors.textSecondary, fontWeight = FontWeight.Medium)
@@ -1702,7 +1751,9 @@ internal fun BreakpointEditor(
                     }
                 }
             }
-            if (state.breakpoints.isEmpty()) {
+            if (search.filter.active && matches.isEmpty()) {
+                item { NoBreakpointMatches() }
+            } else if (state.breakpoints.isEmpty()) {
                 item { Text("Click the editor gutter to add a line breakpoint.", color = colors.textMuted) }
             }
             breakpointGroups(
@@ -1713,8 +1764,8 @@ internal fun BreakpointEditor(
                     edits = edits + members.associate { it.id to it.copy(enabled = enabled) }
                 },
                 remove = { members -> removed = removed + members.map { it.id } },
+                filtered = search.filter.active,
             ) { bp ->
-                val live = state.status != DebugStatus.TERMINATED
                 val mark = bp.mark(live, state.breakpointsMuted)
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1784,7 +1835,9 @@ internal fun BreakpointEditor(
             }
         }
         HorizontalDivider(color = colors.border)
-        if (invalid != null && invalid.group in collapsed) {
+        if (invalid != null && invalid !in matches) {
+            Text("Clear filters to check ${invalid.where}", color = colors.error)
+        } else if (invalid != null && invalid.group in collapsed) {
             Text("Check ${invalid.where} in ${invalid.group}", color = colors.error)
         }
         if (removed.isNotEmpty()) {

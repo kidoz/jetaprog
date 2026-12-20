@@ -1,7 +1,13 @@
 package su.kidoz.jetaprog.app.debug
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import su.kidoz.jetaprog.app.ui.debug.BreakpointFilter
 import su.kidoz.jetaprog.app.ui.debug.BreakpointView
 import su.kidoz.jetaprog.dap.service.DotNetExceptionFilter
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -14,6 +20,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @property disabledWatches Expressions excluded from automatic evaluation.
  * @property showInlineValues Whether inline value hints are enabled.
  * @property dotNetExceptions Additional .NET exception stops.
+ * @property breakpointFilters Named breakpoint searches for this project.
  */
 public data class DebugPrefs(
     val breakpoints: List<BreakpointView>,
@@ -21,6 +28,7 @@ public data class DebugPrefs(
     val showInlineValues: Boolean,
     val dotNetExceptions: Set<DotNetExceptionFilter> = emptySet(),
     val disabledWatches: Set<String> = emptySet(),
+    val breakpointFilters: Map<String, BreakpointFilter> = emptyMap(),
 )
 
 @Serializable
@@ -43,6 +51,7 @@ private data class DebugPrefsDto(
     val showInlineValues: Boolean = true,
     val dotNetExceptions: Set<String> = emptySet(),
     val disabledWatches: Set<String> = emptySet(),
+    val breakpointFilters: JsonElement? = null,
 )
 
 /**
@@ -87,12 +96,29 @@ public class DebugPrefsStore(
                         dependsOn = it.dependsOn,
                     )
                 },
+            breakpointFilters = loadFilters(dto.breakpointFilters),
             watches = dto.watches,
             disabledWatches = dto.disabledWatches,
             showInlineValues = dto.showInlineValues,
             dotNetExceptions = DotNetExceptionFilter.entries.filterTo(mutableSetOf()) { it.id in dto.dotNetExceptions },
         )
     }
+
+    // A malformed preset or a status from a newer release must not discard breakpoints and watches.
+    private fun loadFilters(element: JsonElement?): Map<String, BreakpointFilter> =
+        buildMap {
+            val names = mutableSetOf<String>()
+            for ((rawName, value) in (element as? JsonObject).orEmpty()) {
+                val name = rawName.trim()
+                val filter =
+                    try {
+                        json.decodeFromJsonElement<BreakpointFilter>(value)
+                    } catch (_: SerializationException) {
+                        continue
+                    }
+                if (name.isNotEmpty() && filter.active && names.add(name.lowercase())) put(name, filter)
+            }
+        }
 
     /** Persists [prefs], ignoring any I/O failure. */
     public suspend fun save(prefs: DebugPrefs) {
@@ -113,6 +139,13 @@ public class DebugPrefsStore(
                                 it.triggerKey,
                                 it.dependsOn,
                             )
+                        },
+                    breakpointFilters =
+                        prefs.breakpointFilters.takeIf { it.isNotEmpty() }?.let {
+                            json
+                                .encodeToJsonElement(
+                                    it,
+                                )
                         },
                     watches = prefs.watches,
                     disabledWatches = prefs.disabledWatches,

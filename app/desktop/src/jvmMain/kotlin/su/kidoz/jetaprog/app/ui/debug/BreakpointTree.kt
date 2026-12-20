@@ -9,7 +9,7 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,9 +67,10 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 internal enum class BreakpointListView(
     val label: String,
+    val compactLabel: String,
 ) {
-    GROUPED("Grouped"),
-    DEPENDENCIES("Dependencies"),
+    GROUPED("Grouped", "Groups"),
+    DEPENDENCIES("Dependencies", "Tree"),
 }
 
 @Composable
@@ -80,7 +81,8 @@ internal fun BreakpointViewPicker(
     val colors = LocalIntelliJColors.current
     var expanded by remember { mutableStateOf(false) }
     var height by remember { mutableStateOf(0) }
-    Box(Modifier.onSizeChanged { height = it.height }) {
+    BoxWithConstraints(Modifier.onSizeChanged { height = it.height }) {
+        var compact by remember(view, maxWidth) { mutableStateOf(false) }
         Row(
             Modifier
                 .height(Dimensions.treeNodeHeight.dp)
@@ -97,8 +99,9 @@ internal fun BreakpointViewPicker(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                view.label,
+                if (compact) view.compactLabel else view.label,
                 Modifier.weight(1f, fill = false),
+                onTextLayout = { if (it.hasVisualOverflow) compact = true },
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
@@ -132,6 +135,7 @@ internal sealed interface DependencyRow {
         val label: String,
         val depth: Int,
         val expanded: Boolean?,
+        val contextOnly: Boolean = false,
     ) : DependencyRow {
         override val key: String get() = bp.id
     }
@@ -141,9 +145,28 @@ internal sealed interface DependencyRow {
 internal fun breakpointTree(
     markers: List<BreakpointView>,
     collapsed: Set<String>,
+    matches: List<BreakpointView> = markers,
 ): List<DependencyRow> {
     val keys = markers.mapNotNull { it.triggerKey }.groupingBy { it }.eachCount()
-    val children = markers.groupBy { it.dependsOn }
+    val hits = if (matches.size == markers.size) null else matches.mapTo(mutableSetOf()) { it.id }
+    val shown =
+        if (hits == null) {
+            markers
+        } else {
+            // Resolve parents against the full project. Never turn ambiguous or missing keys into valid links.
+            val parents = markers.associateBy { it.triggerKey }
+            val included = mutableSetOf<String>()
+            for (match in matches) {
+                var current = match
+                while (included.add(current.id)) {
+                    val key = current.dependsOn ?: break
+                    if (keys[key] != 1) break
+                    current = parents.getValue(key)
+                }
+            }
+            markers.filter { it.id in included }
+        }
+    val children = shown.groupBy { it.dependsOn }
     val labels = markers.map { it.id }.let { it.zip(distinctTabNames(it)).toMap() }
     val rows = mutableListOf<DependencyRow>()
     val visited = mutableSetOf<String>()
@@ -172,18 +195,21 @@ internal fun breakpointTree(
     }
 
     children[null].orEmpty().forEach(::appendBranch)
-    val missing = markers.filter { it.dependsOn != null && keys[it.dependsOn] != 1 }
+    val missing = shown.filter { it.dependsOn != null && keys[it.dependsOn] != 1 }
     if (missing.isNotEmpty()) {
         rows.add(DependencyRow.Heading("Missing triggers"))
         missing.forEach(::appendBranch)
     }
     // A manually edited preferences file can contain a cycle with no root.
-    val invalid = markers.filterNot { it.id in visited }
+    val invalid = shown.filterNot { it.id in visited }
     if (invalid.isNotEmpty()) {
         rows.add(DependencyRow.Heading("Invalid dependencies"))
         invalid.forEach { rows.add(DependencyRow.Node(it, labels.getValue(it.id), 0, null)) }
     }
-    return rows
+    if (hits == null) return rows
+    return rows.map {
+        if (it is DependencyRow.Node && it.key !in hits) it.copy(contextOnly = true) else it
+    }
 }
 
 internal fun LazyListScope.dependencyRows(
@@ -316,6 +342,8 @@ private fun DependencyNode(
                 if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 { toggle(checkNotNull(bp.triggerKey)) },
                 if (expanded) "Collapse ${node.label}" else "Expand ${node.label}",
+                // A focus tooltip above the first row intercepts clicks on the view picker.
+                showTooltip = false,
             )
         }
         val hint = bp.id + " · " + bp.description(mark, markers)
@@ -340,7 +368,12 @@ private fun DependencyNode(
                 Text(
                     node.label,
                     Modifier.weight(1f),
-                    color = if (bp.enabled) colors.treeForeground else colors.textMuted,
+                    color =
+                        when {
+                            node.contextOnly -> colors.textSecondary
+                            bp.enabled -> colors.treeForeground
+                            else -> colors.textMuted
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,

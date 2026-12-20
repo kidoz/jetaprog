@@ -160,6 +160,7 @@ internal fun LazyListScope.breakpointGroups(
     toggle: (String) -> Unit,
     enable: (String, List<BreakpointView>, Boolean) -> Unit,
     remove: ((List<BreakpointView>) -> Unit)? = null,
+    filtered: Boolean = false,
     row: @Composable (BreakpointView) -> Unit,
 ) {
     for (name in groups.keys.filterNotNull().sorted()) {
@@ -169,6 +170,7 @@ internal fun LazyListScope.breakpointGroups(
                 name,
                 members,
                 name in collapsed,
+                filtered,
                 { toggle(name) },
                 { enable(name, members, it) },
                 remove?.let { action -> { action(members) } },
@@ -196,6 +198,7 @@ private fun GroupHeader(
     name: String,
     members: List<BreakpointView>,
     collapsed: Boolean,
+    filtered: Boolean,
     toggle: () -> Unit,
     enable: (Boolean) -> Unit,
     remove: (() -> Unit)?,
@@ -238,18 +241,20 @@ private fun GroupHeader(
         }
         val canEnable = enabled < members.size
         val canDisable = enabled > 0
+        val scope = if (filtered) "matches" else "all"
         if (remove == null) {
-            ToolWindowButton(Icons.Default.CheckBox, { enable(true) }, "Enable all in $name", enabled = canEnable)
+            ToolWindowButton(Icons.Default.CheckBox, { enable(true) }, "Enable $scope in $name", enabled = canEnable)
             ToolWindowButton(
                 Icons.Default.CheckBoxOutlineBlank,
                 { enable(false) },
-                "Disable all in $name",
+                "Disable $scope in $name",
                 enabled = canDisable,
             )
         } else {
-            GroupAction("Enable all", name, canEnable) { enable(true) }
-            GroupAction("Disable all", name, canDisable) { enable(false) }
-            ToolWindowButton(Icons.Default.DeleteOutline, remove, "Remove all breakpoints in $name")
+            GroupAction("Enable $scope", name, canEnable) { enable(true) }
+            GroupAction("Disable $scope", name, canDisable) { enable(false) }
+            val label = if (filtered) "Remove matches in $name" else "Remove all breakpoints in $name"
+            ToolWindowButton(Icons.Default.DeleteOutline, remove, label)
         }
     }
 }

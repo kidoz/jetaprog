@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.debug.DebugPrefsStore
+import su.kidoz.jetaprog.app.ui.debug.BreakpointFilter
+import su.kidoz.jetaprog.app.ui.debug.BreakpointStatusFilter
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.withTrigger
 import su.kidoz.jetaprog.dap.service.DebugService
@@ -171,6 +173,73 @@ class EditorBreakpointTrackingTest {
             val cleared = debug.perform(moved[1].withTrigger(null)).breakpoints
             assertEquals(branch.copy(dependsOn = null), cleared[1])
             assertEquals(cleared[1], leaf.trigger(cleared))
+        }
+
+    @Test
+    fun breakpointPresetsSurviveReloadWithoutEditingMarkersOrReplayingStaleActions() =
+        withEditor { _, debug, source ->
+            val start = debug.perform(DebugIntent.ToggleBreakpoint(source.path, 2))
+            val filter = BreakpointFilter("main", source.path, "", BreakpointStatusFilter.ENABLED)
+            val save = DebugIntent.SaveBreakpointFilter("  Local  ", filter)
+            assertEquals(start, debug.perform(save.copy(name = " ")))
+            assertEquals(start, debug.perform(save.copy(filter = BreakpointFilter())))
+            val saved = debug.perform(save)
+            assertEquals(start.copy(breakpointFilters = mapOf("Local" to filter)), saved)
+            assertEquals(saved.breakpointFilters, debug.idleState().breakpointFilters)
+            val next = filter.copy(group = "Payments", status = BreakpointStatusFilter.WAITING)
+            assertEquals(saved, debug.perform(save.copy(name = "local", filter = next)))
+            val reopened = DebugViewModel(debug.debugService, source.parent, JvmFileSystem())
+            try {
+                withTimeout(5_000) { reopened.pending.first { it == 0 } }
+                assertEquals(saved.breakpointFilters, reopened.state.value.breakpointFilters)
+                val replace = DebugIntent.SaveBreakpointFilter("Local", next, previous = filter)
+                val updated = reopened.perform(replace)
+                assertEquals(mapOf("Local" to next), updated.breakpointFilters)
+                assertEquals(updated, reopened.perform(replace.copy(filter = filter.copy(text = "stale"))))
+                assertEquals(updated, reopened.perform(DebugIntent.RemoveBreakpointFilter("Local", filter)))
+                val store = DebugPrefsStore(JvmFileSystem(), source.parent)
+                assertEquals(updated.breakpointFilters, store.load().breakpointFilters)
+                reopened.perform(DebugIntent.RemoveBreakpointFilter("Local", next))
+                val prefs = store.load()
+                assertEquals(emptyMap(), prefs.breakpointFilters)
+                assertEquals(start.breakpoints, prefs.breakpoints)
+            } finally {
+                reopened.dispose()
+            }
+        }
+
+    @Test
+    fun breakpointPresetsIgnoreUnknownStatusesWithoutDiscardingOtherPreferences() =
+        withEditor { _, debug, source ->
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val file = source.parentFile.resolve(".jetaprog/debug-prefs.json")
+            file.parentFile.mkdirs()
+            val old = """{"breakpoints":[{"file":"Main.kt","line":2}],"watches":["cart"]}"""
+            val store = DebugPrefsStore(JvmFileSystem(), source.parent)
+            file.writeText(old)
+            val prefs = store.load()
+            assertEquals(2, prefs.breakpoints.single().line)
+            assertEquals(listOf("cart"), prefs.watches)
+            assertEquals(emptyMap(), prefs.breakpointFilters)
+            val filters = """{"Future":{"status":"UNKNOWN"},"Bad":42,"Valid":{"text":"cart"}}"""
+            file.writeText(old.dropLast(1) + ""","breakpointFilters":$filters}""")
+            assertEquals(prefs.copy(breakpointFilters = mapOf("Valid" to BreakpointFilter("cart"))), store.load())
+        }
+
+    @Test
+    fun filteredGroupActionsOnlyChangeVisibleMembersStillInTheGroup() =
+        withEditor { _, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 1, true, false, null, null, true, "Cart")
+            debug.perform(add)
+            debug.perform(add.copy(line = 2))
+            val markers = debug.perform(add.copy(line = 3, group = "Orders")).breakpoints
+            val subset = setOf(markers.first().id, markers.last().id)
+            val change = DebugIntent.SetBreakpointGroupEnabled("Cart", false, subset)
+            val expected = markers.drop(1)
+            val changed = debug.perform(change).breakpoints
+            assertEquals(markers.first().copy(enabled = false), changed.first())
+            assertEquals(expected, changed.drop(1))
+            assertEquals(changed, DebugPrefsStore(JvmFileSystem(), source.parent).load().breakpoints)
         }
 
     @Test
