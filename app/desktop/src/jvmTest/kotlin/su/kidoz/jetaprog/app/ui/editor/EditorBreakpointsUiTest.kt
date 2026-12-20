@@ -181,7 +181,8 @@ class EditorBreakpointsUiTest {
                         foldRegions = listOf(fold),
                         onToggleFold = folded::add,
                         executionLine = 2,
-                        testTargets = mapOf(2 to "test"),
+                        runTargets =
+                            mapOf(2 to listOf(GutterRunTarget("test", "Run test", "Debug test", menuFirst = true) {})),
                         breakpoints = markers,
                         onToggleBreakpoint = markers::toggle,
                     )

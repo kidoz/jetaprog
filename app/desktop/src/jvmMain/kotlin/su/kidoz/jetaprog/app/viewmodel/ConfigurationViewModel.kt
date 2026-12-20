@@ -112,7 +112,7 @@ public class ConfigurationViewModel internal constructor(
                 refreshPython()
             }
 
-            is ConfigurationIntent.PythonTarget -> {
+            is ConfigurationIntent.EditorTarget -> {
                 if (currentState.isRunning || executionJob?.isActive == true) return
                 if (intent.debug) {
                     debugActiveConfiguration(intent.target)
@@ -141,7 +141,7 @@ public class ConfigurationViewModel internal constructor(
             is ConfigurationIntent.Run -> {
                 val target = currentState.editorTarget?.takeIf { it.id == intent.id }
                 if (target != null) {
-                    dispatch(ConfigurationIntent.PythonTarget(target))
+                    dispatch(ConfigurationIntent.EditorTarget(target))
                 } else {
                     startConfiguration(intent.id)
                 }

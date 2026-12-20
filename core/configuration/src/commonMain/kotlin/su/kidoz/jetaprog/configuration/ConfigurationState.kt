@@ -34,7 +34,7 @@ public data class ConfigurationState(
     val executionOutput: List<RunOutputLine> = emptyList(),
     /** Exit code from the most recent orchestrated run. */
     val lastExecutionExitCode: Int? = null,
-    /** File or pytest launch kept for the Run console without persisting an editor action. */
+    /** Editor launch kept for the Run console without persisting an editor action. */
     @kotlinx.serialization.Transient
     val editorTarget: RunConfiguration? = null,
     /** Optional CLI commands discovered for the open Poetry configuration. */
@@ -89,7 +89,7 @@ public sealed interface ConfigurationIntent : Intent {
     public data object RefreshDotNet : ConfigurationIntent
 
     /** Run or debug an editor target without saving a run configuration. */
-    public data class PythonTarget(
+    public data class EditorTarget(
         val target: RunConfiguration,
         val debug: Boolean = false,
     ) : ConfigurationIntent

@@ -251,6 +251,7 @@ internal class DotNetSession(
                 }
                 val target = resolve(settings.projectPath, settings.targetFramework, settings.configuration.value)
                 val program = requireNotNull(target.output) { "MSBuild did not supply TargetPath" }
+                if (config.isTemporary) buildForEditorDebug(target, settings)
                 check(
                     withContext(Dispatchers.IO) {
                         File(program).isFile
@@ -263,6 +264,21 @@ internal class DotNetSession(
                 config
             }
         }
+    }
+
+    private suspend fun buildForEditorDebug(
+        target: DotNetTarget,
+        settings: ConfigurationSettings.DotNetDebug,
+    ) {
+        val host = tools()
+        val command =
+            buildList {
+                addAll(listOf(host.cli, "build", target.path, "--configuration", settings.configuration.value))
+                target.framework?.let { addAll(listOf("--framework", it)) }
+            }
+        val directory = state.value.entry?.let { File(it).parent } ?: root
+        val result = processes.execute(command, directory, host.environment, timeoutMillis = 900_000L).getOrThrow()
+        check(result.isSuccess) { (result.stdout + "\n" + result.stderr).trim().takeLast(4000) }
     }
 
     private suspend fun resolve(

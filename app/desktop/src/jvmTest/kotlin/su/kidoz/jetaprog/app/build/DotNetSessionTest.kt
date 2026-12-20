@@ -1,18 +1,26 @@
 package su.kidoz.jetaprog.app.build
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import su.kidoz.jetaprog.app.ui.editor.gutterTargets
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.PackageReference
 import su.kidoz.jetaprog.build.dotnet.nuGetChange
+import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.ConfigurationState
 import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.JvmConfigurationStorage
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
+import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
+import su.kidoz.jetaprog.configuration.execution.ExecutionResult
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import java.nio.file.Files
@@ -218,5 +226,78 @@ class DotNetSessionTest {
             val failed = withTimeout(30000) { changes.receive() }
             assertNotNull(failed.problem)
             assertEquals("Renamed", failed.startup?.assembly)
+        }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "JETAPROG_DOTNET_TESTS", matches = "1")
+    fun editorLaunchesFromBothSolutionFormatsWithImportedBuildSettings() =
+        runBlocking {
+            val installed = processes.execute(listOf("dotnet", "--list-sdks")).getOrThrow().stdout
+            val program = root.resolve("App.cs")
+            val project = root.resolve("Demo.csproj")
+            project.writeText("""<Project Sdk="Microsoft.NET.Sdk" />""")
+            val changes = Channel<DotNetWorkspace>(Channel.UNLIMITED)
+            val model = DotNetSession(root.path, fs, processes, this, { true }) { changes.send(it) }
+            val runner = ExecutionOrchestrator(processes, this)
+            try {
+                for (major in listOf(10, 11)) {
+                    val sdk = installed.lines().last { it.startsWith("$major.") }.substringBefore(' ')
+                    root.resolve("global.json").writeText("""{"sdk":{"version":"$sdk","rollForward":"disable"}}""")
+                    val startup = if (major == 10) "<StartupObject>Demo</StartupObject>" else ""
+                    root.resolve("Directory.Build.props").writeText(
+                        """<Project><PropertyGroup><TargetFramework>net$major.0</TargetFramework>
+                        <OutputType>Exe</OutputType>$startup</PropertyGroup></Project>""",
+                    )
+                    val statement = """System.IO.File.WriteAllText("ran.txt", "$major");"""
+                    program.writeText(
+                        if (major == 10) {
+                            "class Other { static void Main() {} }\nclass Demo { static void Main() { $statement } }"
+                        } else {
+                            "using System;\n$statement\npublic union Outcome(int, string);"
+                        },
+                    )
+                    for (format in listOf("sln", "slnx")) {
+                        val solution = root.resolve("App$major.$format")
+
+                        suspend fun cli(vararg args: String) {
+                            val result = processes.execute(listOf("dotnet") + args, root.path).getOrThrow()
+                            assertTrue(result.isSuccess, result.stdout + result.stderr)
+                        }
+                        cli("new", "sln", "--format", format, "-n", "App$major")
+                        cli("sln", solution.name, "add", project.name)
+                        model.initialize(solution.path)
+                        model.dispatch(DotNetIntent.Sync)
+                        val workspace = withTimeout(30000) { changes.receive() }
+                        val actions = mutableListOf<ConfigurationIntent.EditorTarget>()
+                        val markers =
+                            csharpRunPoints(program.readText()).gutterTargets(
+                                program.path,
+                                root.path,
+                                workspace,
+                                ConfigurationState(),
+                                null,
+                                actions::add,
+                                { error("Test") },
+                            )
+                        assertEquals(setOf(2), markers.keys, workspace.problem)
+                        val marker = markers.getValue(2).single()
+                        marker.launch(true)
+                        val prepared = model.prepare(actions.single().target)
+                        val debug = assertIs<ConfigurationSettings.DotNetDebug>(prepared.settings)
+                        assertTrue(java.io.File(requireNotNull(debug.programPath)).isFile)
+                        assertEquals("net$major.0", debug.targetFramework)
+                        root.resolve("ran.txt").delete()
+                        marker.launch(false)
+                        val execution = runner.execute(model.prepare(actions.last().target), root.path)
+                        assertEquals(
+                            ExecutionResult.Success(0),
+                            withTimeout(60000) { execution.result.filterNotNull().first() },
+                        )
+                        assertEquals(major.toString(), root.resolve("ran.txt").readText())
+                    }
+                }
+            } finally {
+                runner.dispose()
+            }
         }
 }

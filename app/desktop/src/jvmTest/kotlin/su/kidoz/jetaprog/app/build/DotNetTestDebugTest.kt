@@ -64,7 +64,8 @@ class DotNetTestDebugTest {
                     val evaluator = MsBuildEvaluator(processes, tools)
                     val target = evaluator.evaluate(DotNetWorkspace(entry = project)).targets.single()
                     val request = if (platform && major == "10") DotNetTestRequest.All else DotNetTestRequest.Discover
-                    val test = client.execute(project, target, request).single { it.name.endsWith("Sum") }
+                    val listed = client.execute(project, target, request)
+                    val test = listed.single { it.name.endsWith("Sum") }
                     val selected = DotNetTestRequest.Selected(listOf(test), debug = true)
                     val breakpoint = SourceLocation(file, 5)
                     val added = model.perform(DebugIntent.ToggleBreakpoint(file, 5))
@@ -97,6 +98,20 @@ class DotNetTestDebugTest {
                         }
                     }
                     model.perform(DebugIntent.ToggleBreakpoint(file, 5))
+                    val known =
+                        if (platform &&
+                            major == "11"
+                        ) {
+                            client.execute(project, target, DotNetTestRequest.All)
+                        } else {
+                            listed
+                        }
+                    val group = CSharpTest("MathTests", null).select(known)
+                    assertEquals(2, group.size, known.toString())
+                    val debugClass = DotNetTestRequest.Selected(group, debug = true)
+                    val results = withTimeout(45000) { client.execute(project, target, debugClass) }
+                    assertEquals(2, results.size)
+                    assertTrue(results.all { it.outcome == TestOutcome.PASSED })
                 }
             } finally {
                 model.dispose()
@@ -139,6 +154,10 @@ class DotNetTestDebugTest {
                     int result = left + 22;
                     if (result != 42) throw new System.Exception();
                 }
+                [$test] public void Another() {}
+            }
+            ${if (platform) "[TestClass]" else ""}
+            public class DifferentTests {
                 [$test] public void Other() { throw new System.Exception("Wrong test"); }
             }""",
         )

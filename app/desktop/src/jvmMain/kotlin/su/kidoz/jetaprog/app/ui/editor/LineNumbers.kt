@@ -25,18 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -81,8 +76,7 @@ public fun LineNumbers(
     onToggleBreakpoint: ((Int) -> Unit)? = null,
     lineChangeMarkers: Map<Int, LineChangeMarker> = emptyMap(),
     visibleSourceLines: List<Int> = UnfoldedLines(lineCount.coerceAtLeast(0)),
-    testTargets: Map<Int, String> = emptyMap(),
-    onTest: (String, Boolean) -> Unit = { _, _ -> },
+    runTargets: Map<Int, List<GutterRunTarget>> = emptyMap(),
     showNumbers: Boolean = true,
     breakpoints: EditorBreakpoints? = null,
     onBreakpointMenu: ((Int) -> Unit)? = null,
@@ -100,7 +94,7 @@ public fun LineNumbers(
             else -> Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
         }
     val debugWidth = if (hasDebugger) baseWidth + Dimensions.iconMd.dp else baseWidth
-    val gutterWidth = if (testTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
+    val gutterWidth = if (runTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
     val widthPx = with(LocalDensity.current) { gutterWidth.roundToPx() }
     val tooltipPosition = remember(widthPx) { BreakpointTooltipPosition(widthPx) }
 
@@ -189,29 +183,9 @@ public fun LineNumbers(
                         }
                     }
                 }
-                if (testTargets.isNotEmpty()) {
-                    val node = testTargets[lineNumber]
+                if (runTargets.isNotEmpty()) {
                     Box(Modifier.width(Dimensions.iconMd.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        if (node != null) {
-                            var expanded by remember(node) { mutableStateOf(false) }
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = "Run or debug $node",
-                                modifier = Modifier.size(Dimensions.iconMd.dp).clickable { expanded = true },
-                                tint = LocalIntelliJColors.current.success,
-                            )
-                            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                                for (debug in listOf(false, true)) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (debug) "Debug test" else "Run test") },
-                                        onClick = {
-                                            expanded = false
-                                            onTest(node, debug)
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                        runTargets[lineNumber]?.let { RunMarker(it) }
                     }
                 }
                 FoldTarget(foldRegion, onToggleFold)

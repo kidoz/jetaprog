@@ -201,8 +201,7 @@ public fun CodeEditor(
     onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
     onRunAction: (() -> Unit)? = null,
-    testTargets: Map<Int, String> = emptyMap(),
-    onTest: (String, Boolean) -> Unit = { _, _ -> },
+    runTargets: Map<Int, List<GutterRunTarget>> = emptyMap(),
     onSaveSelection: ((String, Int) -> Unit)? = null,
     onInsertSnippet: (() -> Unit)? = null,
 ) {
@@ -980,15 +979,14 @@ public fun CodeEditor(
 
             Row(modifier = Modifier.fillMaxSize()) {
                 // Line numbers gutter
-                if (settings.showLineNumbers || debug != null) {
+                if (settings.showLineNumbers || debug != null || runTargets.isNotEmpty()) {
                     LineNumbers(
                         lineCount = documentLines.displayLineCount,
                         currentLine = state.currentLine,
                         scrollState = verticalScrollState,
                         modifier = Modifier.fillMaxHeight(),
                         breakpointLines = debug?.breakpointLines ?: emptySet(),
-                        testTargets = testTargets,
-                        onTest = onTest,
+                        runTargets = if (preview == null) runTargets else emptyMap(),
                         executionLine = debug?.executionLine,
                         onToggleBreakpoint = debug?.onToggleBreakpoint?.takeIf { preview == null },
                         breakpoints = controls,

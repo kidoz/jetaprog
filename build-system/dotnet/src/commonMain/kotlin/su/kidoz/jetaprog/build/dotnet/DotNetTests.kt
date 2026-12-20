@@ -21,6 +21,8 @@ public data class DotNetTest(
     val selector: String? = name,
     val platform: Boolean = false,
     val cases: List<DotNetTestCase> = emptyList(),
+    /** Adapter-reported class and method, independent of display names and opaque platform IDs. */
+    val qualifiedName: String? = if (platform) null else selector,
 ) {
     /** Null until the test has run. A single failure makes the whole method fail. */
     public val outcome: TestOutcome? get() =
@@ -43,12 +45,12 @@ public sealed interface DotNetTestRequest {
     /** Run only these previously discovered tests. An empty selection never runs everything. */
     public data class Selected(
         val tests: List<DotNetTest>,
-        /** Attach to a single selected test, including any data rows grouped by its adapter. */
+        /** Attach to the test host for this exact set of selectors. */
         val debug: Boolean = false,
     ) : DotNetTestRequest {
         init {
             require(tests.isNotEmpty())
-            require(!debug || tests.size == 1)
+            require(!debug || tests.mapNotNull { it.selector }.distinct().size == tests.size)
         }
     }
 }

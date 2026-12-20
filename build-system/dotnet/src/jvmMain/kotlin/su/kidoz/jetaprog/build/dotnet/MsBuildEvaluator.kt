@@ -109,7 +109,7 @@ public class MsBuildEvaluator(
         const val TIMEOUT_MS = 60_000L
         const val ERROR_LIMIT = 800
         const val PROPERTIES =
-            "NETCoreSdkVersion,TargetFramework,TargetFrameworks,LangVersion,OutputType," +
+            "NETCoreSdkVersion,TargetFramework,TargetFrameworks,LangVersion,OutputType,StartupObject," +
                 "IsTestProject,AssemblyName,TargetPath,ProjectAssetsFile,ManagePackageVersionsCentrally," +
                 "DirectoryPackagesPropsPath,UsingMicrosoftNETSdkWeb"
     }
@@ -151,6 +151,7 @@ private class Evaluation(
                     ?: packages.any { it.id.equals("Microsoft.NET.Test.Sdk", true) },
             assembly = properties.value("AssemblyName") ?: project.nameWithoutExtension,
             language = properties.value("LangVersion"),
+            startupObject = properties.value("StartupObject"),
             sdkVersion = properties.value("NETCoreSdkVersion"),
             output = properties.value("TargetPath"),
             sources = sources.mapNotNull { it.value("FullPath") }.toSet(),

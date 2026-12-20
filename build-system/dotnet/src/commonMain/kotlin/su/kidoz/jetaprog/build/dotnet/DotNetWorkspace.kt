@@ -22,6 +22,8 @@ public data class DotNetTarget(
     val sourceLinks: Map<String, String> = emptyMap(),
     /** Version ownership and shared package pins from MSBuild. */
     val nuGet: NuGetPolicy = NuGetPolicy(),
+    /** Fully qualified type selected by the C# compiler when several Main methods exist. */
+    val startupObject: String? = null,
 ) {
     /** True for an application the IDE can start directly. */
     public val runnable: Boolean get() =

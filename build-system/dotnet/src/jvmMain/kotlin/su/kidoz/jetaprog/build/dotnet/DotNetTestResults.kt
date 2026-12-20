@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.build.dotnet
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,10 +20,19 @@ internal fun platformTests(
         return root.getValue("testContainers").jsonArray.flatMap { container ->
             container.jsonObject.getValue("tests").jsonArray.map { item ->
                 val data = item.jsonObject
+                val type = data["typeName"]?.jsonPrimitive?.contentOrNull
+                val method = data["methodName"]?.jsonPrimitive?.contentOrNull
+                val namespace = data["namespace"]?.jsonPrimitive?.contentOrNull
                 DotNetTest(
                     data.getValue("displayName").jsonPrimitive.content,
                     data.getValue("uid").jsonPrimitive.content,
                     platform = true,
+                    qualifiedName =
+                        if (type == null || method == null) {
+                            null
+                        } else {
+                            listOfNotNull(namespace?.takeIf { it.isNotBlank() }, type, method).joinToString(".")
+                        },
                 )
             }
         }
@@ -59,7 +69,12 @@ internal fun parseTestReport(
             val id = result.getAttribute("testId")
             val name = names[id]?.takeIf(String::isNotBlank)
             if (platform) {
-                DotNetTest(result.getAttribute("testName"), id.takeIf(String::isNotBlank), platform = true)
+                DotNetTest(
+                    result.getAttribute("testName"),
+                    id.takeIf(String::isNotBlank),
+                    platform = true,
+                    qualifiedName = name,
+                )
             } else {
                 DotNetTest(name ?: result.getAttribute("testName"), name)
             }

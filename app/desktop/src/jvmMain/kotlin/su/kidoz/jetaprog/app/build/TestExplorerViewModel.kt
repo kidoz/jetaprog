@@ -82,6 +82,14 @@ internal sealed interface TestExplorerIntent : Intent {
         val value: String,
     ) : TestExplorerIntent
 
+    data class RunSource(
+        val entry: String,
+        val target: TestTarget,
+        val path: String,
+        val test: CSharpTest,
+        val debug: Boolean,
+    ) : TestExplorerIntent
+
     data class Run(
         val target: TestTarget,
         val test: DotNetTest,
@@ -178,8 +186,11 @@ internal class TestExplorerViewModel(
         ) {
             return
         }
+        val source = intent as? TestExplorerIntent.RunSource
+        if (source != null && !source.belongsTo(workspace)) return
+        val targets = if (source != null) listOf(source.target) else workspace.testTargets().filter(state::includes)
         val jobs =
-            workspace.testTargets().filter(state::includes).mapNotNull { target ->
+            targets.mapNotNull { target ->
                 val request =
                     when (intent) {
                         TestExplorerIntent.Discover -> {
@@ -193,6 +204,17 @@ internal class TestExplorerViewModel(
                         TestExplorerIntent.RerunFailed -> {
                             state.failures(target).takeIf { it.isNotEmpty() }?.let {
                                 DotNetTestRequest.Selected(it)
+                            }
+                        }
+
+                        is TestExplorerIntent.RunSource -> {
+                            val matches = intent.test.select(state.tests[target].orEmpty())
+                            // Re-discover a VSTest class so newly added methods and data cases aren't skipped.
+                            // Platform IDs can come exclusively from an earlier TRX run.
+                            if (matches.isEmpty() || (intent.test.method == null && !matches.first().platform)) {
+                                DotNetTestRequest.Discover
+                            } else {
+                                DotNetTestRequest.Selected(matches, intent.debug)
                             }
                         }
 
@@ -216,10 +238,12 @@ internal class TestExplorerViewModel(
         updateState {
             copy(
                 active = jobs.first().first,
-                discovering = intent == TestExplorerIntent.Discover,
-                debugging = intent is TestExplorerIntent.Run && intent.debug,
+                scope = source?.target ?: scope,
+                query = if (source != null) "" else query,
+                discovering = jobs.first().second == DotNetTestRequest.Discover,
+                debugging = source?.debug ?: (intent is TestExplorerIntent.Run && intent.debug),
                 stopped = false,
-                failedOnly = if (intent == TestExplorerIntent.Discover) false else failedOnly,
+                failedOnly = if (source != null || intent == TestExplorerIntent.Discover) false else failedOnly,
             )
         }
         running =
@@ -228,11 +252,19 @@ internal class TestExplorerViewModel(
                     currentCoroutineContext().ensureActive()
                     updateState { copy(active = target, errors = errors - target) }
                     try {
-                        val results = session.executeTests(entry, target, request)
+                        val resolved =
+                            if (source != null &&
+                                request == DotNetTestRequest.Discover
+                            ) {
+                                discover(source)
+                            } else {
+                                request
+                            }
+                        val results = session.executeTests(entry, target, resolved)
                         currentCoroutineContext().ensureActive()
                         updateState {
                             val updated =
-                                if (request is DotNetTestRequest.Selected) {
+                                if (resolved is DotNetTestRequest.Selected) {
                                     val replacements = results.associateBy { it.selector }
                                     tests[target].orEmpty().map { replacements[it.selector] ?: it }
                                 } else {
@@ -255,5 +287,32 @@ internal class TestExplorerViewModel(
                 }
                 updateState { copy(active = null, debugging = false) }
             }
+    }
+
+    private fun TestExplorerIntent.RunSource.belongsTo(workspace: DotNetWorkspace): Boolean =
+        entry == workspace.entry &&
+            workspace.targets.any {
+                it.test && it.path == target.path && it.framework == target.framework && path in it.sources
+            }
+
+    private suspend fun discover(source: TestExplorerIntent.RunSource): DotNetTestRequest.Selected {
+        val found = session.executeTests(source.entry, source.target, DotNetTestRequest.Discover)
+        currentCoroutineContext().ensureActive()
+        check(source.belongsTo(session.state.value)) { "The test project changed. Sync .NET again." }
+        updateState {
+            val previous = tests[source.target].orEmpty().associateBy { it.selector }
+            val rows =
+                found.map { row ->
+                    val prior = row.selector?.let(previous::get)
+                    if (prior != null && prior.platform == row.platform && prior.name == row.name) prior else row
+                }
+            copy(tests = tests + (source.target to rows), discovering = false)
+        }
+        val matches = source.test.select(found)
+        check(matches.isNotEmpty()) {
+            "Cannot identify ${source.test.label} safely. Select a test in Test Explorer. " +
+                "Some adapters need a project run to report test IDs and class names."
+        }
+        return DotNetTestRequest.Selected(matches, source.debug)
     }
 }

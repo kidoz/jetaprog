@@ -558,6 +558,28 @@ Drag a watch by the handle on its left, or focus the row and press
 with their watch. Reordering preserves the current values and saves the
 order for this project.
 
+#### Run C# from the editor
+
+Choose **Sync .NET** for a trusted workspace and save the C# file. Click the
+play icon beside `Main` or the first top-level statement to run the owning
+project. Right-click the icon or focus it and press **Shift+Enter** for
+**Run** and **Debug**. Editor debugging builds the selected target first.
+If a linked file, framework or launch configuration gives you several
+choices, pick one from the menu. The toolbar selection stays unchanged.
+
+In a test project, click a method's icon to run that test or the class icon
+to run its tests. The same menu offers debugging. JetaProg recognizes common
+xUnit, NUnit and MSTest attributes. The first click can build the test
+project and discover tests. The editor uses the adapter's test IDs and
+includes the data rows belonging to the selected method. The icon shows the
+last result and remains clickable. Test Explorer shows details.
+
+If the adapter reports only display names or omits IDs, use Test Explorer
+to choose a test. Some Microsoft.Testing.Platform projects need a full run
+there to supply class names and IDs. An unresolved editor selection never
+runs the entire project. Merely opening a source file starts no test run or
+discovery.
+
 #### .NET Test Explorer
 
 Open **View → Test Explorer** in a .NET workspace and use **Sync .NET** for a

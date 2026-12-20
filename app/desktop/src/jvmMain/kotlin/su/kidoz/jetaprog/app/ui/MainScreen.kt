@@ -182,6 +182,7 @@ import su.kidoz.jetaprog.app.ui.editor.EditorHistory
 import su.kidoz.jetaprog.app.ui.editor.EditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
+import su.kidoz.jetaprog.app.ui.editor.GutterRunTarget
 import su.kidoz.jetaprog.app.ui.editor.ImageViewer
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorHistory
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
@@ -190,6 +191,7 @@ import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.MissingFileBar
 import su.kidoz.jetaprog.app.ui.editor.evaluationSelection
 import su.kidoz.jetaprog.app.ui.editor.recoveryRequest
+import su.kidoz.jetaprog.app.ui.editor.rememberCSharpGutter
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
@@ -2372,27 +2374,41 @@ private fun MainScreenContent(
                                             focusRequest = editorFocusRequest,
                                             onFocusRequestHandled = { editorFocusRequest = 0 },
                                             onRunAction = if (isSqlTab) runActiveSql else null,
-                                            testTargets =
-                                                remember(
-                                                    pythonPath,
-                                                    editorState.content,
-                                                    activeTab.isDirty,
-                                                    python?.environment,
+                                            runTargets =
+                                                if (pythonPath != null && !activeTab.isDirty &&
+                                                    python?.environment?.executable != null
                                                 ) {
-                                                    if (pythonPath != null && !activeTab.isDirty &&
-                                                        python?.environment?.executable != null
-                                                    ) {
-                                                        pytestTargets(pythonPath, editorState.content)
-                                                    } else {
-                                                        emptyMap()
+                                                    remember(pythonPath, editorState.content, pythonTools) {
+                                                        val nodes = pytestTargets(pythonPath, editorState.content)
+                                                        nodes.mapValues { (_, node) ->
+                                                            listOf(
+                                                                GutterRunTarget(
+                                                                    node,
+                                                                    "Run test",
+                                                                    "Debug test",
+                                                                    menuFirst = true,
+                                                                ) { debug ->
+                                                                    pythonTools?.dispatch(
+                                                                        PythonIntent.Launch(node, debug),
+                                                                    )
+                                                                },
+                                                            )
+                                                        }
                                                     }
+                                                } else {
+                                                    rememberCSharpGutter(
+                                                        session,
+                                                        editorState,
+                                                        dotNetWorkspace,
+                                                        configurationState,
+                                                        openTests = {
+                                                            onSelectedActivityItemChange(
+                                                                ActivityBarItem.TEST_EXPLORER,
+                                                            )
+                                                        },
+                                                        openDebugger = openDebuggerTab,
+                                                    )
                                                 },
-                                            onTest = {
-                                                node,
-                                                debug,
-                                                ->
-                                                pythonTools?.dispatch(PythonIntent.Launch(node, debug))
-                                            },
                                         )
                                     }
                                 } else {

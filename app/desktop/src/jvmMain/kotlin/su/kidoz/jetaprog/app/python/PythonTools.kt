@@ -284,7 +284,7 @@ internal class PythonTools(
                 if (intent.inline) ConfigurationType.UV else ConfigurationType.PYTHON,
                 settings = settings,
             )
-        dispatchConfiguration(ConfigurationIntent.PythonTarget(config, intent.debug))
+        dispatchConfiguration(ConfigurationIntent.EditorTarget(config, intent.debug))
         updateState { copy(open = false) }
     }
 }

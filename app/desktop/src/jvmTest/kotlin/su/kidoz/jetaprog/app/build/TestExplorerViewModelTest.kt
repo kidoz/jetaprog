@@ -29,7 +29,7 @@ import kotlin.time.Duration.Companion.minutes
 @OptIn(ExperimentalCoroutinesApi::class)
 class TestExplorerViewModelTest {
     private val app = DotNetTarget("/repo/App.csproj", "net10.0", true, false, "App", "14.0")
-    private val suite = app.copy(path = "/repo/App.Tests.csproj", test = true)
+    private val suite = app.copy(path = "/repo/App.Tests.csproj", test = true, sources = setOf("/repo/Suite.cs"))
     private val workspace =
         DotNetWorkspace(
             entry = "/repo/App.slnx",
@@ -232,5 +232,48 @@ class TestExplorerViewModelTest {
             assertNull(vm.state.value.active)
             assertTrue(vm.state.value.stopped)
             assertEquals(3, session.calls.size)
+        }
+
+    @Test
+    fun editorDiscoversOnlyTheOwningTargetAndDebugsOnlyTheChosenClass() =
+        exercise { session, vm ->
+            val (key, other) = workspace.testTargets()
+            val source =
+                TestExplorerIntent.RunSource(
+                    requireNotNull(workspace.entry),
+                    key,
+                    "/repo/Suite.cs",
+                    CSharpTest("Suite", "Passes"),
+                    false,
+                )
+            val unrelated = DotNetTest("SuiteExtra.Passes")
+            session.execute = { _, request ->
+                when (request) {
+                    DotNetTestRequest.Discover -> listOf(passing, failing, unrelated)
+                    is DotNetTestRequest.Selected -> request.tests
+                    else -> error("Must never run the whole assembly")
+                }
+            }
+            vm.perform(TestExplorerIntent.Scope(other))
+            vm.perform(source.copy(entry = "stale"))
+            vm.perform(source.copy(path = "stale"))
+            assertTrue(session.calls.isEmpty())
+            vm.perform(source)
+            assertEquals(key, vm.state.value.scope)
+            assertEquals(key to DotNetTestRequest.Discover, session.calls.first())
+            assertEquals(key to DotNetTestRequest.Selected(listOf(passing)), session.calls.last())
+            vm.perform(source.copy(test = CSharpTest("Suite", null), debug = true))
+            assertEquals(
+                key to DotNetTestRequest.Selected(listOf(passing, failing), debug = true),
+                session.calls.last(),
+            )
+            assertEquals(4, session.calls.size)
+            vm.perform(source.copy(test = CSharpTest("Unknown", "Passes")))
+            assertEquals(key to DotNetTestRequest.Discover, session.calls.last())
+            assertTrue(
+                vm.state.value.errors
+                    .getValue(key)
+                    .contains("Unknown.Passes"),
+            )
         }
 }
