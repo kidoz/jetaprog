@@ -19,8 +19,10 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.ui.components.CommandPopup
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -80,6 +83,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 private const val LEADING_CONTEXT = 16
 private const val SNIPPET_LIMIT = 96
+private val pinFilterShortcut = KeyboardShortcut(Key.P, ctrl = !DefaultKeymap.isMac, meta = DefaultKeymap.isMac)
 
 /** A nonempty range of matches. Headers never consume a match number. */
 internal data class MergeResultGroup(
@@ -139,6 +143,8 @@ private class ResultCursor(
 ) {
     var query by mutableStateOf("")
         private set
+    var canPin by mutableStateOf(false)
+        private set
     var historyOpen by mutableStateOf(false)
     var groups by mutableStateOf(all)
         private set
@@ -153,6 +159,7 @@ private class ResultCursor(
     fun filter(value: String) {
         query = value
         val filter = McpMergePathFilter(value)
+        canPin = !filter.isEmpty
         highlights =
             buildMap {
                 for (group in all) {
@@ -239,7 +246,11 @@ private fun ResultMenu(
             val filtering = cursor.query.isNotEmpty()
             when {
                 multiple && openMergeMenu.matches(event) -> {
-                    cursor.historyOpen = search.recentFilters.isNotEmpty()
+                    cursor.historyOpen = search.hasFilterHistory
+                }
+
+                multiple && pinFilterShortcut.matches(event) -> {
+                    if (cursor.canPin) search.toggleFilterPin(cursor.query)
                 }
 
                 event.key == Key.Escape && filtering -> {
@@ -349,7 +360,22 @@ private fun ResultFileFilter(
                     if (cursor.query.isNotEmpty()) {
                         ToolWindowButton(Icons.Filled.Close, clear, "Clear file filter")
                     }
-                    if (search.recentFilters.isNotEmpty()) {
+                    if (cursor.canPin) {
+                        val pinned = cursor.query.trim() in search.pinnedFilters
+                        val action = if (pinned) "Unpin file filter" else "Pin file filter"
+                        val colors = LocalIntelliJColors.current
+                        ToolWindowButton(
+                            if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            {
+                                search.toggleFilterPin(cursor.query)
+                                focus.requestFocus()
+                            },
+                            action,
+                            tint = if (pinned) colors.accent else colors.iconDefault,
+                            tooltipText = "$action (${pinFilterShortcut.toDisplayString(DefaultKeymap.isMac)})",
+                        )
+                    }
+                    if (search.hasFilterHistory) {
                         ToolWindowButton(
                             Icons.Filled.History,
                             { cursor.historyOpen = true },
@@ -361,14 +387,12 @@ private fun ResultFileFilter(
             },
         )
         if (cursor.historyOpen) {
+            val entries = filterHistoryEntries(search, cursor::filter)
             CommandPopup(
                 offset = IntOffset(0, anchor.height),
                 modifier = Modifier.width(with(LocalDensity.current) { anchor.width.toDp() }),
-                entries =
-                    search.recentFilters.map { pattern ->
-                        IdeContextMenuItem(pattern, { cursor.filter(pattern) })
-                    } + IdeContextMenuItem("Clear recent filters", search::clearRecentFilters, startsGroup = true),
-                initialIndex = 0,
+                entries = entries,
+                initialIndex = entries.indexOfFirst { it.enabled },
                 onDismiss = {
                     cursor.historyOpen = false
                     focus.requestFocus()
@@ -391,6 +415,24 @@ private fun ResultFileFilter(
         IntelliJButton("Collapse all", { setAll(true) }, enabled = groups.any { it !in collapsed })
     }
 }
+
+private fun filterHistoryEntries(
+    search: MergeSearch,
+    applyFilter: (String) -> Unit,
+): List<IdeContextMenuItem> =
+    buildList {
+        if (search.pinnedFilters.isNotEmpty()) {
+            add(IdeContextMenuItem("Pinned filters", {}, enabled = false))
+            for (pattern in search.pinnedFilters) add(IdeContextMenuItem(pattern, { applyFilter(pattern) }))
+        }
+        if (search.recentFilters.isNotEmpty()) {
+            if (search.pinnedFilters.isNotEmpty()) {
+                add(IdeContextMenuItem("Recent filters", {}, enabled = false, startsGroup = true))
+            }
+            for (pattern in search.recentFilters) add(IdeContextMenuItem(pattern, { applyFilter(pattern) }))
+            add(IdeContextMenuItem("Clear recent filters", search::clearRecentFilters, startsGroup = true))
+        }
+    }
 
 @Composable
 private fun ResultList(

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.mcp.McpEdit
 import su.kidoz.jetaprog.app.mcp.McpEditPart
 import su.kidoz.jetaprog.app.mcp.McpEditRange
@@ -552,6 +553,90 @@ class McpSettingsUiTest {
         assertTrue(MergeSearch().recentFilters.isEmpty())
         search.clearRecentFilters()
         assertTrue(search.recentFilters.isEmpty())
+    }
+
+    @Test
+    fun pinnedFiltersStaySeparateFromTheTenMostRecentFilters() {
+        val search = MergeSearch()
+        search.toggleFilterPin(", !, ")
+        search.recordFilter("*.kt")
+        search.toggleFilterPin("  *.kt  ")
+        assertTrue(search.recentFilters.isEmpty())
+        search.toggleFilterPin("!tests/")
+        repeat(12) { search.recordFilter("file$it") }
+        search.recordFilter("*.kt")
+        assertEquals(listOf("!tests/", "*.kt"), search.pinnedFilters)
+        assertEquals((11 downTo 2).map { "file$it" }, search.recentFilters)
+        search.toggleFilterPin(" *.kt")
+        assertEquals(listOf("*.kt") + (11 downTo 3).map { "file$it" }, search.recentFilters)
+        search.clearRecentFilters()
+        assertEquals(listOf("!tests/"), search.pinnedFilters)
+        assertTrue(search.hasFilterHistory)
+        assertTrue(!MergeSearch().hasFilterHistory)
+    }
+
+    @Test
+    fun darkPinnedFileFilters() = checkPinnedFileFilters(true, "dark")
+
+    @Test
+    fun lightPinnedFileFilters() = checkPinnedFileFilters(false, "light")
+
+    private fun checkPinnedFileFilters(
+        dark: Boolean,
+        theme: String,
+    ) = runComposeUiTest {
+        val files =
+            listOf(
+                McpMergeDiff("src/App.kt", listOf("+ flag")),
+                McpMergeDiff("tests/AppTest.kt", listOf("+ flag")),
+                McpMergeDiff("README.md", listOf("+ flag")),
+            )
+        setContent { JetaProgTheme(darkTheme = dark) { McpMergeBrowser(files, false) {} } }
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in preview").performTextReplacement("flag")
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 3").fetchSemanticsNodes().isNotEmpty() }
+        val results = onNodeWithText("Results")
+        val filter = onNodeWithContentDescription("Filter files")
+        val history = onNodeWithContentDescription("Recent file filters")
+        val pin = onNodeWithContentDescription("Pin file filter")
+        val unpin = onNodeWithContentDescription("Unpin file filter")
+        val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+        val pattern = "*.kt, !*Test.kt"
+        results.performClick()
+        pin.assertDoesNotExist()
+        filter.performTextReplacement(pattern)
+        pin.performMouseInput { click() }
+        unpin.assertIsDisplayed()
+        filter.assertIsFocused().assertTextEquals(pattern)
+        onNodeWithText("Match 1").assertIsSelected()
+        filter.performTextReplacement("*.md")
+        filter.performKeyInput { pressKey(Key.Enter) }
+        onNodeWithText("3 of 3").assertExists()
+
+        results.performClick()
+        history.performClick()
+        onNodeWithText(pattern).assertIsSelected()
+        onNode(isPopup() and hasAnyDescendant(hasText("Pinned filters"))).saveUiArtifacts("mcp-pins-$theme")
+        onNodeWithText(pattern).performKeyInput { pressKey(Key.DirectionDown) }
+        onNodeWithText("*.md").assertIsSelected()
+        val clear = onNodeWithText("Clear recent filters")
+        clear.performClick()
+        filter.assertIsFocused().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+        clear.assertDoesNotExist()
+        onNodeWithText(pattern).assertIsSelected().performKeyInput { pressKey(Key.Enter) }
+        filter.assertIsFocused().assertTextEquals(pattern)
+        onNodeWithText("Match 1").assertIsSelected()
+        unpin.assertIsDisplayed()
+        onNode(isPopup()).saveUiArtifacts("mcp-pinned-filter-$theme")
+        filter.performKeyInput { withKeyDown(primary) { pressKey(Key.P) } }
+        pin.assertIsDisplayed()
+        filter.performKeyInput { pressKey(Key.Escape) }
+        history.performClick()
+        onNodeWithText("Pinned filters").assertDoesNotExist()
+        onNodeWithText(pattern).assertIsSelected()
+        clear.performClick()
+        history.assertDoesNotExist()
+        onNodeWithText("Match 3").assertIsSelected()
     }
 
     @Test

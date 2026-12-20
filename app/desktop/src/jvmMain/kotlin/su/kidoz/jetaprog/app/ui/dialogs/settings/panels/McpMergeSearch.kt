@@ -290,12 +290,26 @@ internal class MergeSearch {
     var expanded by mutableStateOf(false)
     var recentFilters by mutableStateOf(emptyList<String>())
         private set
+    var pinnedFilters by mutableStateOf(emptyList<String>())
+        private set
+    val hasFilterHistory: Boolean get() = pinnedFilters.isNotEmpty() || recentFilters.isNotEmpty()
 
     // Keep paths local to this preview, including when Find is edited or reopened.
     fun recordFilter(value: String) {
         val filter = value.trim()
-        if (filter.isEmpty() || McpMergePathFilter(filter).isEmpty) return
+        if (filter.isEmpty() || filter in pinnedFilters || McpMergePathFilter(filter).isEmpty) return
         recentFilters = (listOf(filter) + recentFilters).distinct().take(MAX_RECENT_FILTERS)
+    }
+
+    fun toggleFilterPin(value: String) {
+        val filter = value.trim()
+        if (filter in pinnedFilters) {
+            pinnedFilters = pinnedFilters - filter
+            recordFilter(filter)
+        } else if (!McpMergePathFilter(filter).isEmpty) {
+            recentFilters = recentFilters - filter
+            pinnedFilters = listOf(filter) + pinnedFilters
+        }
     }
 
     fun clearRecentFilters() {

@@ -240,9 +240,14 @@ changes to whitespace visible.
   on macOS) there to reuse one. Use **Up** and **Down**, then **Enter**
   to apply a pattern, or **Escape** to keep your draft. Choose a result
   separately to jump to it.
-- The current merge preview keeps up to ten distinct filters in memory,
-  most recent first. **Clear recent filters** forgets them and leaves
-  the current filter in place. Leaving the preview discards the list.
+- Click **Pin file filter** or press **Ctrl+P** (**Command+P** on macOS)
+  in the filter field to keep a pattern at the top of **Recent file
+  filters**. You can pin a pattern before choosing a result. To unpin
+  it, select the pattern and click the filled pin or use the shortcut
+  again. The pattern moves to the top of the recent list.
+- The preview keeps pins and up to ten other recent filters in memory.
+  **Clear recent filters** leaves pins and the current filter in place.
+  Leaving the merge preview discards both lists.
 - Click a file heading to collapse or expand its matches. With multiple
   files, **Collapse all** and **Expand all** affect only files shown by
   the filename filter. The picker remembers collapsed files when reopened
