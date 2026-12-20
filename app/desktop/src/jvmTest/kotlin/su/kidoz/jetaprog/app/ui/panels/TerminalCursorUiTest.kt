@@ -35,11 +35,49 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.TerminalCursor
+import su.kidoz.jetaprog.settings.model.TerminalOptions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalCursorUiTest {
+    @Test
+    fun powerShellCursorSurvivesConPtyRepaintAndEditorFont() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val prompt = "PS D:\\projects\\jetaprog> "
+            val frame = mutableStateOf(emulator.accept("\u001b[?1004h\u001b[?9001h$prompt"))
+            setContent { Terminal(frame.value, appearance = AppearanceSettings()) }
+            assertCursor("PS D:", prompt.length)
+            runOnIdle {
+                frame.value = emulator.accept("\u001b[?25l\u001b[1;26H\u001b[93mabc\u001b[0m\u001b[1;29H\u001b[?25h")
+            }
+            assertCursor("PS D:", 28)
+            runOnIdle { frame.value = emulator.accept("\u001b[1;28H") }
+            assertCursor("PS D:", 27)
+            onNodeWithText("Row 1, Col 28").assertIsDisplayed()
+            onRoot().saveUiArtifacts("terminal-powershell-cursor")
+        }
+
+    @Test
+    fun barCursorMovesOverColoredTextWithoutChangingTheLine() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val frame = mutableStateOf(emulator.accept("\u001b[44mabc\u001b[0m def\r"))
+            setContent { Terminal(frame.value, options = TerminalOptions(cursor = TerminalCursor.BAR)) }
+            val row = onNodeWithText("abc def", substring = true, useUnmergedTree = true)
+            for (index in 0..2) {
+                runOnIdle { frame.value = emulator.accept("\u001b[${index + 1}G") }
+                val layouts = mutableListOf<TextLayoutResult>()
+                row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
+                val cell = layouts.single().getBoundingBox(index)
+                val pixels = row.captureToImage().toPixelMap()
+                assertEquals(IntelliJColors.terminalForeground, pixels[cell.left.toInt() + 1, pixels.height / 2])
+            }
+        }
+
     @Test
     fun codexHeaderStaysVisibleWhenTypingAndClearingThePrompt() =
         runComposeUiTest {
@@ -189,6 +227,8 @@ class TerminalCursorUiTest {
     @Composable
     private fun Terminal(
         frame: TerminalScreenSnapshot,
+        appearance: AppearanceSettings? = null,
+        options: TerminalOptions = TerminalOptions(),
         onIntent: (TerminalIntent) -> Unit = {},
     ) {
         val tab =
@@ -202,6 +242,8 @@ class TerminalCursorUiTest {
                 cursorLineIndex = frame.cursorLineIndex,
                 isCursorVisible = frame.isCursorVisible,
                 bracketedPaste = frame.inputMode.bracketedPaste,
+                editorAppearance = appearance,
+                options = options,
             )
         JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
     }

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -10,8 +11,10 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,21 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class TerminalScrollUiTest {
+    @Test
+    fun typingFromScrollbackRevealsThePromptAgain() =
+        withTerminal { backend, _ ->
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("history\r\n".repeat(150) + "PS D:\\Code> ")) }
+            onRoot().performMouseInput {
+                moveTo(center)
+                scroll(-12f)
+            }
+            onNodeWithContentDescription("Jump to latest output").assertIsDisplayed()
+            onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("echo hello")) }
+            onNodeWithText("echo hello", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithContentDescription("Jump to latest output").assertDoesNotExist()
+        }
+
     @Test
     fun clickingClaudeJumpToBottomReportsTheRenderedCell() =
         withTerminal { backend, model ->

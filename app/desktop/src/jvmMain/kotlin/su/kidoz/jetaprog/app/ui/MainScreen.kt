@@ -2454,7 +2454,9 @@ private fun MainScreenContent(
                     ) { currentTab ->
                         when (currentTab) {
                             BottomTab.TERMINAL -> {
-                                WorkspaceTerminalPanel(session.terminalViewModel, terminalFocusRequest)
+                                WorkspaceTerminalPanel(session.terminalViewModel, terminalFocusRequest) {
+                                    app.settingsViewModel.dispatch(SettingsIntent.ShowTerminal)
+                                }
                             }
 
                             BottomTab.RUN -> {

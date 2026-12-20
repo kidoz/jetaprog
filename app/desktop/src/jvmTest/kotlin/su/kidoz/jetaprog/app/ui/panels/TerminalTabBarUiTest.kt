@@ -9,11 +9,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,7 +28,11 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.FakeTerminalBackend
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
+import su.kidoz.jetaprog.app.viewmodel.TerminalState
+import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,10 +41,58 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class TerminalTabBarUiTest {
     @Test
+    fun closingARunningShellRequiresConfirmation() =
+        runComposeUiTest {
+            val tab = TerminalTab(1, "Shell", ".", isRunning = true)
+            val intents = mutableListOf<TerminalIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    TerminalPanel(TerminalState(listOf(tab), 0), intents::add, embedded = true)
+                }
+            }
+            onNodeWithContentDescription("Close Shell").performClick()
+            onNodeWithText("Cancel").performClick()
+            assertTrue(intents.none { it is TerminalIntent.CloseTerminal })
+            onNodeWithContentDescription("Close Shell").performClick()
+            onNodeWithText("Close terminal").performClick()
+            assertEquals(TerminalIntent.CloseTerminal(1), intents.last())
+        }
+
+    @Test
+    fun pickerLaunchesJustTheChosenProfileAndOpensSettings() =
+        runComposeUiTest {
+            val custom = TerminalProfile("custom", "Project shell", "shell")
+            val intents = mutableListOf<TerminalIntent>()
+            var opened = false
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    TerminalPanel(
+                        state = TerminalState(),
+                        onIntent = { intents += it },
+                        embedded = true,
+                        settings = { TerminalSettings().withProfile(custom) },
+                        onSettings = { opened = true },
+                    )
+                }
+            }
+            val picker = onNodeWithContentDescription("Choose terminal profile")
+            picker.performClick()
+            waitUntilExactlyOneExists(hasText("Project shell"), timeoutMillis = 5_000)
+            onNodeWithText("Project shell").performClick()
+            assertEquals(TerminalIntent.CreateTerminal(profile = custom), intents.single())
+            picker.performClick()
+            waitUntilExactlyOneExists(hasText("Terminal Settings…"), timeoutMillis = 5_000)
+            onNodeWithText("Terminal Settings…").performClick()
+            assertTrue(opened)
+            onNodeWithContentDescription("New terminal").performClick()
+            assertEquals(TerminalIntent.CreateTerminal(), intents.last())
+        }
+
+    @Test
     fun restoringPanelWaitsForExplicitStartAndHidingPreservesOutput() {
         val dispatcher = UnconfinedTestDispatcher()
         Dispatchers.setMain(dispatcher)
-        val backend = FakeTerminalBackend()
+        val backend = FakeTerminalBackend(shellName = "cmd.exe")
         val model = TerminalViewModel(backendFactory = { Result.success(backend) }, ioDispatcher = dispatcher)
         try {
             runComposeUiTest {
@@ -56,7 +110,9 @@ class TerminalTabBarUiTest {
                     assertEquals(0, backend.collectorCount)
                 }
                 onNodeWithText("New Terminal").performClick()
-                onNodeWithText("Terminal 1").assertIsSelected()
+                onNodeWithText("cmd.exe 1").assertIsSelected()
+                onNodeWithContentDescription("Close cmd.exe 1").assertIsDisplayed()
+                onRoot().saveUiArtifacts("terminal-windows-shell")
                 runOnIdle { shown.value = false }
                 runOnIdle {
                     assertFalse(model.state.value.isVisible)
@@ -66,7 +122,7 @@ class TerminalTabBarUiTest {
                     assertEquals(listOf("background output"), active?.lines)
                     shown.value = true
                 }
-                onNodeWithText("Terminal 1").assertIsSelected()
+                onNodeWithText("cmd.exe 1").assertIsSelected()
                 onNodeWithText("background output", substring = true, useUnmergedTree = true).assertIsDisplayed()
                 runOnIdle { assertEquals(1, backend.collectorCount) }
             }
@@ -104,12 +160,27 @@ class TerminalTabBarUiTest {
                 val filter = onNodeWithContentDescription("Filter terminal output")
                 val filterPosition = filter.getBoundsInRoot().left
                 onRoot().saveUiArtifacts("terminal-tabs")
+                val initial =
+                    model.state.value.tabs
+                        .first()
                 for (index in 1..2) {
                     val tab = onNodeWithText("Terminal $index").assertIsSelected().getBoundsInRoot()
                     val gap = add.getBoundsInRoot().left - tab.right
                     assertTrue(gap in 0.dp..8.dp, "Gap between the last tab and New terminal was $gap")
                     assertEquals(filterPosition, filter.getBoundsInRoot().left)
                     add.performClick()
+                    runOnIdle {
+                        assertEquals(
+                            initial.columns,
+                            model.state.value.activeTab
+                                ?.columns,
+                        )
+                        assertEquals(
+                            initial.rows,
+                            model.state.value.activeTab
+                                ?.rows,
+                        )
+                    }
                 }
                 runOnIdle { width.value = 340.dp }
                 add.assertIsDisplayed().performClick()
@@ -117,6 +188,18 @@ class TerminalTabBarUiTest {
                 onNodeWithContentDescription("Terminal input").assertIsFocused()
                 assertEquals(4, model.state.value.tabs.size)
                 onRoot().saveUiArtifacts("terminal-tabs-overflow")
+                val narrow =
+                    model.state.value.tabs
+                        .last()
+                assertTrue(narrow.columns < initial.columns)
+                runOnIdle { model.dispatch(TerminalIntent.SwitchTerminal(0)) }
+                runOnIdle {
+                    assertEquals(
+                        narrow.columns,
+                        model.state.value.activeTab
+                            ?.columns,
+                    )
+                }
             }
         } finally {
             model.dispose()

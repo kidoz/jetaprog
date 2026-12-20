@@ -26,6 +26,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import su.kidoz.jetaprog.settings.model.TerminalOptions
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
@@ -68,11 +69,22 @@ class TerminalClipboardUiTest {
             }
         }
 
-    private fun ComposeUiTest.showTerminal(board: TestClipboard): List<String> {
+    private fun ComposeUiTest.showTerminal(
+        board: TestClipboard,
+        options: TerminalOptions = TerminalOptions(),
+    ): List<String> {
         val inputs = mutableListOf<String>()
         val frame = TerminalEmulator().accept("hello world\r\nshell % ")
         val tab =
-            TerminalTab(1, "Shell", ".", lines = frame.lines, styledLines = frame.styledLines, bracketedPaste = true)
+            TerminalTab(
+                1,
+                "Shell",
+                ".",
+                lines = frame.lines,
+                styledLines = frame.styledLines,
+                bracketedPaste = true,
+                options = options,
+            )
         setContent {
             JetaProgTheme {
                 CompositionLocalProvider(LocalClipboard provides board) {
@@ -96,6 +108,38 @@ class TerminalClipboardUiTest {
             release()
         }
     }
+
+    @Test
+    fun copyOnSelectionAndRightClickPasteRespectBracketedMode() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board, TerminalOptions(copyOnSelection = true, pasteOnRightClick = true))
+            selectOutput()
+            waitForIdle()
+            assertEquals("hello world", board.text)
+            onNodeWithText("hello world", useUnmergedTree = true).performMouseInput { rightClick(center) }
+            waitForIdle()
+            assertEquals(listOf("\u001b[200~hello world\u001b[201~"), inputs)
+            onNodeWithText("Paste").assertDoesNotExist()
+        }
+
+    @Test
+    fun plainControlShortcutsCopyAndPasteOnlyWhenConfigured() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board, TerminalOptions(ctrlCopy = true, ctrlPaste = true))
+            onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.C) } }
+            selectOutput()
+            onRoot().performKeyInput {
+                withKeyDown(Key.CtrlLeft) {
+                    pressKey(Key.C)
+                    pressKey(Key.V)
+                }
+            }
+            waitForIdle()
+            assertEquals("hello world", board.text)
+            assertEquals(listOf("\u0003", "\u001b[200~hello world\u001b[201~"), inputs)
+        }
 
     @Test
     fun commandCCopiesSelectedOutputAndCommandVPastesOnceWithoutClickingThePrompt() =
@@ -129,6 +173,34 @@ class TerminalClipboardUiTest {
             onNodeWithText("Paste").performClick()
             waitForIdle()
             assertEquals(listOf("\u0016"), inputs)
+        }
+
+    @Test
+    fun historyKeysReachTheShell() =
+        runComposeUiTest {
+            val inputs = showTerminal(TestClipboard())
+            onRoot().performKeyInput {
+                pressKey(Key.DirectionUp)
+                pressKey(Key.DirectionDown)
+                withKeyDown(Key.CtrlLeft) { pressKey(Key.R) }
+            }
+            waitForIdle()
+            assertEquals(listOf("\u001b[A", "\u001b[B", "\u0012"), inputs)
+        }
+
+    @Test
+    fun historyKeysAfterOutputSelectionRestoreInputFocus() =
+        runComposeUiTest {
+            val inputs = showTerminal(TestClipboard())
+            selectOutput()
+            onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+            selectOutput()
+            onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            selectOutput()
+            onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.R) } }
+            waitForIdle()
+            assertEquals(listOf("\u001b[A", "\u001b[B", "\u0012"), inputs)
+            onNodeWithContentDescription("Terminal input", useUnmergedTree = true).assertIsFocused()
         }
 
     @Test

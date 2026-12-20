@@ -46,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -53,12 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -87,6 +89,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -99,15 +102,19 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.terminal.TerminalColor
 import su.kidoz.jetaprog.app.terminal.TerminalInputMode
 import su.kidoz.jetaprog.app.terminal.TerminalLines
 import su.kidoz.jetaprog.app.terminal.TerminalRowFilter
 import su.kidoz.jetaprog.app.terminal.TerminalRows
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
+import su.kidoz.jetaprog.app.terminal.availableProfiles
+import su.kidoz.jetaprog.app.terminal.detectTerminalProfiles
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
@@ -116,20 +123,26 @@ import su.kidoz.jetaprog.app.terminal.terminalInputForKey
 import su.kidoz.jetaprog.app.terminal.terminalWheelInput
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJPalette
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.ui.theme.editorTextStyle
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
+import su.kidoz.jetaprog.settings.model.TerminalCursor
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.text.BreakIterator
@@ -140,6 +153,7 @@ import java.util.Locale
 internal fun WorkspaceTerminalPanel(
     model: TerminalViewModel,
     focusRequest: Int,
+    onSettings: (() -> Unit)? = null,
 ) {
     val state by model.state.collectAsState()
     val viewports = rememberWorkspaceViewports()
@@ -151,7 +165,14 @@ internal fun WorkspaceTerminalPanel(
         model.dispatch(TerminalIntent.SetVisibility(true))
         onDispose { model.dispatch(TerminalIntent.SetVisibility(false)) }
     }
-    TerminalPanel(state, model::dispatch, embedded = true, focusRequest = focusRequest)
+    TerminalPanel(
+        state,
+        model::dispatch,
+        embedded = true,
+        focusRequest = focusRequest,
+        settings = model::terminalSettings,
+        onSettings = onSettings,
+    )
 }
 
 /**
@@ -166,10 +187,25 @@ public fun TerminalPanel(
     modifier: Modifier = Modifier,
     embedded: Boolean = false,
     focusRequest: Int = 0,
+    settings: () -> TerminalSettings = { TerminalSettings() },
+    onSettings: (() -> Unit)? = null,
 ) {
     if (!embedded && !state.isVisible) return
 
     val focusRequester = remember { FocusRequester() }
+    var pendingClose by remember { mutableStateOf<Int?>(null) }
+    state.tabs.firstOrNull { it.id == pendingClose }?.let { tab ->
+        ConfirmationDialog(
+            title = "Close ${tab.displayName}?",
+            message = "Closing this tab stops its shell and any running command.",
+            confirmLabel = "Close terminal",
+            onConfirm = {
+                pendingClose = null
+                onIntent(TerminalIntent.CloseTerminal(tab.id))
+            },
+            onDismiss = { pendingClose = null },
+        )
+    }
 
     Column(
         modifier =
@@ -190,8 +226,18 @@ public fun TerminalPanel(
             tabs = state.tabs,
             activeTabIndex = state.activeTabIndex,
             onTabClick = { index -> onIntent(TerminalIntent.SwitchTerminal(index)) },
-            onTabClose = { tabId -> onIntent(TerminalIntent.CloseTerminal(tabId)) },
+            onTabClose = { tabId ->
+                val tab = state.tabs.first { it.id == tabId }
+                if (tab.isRunning && tab.options.confirmClose) {
+                    pendingClose = tabId
+                } else {
+                    onIntent(TerminalIntent.CloseTerminal(tabId))
+                }
+            },
             onNewTerminal = { onIntent(TerminalIntent.CreateTerminal()) },
+            profilePicker = {
+                TerminalProfilePicker(settings, onSettings) { onIntent(TerminalIntent.CreateTerminal(profile = it)) }
+            },
             onClear = { onIntent(TerminalIntent.ClearOutput) },
             onKill = { onIntent(TerminalIntent.KillProcess) },
             onToggleSearch = { onIntent(TerminalIntent.ToggleSearch) },
@@ -264,22 +310,61 @@ private fun ResizeHandle(onResize: (Float) -> Unit) {
 }
 
 @Composable
+private fun TerminalProfilePicker(
+    settings: () -> TerminalSettings,
+    onSettings: (() -> Unit)?,
+    onSelect: (TerminalProfile) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolWindowButton(Icons.Default.KeyboardArrowDown, { open = true }, "Choose terminal profile")
+        if (open) {
+            val saved = remember { settings() }
+            val detected by produceState<List<TerminalProfile>?>(null) { value = detectTerminalProfiles() }
+            // Inserting discovered shells under the pointer can launch a different profile mid-click.
+            val profiles = detected?.let { saved.availableProfiles(it) }
+            val entries =
+                profiles
+                    .orEmpty()
+                    .map { profile ->
+                        IdeContextMenuItem(
+                            label = profile.name,
+                            onClick = { onSelect(profile) },
+                            shortcut = if (profile.id == saved.defaultProfileId) "Default" else null,
+                        )
+                    }.toMutableList()
+            if (profiles == null) {
+                entries += IdeContextMenuItem("Looking for shells…", {}, enabled = false)
+            } else if (onSettings != null) {
+                entries += IdeContextMenuItem("Terminal Settings…", onSettings, startsGroup = true)
+            }
+            val y = with(LocalDensity.current) { Dimensions.panelHeaderHeight.dp.roundToPx() }
+            IdeContextMenu(IntOffset(0, y), entries, onDismiss = { open = false })
+        }
+    }
+}
+
+@Composable
 private fun TerminalTabBar(
     tabs: List<TerminalTab>,
     activeTabIndex: Int,
     onTabClick: (Int) -> Unit,
     onTabClose: (Int) -> Unit,
     onNewTerminal: () -> Unit,
+    profilePicker: @Composable () -> Unit,
     onClear: () -> Unit,
     onKill: () -> Unit,
     onToggleSearch: () -> Unit,
     isRunning: Boolean,
     isSearchVisible: Boolean,
 ) {
+    val minWidth = with(LocalDensity.current) { 480.dp.roundToPx() }
+    var showPosition by remember { mutableStateOf(false) }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .onSizeChanged { showPosition = it.width >= minWidth }
                 .height(Dimensions.panelHeaderHeight.dp)
                 .background(LocalIntelliJColors.current.terminalHeader),
         verticalAlignment = Alignment.CenterVertically,
@@ -316,13 +401,25 @@ private fun TerminalTabBar(
                     ),
                 tint = accent,
             )
+            profilePicker()
         }
 
         Row(
             modifier = Modifier.padding(horizontal = Spacing.xs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (tabs.isNotEmpty()) {
+                val active = tabs.getOrNull(activeTabIndex)
+                if (showPosition && active != null && active.isCursorVisible && !isSearchVisible) {
+                    Text(
+                        text = "Row ${active.cursorRow + 1}, Col ${active.cursorColumn + 1}",
+                        color = LocalIntelliJColors.current.textSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                        maxLines = 1,
+                    )
+                }
                 ToolWindowButton(
                     Icons.Default.Search,
                     onToggleSearch,
@@ -355,7 +452,7 @@ private fun TerminalTabItem(
     val isHovered by interactionSource.collectIsHoveredAsState()
 
     val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(isActive, viewport, tab.terminalTitle) {
+    LaunchedEffect(isActive, viewport, tab.displayName) {
         if (isActive && viewport > 0) reveal.bringIntoView()
     }
     val backgroundColor =
@@ -406,7 +503,7 @@ private fun TerminalTabItem(
         }
 
         Text(
-            text = tab.terminalTitle ?: tab.name,
+            text = tab.displayName,
             maxLines = 1,
             overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.widthIn(max = Dimensions.toolWindowMinWidth.dp),
@@ -415,7 +512,7 @@ private fun TerminalTabItem(
         )
 
         // Exit code badge
-        tab.exitCode?.let { exitCode ->
+        (tab.exitCode ?: tab.lastCommandExit?.takeIf { it != 0 })?.let { exitCode ->
             val badgeColor =
                 if (exitCode ==
                     0
@@ -436,7 +533,7 @@ private fun TerminalTabItem(
         if (isActive || isHovered) {
             Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = "Close ${tab.name}",
+                contentDescription = "Close ${tab.displayName}",
                 tint = textColor.copy(alpha = 0.6f),
                 modifier =
                     Modifier
@@ -547,6 +644,7 @@ private fun SearchBar(
  *
  * @param onClear Clears the output, the tab-bar button's action.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TerminalContent(
     tab: TerminalTab,
@@ -598,7 +696,9 @@ private fun TerminalContent(
         }
     }
     val terminalTextStyle =
-        remember {
+        if (tab.editorAppearance != null) {
+            editorTextStyle(tab.editorAppearance)
+        } else {
             TextStyle(
                 fontFamily = JetaProgFonts.codeFont,
                 fontSize = TERMINAL_FONT_SIZE.sp,
@@ -636,6 +736,32 @@ private fun TerminalContent(
         listState.rememberOutputSelection(totalItems, saved?.following != false) { index ->
             if (index < lines.size) lines.lineId(index) else ERROR_KEY_BASE + (index - lines.size)
         }
+    val options = tab.options
+
+    fun sendUserInput(text: String) {
+        if (!searching && lines.size > 0) {
+            selection.clear()
+            if (listState.canScrollForward) listState.requestScrollToItem(lines.size - 1)
+        }
+        onInput(text)
+    }
+
+    val send by rememberUpdatedState(::sendUserInput)
+    var cursorOn by remember(tab.id, tab.revision) { mutableStateOf(true) }
+    if (showCursor && options.blinkCursor && tab.isRunning) {
+        LaunchedEffect(tab.id, tab.revision) {
+            while (true) {
+                delay(550)
+                cursorOn = !cursorOn
+            }
+        }
+    }
+
+    fun copySelection(): Boolean {
+        val text = selection.selectedTexts.joinToString("\n") { it.text }
+        if (text.isNotEmpty()) clipboard.copyText(text)
+        return text.isNotEmpty()
+    }
 
     Box(
         modifier =
@@ -649,24 +775,46 @@ private fun TerminalContent(
                     if (columns != tab.columns || rows != tab.rows) {
                         onViewportResize(columns, rows)
                     }
+                }.pointerInput(tab.id, options, selection, clipboard, inputMode) {
+                    if (!options.copyOnSelection && !options.pasteOnRightClick) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (options.pasteOnRightClick && event.button == PointerButton.Secondary) {
+                                event.changes.forEach { it.consume() }
+                                if (event.type == PointerEventType.Press) {
+                                    focusRequester.requestFocus()
+                                    clipboard.terminalPasteInput(inputMode)?.let(send)
+                                }
+                            }
+                            if (options.copyOnSelection && event.type == PointerEventType.Release &&
+                                event.button == PointerButton.Primary
+                            ) {
+                                awaitPointerEvent(PointerEventPass.Final)
+                                copySelection()
+                            }
+                        }
+                    }
                 }.onPreviewKeyEvent { event ->
                     // The output selection and input field can each hold keyboard focus.
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    if (event.key == Key.C && event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed) {
-                        val text = selection.selectedTexts.joinToString("\n") { it.text }
-                        if (text.isNotEmpty()) clipboard.copyText(text)
-                        return@onPreviewKeyEvent true
+                    if (event.key == Key.C && !event.isAltPressed) {
+                        val copy =
+                            event.isMetaPressed || (event.isCtrlPressed && event.isShiftPressed != options.ctrlCopy)
+                        if (copy && (copySelection() || event.isMetaPressed || event.isShiftPressed)) {
+                            return@onPreviewKeyEvent true
+                        }
                     }
 
                     val input =
                         when {
-                            event.isTerminalPasteShortcut() -> clipboard.terminalPasteInput(inputMode)
-                            event.isTerminalControlV() -> event.toTerminalInput(inputMode)
+                            event.isTerminalPasteShortcut(options.ctrlPaste) -> clipboard.terminalPasteInput(inputMode)
+                            event.isTerminalInputShortcut() -> event.toTerminalInput(inputMode)
                             else -> return@onPreviewKeyEvent false
                         }
                     if (input != null) {
                         focusRequester.requestFocus()
-                        onInput(input)
+                        sendUserInput(input)
                     }
                     true
                 }.clickable(interactionSource = null, indication = null) { focusRequester.requestFocus() },
@@ -679,7 +827,7 @@ private fun TerminalContent(
                     if (pasteInput == null) {
                         IdeContextMenuItem("Paste", onClick = {}, enabled = false)
                     } else {
-                        IdeContextMenuItem("Paste", onClick = { onInput(pasteInput) })
+                        IdeContextMenuItem("Paste", onClick = { sendUserInput(pasteInput) })
                     },
                     IdeContextMenuItem("Clear", onClick = onClear, startsGroup = true),
                 )
@@ -699,7 +847,10 @@ private fun TerminalContent(
                         TerminalOutputLine(
                             line = lines[index],
                             rowHeight = rowHeight,
-                            cursorColumn = if (showCursor && index == tab.cursorLineIndex) tab.cursorColumn else -1,
+                            cursorColumn =
+                                if (showCursor && index == tab.cursorLineIndex && cursorOn) tab.cursorColumn else -1,
+                            shape = options.cursor,
+                            textStyle = terminalTextStyle,
                         )
                     }
                     items(errors.size, key = { ERROR_KEY_BASE + it }) { index ->
@@ -732,7 +883,8 @@ private fun TerminalContent(
         }
 
         TerminalInputCapture(
-            onInput = onInput,
+            onInput = ::sendUserInput,
+            onFocusInput = onInput,
             inputMode = inputMode,
             focusRequester = focusRequester,
             modifier = Modifier.align(Alignment.BottomStart),
@@ -809,6 +961,7 @@ private fun Modifier.terminalMouse(
 @Composable
 private fun TerminalInputCapture(
     onInput: (String) -> Unit,
+    onFocusInput: (String) -> Unit,
     inputMode: TerminalInputMode,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
@@ -817,7 +970,7 @@ private fun TerminalInputCapture(
     var hasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(inputMode.focusReporting) {
         if (inputMode.focusReporting && hasFocus) {
-            inputMode.focusChanged(focused = true)?.let(onInput)
+            inputMode.focusChanged(focused = true)?.let(onFocusInput)
         }
     }
     BasicTextField(
@@ -845,7 +998,7 @@ private fun TerminalInputCapture(
                 .onFocusChanged { focusState ->
                     if (hasFocus != focusState.isFocused) {
                         hasFocus = focusState.isFocused
-                        inputMode.focusChanged(focusState.isFocused)?.let(onInput)
+                        inputMode.focusChanged(focusState.isFocused)?.let(onFocusInput)
                     }
                 }.onPreviewKeyEvent { keyEvent ->
                     val input = keyEvent.toTerminalInput(inputMode, includePlainText = false)
@@ -873,34 +1026,45 @@ private fun TerminalOutputLine(
     line: TerminalStyledLine,
     rowHeight: Dp,
     cursorColumn: Int,
+    shape: TerminalCursor,
+    textStyle: TextStyle,
 ) {
     val colors = LocalIntelliJColors.current
     val cursor = remember(line, cursorColumn) { if (cursorColumn >= 0) line.cursorTextRange(cursorColumn) else null }
     // Paint a solid ANSI row once, including line spacing and gaps between differently colored runs.
     val fill = remember(line, cursorColumn) { line.uniformBackground(cursorColumn) }
-    val annotated = remember(line, cursor, colors, fill) { line.toAnnotatedString(cursor, colors, fill) }
-    // Skia measures trailing spaces but omits their span backgrounds.
-    val blankCursor = cursor?.takeIf { it.start >= line.plainText.length }
-    val bounds = if (blankCursor != null) remember { mutableStateOf(Rect.Zero) } else null
+    val annotated =
+        remember(line, cursor, colors, fill, shape) {
+            line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK)
+        }
+    // A cursor move need not trigger text layout. Resolve its current bounds while drawing.
+    val overlay = cursor?.takeIf { shape != TerminalCursor.BLOCK || it.start >= line.plainText.length }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // A full PTY screen must fit exactly. Extra padding per row scrolls the top of the grid out of view.
     val lineModifier = Modifier.height(rowHeight).then(if (fill == null) Modifier else Modifier.background(fill))
     Text(
         text = annotated,
         color = LocalIntelliJColors.current.terminalForeground,
-        fontFamily = JetaProgFonts.codeFont,
-        fontSize = TERMINAL_FONT_SIZE.sp,
-        lineHeight = TERMINAL_LINE_HEIGHT.em,
+        style = textStyle,
         maxLines = 1,
         overflow = TextOverflow.Clip,
         softWrap = false,
-        onTextLayout = { layout ->
-            if (blankCursor != null && bounds != null) bounds.value = layout.getBoundingBox(blankCursor.start)
-        },
+        onTextLayout = { layout = it },
         modifier =
-            if (bounds != null) {
-                lineModifier.drawBehind {
-                    val cell = bounds.value
-                    drawRect(colors.terminalForeground, cell.topLeft, cell.size)
+            if (overlay != null) {
+                lineModifier.drawWithContent {
+                    drawContent()
+                    val result = layout ?: return@drawWithContent
+                    if (overlay.start >= result.layoutInput.text.length) return@drawWithContent
+                    val cell = result.getBoundingBox(overlay.start)
+                    val stroke = 2.dp.toPx()
+                    val rect =
+                        when (shape) {
+                            TerminalCursor.BLOCK -> cell
+                            TerminalCursor.BAR -> Rect(cell.topLeft, Size(stroke, cell.height))
+                            TerminalCursor.UNDERLINE -> Rect(cell.left, cell.bottom - stroke, cell.right, cell.bottom)
+                        }
+                    drawRect(colors.terminalForeground, rect.topLeft, rect.size)
                 }
             } else {
                 lineModifier
@@ -941,6 +1105,7 @@ private fun TerminalStyledLine.toAnnotatedString(
     cursor: TextRange?,
     colors: IntelliJPalette,
     fill: Color?,
+    block: Boolean,
 ): AnnotatedString =
     buildAnnotatedString {
         segments.forEach { segment ->
@@ -994,6 +1159,7 @@ private fun TerminalStyledLine.toAnnotatedString(
         if (length == 0) append(" ")
         if (cursor != null) {
             while (length < cursor.end) append(" ")
+            if (!block) return@buildAnnotatedString
             addStyle(
                 SpanStyle(
                     color = colors.terminalBackground,
@@ -1032,11 +1198,15 @@ private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
 
 private fun TerminalColor.toComposeColor(): Color = Color(red, green, blue)
 
-private fun KeyEvent.isTerminalControlV(): Boolean =
-    key == Key.V && isCtrlPressed && !isShiftPressed && !isMetaPressed && !isAltPressed
+// Keep history navigation, reverse search and literal Ctrl+V available while output has focus.
+private fun KeyEvent.isTerminalInputShortcut(): Boolean {
+    if (isShiftPressed || isMetaPressed || isAltPressed) return false
+    if (isCtrlPressed) return key == Key.R || key == Key.V
+    return key == Key.DirectionUp || key == Key.DirectionDown
+}
 
-private fun KeyEvent.isTerminalPasteShortcut(): Boolean =
-    (key == Key.V && (isMetaPressed || (isCtrlPressed && isShiftPressed))) ||
+private fun KeyEvent.isTerminalPasteShortcut(ctrlPaste: Boolean): Boolean =
+    (key == Key.V && (isMetaPressed || (isCtrlPressed && !isAltPressed && isShiftPressed != ctrlPaste))) ||
         (key == Key.Insert && isShiftPressed)
 
 @OptIn(ExperimentalComposeUiApi::class)
