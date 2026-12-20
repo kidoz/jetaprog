@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.keyDown
 import su.kidoz.jetaprog.app.keymap.keyUp
+import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
 import su.kidoz.jetaprog.app.plugin.createSolution
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
@@ -54,6 +55,7 @@ class SessionFeaturesTest {
             assertNull(session.packages.current.value)
             assertFalse(session.workspaceIndex.started)
             assertFalse(session.kotlinIndex.started)
+            assertTrue(session.initializedWorkspaceExtractors.isEmpty())
             assertSame(assertNotNull(session.tests.activate(showPanel = true)), session.tests.current.value)
             assertEquals(listOf("Test Explorer (open)"), session.pluginReports.first().loadedFeatures)
             session.tests.hidePanel()
@@ -74,6 +76,7 @@ class SessionFeaturesTest {
             assertFalse(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
             assertEquals(listOf("SampleService"), session.searchIndexedSymbols("Sample", 20).map { it.name })
             assertNull(session.currentKotlinSymbolIndex)
+            assertEquals(setOf("csharp"), session.initializedWorkspaceExtractors)
 
             val structure = session.navigationService.getFileStructure(script)
             assertTrue(structure.any { it.target.name == "SampleScript" })
@@ -341,6 +344,62 @@ class SessionFeaturesTest {
                 app.shutdown()
                 root.deleteRecursively()
             }
+        }
+
+    @Test
+    fun workspaceExtractorsFollowTheFilesActuallyIndexed() =
+        withProject({ root ->
+            root.resolve("Widget.java").writeText("public class WidgetService {}")
+            root.resolve("web.js").writeText("export class WidgetView {}")
+            root.resolve("api.tsx").writeText("export interface WidgetProps {}")
+            root.resolve("app.go").writeText("type WidgetModel struct {}")
+            root.resolve("rules.dpli").writeText("widget_rule(X).")
+            root.resolve(".Justfile").writeText("widget_recipe:\n  echo ready")
+            root.resolve("build").mkdir()
+            root.resolve("build/Generated.cs").writeText("public class WidgetGenerated {}")
+            val oversized = WorkspaceSymbolIndexService.MAX_INDEXED_FILE_BYTES.toInt() + 1
+            root.resolve("large.sql").writeText(" ".repeat(oversized))
+            root
+        }) { session, root ->
+            assertTrue(session.initializedWorkspaceExtractors.isEmpty())
+            session.navigationService.getFileStructure(root.resolve("Widget.java").path)
+            assertEquals(setOf("java"), session.initializedWorkspaceExtractors)
+            val hits = session.searchIndexedSymbols("widget", 20)
+            assertEquals(
+                setOf("WidgetService", "WidgetView", "WidgetProps", "WidgetModel", "widget_rule", "widget_recipe"),
+                hits.map { it.name }.toSet(),
+            )
+            assertEquals(setOf("java", "typescript", "go", "dotprolog", "just"), session.initializedWorkspaceExtractors)
+        }
+
+    @Test
+    fun idleWorkspaceReleaseDropsExtractorsAndRebuildsOnlyTheNextRequestedLanguage() =
+        withProject({ root ->
+            root.resolve("Sample.java").writeText("public class SampleBefore {}")
+            root.resolve("rules.pl").writeText("sample_rule(X).")
+            root
+        }) { session, root ->
+            assertEquals(2, session.searchIndexedSymbols("sample", 20).size)
+            assertFalse(session.workspaceIndex.releaseIfIdle(Duration.INFINITE))
+            assertEquals(setOf("java", "dotprolog"), session.initializedWorkspaceExtractors)
+            assertTrue(session.workspaceIndex.releaseIfIdle(Duration.ZERO))
+            assertTrue(session.initializedWorkspaceExtractors.isEmpty())
+
+            val java = root.resolve("Sample.java")
+            // Deliver the event directly so a real watcher update cannot overlap the next idle check.
+            session.workspaceIndex.changed(java.path)
+            assertTrue(session.initializedWorkspaceExtractors.isEmpty())
+            val outline = session.navigationService.getFileStructure(java.path)
+            assertTrue(outline.any { it.target.name == "SampleBefore" })
+            assertEquals(setOf("java"), session.initializedWorkspaceExtractors)
+            assertFalse(session.workspaceIndex.started)
+            assertTrue(session.workspaceIndex.releaseIfIdle(Duration.ZERO))
+            assertTrue(session.initializedWorkspaceExtractors.isEmpty())
+
+            java.writeText("public class SampleAfter {}")
+            val rebuilt = session.searchIndexedSymbols("sample", 20)
+            assertEquals(setOf("SampleAfter", "sample_rule"), rebuilt.map { it.name }.toSet())
+            assertEquals(setOf("java", "dotprolog"), session.initializedWorkspaceExtractors)
         }
 
     @Test

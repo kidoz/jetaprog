@@ -4,15 +4,21 @@ import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.index.IndexedSymbol
 import su.kidoz.jetaprog.editor.navigation.index.SymbolExtractor
+import su.kidoz.jetaprog.editor.navigation.index.SymbolExtractorDescriptor
+
+/** Matches Just modules and root justfiles regardless of capitalization. */
+public val justSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor(
+        LanguageId.JUST.value,
+        setOf("just"),
+        setOf("justfile", ".justfile"),
+    ) { JustSymbolExtractor() }
 
 /** Lists what a justfile defines, for the workspace's symbol index. */
 public class JustSymbolExtractor : SymbolExtractor {
-    override val languageId: String = LanguageId.JUST.value
-
-    override val supportedExtensions: Set<String> = setOf("just")
-
-    // `just` finds the root justfile whatever its capitalization.
-    override val supportedFileNames: Set<String> = setOf("justfile", ".justfile")
+    override val languageId: String = justSymbols.languageId
+    override val supportedExtensions: Set<String> = justSymbols.extensions
+    override val supportedFileNames: Set<String> = justSymbols.fileNames
 
     override fun extractSymbols(
         content: String,

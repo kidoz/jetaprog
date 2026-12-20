@@ -277,6 +277,25 @@ The [session tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/ap
 cover plain text, script imports, unused import removal and a completion
 that imports a class declared in another Kotlin file.
 
+## Workspace symbol extractors
+
+The [symbol registry](../../../editor/core/src/commonMain/kotlin/su/kidoz/jetaprog/editor/navigation/index/SymbolIndexer.kt)
+matches file names and extensions before creating an extractor. Each project
+session creates an extractor when it first indexes a matching file. Java,
+Go, C#, SQL, Prolog and Just each have their own extractor. TypeScript and
+JavaScript share one across all their extensions.
+
+File watcher checks and skipped files leave the extractors idle. A file
+outline can load just one language, while a workspace search loads the
+languages it actually indexes.
+
+When memory pressure evicts an idle workspace index, the session also
+releases its cached extractors and their compiled regular expressions.
+Active scans, edits and readers postpone eviction. The registry keeps the
+file associations and factories, so the next file outline recreates only
+that language's extractor. Extractors supplied as existing instances stay
+registered because the registry has no factory to recreate them.
+
 ## Kotlin symbol index
 
 A session creates one shared [Kotlin symbol index](../../../plugins/bundled/kotlin/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/kotlin/KotlinSymbolIndex.kt)

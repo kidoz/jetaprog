@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.navigation.index
 
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
+import kotlin.concurrent.Volatile
 
 /**
  * Interface for extracting symbols from source files.
@@ -42,46 +43,106 @@ public interface SymbolExtractor {
 }
 
 /**
- * Registry of symbol extractors for different languages.
+ * File matching information available before constructing a language's symbol extractor.
+ * Use a factory lambda here. A constructor reference loads the implementation class on the JVM.
+ *
+ * @property languageId Language identifier shared by all aliases.
+ * @property extensions Supported file extensions without a leading dot.
+ * @property fileNames Additional whole file names, including extensionless files.
+ * @param create Builds an extractor on first use and after the registry releases it.
  */
-public class SymbolExtractorRegistry {
-    private val extractorsByLanguage = mutableMapOf<String, SymbolExtractor>()
-    private val extractorsByExtension = mutableMapOf<String, SymbolExtractor>()
-    private val extractorsByFileName = mutableMapOf<String, SymbolExtractor>()
+public class SymbolExtractorDescriptor(
+    public val languageId: String,
+    public val extensions: Set<String>,
+    public val fileNames: Set<String> = emptySet(),
+    internal val create: () -> SymbolExtractor,
+)
 
-    /**
-     * Register a symbol extractor.
-     */
-    public fun register(extractor: SymbolExtractor) {
-        extractorsByLanguage[extractor.languageId] = extractor
-        for (ext in extractor.supportedExtensions) {
-            extractorsByExtension[ext.lowercase()] = extractor
-        }
-        for (name in extractor.supportedFileNames) {
-            extractorsByFileName[name.lowercase()] = extractor
+/** Registry of symbol extractors for different languages. */
+public class SymbolExtractorRegistry {
+    // Every alias points to the same registration, including after an idle release.
+    private class Registration(
+        initial: Lazy<SymbolExtractor>,
+        private val create: (() -> SymbolExtractor)? = null,
+    ) {
+        @Volatile
+        private var current = initial
+
+        val value: SymbolExtractor get() = current.value
+
+        fun isInitialized(): Boolean = current.isInitialized()
+
+        fun release() {
+            if (create != null && current.isInitialized()) current = lazy(create)
         }
     }
 
-    /**
-     * Get extractor by language ID.
-     */
-    public fun getByLanguage(languageId: String): SymbolExtractor? = extractorsByLanguage[languageId]
+    private val extractorsByLanguage = mutableMapOf<String, Registration>()
+    private val extractorsByExtension = mutableMapOf<String, Registration>()
+    private val extractorsByFileName = mutableMapOf<String, Registration>()
 
-    /**
-     * Get extractor by file extension.
-     */
-    public fun getByExtension(extension: String): SymbolExtractor? = extractorsByExtension[extension.lowercase()]
+    /** Register an existing symbol extractor. */
+    public fun register(extractor: SymbolExtractor) {
+        register(
+            extractor.languageId,
+            extractor.supportedExtensions,
+            extractor.supportedFileNames,
+            Registration(lazyOf(extractor)),
+        )
+    }
 
-    /**
-     * Get extractor for a file path.
-     */
-    public fun getForFile(filePath: String): SymbolExtractor? {
+    /** Register a factory without constructing its extractor during file matching. */
+    public fun register(descriptor: SymbolExtractorDescriptor) {
+        register(
+            descriptor.languageId,
+            descriptor.extensions,
+            descriptor.fileNames,
+            Registration(lazy(descriptor.create), descriptor.create),
+        )
+    }
+
+    private fun register(
+        languageId: String,
+        extensions: Set<String>,
+        fileNames: Set<String>,
+        extractor: Registration,
+    ) {
+        extractorsByLanguage[languageId] = extractor
+        for (ext in extensions) extractorsByExtension[ext.lowercase()] = extractor
+        for (name in fileNames) extractorsByFileName[name.lowercase()] = extractor
+    }
+
+    /** Get the extractor for a language ID. */
+    public fun getByLanguage(languageId: String): SymbolExtractor? = extractorsByLanguage[languageId]?.value
+
+    /** Get the extractor for a file extension. */
+    public fun getByExtension(extension: String): SymbolExtractor? = extractorsByExtension[extension.lowercase()]?.value
+
+    /** Get the extractor for a file path, preferring its extension over the whole name. */
+    public fun getForFile(filePath: String): SymbolExtractor? = match(filePath)?.value
+
+    internal fun canIndex(filePath: String): Boolean = match(filePath) != null
+
+    private fun match(filePath: String): Registration? {
         val ext = filePath.substringAfterLast('.', "")
-        if (ext.isNotEmpty()) getByExtension(ext)?.let { return it }
-        // A file known by its whole name, as `justfile`, has no extension to go by.
+        if (ext.isNotEmpty()) extractorsByExtension[ext.lowercase()]?.let { return it }
         val name = filePath.substringAfterLast('/').substringAfterLast('\\')
         return extractorsByFileName[name.lowercase()]
     }
+
+    /**
+     * Drops cached factory results after the caller has finished indexing.
+     * File associations and explicitly supplied extractor instances remain available.
+     */
+    public fun releaseExtractors() {
+        // A later registration can replace a language ID while leaving earlier aliases reachable.
+        extractorsByLanguage.values.forEach { it.release() }
+        extractorsByExtension.values.forEach { it.release() }
+        extractorsByFileName.values.forEach { it.release() }
+    }
+
+    /** Languages whose extractors have already been created. Observing this never creates one. */
+    public fun getInitializedLanguages(): Set<String> = extractorsByLanguage.filterValues { it.isInitialized() }.keys
 
     /**
      * Get all registered language IDs.
@@ -146,7 +207,7 @@ public class SymbolIndexer(
     /**
      * Check if a file can be indexed.
      */
-    public fun canIndex(filePath: String): Boolean = extractorRegistry.getForFile(filePath) != null
+    public fun canIndex(filePath: String): Boolean = extractorRegistry.canIndex(filePath)
 
     /**
      * Get the underlying index.
@@ -164,6 +225,9 @@ public abstract class RegexSymbolExtractor(
     override val languageId: String,
     override val supportedExtensions: Set<String>,
 ) : SymbolExtractor {
+    /** Uses the same matching information as the registry. */
+    protected constructor(descriptor: SymbolExtractorDescriptor) : this(descriptor.languageId, descriptor.extensions)
+
     /**
      * Pattern definitions for this language.
      */
@@ -281,14 +345,17 @@ public data class SymbolPattern(
     val signatureGroup: Int = 0,
 )
 
+/** Workspace symbol registration for TypeScript and JavaScript. */
+public val typeScriptSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor(
+        "typescript",
+        setOf("ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"),
+    ) { TypeScriptSymbolExtractor() }
+
 /**
  * TypeScript/JavaScript symbol extractor using regex patterns.
  */
-public class TypeScriptSymbolExtractor :
-    RegexSymbolExtractor(
-        languageId = "typescript",
-        supportedExtensions = setOf("ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"),
-    ) {
+public class TypeScriptSymbolExtractor : RegexSymbolExtractor(typeScriptSymbols) {
     override val patterns: List<SymbolPattern> =
         listOf(
             // Class declaration
@@ -338,14 +405,14 @@ public class TypeScriptSymbolExtractor :
         )
 }
 
+/** Workspace symbol registration for Java. */
+public val javaSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor("java", setOf("java")) { JavaSymbolExtractor() }
+
 /**
  * Java symbol extractor using regex patterns.
  */
-public class JavaSymbolExtractor :
-    RegexSymbolExtractor(
-        languageId = "java",
-        supportedExtensions = setOf("java"),
-    ) {
+public class JavaSymbolExtractor : RegexSymbolExtractor(javaSymbols) {
     override val patterns: List<SymbolPattern> =
         listOf(
             // Package declaration
@@ -399,14 +466,14 @@ public class JavaSymbolExtractor :
         )
 }
 
+/** Workspace symbol registration for C#. */
+public val csharpSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor("csharp", setOf("cs", "csx")) { CSharpSymbolExtractor() }
+
 /**
  * C# symbol extractor used when a Roslyn language server is unavailable.
  */
-public class CSharpSymbolExtractor :
-    RegexSymbolExtractor(
-        languageId = "csharp",
-        supportedExtensions = setOf("cs", "csx"),
-    ) {
+public class CSharpSymbolExtractor : RegexSymbolExtractor(csharpSymbols) {
     override val patterns: List<SymbolPattern> =
         listOf(
             SymbolPattern(
@@ -478,17 +545,17 @@ public class CSharpSymbolExtractor :
         )
 }
 
+/** Workspace symbol registration for SQL. */
+public val sqlSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor("sql", setOf("sql", "pgsql", "psql", "starrocks")) { SqlSymbolExtractor() }
+
 /**
  * SQL schema-object extractor used for offline structure and workspace navigation.
  *
  * It recognizes portable declarations plus PostgreSQL and StarRocks object forms without
  * attempting to parse query expressions.
  */
-public class SqlSymbolExtractor :
-    RegexSymbolExtractor(
-        languageId = "sql",
-        supportedExtensions = setOf("sql", "pgsql", "psql", "starrocks"),
-    ) {
+public class SqlSymbolExtractor : RegexSymbolExtractor(sqlSymbols) {
     override val patterns: List<SymbolPattern> =
         listOf(
             sqlPattern("""^\s*CREATE\s+DATABASE\s+(?:IF\s+NOT\s+EXISTS\s+)?($SQL_NAME)""", NavigationSymbolKind.MODULE),
@@ -537,14 +604,14 @@ public class SqlSymbolExtractor :
     }
 }
 
+/** Workspace symbol registration for Go. */
+public val goSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor("go", setOf("go")) { GoSymbolExtractor() }
+
 /**
  * Go symbol extractor using regex patterns.
  */
-public class GoSymbolExtractor :
-    RegexSymbolExtractor(
-        languageId = "go",
-        supportedExtensions = setOf("go"),
-    ) {
+public class GoSymbolExtractor : RegexSymbolExtractor(goSymbols) {
     override val patterns: List<SymbolPattern> =
         listOf(
             SymbolPattern(
@@ -562,7 +629,7 @@ public class GoSymbolExtractor :
                 opensScope = true,
             ),
             SymbolPattern(
-                regex = Regex("""^\s*type\s+(\w+)\s*(?:=\s*)?(?!struct\b|interface\b)[^\s{]+"""),
+                regex = Regex("""^\s*type\s+(\w+)\b\s*(?:=\s*)?(?!struct\b|interface\b)[^\s{]+"""),
                 kind = NavigationSymbolKind.TYPE_ALIAS,
             ),
             SymbolPattern(

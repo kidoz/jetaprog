@@ -2,6 +2,10 @@ package su.kidoz.jetaprog.editor.navigation.index
 
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 
+/** Workspace symbol registration for Prolog sources and DotProlog contracts. */
+public val prologSymbols: SymbolExtractorDescriptor =
+    SymbolExtractorDescriptor("dotprolog", setOf("pl", "dpli")) { PrologSymbolExtractor() }
+
 /**
  * Symbol extractor for Prolog sources (`.pl`, and DotProlog `.dpli` contracts).
  *
@@ -15,8 +19,11 @@ import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
  * convention and keeps indented body goals out of the index.
  */
 public class PrologSymbolExtractor : SymbolExtractor {
-    override val languageId: String = "dotprolog"
-    override val supportedExtensions: Set<String> = setOf("pl", "dpli")
+    override val languageId: String = prologSymbols.languageId
+    override val supportedExtensions: Set<String> = prologSymbols.extensions
+
+    private val moduleDirective = Regex("""^:-\s*module\(\s*([a-z][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')""")
+    private val clauseHead = Regex("""^([a-z][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')""")
 
     override fun extractSymbols(
         content: String,
@@ -42,7 +49,7 @@ public class PrologSymbolExtractor : SymbolExtractor {
             }
             if (line.isBlank() || line.startsWith("%")) continue
 
-            MODULE_DIRECTIVE.find(line)?.let { match ->
+            moduleDirective.find(line)?.let { match ->
                 val nameGroup = match.groups[1] ?: return@let
                 val name = nameGroup.value.trim('\'')
                 module = name
@@ -62,7 +69,7 @@ public class PrologSymbolExtractor : SymbolExtractor {
             }
             if (line.startsWith(":-")) continue
 
-            val head = CLAUSE_HEAD.find(line) ?: continue
+            val head = clauseHead.find(line) ?: continue
             val nameGroup = head.groups[1] ?: continue
             val rawName = nameGroup.value
             val name = rawName.trim('\'')
@@ -150,9 +157,4 @@ public class PrologSymbolExtractor : SymbolExtractor {
     /** What may follow a clause head: a body, a DCG body, the terminating dot, or a line break. */
     private fun isClauseTail(rest: String): Boolean =
         rest.isEmpty() || rest.startsWith(":-") || rest.startsWith("-->") || rest.startsWith(".")
-
-    private companion object {
-        val MODULE_DIRECTIVE = Regex("""^:-\s*module\(\s*([a-z][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')""")
-        val CLAUSE_HEAD = Regex("""^([a-z][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')""")
-    }
 }

@@ -85,6 +85,7 @@ internal suspend fun JetaProgApplication.measureStartup(
         )
         closeProject()
         assertFalse(session.javaLevelsStarted, "Closing an idle project started Java analysis")
+        assertTrue(session.initializedWorkspaceExtractors.isEmpty(), "Closing an idle project created extractors")
         assertNull(session.currentKotlinSymbolIndex, "Closing an idle project created the Kotlin index")
         assertNull(session.currentKotlinQuickFixes, "Closing an idle project created Kotlin quick fixes")
         assertFalse(session.kotlinAnalyzerInitialized, "Unexpected Kotlin analyzer after closing an idle project")
@@ -99,6 +100,7 @@ internal suspend fun JetaProgApplication.measureStartup(
 
 internal suspend fun ProjectSession.assertIdleStartup() {
     assertFalse(javaLevelsStarted, "Unexpected Java analysis on startup")
+    assertTrue(initializedWorkspaceExtractors.isEmpty(), "Unexpected symbol extractors on startup")
     assertFalse(workspaceIndex.resident, "Unexpected workspace index on startup")
     assertNull(currentKotlinSymbolIndex, "Startup created the Kotlin index")
     assertFalse(kotlinIndex.resident, "Unexpected Kotlin index on startup")

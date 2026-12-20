@@ -165,15 +165,16 @@ import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.SearchScope
-import su.kidoz.jetaprog.editor.navigation.index.CSharpSymbolExtractor
-import su.kidoz.jetaprog.editor.navigation.index.GoSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
 import su.kidoz.jetaprog.editor.navigation.index.IndexedNavigationService
-import su.kidoz.jetaprog.editor.navigation.index.JavaSymbolExtractor
-import su.kidoz.jetaprog.editor.navigation.index.PrologSymbolExtractor
-import su.kidoz.jetaprog.editor.navigation.index.SqlSymbolExtractor
+import su.kidoz.jetaprog.editor.navigation.index.SymbolExtractorRegistry
 import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
-import su.kidoz.jetaprog.editor.navigation.index.TypeScriptSymbolExtractor
+import su.kidoz.jetaprog.editor.navigation.index.csharpSymbols
+import su.kidoz.jetaprog.editor.navigation.index.goSymbols
+import su.kidoz.jetaprog.editor.navigation.index.javaSymbols
+import su.kidoz.jetaprog.editor.navigation.index.prologSymbols
+import su.kidoz.jetaprog.editor.navigation.index.sqlSymbols
+import su.kidoz.jetaprog.editor.navigation.index.typeScriptSymbols
 import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
 import su.kidoz.jetaprog.editor.quickfix.QuickFixProvider
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
@@ -204,7 +205,7 @@ import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptProjects
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
 import su.kidoz.jetaprog.plugins.just.JustPlugin
-import su.kidoz.jetaprog.plugins.just.JustSymbolExtractor
+import su.kidoz.jetaprog.plugins.just.justSymbols
 import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.analysis.LazyKotlinSemanticAnalyzer
@@ -423,24 +424,26 @@ public class ProjectSession(
             },
         )
 
-    private val workspaceSymbolIndexer =
-        SymbolIndexer(workspaceSymbolIndex).apply {
-            // Kotlin is intentionally absent: it is covered by the richer KotlinSymbolIndex
-            registerExtractor(JavaSymbolExtractor())
-            registerExtractor(TypeScriptSymbolExtractor())
-            registerExtractor(GoSymbolExtractor())
-            registerExtractor(CSharpSymbolExtractor())
-            registerExtractor(SqlSymbolExtractor())
-            registerExtractor(PrologSymbolExtractor())
-            registerExtractor(JustSymbolExtractor())
+    private val workspaceExtractors =
+        SymbolExtractorRegistry().apply {
+            // Kotlin uses its own symbol index.
+            register(javaSymbols)
+            register(typeScriptSymbols)
+            register(goSymbols)
+            register(csharpSymbols)
+            register(sqlSymbols)
+            register(prologSymbols)
+            register(justSymbols)
         }
+    internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
+    private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService = WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem)
     internal val workspaceIndex =
         SessionIndex(
             sessionScope,
             scan = { workspaceSymbolIndexService.indexWorkspace(projectPath) },
-            clearIfIdle = workspaceSymbolIndex::clearIfIdle,
+            clearIfIdle = ::clearWorkspaceIndexIfIdle,
             update = { path ->
                 if (indexableFile(
                         path,
@@ -452,6 +455,12 @@ public class ProjectSession(
                 }
             },
         )
+
+    private fun clearWorkspaceIndexIfIdle(): Boolean {
+        if (!workspaceSymbolIndex.clearIfIdle()) return false
+        workspaceExtractors.releaseExtractors()
+        return true
+    }
 
     private suspend fun prepareWorkspaceRead(path: String?) {
         if (path == null || workspaceSymbolIndexer.canIndex(path)) workspaceIndex.prepare(path)
