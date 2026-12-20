@@ -58,6 +58,17 @@ class NavigationViewModelRecentFilesTest {
 
             assertFalse(viewModel.state.value.isRecentFilesVisible)
             val effect = viewModel.effects.first()
-            assertEquals(NavigationEffect.NavigateTo("/project/src/File.kt", 4, 2), effect)
+            assertEquals(NavigationEffect.NavigateTo("/project/src/File.kt", 4, 2, fileOnly = true), effect)
+        }
+
+    @Test
+    fun recentLocationsStillRevealTheSourcePosition() =
+        runTest {
+            val location = entry.copy(filePath = "/project/logo.svg")
+            coEvery { navigationService.getRecentLocations(any()) } returns listOf(location)
+            val viewModel = NavigationViewModel(navigationService)
+            viewModel.processIntent(NavigationIntent.ShowRecentLocations)
+            viewModel.processIntent(NavigationIntent.SelectRecentFile(location))
+            assertEquals(NavigationEffect.NavigateTo(location.filePath, 4, 2), viewModel.effects.first())
         }
 }

@@ -51,7 +51,19 @@ public data class EditorTab(
     /** Non-null for a read-only image. Changes invalidate its preview without creating a text buffer. */
     @Transient
     val imageRevision: Int? = null,
+    /** Local SVG files retain a text session in both modes. */
+    @Transient
+    val svgMode: SvgViewMode? = null,
 )
+
+/** Presentation of an editable SVG document for the lifetime of its tab. */
+public enum class SvgViewMode {
+    /** Render the current XML buffer as a static image. */
+    IMAGE,
+
+    /** Edit the XML source. */
+    CODE,
+}
 
 /** The exact tab and local edit revision for which the user opened the recovery picker. */
 public data class RecoverySource(

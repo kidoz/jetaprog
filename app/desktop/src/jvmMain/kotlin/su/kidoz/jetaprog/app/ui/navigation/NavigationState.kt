@@ -94,7 +94,7 @@ public data class NavigationState(
     // Recent files/locations popup
     val isRecentFilesVisible: Boolean = false,
     val recentFiles: List<NavigationHistoryEntry> = emptyList(),
-    val recentFilesTitle: String = "Recent Files",
+    val showingRecentLocations: Boolean = false,
     // Breadcrumbs
     val breadcrumbs: List<BreadcrumbItem> = emptyList(),
     /** Whether Back has somewhere to go; drives the toolbar control's enabled state. */
@@ -305,6 +305,8 @@ public sealed interface NavigationEffect {
         val scroll: CaretScroll = CaretScroll.Center,
         /** Back and Forward already moved the history pointer. */
         val fromHistory: Boolean = false,
+        /** A file choice has no explicit source target, even when it carries a saved caret. */
+        val fileOnly: Boolean = false,
     ) : NavigationEffect
 
     /**

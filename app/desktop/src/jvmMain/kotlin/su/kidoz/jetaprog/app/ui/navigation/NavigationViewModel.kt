@@ -324,6 +324,7 @@ public class NavigationViewModel(
             result.target.filePath,
             result.target.position.line,
             result.target.position.column,
+            fileOnly = result.target.kind == NavigationSymbolKind.FILE,
         )
     }
 
@@ -462,7 +463,7 @@ public class NavigationViewModel(
             it.copy(
                 isRecentFilesVisible = true,
                 recentFiles = files,
-                recentFilesTitle = "Recent Files",
+                showingRecentLocations = false,
             )
         }
     }
@@ -477,7 +478,7 @@ public class NavigationViewModel(
             it.copy(
                 isRecentFilesVisible = true,
                 recentFiles = locations,
-                recentFilesTitle = "Recent Locations",
+                showingRecentLocations = true,
             )
         }
     }
@@ -492,8 +493,9 @@ public class NavigationViewModel(
     }
 
     private suspend fun selectRecentFile(entry: NavigationHistoryEntry) {
+        val fileOnly = !_state.value.showingRecentLocations
         hideRecentFiles()
-        navigateTo(entry.filePath, entry.position.line, entry.position.column)
+        navigateTo(entry.filePath, entry.position.line, entry.position.column, fileOnly = fileOnly)
     }
 
     // Go to declaration
@@ -802,8 +804,9 @@ public class NavigationViewModel(
         column: Int,
         scroll: CaretScroll = CaretScroll.Center,
         fromHistory: Boolean = false,
+        fileOnly: Boolean = false,
     ) {
-        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll, fromHistory))
+        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll, fromHistory, fileOnly))
     }
 
     private companion object {

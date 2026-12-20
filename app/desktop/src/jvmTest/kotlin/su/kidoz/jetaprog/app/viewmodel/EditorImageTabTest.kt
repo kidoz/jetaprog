@@ -7,13 +7,16 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.state.SvgViewMode
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -34,7 +37,7 @@ class EditorImageTabTest {
 
     @BeforeTest
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(StandardTestDispatcher())
         val settings = mockk<SettingsService>()
         every { settings.getCurrentSettings() } returns AllSettings()
         every { settings.settings } returns MutableStateFlow(AllSettings())
@@ -105,5 +108,76 @@ class EditorImageTabTest {
             assertNull(kept.activeDocumentUri)
             assertTrue(editor.perform(EditorIntent.CloseAllTabs()).tabs.isEmpty())
             coVerify(exactly = 1) { disk.readText(any(), any()) }
+        }
+
+    @Test
+    fun svgUsesOneEditableXmlBufferAcrossViews() =
+        runTest {
+            val path = "/project/logo.SvG"
+            val uri = DocumentUri.file(path)
+            val original = "<svg/>\n"
+            val edited = "<svg><circle/></svg>\n"
+            coEvery { disk.readText(path, any()) } returns Result.success(original)
+            coEvery { disk.writeText(path, any(), any()) } returns Result.success(Unit)
+            val opened = editor.perform(EditorIntent.OpenFile(path))
+            assertEquals(SvgViewMode.IMAGE, opened.activeTab?.svgMode)
+            assertEquals(LanguageId.XML, opened.languageId)
+            assertEquals(uri, opened.activeDocumentUri)
+            assertNull(opened.activeTab?.imageRevision)
+            editor.perform(EditorIntent.SetSvgViewMode(uri, SvgViewMode.CODE))
+            editor.perform(EditorIntent.UpdateContent(edited))
+            val selection = TextRange(TextPosition(0, 1), TextPosition(0, 4))
+            val code = editor.perform(EditorIntent.SelectionChanged(selection))
+            val preview = editor.perform(EditorIntent.SetSvgViewMode(uri, SvgViewMode.IMAGE))
+            assertEquals(code.cursor, preview.cursor)
+            assertTrue(preview.hasUnsavedChanges)
+            editor.perform(EditorIntent.Paste("paste"))
+            editor.perform(EditorIntent.DeleteLine)
+            editor.perform(EditorIntent.Undo)
+            assertEquals(preview, editor.state.value)
+            coVerify(exactly = 0) { disk.writeText(any(), any(), any()) }
+            coVerify(exactly = 1) { disk.readText(path, any()) }
+            assertFalse(editor.perform(EditorIntent.Save).hasUnsavedChanges)
+            coVerify(exactly = 1) { disk.writeText(path, edited, any()) }
+            val back = editor.perform(EditorIntent.SetSvgViewMode(uri, SvgViewMode.CODE))
+            assertEquals(code.cursor, back.cursor)
+            assertEquals(original, editor.perform(EditorIntent.Undo).content)
+        }
+
+    @Test
+    fun svgModeFollowsEachOpenTabAndRevealsNavigationTargets() =
+        runTest {
+            val path = "/project/logo.svg"
+            val other = "/project/drawing.svg"
+            val uri = DocumentUri.file(path)
+            coEvery { disk.readText(any(), any()) } returns Result.success("<svg/>\n")
+            val restored = editor.perform(EditorIntent.RestoreSession(listOf(path, other, source), 0))
+            assertEquals(listOf(SvgViewMode.IMAGE, SvgViewMode.IMAGE, null), restored.tabs.map { it.svgMode })
+            val target = TextPosition(0, 3)
+            val jump = editor.perform(EditorIntent.NavigateTo(path, target))
+            assertEquals(SvgViewMode.CODE, jump.activeTab?.svgMode)
+            assertEquals(target, jump.cursor.position)
+            editor.perform(EditorIntent.SwitchTab(1))
+            val stale = editor.perform(EditorIntent.SetSvgViewMode(uri, SvgViewMode.CODE))
+            assertEquals(SvgViewMode.IMAGE, stale.activeTab?.svgMode)
+            assertEquals(SvgViewMode.CODE, editor.perform(EditorIntent.OpenFile(path)).activeTab?.svgMode)
+            editor.perform(EditorIntent.CloseTab(0))
+            val reopened = editor.perform(EditorIntent.OpenFile(path))
+            assertEquals(SvgViewMode.IMAGE, reopened.activeTab?.svgMode)
+            coEvery { disk.readText(path, any()) } returns Result.success("<svg width='12'/>\n")
+            val refreshed = editor.perform(EditorIntent.ReloadFile(path))
+            assertEquals("<svg width='12'/>\n", refreshed.content)
+            assertEquals(SvgViewMode.IMAGE, refreshed.activeTab?.svgMode)
+            coEvery { disk.writeText(any(), any(), any()) } returns Result.success(Unit)
+            assertNull(editor.perform(EditorIntent.SaveAs("/project/logo.xml")).activeTab?.svgMode)
+            assertEquals(SvgViewMode.IMAGE, editor.perform(EditorIntent.SaveAs(path)).activeTab?.svgMode)
+            val virtual =
+                EditorIntent.OpenVirtualDocument(
+                    DocumentUri("review://draft.svg"),
+                    "draft.svg",
+                    "",
+                    LanguageId.XML,
+                )
+            assertNull(editor.perform(virtual).activeTab?.svgMode)
         }
 }

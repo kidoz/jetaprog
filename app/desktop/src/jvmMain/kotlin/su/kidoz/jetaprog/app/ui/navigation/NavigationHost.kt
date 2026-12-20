@@ -145,7 +145,7 @@ public fun NavigationHost(
             }
         },
         projectPath = projectPath,
-        title = state.recentFilesTitle,
+        title = if (state.showingRecentLocations) "Recent Locations" else "Recent Files",
     )
 
     state.hierarchy?.let { page ->

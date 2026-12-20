@@ -17,6 +17,12 @@ public sealed interface EditorIntent : Intent {
         val preview: ReplacementPreview?,
     ) : EditorIntent
 
+    /** Switch the visible surface only if [uri] still owns the active SVG tab. */
+    public data class SetSvgViewMode(
+        val uri: DocumentUri,
+        val mode: SvgViewMode,
+    ) : EditorIntent
+
     // File operations
 
     /**

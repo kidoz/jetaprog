@@ -189,6 +189,7 @@ import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.MarkdownEditor
 import su.kidoz.jetaprog.app.ui.editor.MissingFileBar
+import su.kidoz.jetaprog.app.ui.editor.SvgEditor
 import su.kidoz.jetaprog.app.ui.editor.evaluationSelection
 import su.kidoz.jetaprog.app.ui.editor.recoveryRequest
 import su.kidoz.jetaprog.app.ui.editor.rememberCSharpGutter
@@ -2154,7 +2155,16 @@ private fun MainScreenContent(
                                     )
                                 },
                             )
-                            EditorContentBox(session, lineCache, lineCommands, Modifier.weight(1f)) {
+                            EditorContentBox(
+                                session,
+                                lineCache,
+                                lineCommands,
+                                Modifier.weight(1f),
+                                editor,
+                                menuFocus.editorModifier,
+                                editorFocusRequest,
+                                { editorFocusRequest = 0 },
+                            ) {
                                 val editorState = editor.value
 
                                 val activeTab = editorState.activeTab
@@ -2869,12 +2879,16 @@ private fun MainScreenContent(
             onOpenCommands = { session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show) },
             onNavigate = { jump ->
                 session.editorViewModel.dispatch(
-                    EditorIntent.NavigateTo(
-                        path = jump.filePath,
-                        position = TextPosition(jump.line, jump.column),
-                        scroll = jump.scroll,
-                        fromHistory = jump.fromHistory,
-                    ),
+                    if (jump.fileOnly && jump.filePath.endsWith(".svg", ignoreCase = true)) {
+                        EditorIntent.OpenFile(jump.filePath)
+                    } else {
+                        EditorIntent.NavigateTo(
+                            path = jump.filePath,
+                            position = TextPosition(jump.line, jump.column),
+                            scroll = jump.scroll,
+                            fromHistory = jump.fromHistory,
+                        )
+                    },
                 )
             },
             notificationCenter = notificationCenter,
@@ -3051,6 +3065,10 @@ private fun EditorContentBox(
     lineCache: EditorLineIndexCache,
     lineCommands: EditorLineCommands,
     modifier: Modifier,
+    state: State<EditorState>,
+    editorModifier: Modifier,
+    focusRequest: Int,
+    onFocusRequestHandled: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val history =
@@ -3065,7 +3083,21 @@ private fun EditorContentBox(
         LocalEditorHistory provides history,
         LocalEditorLineCommands provides lineCommands,
     ) {
-        Box(modifier) { content() }
+        Box(modifier) {
+            val tab = state.value.activeTab
+            if (tab?.svgMode == null) {
+                content()
+            } else {
+                SvgEditor(
+                    state = state.value,
+                    onMode = { session.editorViewModel.dispatch(EditorIntent.SetSvgViewMode(tab.uri, it)) },
+                    modifier = editorModifier,
+                    focusRequest = focusRequest,
+                    onFocusRequestHandled = onFocusRequestHandled,
+                    code = content,
+                )
+            }
+        }
     }
 }
 

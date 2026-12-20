@@ -71,6 +71,7 @@ import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.editor.state.SignatureHelpState
 import su.kidoz.jetaprog.editor.state.SignatureInfo
 import su.kidoz.jetaprog.editor.state.SignatureParameter
+import su.kidoz.jetaprog.editor.state.SvgViewMode
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import su.kidoz.jetaprog.editor.syntax.BuiltinLexers
 import su.kidoz.jetaprog.editor.syntax.Diagnostic
@@ -319,9 +320,61 @@ public class EditorViewModel(
             else -> false
         }
 
-    override suspend fun handleIntent(intent: EditorIntent) {
-        if (currentState.activeTab?.imageRevision != null && !intent.allowedInImageViewer()) return
+    private fun setSvgMode(mode: SvgViewMode) {
+        val tab = currentState.activeTab ?: return
+        if (tab.svgMode == null || tab.svgMode == mode) return
+        if (mode == SvgViewMode.IMAGE) {
+            dismissCompletion()
+            dismissHover()
+            dismissSignatureHelp()
+            closeFindBar()
+        }
+        updateState {
+            copy(tabs = tabs.map { if (it.uri == tab.uri) it.copy(svgMode = mode) else it })
+        }
+    }
+
+    // Image mode still owns an editable document. Keep saves and background updates, but
+    // prevent commands such as Paste, Undo or Delete Line from changing hidden source.
+    private fun handleSvgImageIntent(intent: EditorIntent): Boolean =
         when (intent) {
+            is EditorIntent.OpenFindBar,
+            is EditorIntent.GoToLine,
+            EditorIntent.GoToNextDiagnostic,
+            EditorIntent.GoToPreviousDiagnostic,
+            is EditorIntent.Select,
+            -> {
+                setSvgMode(SvgViewMode.CODE)
+                true
+            }
+
+            is EditorIntent.SetSvgViewMode,
+            EditorIntent.Save,
+            is EditorIntent.SaveAs,
+            is EditorIntent.SetTokens,
+            is EditorIntent.ApplySemanticTokens,
+            is EditorIntent.SetLineChangeMarkers,
+            -> {
+                true
+            }
+
+            else -> {
+                intent.allowedInImageViewer()
+            }
+        }
+
+    override suspend fun handleIntent(intent: EditorIntent) {
+        val active = currentState.activeTab
+        if (active?.imageRevision != null && !intent.allowedInImageViewer()) return
+        if (active?.svgMode == SvgViewMode.IMAGE && !handleSvgImageIntent(intent)) return
+        when (intent) {
+            is EditorIntent.SetSvgViewMode -> {
+                if (active?.uri != intent.uri || active.svgMode == null) return
+                if (intent.mode == SvgViewMode.IMAGE && reviewPreview(active, "previewing the image")) return
+                setSvgMode(intent.mode)
+                emitEffect(EditorEffect.RevealEditor(requestFocus = true))
+            }
+
             is EditorIntent.SetReplacementPreview -> {
                 setReplacementPreview(intent)
             }
@@ -830,7 +883,7 @@ public class EditorViewModel(
                 EditorTab(
                     uri = uri,
                     name = fileName,
-                    isDirty = false,
+                    svgMode = initialSvgMode(fileName),
                 )
 
             documentSessions[uri.value] =
@@ -1229,7 +1282,7 @@ public class EditorViewModel(
         val cursor = position?.let { clampCursorToContent(content, Cursor(it)) } ?: Cursor.Zero
         val session =
             DocumentSession(content, detectLanguage(name), cursor, linkTarget = target, lintOnFirstActivation = true)
-        return RestoredTab(path, EditorTab(uri, name), session)
+        return RestoredTab(path, EditorTab(uri, name, svgMode = initialSvgMode(name)), session)
     }
 
     private data class RestoredTab(
@@ -1902,6 +1955,7 @@ public class EditorViewModel(
                             tab.copy(
                                 uri = uri,
                                 name = fileName,
+                                svgMode = initialSvgMode(fileName)?.let { tab.svgMode ?: it },
                                 isDirty = false,
                                 diskChange = null,
                                 isMissing = false,
@@ -3197,6 +3251,7 @@ public class EditorViewModel(
         openFile(path, recordInHistory = false)
         if (currentState.activeTab?.uri != DocumentUri.file(path)) return
 
+        setSvgMode(SvgViewMode.CODE)
         if (!intent.fromHistory) {
             if (origin != null && (origin != path || caret != position)) {
                 navigationService?.recordNavigation(origin, caret)
@@ -4454,6 +4509,9 @@ public class EditorViewModel(
     // ========================================================================
     // Language Detection
     // ========================================================================
+
+    private fun initialSvgMode(name: String): SvgViewMode? =
+        if (name.endsWith(".svg", ignoreCase = true)) SvgViewMode.IMAGE else null
 
     private fun detectLanguage(fileName: String): LanguageId =
         LanguageDefinitionRegistry.detect(fileName) ?: LanguageId.PLAIN_TEXT

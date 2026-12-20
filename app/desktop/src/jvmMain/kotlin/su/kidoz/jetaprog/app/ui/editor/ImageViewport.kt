@@ -8,10 +8,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 
 /** Per-tab presentation state, in device pixels. No decoded image survives a tab switch. */
 internal class ImageViewport {
-    private var frame by mutableStateOf(Size.Zero)
+    var frame by mutableStateOf(Size.Zero)
+        private set
     private var source by mutableStateOf(Size.Zero)
     private var manualZoom by mutableStateOf<Float?>(null)
     var checkerboard by mutableStateOf(true)
@@ -30,6 +32,12 @@ internal class ImageViewport {
 
     val zoom: Float get() = manualZoom ?: min(1f, fit)
     val fitting: Boolean get() = manualZoom == null
+
+    val topLeft: Offset
+        get() {
+            val middle = frame.center + pan
+            return Offset(round(middle.x - source.width * zoom / 2), round(middle.y - source.height * zoom / 2))
+        }
 
     fun resize(
         viewport: Size,

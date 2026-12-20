@@ -26,6 +26,7 @@ turbine = "1.2.1"
 pty4j = "0.14.0"
 gradleToolingApi = "9.9.4"
 markdownRenderer = "0.46.0"
+jsvg = "2.2.0"
 
 [libraries]
 tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
@@ -52,6 +53,9 @@ starrocks-connector = { module = "com.starrocks:starrocks-connector-j", version.
 
 # Serialization
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+# Desktop SVG previews
+jsvg = { module = "com.github.weisj:jsvg", version.ref = "jsvg" }
 
 # Markdown rendering (agent chat)
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdownRenderer" }

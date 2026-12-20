@@ -59,6 +59,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -84,7 +85,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.text.NumberFormat
 import kotlin.math.pow
-import kotlin.math.round
 import kotlin.math.roundToInt
 
 private const val ZOOM_STEP = 1.25f
@@ -141,7 +141,8 @@ internal fun ImageViewer(
             when {
                 image != null -> {
                     Column(Modifier.fillMaxSize()) {
-                        ImageToolbar(image, viewport)
+                        val bytes = remember(image.bytes) { NumberFormat.getIntegerInstance().format(image.bytes) }
+                        ImageToolbar(viewport, "${image.format}  ·  ${image.width} × ${image.height}  ·  $bytes bytes")
                         ImageCanvas(image, tab.name, viewport, focus)
                     }
                 }
@@ -165,7 +166,7 @@ internal fun ImageViewer(
     }
 }
 
-private fun Modifier.imageKeys(view: ImageViewport): Modifier =
+internal fun Modifier.imageKeys(view: ImageViewport): Modifier =
     onKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
             return@onKeyEvent false
@@ -186,9 +187,10 @@ private fun Modifier.imageKeys(view: ImageViewport): Modifier =
     }
 
 @Composable
-private fun ImageToolbar(
-    image: ImagePreview,
-    view: ImageViewport,
+internal fun ImageToolbar(
+    view: ImageViewport?,
+    details: String,
+    modes: @Composable () -> Unit = {},
 ) {
     val colors = LocalIntelliJColors.current
     Row(
@@ -201,6 +203,8 @@ private fun ImageToolbar(
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        modes()
+        if (view == null) return@Row
         ImageAction("Zoom out", Icons.Default.ZoomOut) { view.zoomBy(1 / ZOOM_STEP) }
         Text(
             "${(view.zoom * 100).roundToInt().coerceAtLeast(1)}%",
@@ -211,9 +215,8 @@ private fun ImageToolbar(
         ImageAction("Fit", selected = view.fitting) { view.reset(actualSize = false) }
         ImageAction("1:1", selected = !view.fitting && view.zoom == 1f) { view.reset(actualSize = true) }
         IntelliJCheckbox(view.checkerboard, { view.checkerboard = it }, label = "Checkerboard")
-        val bytes = remember(image.bytes) { NumberFormat.getIntegerInstance().format(image.bytes) }
         Text(
-            "${image.format}  ·  ${image.width} × ${image.height}  ·  $bytes bytes",
+            details,
             modifier = Modifier.padding(start = Spacing.md.dp),
             color = colors.textSecondary,
             style = MaterialTheme.typography.labelMedium,
@@ -222,7 +225,7 @@ private fun ImageToolbar(
 }
 
 @Composable
-private fun ImageAction(
+internal fun ImageAction(
     label: String,
     icon: ImageVector? = null,
     selected: Boolean = false,
@@ -241,6 +244,7 @@ private fun ImageAction(
                 .height(Dimensions.chipHeight.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                 .background(if (selected) colors.accentSubtle else Color.Transparent)
+                .semantics { this.selected = selected }
                 .focusOutline()
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = Spacing.sm.dp),
@@ -262,13 +266,40 @@ private fun ImageCanvas(
     view: ImageViewport,
     focus: FocusRequester,
 ) {
+    val source = Size(image.width.toFloat(), image.height.toFloat())
+    ImageSurface(source, name, view, focus) { position, zoom ->
+        val width = image.width * zoom
+        val height = image.height * zoom
+        withTransform({
+            translate(position.x + width / 2, position.y + height / 2)
+            scale(zoom, zoom, Offset.Zero)
+            orient(image.origin)
+            translate(-image.bitmap.width / 2f, -image.bitmap.height / 2f)
+        }) {
+            drawImage(
+                image.bitmap,
+                dstSize = IntSize(image.bitmap.width, image.bitmap.height),
+                filterQuality = if (zoom >= 1f) FilterQuality.None else FilterQuality.Low,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ImageSurface(
+    source: Size,
+    name: String,
+    view: ImageViewport,
+    focus: FocusRequester,
+    draw: DrawScope.(Offset, Float) -> Unit,
+) {
     val colors = LocalIntelliJColors.current
     Canvas(
         Modifier
             .fillMaxSize()
             .clipToBounds()
             .semantics { contentDescription = name }
-            .onSizeChanged { view.resize(it.toSize(), Size(image.width.toFloat(), image.height.toFloat())) }
+            .onSizeChanged { view.resize(it.toSize(), source) }
             .pointerInput(view) {
                 awaitPointerEventScope {
                     while (true) {
@@ -289,28 +320,15 @@ private fun ImageCanvas(
             },
     ) {
         val zoom = view.zoom
-        val middle = center + view.pan
-        val left = round(middle.x - image.width * zoom / 2)
-        val top = round(middle.y - image.height * zoom / 2)
-        val width = image.width * zoom
-        val height = image.height * zoom
+        val position = view.topLeft
         if (view.checkerboard) {
-            clipRect(left, top, left + width, top + height) {
+            val right = position.x + source.width * zoom
+            val bottom = position.y + source.height * zoom
+            clipRect(position.x, position.y, right, bottom) {
                 checkerboard(colors.surface, colors.border)
             }
         }
-        withTransform({
-            translate(left + width / 2, top + height / 2)
-            scale(zoom, zoom, Offset.Zero)
-            orient(image.origin)
-            translate(-image.bitmap.width / 2f, -image.bitmap.height / 2f)
-        }) {
-            drawImage(
-                image.bitmap,
-                dstSize = IntSize(image.bitmap.width, image.bitmap.height),
-                filterQuality = if (zoom >= 1f) FilterQuality.None else FilterQuality.Low,
-            )
-        }
+        draw(position, zoom)
     }
 }
 

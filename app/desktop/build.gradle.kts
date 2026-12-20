@@ -50,6 +50,7 @@ kotlin {
                 implementation(libs.compose.material.icons.extended)
                 implementation(libs.markdown.renderer)
                 implementation(libs.markdown.renderer.m3)
+                implementation(libs.jsvg)
 
                 implementation(libs.coroutines.core)
                 implementation(libs.coroutines.swing)
