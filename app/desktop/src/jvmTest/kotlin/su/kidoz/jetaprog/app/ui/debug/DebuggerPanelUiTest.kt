@@ -406,6 +406,86 @@ class DebuggerPanelUiTest {
         }
 
     @Test
+    fun resetHistorySearchOptionsKeepsTheQueryAndMatchingPreviewWithoutEvaluating() =
+        runComposeUiTest {
+            val commands = mutableListOf<DebugIntent>()
+            val item = "items.Count + Count + count2"
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    QuickEvaluateDialog(
+                        QuickEvaluation("draft", result = "42"),
+                        commands::add,
+                        emptySet(),
+                        history = listOf(item, "items[0]"),
+                        pins = listOf("counter"),
+                    ) { error("Unexpected navigation") }
+                }
+            }
+            val search = onNodeWithContentDescription("Search history")
+            val reset = onNodeWithContentDescription("Reset search options")
+            val preview = onNodeWithContentDescription("Expression preview")
+            val case = onNodeWithContentDescription("Match case")
+            val words = onNodeWithContentDescription("Whole words")
+            val regex = onNodeWithContentDescription("Regular expression")
+
+            fun awaitText(value: String) {
+                waitUntil(timeoutMillis = 5000) { onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+            }
+
+            fun assertDefaults() {
+                search.assertIsFocused()
+                reset.assertIsNotEnabled()
+                case.assertIsOff()
+                words.assertIsOff()
+                regex.assertIsOff()
+                assertTrue(commands.isEmpty())
+            }
+
+            onNodeWithContentDescription("Expression history").performClick()
+            assertDefaults()
+            words.performClick()
+            reset.assertIsEnabled().performClick()
+            assertDefaults()
+            case.performClick()
+            words.performClick()
+            regex.performClick()
+            search.performTextReplacement("Count")
+            awaitText("1 of 3 expressions")
+            search.performKeyInput { pressKey(Key.F1) }
+            search.performKeyInput { pressKey(Key.F3) }
+            onNodeWithText("2 of 2").assertIsDisplayed()
+            reset.assertIsEnabled().performMouseInput { click() }
+            assertDefaults()
+            search.assertTextEquals("Count")
+            onNodeWithText("2 of 3 expressions").assertIsDisplayed()
+            onNodeWithText("counter").assertIsDisplayed()
+            onNodeWithText("1 of 3").assertIsDisplayed()
+            assertEquals(listOf("Count", "Count", "count"), preview.historyHighlights())
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText(item).assertIsSelected()
+
+            regex.performClick()
+            search.performTextReplacement("[")
+            awaitText("Invalid regular expression")
+            search.performKeyInput {
+                withKeyDown(Key.AltLeft) {
+                    withKeyDown(Key.ShiftLeft) {
+                        if (DefaultKeymap.isMac) withKeyDown(Key.MetaLeft) { pressKey(Key.X) } else pressKey(Key.X)
+                    }
+                }
+            }
+            assertDefaults()
+            search.assertTextEquals("[")
+            onNodeWithText("Invalid regular expression").assertDoesNotExist()
+            onNodeWithText("items[0]").assertIsSelected()
+            preview.assertDoesNotExist()
+            search.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithContentDescription("C# expression").assertIsFocused().assertTextEquals("draft")
+            onNodeWithText("42").assertIsDisplayed()
+            assertTrue(commands.isEmpty())
+        }
+
+    @Test
     fun invalidHistoryRegexClearsStaleActionsAndRecoversWithoutChangingTheDraft() =
         runComposeUiTest {
             val commands = mutableListOf<DebugIntent>()

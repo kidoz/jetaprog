@@ -397,7 +397,9 @@ an error below the search field. Edit it or turn off regex mode to search
 for the same text literally. Matches that contain no text are skipped.
 
 All three options work together for pinned and recent expressions, highlights,
-and match navigation. They reset when you reopen history.
+and match navigation. Click **Reset search options** beside the toggles or
+press **Alt+Shift+X** (**⌘⌥⇧X** on macOS) to turn all three off and keep
+your search text. The options also reset when you reopen history.
 
 The search field shows how many expressions match out of all pinned and
 recent entries. Each expression counts once, even if it contains several

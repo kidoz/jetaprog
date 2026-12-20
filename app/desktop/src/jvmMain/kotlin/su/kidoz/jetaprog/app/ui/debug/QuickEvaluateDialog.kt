@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
@@ -210,6 +211,7 @@ private val matchCaseShortcut = KeyboardShortcut(Key.C, alt = true, meta = Defau
 private val wholeWordsShortcut = KeyboardShortcut(Key.W, alt = true, meta = DefaultKeymap.isMac)
 private val regexShortcut = KeyboardShortcut(Key.R, alt = true, meta = DefaultKeymap.isMac)
 private val clearSearchShortcut = KeyboardShortcut(Key.X, alt = true, meta = DefaultKeymap.isMac)
+private val resetOptionsShortcut = clearSearchShortcut.copy(shift = true)
 private val previewShortcut = KeyboardShortcut(Key.F1)
 private val nextPreviewMatch = KeyboardShortcut(Key.F3)
 private val previousPreviewMatch = KeyboardShortcut(Key.F3, shift = true)
@@ -436,6 +438,9 @@ private fun ExpressionHistoryPopup(
     val toggleWholeWords = { applyOptions(filter.copy(wholeWord = !filter.wholeWord)) }
     val toggleRegex = { applyOptions(filter.copy(regex = !filter.regex)) }
     val clearSearch = { applyOptions(filter.copy(query = "")) }
+    val defaultFilter = TextSearchQuery(query)
+    val canResetOptions = filter != defaultFilter
+    val resetOptions = { applyOptions(defaultFilter) }
 
     fun togglePreview(entry: HistoryRow.Expression) {
         select(entry)
@@ -519,6 +524,7 @@ private fun ExpressionHistoryPopup(
                 wholeWordsShortcut.matches(event) -> toggleWholeWords()
                 regexShortcut.matches(event) -> toggleRegex()
                 query.isNotEmpty() && clearSearchShortcut.matches(event) -> clearSearch()
+                canResetOptions && resetOptionsShortcut.matches(event) -> resetOptions()
                 previewShortcut.matches(event) -> entry?.let(::togglePreview)
                 nextPreviewMatch.matches(event) -> moveMatch(1)
                 previousPreviewMatch.matches(event) -> moveMatch(-1)
@@ -581,6 +587,13 @@ private fun ExpressionHistoryPopup(
                 SearchOptionToggle("Aa", "Match case", filter.caseSensitive, toggleMatchCase)
                 SearchOptionToggle("W", "Whole words", filter.wholeWord, toggleWholeWords)
                 SearchOptionToggle(".*", "Regular expression", filter.regex, toggleRegex)
+                ToolWindowButton(
+                    Icons.Default.RestartAlt,
+                    resetOptions,
+                    "Reset search options",
+                    enabled = canResetOptions,
+                    tooltipText = "Reset search options (${resetOptionsShortcut.toDisplayString(DefaultKeymap.isMac)})",
+                )
             }
             LazyColumn(
                 state = list,
