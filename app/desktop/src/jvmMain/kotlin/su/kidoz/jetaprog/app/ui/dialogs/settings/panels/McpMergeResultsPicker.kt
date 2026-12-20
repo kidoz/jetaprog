@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -91,12 +92,21 @@ internal data class MergeResultGroup(
     val count: Int,
 )
 
+/** Keep files in Find order, with the same path highlights in the picker and pin preview. */
+internal fun McpMergePathFilter.matchingFiles(groups: List<MergeResultGroup>): Map<MergeResultGroup, List<IntRange>> =
+    buildMap {
+        for (group in groups) {
+            val spans = match(group.path) ?: continue
+            put(group, spans)
+        }
+    }
+
+private fun matchCount(count: Int): String = if (count == 1) "1 match" else "$count matches"
+
 /** Count Find occurrences even when a file's rows are collapsed. */
-internal fun List<MergeResultGroup>.resultSummary(totalFiles: Int? = null): String {
-    val count = sumOf { it.count }
+internal fun Collection<MergeResultGroup>.resultSummary(totalFiles: Int? = null): String {
     val files = if (totalFiles == null) "$size files" else "$size of $totalFiles files"
-    val hits = if (count == 1) "1 match" else "$count matches"
-    return "$files · $hits"
+    return "$files · ${matchCount(sumOf { it.count })}"
 }
 
 /** One occurrence, resolved on demand from the visible files' match index. */
@@ -167,13 +177,7 @@ private class ResultCursor(
         query = value
         val filter = McpMergePathFilter(value)
         canPin = !filter.isEmpty
-        highlights =
-            buildMap {
-                for (group in all) {
-                    val spans = filter.match(group.path) ?: continue
-                    put(group, spans)
-                }
-            }
+        highlights = filter.matchingFiles(all)
         groups = highlights.keys.toList()
         // Keep the previous choice when clearing or broadening a temporary filter.
         position =
@@ -501,14 +505,24 @@ private fun ResultHeader(
             modifier = Modifier.size(Dimensions.iconMd.dp),
             tint = colors.textPrimary,
         )
-        MergePathLabel(group.path, highlights, Modifier.weight(1f))
-        Text(
-            if (group.count == 1) "1 match" else "${group.count} matches",
-            modifier = Modifier.padding(end = Spacing.sm.dp),
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-            fontSize = 12.sp,
-        )
+        MergeResultFile(group, highlights, selected)
     }
+}
+
+@Composable
+internal fun RowScope.MergeResultFile(
+    group: MergeResultGroup,
+    highlights: List<IntRange>,
+    selected: Boolean = false,
+) {
+    val colors = LocalIntelliJColors.current
+    MergePathLabel(group.path, highlights, Modifier.weight(1f))
+    Text(
+        matchCount(group.count),
+        modifier = Modifier.padding(end = Spacing.sm.dp),
+        color = if (selected) colors.textPrimary else colors.textSecondary,
+        fontSize = 12.sp,
+    )
 }
 
 @Composable

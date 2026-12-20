@@ -260,8 +260,13 @@ changes to whitespace visible.
   clears so the edited pin stays visible.
 - As you edit the pattern, **Preview** shows how many files and matches
   the filter would keep. It counts all current Find results, including
-  collapsed files and files hidden by the active file filter. A valid
-  pattern with zero matches can still be saved for another search.
+  collapsed files and files hidden by the active file filter. When there
+  are matches, click **Preview** or tab to it and press **Space** to
+  show or hide each file's path and match count. Scroll the list or,
+  with **Preview** focused, use **Page Up**, **Page Down**, **Home**
+  and **End**. Editing the pattern updates the list from the top
+  without applying the filter. You can still save a valid pattern with
+  zero matches for another search.
 - To reorder two or more pins, open **Recent file filters** and drag a
   pin by its handle onto another pin. You can also highlight a pin with
   **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**

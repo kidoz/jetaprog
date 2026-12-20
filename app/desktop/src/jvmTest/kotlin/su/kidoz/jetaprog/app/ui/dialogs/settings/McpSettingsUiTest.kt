@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -51,6 +53,7 @@ import su.kidoz.jetaprog.app.mcp.preview
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpFilterHistoryPopup
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergeBrowser
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergePathFilter
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.MergeResultGroup
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.MergeSearch
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PinnedFileFilter
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.findMergeMatches
@@ -647,12 +650,20 @@ class McpSettingsUiTest {
         onNodeWithContentDescription("Edit pinned filter src/*").performMouseInput { click() }
         val summary = "1 of 3 files · 2 matches"
         val preview = onNodeWithText("Preview · $summary")
-        preview.assertIsDisplayed()
+        val matchingFiles = onNodeWithContentDescription("Matching files")
+        val testFile = onNode(hasText("src/tests/AppTest.kt") and hasText("1 match"))
+        val readme = onNode(hasText("README.md") and hasText("1 match"))
+        matchingFiles.assertDoesNotExist()
         name.assertIsFocused().performTextReplacement("Kotlin sources")
-        preview.assertIsDisplayed()
+        preview.performClick()
+        matchingFiles.assertIsDisplayed()
+        app.assertIsDisplayed().assertHasNoClickAction()
+        testFile.assertDoesNotExist()
+        readme.assertDoesNotExist()
         pattern.assertTextEquals("src/*").performTextReplacement(" , ! ")
         onNodeWithText("Enter a file pattern.").assertIsDisplayed()
         onNodeWithText("Preview ·", substring = true).assertDoesNotExist()
+        matchingFiles.assertDoesNotExist()
         save.assertIsNotEnabled()
         pattern.performTextReplacement("*.md")
         pattern.performKeyInput { pressKey(Key.Enter) }
@@ -661,14 +672,28 @@ class McpSettingsUiTest {
         save.assertIsNotEnabled()
         pattern.performTextReplacement("*")
         onNodeWithText("Preview · 3 of 3 files · 4 matches").assertIsDisplayed()
+        app.assertIsDisplayed()
+        testFile.assertIsDisplayed()
+        readme.assertIsDisplayed()
         pattern.performTextReplacement("!*.kt")
         onNodeWithText("Preview · 1 of 3 files · 1 match").assertIsDisplayed()
+        app.assertDoesNotExist()
+        testFile.assertDoesNotExist()
+        readme.assertIsDisplayed()
         pattern.performTextReplacement("*.kt, src/**")
         onNodeWithText("Preview · 2 of 3 files · 3 matches").assertIsDisplayed()
+        app.assertIsDisplayed()
+        testFile.assertIsDisplayed()
+        readme.assertDoesNotExist()
+        val editor = onNode(isPopup() and hasAnyDescendant(hasText("Edit pinned filter")))
+        editor.saveUiArtifacts("mcp-preview-files-$theme")
         val updated = "src/**/*.kt, !*Test.kt"
         pattern.performTextReplacement(updated)
-        preview.assertIsDisplayed()
-        onNode(isPopup() and hasAnyDescendant(hasText("Edit pinned filter"))).saveUiArtifacts("mcp-edit-pin-$theme")
+        app.assertIsDisplayed()
+        testFile.assertDoesNotExist()
+        preview.performClick()
+        matchingFiles.assertDoesNotExist()
+        editor.saveUiArtifacts("mcp-edit-pin-$theme")
         save.performClick()
         search.assertIsFocused()
         val named = onNode(hasText("Kotlin sources") and hasText(updated))
@@ -679,8 +704,10 @@ class McpSettingsUiTest {
         named.assertIsSelected()
         search.performKeyInput { pressKey(Key.F2) }
         name.assertTextEquals("Kotlin sources").performTextReplacement("Canceled")
+        preview.performClick()
         pattern.performTextReplacement("*.txt")
-        onNodeWithText("Preview · 0 of 3 files · 0 matches").assertIsDisplayed()
+        onNodeWithText("Preview · 0 of 3 files · 0 matches").assertIsDisplayed().assertHasNoClickAction()
+        matchingFiles.assertDoesNotExist()
         save.assertIsEnabled()
         pattern.performKeyInput { pressKey(Key.Escape) }
         search.assertIsFocused()
@@ -704,6 +731,51 @@ class McpSettingsUiTest {
         onNodeWithText("Expand all").performClick()
         onNodeWithText("Match 1").assertIsSelected()
     }
+
+    @Test
+    fun pinnedFilePreviewScrollsAndResetsOnlyWhenPatternChanges() =
+        runComposeUiTest {
+            val search = MergeSearch()
+            search.toggleFilterPin("*.kt")
+            val groups = List(25) { MergeResultGroup("src/File$it.kt", it, 1) }
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    val width = with(LocalDensity.current) { Dimensions.popupListWidth.dp.roundToPx() }
+                    McpFilterHistoryPopup(search, IntSize(width, 0), groups, { error("Unexpected filter selection") }) {
+                        error("Unexpected dismissal")
+                    }
+                }
+            }
+            onNodeWithContentDescription("Search filters").performKeyInput { pressKey(Key.F2) }
+            onNodeWithContentDescription("Name (optional)").performKeyInput { pressKey(Key.Tab) }
+            val pattern = onNodeWithContentDescription("File pattern")
+            pattern.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+            val preview = onNodeWithText("Preview · 25 of 25 files · 25 matches")
+            preview.assertIsFocused().performKeyInput { pressKey(Key.Spacebar) }
+            val list = onNodeWithContentDescription("Matching files")
+            preview.performKeyInput { pressKey(Key.PageDown) }
+            onNodeWithText("src/File7.kt").assertIsDisplayed()
+            preview.performKeyInput { pressKey(Key.PageUp) }
+            onNodeWithText("src/File0.kt").assertIsDisplayed()
+            preview.performKeyInput { pressKey(Key.MoveEnd) }
+            onNodeWithText("src/File24.kt").assertIsDisplayed()
+            preview.performKeyInput { pressKey(Key.Spacebar) }
+            list.assertDoesNotExist()
+            preview.performKeyInput { pressKey(Key.Spacebar) }
+            onNodeWithText("src/File24.kt").assertIsDisplayed()
+            preview.performKeyInput { pressKey(Key.MoveHome) }
+            onNodeWithText("src/File0.kt").assertIsDisplayed()
+            list.performScrollToIndex(groups.lastIndex)
+            onNodeWithText("src/File24.kt").assertIsDisplayed()
+            onNodeWithContentDescription("Name (optional)").performTextReplacement("All Kotlin files")
+            onNodeWithText("src/File24.kt").assertIsDisplayed()
+            onNodeWithText("Save").assertIsDisplayed()
+            pattern.performTextReplacement("src/**")
+            onNodeWithText("src/File0.kt").assertIsDisplayed()
+            onNodeWithText("src/File24.kt").assertDoesNotExist()
+            onNodeWithText("Cancel").performClick()
+            assertEquals(listOf(PinnedFileFilter("*.kt")), search.pins)
+        }
 
     @Test
     fun movingPinsNeverReordersRecentFiltersOrAcceptsStaleTargets() {

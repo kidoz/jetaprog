@@ -1,21 +1,29 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings.panels
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -64,6 +73,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 private val moveUp = KeyboardShortcut(Key.DirectionUp, alt = true)
 private val moveDown = KeyboardShortcut(Key.DirectionDown, alt = true)
+private const val PREVIEW_ROWS = 4
 
 @Composable
 internal fun McpFilterHistoryPopup(
@@ -297,21 +307,88 @@ private fun PinEditor(
             inputModifier = submit,
             error = error,
         )
-        if (error == null) {
-            val summary =
-                remember(groups, filter) {
-                    groups.filter { filter.match(it.path) != null }.resultSummary(groups.size)
-                }
-            Text(
-                "Preview · $summary",
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = LocalIntelliJColors.current.textSecondary,
-                fontSize = 12.sp,
-            )
-        }
+        PinPreview(groups, filter.takeIf { error == null })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
             IntelliJButton("Cancel", cancel)
             IntelliJButton("Save", ::save, enabled = error == null, style = ButtonStyle.PRIMARY)
+        }
+    }
+}
+
+@Composable
+private fun PinPreview(
+    groups: List<MergeResultGroup>,
+    filter: McpMergePathFilter?,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    if (filter == null) return
+    val matches = remember(groups, filter) { filter.matchingFiles(groups) }
+    val summary = "Preview · ${matches.keys.resultSummary(groups.size)}"
+    val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val colors = LocalIntelliJColors.current
+    if (matches.isEmpty()) {
+        Text(summary, live, color = colors.textSecondary, fontSize = 12.sp)
+        return
+    }
+    // Reset on a pattern change, but keep the position while renaming or folding the list.
+    val list = remember(filter) { LazyListState() }
+    PopupListRow(
+        selected = false,
+        onClick = { expanded = !expanded },
+        modifier =
+            live
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .onPreviewKeyEvent { event ->
+                    if (!expanded || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val target =
+                        when (event.key) {
+                            Key.PageDown -> list.firstVisibleItemIndex + PREVIEW_ROWS
+                            Key.PageUp -> list.firstVisibleItemIndex - PREVIEW_ROWS
+                            Key.MoveHome -> 0
+                            Key.MoveEnd -> matches.size - 1
+                            else -> return@onPreviewKeyEvent false
+                        }
+                    list.requestScrollToItem(target.coerceIn(0, matches.size - 1))
+                    true
+                },
+        horizontalPadding = Spacing.xs.dp,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Icon(
+            if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(Dimensions.iconMd.dp),
+            tint = colors.textPrimary,
+        )
+        Text(summary, color = colors.textPrimary, fontSize = 12.sp)
+    }
+    if (expanded) PinPreviewFiles(matches, list)
+}
+
+@Composable
+private fun PinPreviewFiles(
+    matches: Map<MergeResultGroup, List<IntRange>>,
+    list: LazyListState,
+) {
+    val files = remember(matches) { matches.entries.toList() }
+    Box(Modifier.fillMaxWidth().heightIn(max = (Dimensions.popupRowHeight * PREVIEW_ROWS).dp)) {
+        LazyColumn(state = list, modifier = Modifier.semantics { contentDescription = "Matching files" }) {
+            items(files) { (group, spans) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(Dimensions.popupRowHeight.dp)
+                        .padding(start = Dimensions.iconMd.dp + Spacing.md.dp, end = Spacing.sm.dp)
+                        .semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MergeResultFile(group, spans)
+                }
+            }
+        }
+        Box(Modifier.matchParentSize()) {
+            VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }
