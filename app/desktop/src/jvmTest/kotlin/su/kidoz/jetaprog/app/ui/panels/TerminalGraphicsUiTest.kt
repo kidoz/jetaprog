@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -23,12 +24,46 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
+import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalGraphicsUiTest {
+    @Test
+    fun spinnerKeepsStatusTextOnTheSameCell() =
+        runComposeUiTest {
+            val spinner = mutableStateOf('·')
+            val appearance = mutableStateOf<AppearanceSettings?>(null)
+            val label = "Tomfoolering…"
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                    Terminal(
+                        "\u001b[38;2;215;119;87m${spinner.value} $label\u001b[0m (7s · ↓ 577 tokens)",
+                        appearance.value,
+                    )
+                }
+            }
+
+            val row = onNodeWithText(label, substring = true, useUnmergedTree = true)
+            for (family in listOf(null, "JetBrains Mono", "Iosevka", "Fira Code")) {
+                runOnIdle { appearance.value = family?.let { AppearanceSettings(fontFamily = it) } }
+                var baseline = 0f
+                for (symbol in "·✢✳✶✻✽") {
+                    runOnIdle { spinner.value = symbol }
+                    if (family == null) row.saveUiArtifacts("terminal-spinner-${symbol.code}")
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
+                    val layout = layouts.single()
+                    if (symbol == '·') baseline = layout.firstBaseline
+                    val firstLetter = layout.getBoundingBox(2)
+                    assertEquals(2 * firstLetter.width, firstLetter.left, 0.05f, "$family $symbol")
+                    assertEquals(baseline, layout.firstBaseline, 0.05f, "$family $symbol")
+                }
+            }
+        }
+
     @Test
     fun brailleUsesOneCellAndOnlyPaintsActiveDots() =
         runComposeUiTest {
@@ -93,11 +128,20 @@ class TerminalGraphicsUiTest {
     @Composable
     private fun Terminal(
         output: String,
+        appearance: AppearanceSettings? = null,
         onIntent: (TerminalIntent) -> Unit = {},
     ) {
         val frame = TerminalEmulator().accept("\u001b[?25l$output")
         val tab =
-            TerminalTab(1, "Shell", ".", lines = frame.lines, styledLines = frame.styledLines, isCursorVisible = false)
+            TerminalTab(
+                1,
+                "Shell",
+                ".",
+                lines = frame.lines,
+                styledLines = frame.styledLines,
+                isCursorVisible = false,
+                editorAppearance = appearance,
+            )
         JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
     }
 }

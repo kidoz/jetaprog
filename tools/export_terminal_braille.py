@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build the terminal's original dot glyphs with JetBrains Mono's cell metrics.
+"""Build the terminal's dot and asterisk glyphs with JetBrains Mono's cell metrics.
 
 Regenerate with: uv run --with fonttools==4.69.1 tools/export_terminal_braille.py
 """
+from math import cos, sin, tau
 from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
@@ -12,31 +13,63 @@ FONTS = Path(__file__).resolve().parents[1] / "app/desktop/src/jvmMain/resources
 # Unicode assigns bits 6 and 7 to the two dots in the bottom row.
 DOTS = ((0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3))
 ADVANCE = 600
-RADIUS = 74
+MIDDLE_DOT = 0x00B7
+CENTER_Y = 340
+# Spoke count and tip half-width. A zero width gives a pointed star.
+ASTERISKS = {0x2722: (4, 58), 0x2733: (8, 24), 0x2736: (6, 0), 0x273B: (6, 50), 0x273D: (8, 56)}
+
+
+def draw_dot(pen: TTGlyphPen, x: int, y: int, r: int) -> None:
+    pen.moveTo((x - r, y))
+    pen.qCurveTo((x - r, y + r), (x, y + r))
+    pen.qCurveTo((x + r, y + r), (x + r, y))
+    pen.qCurveTo((x + r, y - r), (x, y - r))
+    pen.qCurveTo((x - r, y - r), (x - r, y))
+    pen.closePath()
+
+
+def draw_asterisk(pen: TTGlyphPen, spokes: int, tip: int) -> None:
+    # Rotate each spoke around the same point as the middle dot.
+    for i in range(spokes):
+        angle = tau * i / spokes
+        c, s = cos(angle), sin(angle)
+
+        def point(x: int, y: int) -> tuple[int, int]:
+            return round(ADVANCE / 2 + x * c + y * s), round(CENTER_Y + y * c - x * s)
+
+        root = point(-24, 60) if tip else point(-56, 97)
+        if i == 0:
+            pen.moveTo(root)
+        else:
+            pen.lineTo(root)
+        if tip:
+            pen.lineTo(point(-tip, 260 - tip))
+            pen.qCurveTo(point(-tip, 260), point(tip, 260), point(tip, 260 - tip))
+            pen.lineTo(point(24, 60))
+        else:
+            pen.lineTo(point(0, 270))
+    pen.closePath()
 
 
 def main() -> None:
     font = FontBuilder(1000, isTTF=True)
     font.font.recalcTimestamp = False
     font.setupHead(created=3800000000, modified=3800000000)
-    mapping = {cp: f"uni{cp:04X}" for cp in range(0x2800, 0x2900)}
+    mapping = {cp: f"uni{cp:04X}" for cp in (*range(0x2800, 0x2900), MIDDLE_DOT, *ASTERISKS)}
     font.setupGlyphOrder([".notdef", *mapping.values()])
     font.setupCharacterMap(mapping)
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
     metrics = {".notdef": (ADVANCE, 0)}
     for cp, name in mapping.items():
         pen = TTGlyphPen(None)
-        for bit, (column, row) in enumerate(DOTS):
-            if not (cp & (1 << bit)):
-                continue
-            x, y = 150 + 300 * column, 840 - 320 * row
-            r = RADIUS
-            pen.moveTo((x - r, y))
-            pen.qCurveTo((x - r, y + r), (x, y + r))
-            pen.qCurveTo((x + r, y + r), (x + r, y))
-            pen.qCurveTo((x + r, y - r), (x, y - r))
-            pen.qCurveTo((x - r, y - r), (x - r, y))
-            pen.closePath()
+        if cp == MIDDLE_DOT:
+            draw_dot(pen, ADVANCE // 2, CENTER_Y, 80)
+        elif cp in ASTERISKS:
+            draw_asterisk(pen, *ASTERISKS[cp])
+        else:
+            for bit, (column, row) in enumerate(DOTS):
+                if cp & (1 << bit):
+                    draw_dot(pen, 150 + 300 * column, 840 - 320 * row, 74)
         glyph = pen.glyph()
         glyph.recalcBounds(None)
         glyphs[name] = glyph

@@ -776,6 +776,11 @@ private fun TerminalContent(
             )
         }
     val rowHeight = with(density) { cellSize.height.toDp() }
+    val symbolStyle =
+        remember(cellSize, density) {
+            // The symbol font advances 0.6 em. Match the active editor font's grid.
+            SpanStyle(fontFamily = terminalSymbols, fontSize = with(density) { (cellSize.width / 0.6f).toSp() })
+        }
     val inputMode =
         TerminalInputMode(
             applicationCursorKeys = tab.applicationCursorKeys,
@@ -910,6 +915,7 @@ private fun TerminalContent(
                                 if (showCursor && index == tab.cursorLineIndex && cursorOn) tab.cursorColumn else -1,
                             shape = options.cursor,
                             textStyle = terminalTextStyle,
+                            symbolStyle = symbolStyle,
                         )
                     }
                     items(errors.size, key = { ERROR_KEY_BASE + it }) { index ->
@@ -1087,14 +1093,15 @@ private fun TerminalOutputLine(
     cursorColumn: Int,
     shape: TerminalCursor,
     textStyle: TextStyle,
+    symbolStyle: SpanStyle,
 ) {
     val colors = LocalIntelliJColors.current
     val cursor = remember(line, cursorColumn) { if (cursorColumn >= 0) line.cursorTextRange(cursorColumn) else null }
     // Paint a solid ANSI row once, including line spacing and gaps between differently colored runs.
     val fill = remember(line, cursorColumn) { line.uniformBackground(cursorColumn) }
     val annotated =
-        remember(line, cursor, colors, fill, shape) {
-            line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK)
+        remember(line, cursor, colors, fill, shape, symbolStyle) {
+            line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK, symbolStyle)
         }
     // A cursor move need not trigger text layout. Resolve its current bounds while drawing.
     val overlay = cursor?.takeIf { shape != TerminalCursor.BLOCK || it.start >= line.plainText.length }
@@ -1154,17 +1161,17 @@ private fun TerminalStyledLine.uniformBackground(cursorColumn: Int): Color? {
     return if (segments.all { it.style.background == color && !it.style.isInverse }) color.toComposeColor() else null
 }
 
-// Platform fallback fonts can draw inactive dots and use a different cell advance than JetBrains Mono.
-private val brailleRun = Regex("[\u2800-\u28ff]+")
-private val brailleStyle by lazy {
-    SpanStyle(fontFamily = FontFamily(Font(resource = "fonts/JetaProgBraille-Regular.ttf")))
-}
+// Fallback fonts can draw inactive Braille dots or move an entire row as a spinner changes glyph.
+// Leave explicit emoji presentation (e.g. ✳️) to the platform.
+private val terminalSymbolRun = Regex("[\u2800-\u28ff]+|[·✢✳✶✻✽](?!\ufe0f)")
+private val terminalSymbols by lazy { FontFamily(Font(resource = "fonts/JetaProgBraille-Regular.ttf")) }
 
 private fun TerminalStyledLine.toAnnotatedString(
     cursor: TextRange?,
     colors: IntelliJPalette,
     fill: Color?,
     block: Boolean,
+    symbolStyle: SpanStyle,
 ): AnnotatedString =
     buildAnnotatedString {
         segments.forEach { segment ->
@@ -1212,8 +1219,8 @@ private fun TerminalStyledLine.toAnnotatedString(
                 addLink(LinkAnnotation.Url(destination), start, length)
             }
         }
-        brailleRun.findAll(plainText).forEach { run ->
-            addStyle(brailleStyle, run.range.first, run.range.last + 1)
+        terminalSymbolRun.findAll(plainText).forEach { run ->
+            addStyle(symbolStyle, run.range.first, run.range.last + 1)
         }
         if (length == 0) append(" ")
         if (cursor != null) {
