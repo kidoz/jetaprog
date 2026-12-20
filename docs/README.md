@@ -32,6 +32,7 @@ editing a small Kotlin file and checking the saved result.
 
 ## For developers
 
+- **Research** · [Open In and Copy Path in the project tree, Version Control and editor tabs](development/research/open-in-and-copy-path.md)
 - **Research** · [One Version Control workspace with system-specific actions](development/research/version-control-workspace.md)
 - **Research** · [Managing external AI agent sessions in History](development/research/external-agent-sessions.md)
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
