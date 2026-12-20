@@ -61,7 +61,10 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - DAP-based debugger with a bundled JVM/JDI adapter: breakpoints, stepping,
   stack frames, variables, watches, and inline value hints
 - Git integration: status, staging, commit, push/pull, branches, diffs,
-  commit history, and per-gutter line-change markers
+  merge, interactive rebase, three-way text conflict resolution and gutter markers
+- [Version Control workspace](docs/how-to/git-history.md) with Git and Mercurial
+  initialization, repository selection, a branch graph and history filters.
+  Mercurial supports read-only review after setup.
 
 #### Line breakpoints
 

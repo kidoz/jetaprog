@@ -7,6 +7,7 @@ editing a small Kotlin file and checking the saved result.
 
 ## How-to guides
 
+- [Initialize repositories, browse history, merge and rebase Git branches](how-to/git-history.md)
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
 - [Change keyboard shortcuts and presets](how-to/change-keymap.md)
 - [View images in editor tabs](how-to/view-images.md)
@@ -31,6 +32,7 @@ editing a small Kotlin file and checking the saved result.
 
 ## For developers
 
+- **Research** · [One Version Control workspace with system-specific actions](development/research/version-control-workspace.md)
 - **Research** · [Managing external AI agent sessions in History](development/research/external-agent-sessions.md)
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
 - **Research** · [Showing Codex image previews in the IDE terminal](development/research/terminal-image-previews.md)

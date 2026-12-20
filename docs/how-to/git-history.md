@@ -1,0 +1,92 @@
+# Initialize a repository, browse history and integrate Git branches
+
+Open **Version Control**. JetaProg uses the repository containing the active
+file when it opens this view. If the project has several repositories, use
+**Repository root** above the changes list to choose one. Check the system
+and path before changing a branch. Each root keeps its own selection.
+
+Install the relevant command-line tool on the IDE's `PATH`. Git supports
+initialization, review and changes. Mercurial (`hg`) supports initialization
+and local review. Use
+**Refresh changes** after an external Mercurial operation.
+
+## Start version control in an existing folder
+
+1. Choose **VCS → Initialize Repository…** or click **Initialize Repository…**
+   in the empty Version Control view. To start from a subfolder in an
+   unversioned project, right-click the folder in **Project** and choose
+   **Initialize Repository…**.
+2. Keep **Git** selected or choose **Mercurial**. Check the directory and
+   use **Browse…** to select another folder. JetaProg checks the folder and
+   its ancestors for an existing repository.
+3. Choose **Initialize Git** or **Initialize Mercurial**. JetaProg creates
+   local metadata using the installed tool's defaults, then opens that root
+   in Version Control. A directory chosen outside the project remains in
+   the selector for this session.
+
+Initialization leaves existing files in place. It does not stage files,
+create a commit or configure a remote. For Git, select the files to stage
+under **Unversioned Files** and write your first commit message. For
+Mercurial, use `hg` to add and commit files, then refresh the view.
+
+## Find a branch or commit
+
+With no file selected, the log fills the review area. When reviewing a diff,
+expand **Log** at the bottom. In a narrow workspace, choose **Branch history**
+and use **Show branches** or **Hide branches** to switch views.
+
+1. Find a branch by name or tip hash. In Git the check mark identifies the
+   checked out branch. Mercurial lists branch heads and bookmarks separately.
+   Select a row to see its ancestors without switching the working copy.
+   **All branches** restores the combined history. In Git this includes local
+   and remote-tracking branches, tags and HEAD. The log uses local data.
+2. Filter commits by subject, author, email, ref or hash. Both search boxes
+   ignore case and have independent `.*` regular expression toggles.
+   Try `^feature/` for branch names or `fix|revert` for commits.
+3. The log initially shows up to 250 commits. A search automatically scans
+   older batches until it finds at least 250 matches or exhausts the scope.
+   A plus sign means more history is available. Use **Load older commits**
+   to continue. Clearing the search restores the unfiltered log.
+4. Select a commit to inspect its message and files. Select a file to see
+   its diff. A ring marks a merge. Its file list and diff use the first parent.
+   Graph lines connect visible direct parents. Filtering can leave gaps.
+
+## Merge or rebase in Git
+
+Check out the branch you want to change using the toolbar. Commit or stash
+tracked changes first. Select a different branch in the log and review the
+direction and repository path in the dialog.
+
+- **Merge…** brings the selected branch into the checked out branch.
+  Git may fast-forward it.
+- **Rebase…** replays the checked out branch onto the selected branch.
+  This can change commit IDs. Avoid rebasing work that others depend on.
+- **Interactive rebase…** opens the replay plan for up to 250 commits in a
+  linear range. Use the arrows to change the order. The first retained commit
+  must be a **pick**. **Squash** combines changes and messages with the
+  previous commit, **fixup** keeps the previous message, and **drop** omits
+  a commit. Review the plan from top to bottom before choosing **Start rebase**.
+  If either branch tip has moved, reopen the plan.
+
+JetaProg saves open documents and checks the working tree before starting.
+None of these operations pushes to a remote.
+
+## Resolve a paused operation
+
+Select a conflicted file in **Changes**, then choose **Resolve**. In a merge,
+the left side shows the current branch and the right side shows the incoming
+change. During a rebase, the left side includes changes already replayed onto
+the target and the right side shows the commit being replayed.
+
+Edit **Result** in the center or use **Take left**, **Take right** or **Take
+both** on the highlighted block. **Show base** reveals the common ancestor
+when available. **Save and stage** checks for remaining markers and verifies
+that the file and index still match the opened conflict.
+
+The editor handles regular UTF-8 text files with both sides present, up to
+2,000,000 bytes per input. For binary files, deletion conflicts, shorter
+custom markers or larger files, resolve externally and stage with Git.
+Choose **Continue** once the resolutions are staged. A rebase may pause more
+than once. **Abort** asks Git to restore the previous state and can discard
+resolutions. See [git merge](https://git-scm.com/docs/git-merge) and
+[git rebase](https://git-scm.com/docs/git-rebase) for recovery details.
