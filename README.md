@@ -619,6 +619,16 @@ To check breakpoints, local variables and stepping with both SDKs, set
 
 - ACP agent workspace with session history, recovery, approvals, queues, checkpoints,
   Git worktrees, and change review
+- Select **Claude**, **Codex**, **Kimi** or **Grok**, open **History**, then
+  choose the tab with the agent's name. It lists conversations the agent exposes
+  for this checkout. Kimi also checks its terminal history. Search filters the
+  titles loaded so far. Use **Load more** for older sessions or refresh after
+  changes in the terminal. **Resume** saves a local transcript and continues the
+  original session. **New chat** opens a separate conversation.
+  Removing a task from **Recent** or **Archived** affects only JetaProg.
+  Provider deletion requires confirmation and can permanently remove the
+  agent's copy. The local transcript remains. Agents without deletion support,
+  including Grok 2.0.25, offer local removal only.
 - Java agent edits use the target source set’s build level. Full-file approval prompts
   flag unsupported syntax and platform APIs. In approvals and `/review`, use the
   arrows beside the finding count to browse five findings at a time. Pages are

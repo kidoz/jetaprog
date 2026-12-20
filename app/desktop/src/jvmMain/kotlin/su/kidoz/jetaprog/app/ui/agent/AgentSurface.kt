@@ -766,7 +766,7 @@ private fun AgentHeader(
                 }
             }
         }
-        if (state.historyVisible) {
+        if (state.historyVisible && pendingDelete == null) {
             AgentHistoryPopup(
                 rows =
                     sessionListRows(
@@ -779,6 +779,11 @@ private fun AgentHeader(
                         interrupted = state.interrupted,
                         navigation = state.taskNavigation.tasks,
                     ),
+                historyAgent = state.agent?.takeIf { it.historyAvailable() },
+                providerHistory = state.externalHistory,
+                workspace = state.workspacePath,
+                historyError = state.historyError,
+                dispatch = dispatch,
                 offsetY = headerHeightPx,
                 onRestore = { id ->
                     if (id != state.activeRecordId) dispatch(AgentIntent.RestoreSession(id))
@@ -800,14 +805,16 @@ private fun AgentHeader(
                 DialogContainer(modifier = Modifier.width(420.dp)) {
                     Column(modifier = Modifier.padding(Spacing.lg.dp)) {
                         Text(
-                            text = "Delete session?",
+                            text = "Remove from JetaProg?",
                             color = colors.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(Spacing.sm.dp))
                         Text(
-                            text = "Delete \"${record.title}\"? This cannot be undone.",
+                            text =
+                                "Remove “${record.title}” and its local draft and checkpoints? " +
+                                    "The agent’s copy and files on disk are unchanged.",
                             color = colors.textSecondary,
                             fontSize = 13.sp,
                         )
@@ -824,7 +831,7 @@ private fun AgentHeader(
                             )
                             Spacer(Modifier.width(Spacing.sm.dp))
                             IntelliJButton(
-                                text = "Delete",
+                                text = "Remove",
                                 onClick = {
                                     dispatch(AgentIntent.DeleteSession(record.id))
                                     pendingDelete = null
@@ -3024,10 +3031,17 @@ internal fun AgentHistoryPopup(
     now: Long = System.currentTimeMillis(),
     onPin: (String, Boolean) -> Unit = { _, _ -> },
     onArchive: (String, Boolean) -> Unit = { _, _ -> },
+    historyAgent: AgentOption? = null,
+    providerHistory: ExternalHistory? = null,
+    workspace: String = "",
+    historyError: String? = null,
+    dispatch: (AgentIntent) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var archived by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val external = providerHistory?.rows?.filter { it.title.contains(query.trim(), ignoreCase = true) }.orEmpty()
+    var deleting by remember(providerHistory) { mutableStateOf<ExternalSession?>(null) }
     val visibleRows = remember(rows, query, archived) { filterSessionRows(rows, query, archived) }
     val colors = LocalIntelliJColors.current
     PopupChromeMenu(
@@ -3039,7 +3053,14 @@ internal fun AgentHistoryPopup(
         IntelliJTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Search tasks and conversations",
+            placeholder =
+                if (providerHistory ==
+                    null
+                ) {
+                    "Search tasks and conversations"
+                } else {
+                    "Search loaded ${providerHistory.agent.name} titles"
+                },
             modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp),
             inputModifier =
                 Modifier
@@ -3047,7 +3068,15 @@ internal fun AgentHistoryPopup(
                     .semantics { contentDescription = "Search tasks" }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
-                            visibleRows.firstOrNull()?.let { onRestore(it.id) }
+                            if (providerHistory == null) {
+                                visibleRows.firstOrNull()?.let { onRestore(it.id) }
+                            } else if (providerHistory.progress == null && providerHistory.canLoad &&
+                                deleting == null
+                            ) {
+                                external.firstOrNull()?.takeUnless { it.id == providerHistory.activeId }?.let {
+                                    dispatch(AgentIntent.ResumeExternal(providerHistory.agent.id, it.id))
+                                }
+                            }
                             true
                         } else {
                             false
@@ -3065,10 +3094,26 @@ internal fun AgentHistoryPopup(
                     .padding(Spacing.xxs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
         ) {
-            HistoryFilterTab("Recent", selected = !archived) { archived = false }
-            HistoryFilterTab("Archived", selected = archived) { archived = true }
+            HistoryFilterTab("Recent", selected = providerHistory == null && !archived) {
+                if (providerHistory != null) dispatch(AgentIntent.ShowLocalHistory)
+                archived = false
+            }
+            HistoryFilterTab("Archived", selected = providerHistory == null && archived) {
+                if (providerHistory != null) dispatch(AgentIntent.ShowLocalHistory)
+                archived = true
+            }
+            if (historyAgent != null) {
+                HistoryFilterTab(historyAgent.name, selected = providerHistory != null) {
+                    if (providerHistory == null) dispatch(AgentIntent.BrowseExternal(historyAgent.id))
+                }
+            }
         }
-        if (visibleRows.isEmpty()) {
+        if (historyError != null && providerHistory == null) {
+            Text(historyError, color = colors.error, fontSize = 12.sp, modifier = Modifier.padding(Spacing.sm.dp))
+        }
+        if (providerHistory != null) {
+            ExternalHistoryList(providerHistory, external, workspace, now, deleting, { deleting = it }, dispatch)
+        } else if (visibleRows.isEmpty()) {
             Text(
                 text =
                     when {

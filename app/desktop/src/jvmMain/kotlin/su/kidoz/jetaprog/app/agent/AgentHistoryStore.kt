@@ -187,8 +187,8 @@ public class AgentHistoryStore(
         }
     }
 
-    /** Saves [record], retaining the previous valid version if an overwrite is interrupted. */
-    public suspend fun save(record: AgentSessionRecord) {
+    /** Saves [record], retaining the previous valid version if an overwrite is interrupted. Returns false on failure. */
+    public suspend fun save(record: AgentSessionRecord): Boolean =
         ignoringIoFailure {
             require(validId(record.id))
             if (!fileSystem.exists(dir)) fileSystem.createDirectory(dir).getOrThrow()
@@ -204,8 +204,8 @@ public class AgentHistoryStore(
                     path,
                     json.encodeToString(AgentSessionRecord.serializer(), record),
                 ).getOrThrow()
-        }
-    }
+            true
+        } ?: false
 
     /** Lists sessions, recovering a backup only when the current record cannot be read. */
     public suspend fun list(): List<AgentSessionRecord> =
@@ -225,16 +225,16 @@ public class AgentHistoryStore(
                 .sortedByDescending { it.savedAtEpochMillis }
         } ?: emptyList()
 
-    /** Deletes the session with [id], ignoring any I/O failure. */
-    public suspend fun remove(id: String) {
+    /** Deletes the session with [id]. Returns false on I/O failure. */
+    public suspend fun remove(id: String): Boolean =
         ignoringIoFailure {
             require(validId(id))
             val backup = "$dir/$id.json.bak"
             // Remove the fallback first so a failed delete cannot resurrect an older version.
             if (fileSystem.exists(backup)) fileSystem.delete(backup).getOrThrow()
             fileSystem.delete("$dir/$id.json").getOrThrow()
-        }
-    }
+            true
+        } ?: false
 
     private suspend fun readRecord(path: String): AgentSessionRecord? =
         ignoringIoFailure {

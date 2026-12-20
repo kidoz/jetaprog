@@ -25,10 +25,13 @@ import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationResponse
 import su.kidoz.jetaprog.acp.protocol.CreateTerminalRequest
+import su.kidoz.jetaprog.acp.protocol.DeleteSessionRequest
 import su.kidoz.jetaprog.acp.protocol.Implementation
 import su.kidoz.jetaprog.acp.protocol.InitializeRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeResponse
 import su.kidoz.jetaprog.acp.protocol.KillTerminalRequest
+import su.kidoz.jetaprog.acp.protocol.ListSessionsRequest
+import su.kidoz.jetaprog.acp.protocol.ListSessionsResponse
 import su.kidoz.jetaprog.acp.protocol.LoadSessionRequest
 import su.kidoz.jetaprog.acp.protocol.LoadSessionResponse
 import su.kidoz.jetaprog.acp.protocol.McpServer
@@ -153,6 +156,33 @@ public class AcpClient(
                 encode(NewSessionRequest.serializer(), NewSessionRequest(cwd, mcpServers)),
             )
         return decode(NewSessionResponse.serializer(), result)
+    }
+
+    /** Returns one page of sessions for an absolute working directory. */
+    public suspend fun listSessions(
+        cwd: String,
+        cursor: String? = null,
+    ): ListSessionsResponse {
+        check(initializeResponse?.agentCapabilities?.sessionCapabilities?.list != null)
+        val result =
+            connection.sendRequest(
+                AcpMethod.SESSION_LIST,
+                encode(ListSessionsRequest.serializer(), ListSessionsRequest(cwd, cursor)),
+            )
+        return decode(ListSessionsResponse.serializer(), result)
+    }
+
+    /** Removes a session from the agent listing. A missing session is already removed. */
+    public suspend fun deleteSession(sessionId: String) {
+        check(initializeResponse?.agentCapabilities?.sessionCapabilities?.delete != null)
+        try {
+            connection.sendRequest(
+                AcpMethod.SESSION_DELETE,
+                encode(DeleteSessionRequest.serializer(), DeleteSessionRequest(sessionId)),
+            )
+        } catch (e: AcpRequestException) {
+            if (e.code != AcpError.RESOURCE_NOT_FOUND) throw e
+        }
     }
 
     /**

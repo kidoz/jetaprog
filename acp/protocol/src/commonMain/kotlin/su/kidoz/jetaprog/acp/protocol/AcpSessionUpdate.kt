@@ -32,6 +32,8 @@ public sealed interface SessionUpdate {
     public data class AgentMessageChunk(
         /** The message content chunk. */
         val content: ContentBlock,
+        /** Opaque replay message boundary when supplied by the agent. */
+        val messageId: String? = null,
     ) : SessionUpdate
 
     /** A chunk of the agent's internal reasoning. */
@@ -48,6 +50,8 @@ public sealed interface SessionUpdate {
     public data class UserMessageChunk(
         /** The message content chunk. */
         val content: ContentBlock,
+        /** Opaque replay message boundary when supplied by the agent. */
+        val messageId: String? = null,
     ) : SessionUpdate
 
     /** Announces a new tool call. */

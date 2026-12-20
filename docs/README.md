@@ -31,6 +31,7 @@ editing a small Kotlin file and checking the saved result.
 
 ## For developers
 
+- **Research** · [Managing external AI agent sessions in History](development/research/external-agent-sessions.md)
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
 - **Research** · [Loading plugins and features per project or solution](development/research/project-plugin-activation.md)
 - **Research** · [Improving MCP connections, edits and tool results](development/research/mcp-integration.md)

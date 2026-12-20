@@ -49,6 +49,7 @@ import su.kidoz.jetaprog.acp.protocol.FileSystemCapability
 import su.kidoz.jetaprog.acp.protocol.HttpHeader
 import su.kidoz.jetaprog.acp.protocol.Implementation
 import su.kidoz.jetaprog.acp.protocol.KillTerminalRequest
+import su.kidoz.jetaprog.acp.protocol.LoadSessionResponse
 import su.kidoz.jetaprog.acp.protocol.McpServer
 import su.kidoz.jetaprog.acp.protocol.PermissionOption
 import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
@@ -129,6 +130,7 @@ import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.formatTerminalCommand
 import su.kidoz.jetaprog.app.agent.installedLaunches
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
+import su.kidoz.jetaprog.app.agent.kimiCliSessions
 import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
@@ -171,6 +173,8 @@ import su.kidoz.jetaprog.app.ui.agent.DiffDecision
 import su.kidoz.jetaprog.app.ui.agent.DiffLine
 import su.kidoz.jetaprog.app.ui.agent.DiffLineKind
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
+import su.kidoz.jetaprog.app.ui.agent.ExternalHistory
+import su.kidoz.jetaprog.app.ui.agent.ExternalSession
 import su.kidoz.jetaprog.app.ui.agent.FILE_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.FollowUpDelivery
 import su.kidoz.jetaprog.app.ui.agent.GOAL_BUSY_NOTICE
@@ -216,6 +220,7 @@ import su.kidoz.jetaprog.app.ui.agent.goalRefusal
 import su.kidoz.jetaprog.app.ui.agent.goalResumeLabel
 import su.kidoz.jetaprog.app.ui.agent.goalResumePrompt
 import su.kidoz.jetaprog.app.ui.agent.goalWorkPrompt
+import su.kidoz.jetaprog.app.ui.agent.historyAvailable
 import su.kidoz.jetaprog.app.ui.agent.instructionChip
 import su.kidoz.jetaprog.app.ui.agent.isPlanMode
 import su.kidoz.jetaprog.app.ui.agent.isSafeRelative
@@ -248,6 +253,7 @@ import su.kidoz.jetaprog.editor.state.NavigationHighlight
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
 import java.io.File
 import java.util.UUID
@@ -290,6 +296,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param openDocumentContent Reads a live editor buffer, including background tabs.
  * @param javaBuildLevel Compiler source level for generated code in this checkout, excluding editor overrides.
  * @param awaitJavaBuildLevel Waits for the initial build settings before assessing a proposed Java write.
+ * @param historyProcesses Runs optional provider CLI history queries for the selected checkout.
  * @param javaContext Resolves Java levels for checkout-local attachment paths, or the project when empty.
  */
 public class AgentSessionViewModel(
@@ -323,6 +330,7 @@ public class AgentSessionViewModel(
     private val openDocumentContent: (String) -> String? = { null },
     private val mcpConnections: McpConnections? = null,
     private val awaitJavaBuildLevel: suspend (String) -> LanguageLevel? = { javaBuildLevel(it) },
+    private val historyProcesses: ProcessExecutor? = null,
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -372,6 +380,9 @@ public class AgentSessionViewModel(
     /** The transcript's agent session, retained when its connection closes. */
     private var conversationSessionId: String? = null
     private var recordId: String? = null
+    private var externalPages: ExternalSessionPages? = null
+    private var externalReplay: ExternalSessionReplay? = null
+    private var historyJob: Job? = null
     private var sessionChangeJob: Job? = null
     private var approvalPreviewId = 0L
     private val writeMutex = Mutex()
@@ -541,8 +552,13 @@ public class AgentSessionViewModel(
             intent == AgentIntent.StopAndSwitch ||
             intent is AgentIntent.SelectAgent
         ) {
+            dismissExternalHistory()
             sessionChangeJob?.cancel()
             sessionChangeJob = scope.launch { sendMutex.withLock { handle(intent) } }
+        } else if (intent is AgentIntent.ExternalHistoryRequest) {
+            if (historyJob?.isActive != true) {
+                historyJob = scope.launch { sendMutex.withLock { handle(intent) } }
+            }
         } else if (intent.isReviewDecision()) {
             // Serialize snapshot writes with other review decisions, new turns and session changes.
             scope.launch { sendMutex.withLock { handle(intent) } }
@@ -662,10 +678,20 @@ public class AgentSessionViewModel(
             AgentIntent.ShowHistory -> {
                 rememberDraft()
                 archiveConversation()
-                _state.update { it.copy(sessionHistory = historyStore.list(), historyVisible = true) }
+                val records = historyStore.list()
+                _state.update { it.copy(sessionHistory = records, historyVisible = true, historyError = null) }
+            }
+
+            is AgentIntent.ExternalHistoryRequest -> {
+                manageExternalHistory(intent)
+            }
+
+            AgentIntent.ShowLocalHistory -> {
+                dismissExternalHistory()
             }
 
             AgentIntent.HideHistory -> {
+                dismissExternalHistory()
                 _state.update { it.copy(historyVisible = false) }
             }
 
@@ -1283,6 +1309,7 @@ public class AgentSessionViewModel(
         launch: AgentLaunch,
         reconnect: Boolean,
     ) {
+        dismissExternalHistory()
         rememberDraft()
         saveNavigation()
         clearQueuedPrompt()
@@ -1442,9 +1469,9 @@ public class AgentSessionViewModel(
 
     private val connectionMutex = Mutex()
 
-    private suspend fun ensureConnected(): Boolean =
+    private suspend fun ensureConnected(forHistory: Boolean = false): Boolean =
         connectionMutex.withLock {
-            if (_state.value.restoration == SessionRestoration.Pending) return false
+            if (!forHistory && _state.value.restoration == SessionRestoration.Pending) return false
             val current = client
             if (current != null && current.isOpen && _state.value.connection == AgentConnection.CONNECTED) return true
             if (current != null) resetConnection()
@@ -1473,6 +1500,7 @@ public class AgentSessionViewModel(
 
     private suspend fun resetConnection() {
         val openClient = client
+        externalPages = null
         client = null
         sessionId = null
         releaseTerminals()
@@ -1615,7 +1643,7 @@ public class AgentSessionViewModel(
         val clearComposer = _state.value.composerInput.trim() == text
         val images = if (clearComposer) _state.value.composerImages else emptyList()
         if (text.isEmpty() && images.isEmpty()) return
-        if (_state.value.restoration is SessionRestoration.Loading ||
+        if (_state.value.externalHistory?.progress != null || _state.value.restoration is SessionRestoration.Loading ||
             _state.value.restoration == SessionRestoration.Pending
         ) {
             return
@@ -3353,6 +3381,211 @@ public class AgentSessionViewModel(
         alignWithChosenAgent()
     }
 
+    private fun dismissExternalHistory() {
+        historyJob?.cancel()
+        externalPages = null
+        _state.update { it.copy(externalHistory = null) }
+    }
+
+    private fun historyFailure(message: String) {
+        _state.update { it.copy(externalHistory = it.externalHistory?.copy(progress = null, error = message)) }
+    }
+
+    /** Serialized with sends and checkout changes. Listing never calls ensureSession. */
+    private suspend fun manageExternalHistory(intent: AgentIntent.ExternalHistoryRequest) {
+        if (!_state.value.historyVisible) return
+        catalog()
+        val agent = _state.value.agent ?: return
+        if (!agent.historyAvailable() || activeLaunch.id != intent.agentId || agent.id != intent.agentId) return
+        val label = agent.name
+        val refresh = intent is AgentIntent.BrowseExternal && !intent.more
+        val history = if (refresh) ExternalHistory(agent) else _state.value.externalHistory ?: return
+        if (history.agent.id != agent.id) return
+        val progress =
+            when (intent) {
+                is AgentIntent.ResumeExternal -> "Resuming conversation…"
+                is AgentIntent.DeleteExternal -> "Deleting from $label…"
+                is AgentIntent.BrowseExternal -> "Loading $label sessions…"
+            }
+        _state.update { it.copy(externalHistory = history.copy(progress = progress, error = null)) }
+        if (_state.value.isStreaming) return historyFailure("Finish the running turn before managing $label sessions.")
+        try {
+            if (refresh) {
+                val connected = ensureConnected(forHistory = true)
+                if (!connected) {
+                    return historyFailure("Could not connect to $label. Try refreshing.")
+                }
+                externalPages = ExternalSessionPages(projectPath)
+            }
+            val connection =
+                client?.takeIf { it.isOpen }
+                    ?: return historyFailure("$label disconnected. Refresh to reconnect.")
+            val caps = connection.initializeResponse?.agentCapabilities
+            if (caps?.sessionCapabilities?.list == null) {
+                return historyFailure("This $label adapter cannot list sessions.")
+            }
+            val pages = externalPages ?: return historyFailure("Refresh $label sessions to continue.")
+            val completed =
+                withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+                    when (intent) {
+                        is AgentIntent.BrowseExternal -> {
+                            if (intent.more && !history.more) {
+                                historyFailure("No further pages. Refresh to reload $label sessions.")
+                                return@withTimeoutOrNull true
+                            }
+                            val page = connection.listSessions(projectPath, pages.cursor)
+                            val cli =
+                                if (refresh && historyProcesses != null) {
+                                    activeLaunch.kimiCliSessions(projectPath, historyProcesses)
+                                } else {
+                                    emptyList()
+                                }
+                            val combined = page.copy(sessions = page.sessions + cli.orEmpty())
+                            val updated = pages.append(history, combined, _state.value.sessionHistory)
+                            _state.update {
+                                it.copy(
+                                    externalHistory =
+                                        updated.copy(
+                                            cliUnavailable = if (refresh) cli == null else history.cliUnavailable,
+                                            canLoad = caps.loadSession,
+                                            canDelete = caps.sessionCapabilities?.delete != null,
+                                            activeId = sessionId,
+                                            selectedId = conversationSessionId,
+                                            progress = null,
+                                        ),
+                                )
+                            }
+                        }
+
+                        is AgentIntent.ResumeExternal -> {
+                            val row = history.rows.firstOrNull { it.id == intent.sessionId }
+                            if (row == null || !caps.loadSession || row.id == sessionId) {
+                                historyFailure("This session cannot be resumed.")
+                            } else {
+                                resumeExternal(connection, agent, row)
+                            }
+                        }
+
+                        is AgentIntent.DeleteExternal -> {
+                            val listed = history.rows.any { it.id == intent.sessionId }
+                            if (!listed || intent.sessionId == conversationSessionId ||
+                                caps.sessionCapabilities?.delete == null
+                            ) {
+                                historyFailure("This session cannot be deleted. Leave the conversation first.")
+                            } else {
+                                removeExternal(connection, agent, intent.sessionId)
+                            }
+                        }
+                    }
+                    true
+                }
+            if (completed == null) historyFailure("$label timed out. Refresh to check the session list.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AcpRequestException) {
+            historyFailure(
+                when (e.code) {
+                    AcpError.AUTH_REQUIRED -> "Sign in to $label, then refresh."
+                    AcpError.RESOURCE_NOT_FOUND -> "$label could not find this session. Refresh to update the list."
+                    else -> "$label rejected the request. Refresh to try again."
+                },
+            )
+        } catch (_: Exception) {
+            historyFailure("Could not finish the $label history request. Refresh to try again.")
+        }
+    }
+
+    private suspend fun removeExternal(
+        connection: AcpClient,
+        agent: AgentOption,
+        id: String,
+    ) {
+        connection.deleteSession(id)
+        // Restart pagination after deletion so offset-based agents cannot skip the next unseen row.
+        externalPages = ExternalSessionPages(projectPath)
+        // The provider has already confirmed removal. Finish detaching any local copies even on dismissal.
+        withContext(NonCancellable) {
+            val detached =
+                historyMutex.withLock {
+                    historyStore
+                        .list()
+                        .filter { it.belongsToAgent(agent.id) && it.agentSessionId == id }
+                        .map { historyStore.save(it.copy(agentSessionId = null)) }
+                        .all { it }
+                }
+            val records = historyStore.list()
+            _state.update { state ->
+                state.copy(
+                    sessionHistory = records,
+                    externalHistory =
+                        state.externalHistory?.let {
+                            it.copy(
+                                rows = it.rows.filterNot { row -> row.id == id },
+                                progress = null,
+                                error = if (detached) null else "Deleted from ${agent.name}. Local update failed.",
+                            )
+                        },
+                )
+            }
+        }
+    }
+
+    private suspend fun resumeExternal(
+        connection: AcpClient,
+        agent: AgentOption,
+        row: ExternalSession,
+    ) {
+        val replay = ExternalSessionReplay(row.id)
+        externalReplay = replay
+        val loaded =
+            try {
+                connection.loadSession(
+                    row.id,
+                    projectPath,
+                    ideMcpServers(
+                        connection.initializeResponse
+                            ?.agentCapabilities
+                            ?.mcpCapabilities
+                            ?.http == true,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                // A late replay has no request ID. Retire this transport before another attempt with the same ID.
+                withContext(NonCancellable) { resetConnection() }
+                _state.update { it.copy(connection = AgentConnection.DISCONNECTED) }
+                throw e
+            } finally {
+                externalReplay = null
+            }
+        val record =
+            replay.record(agent.id, row, projectPath, _state.value.sessionHistory)
+                ?: return historyFailure("${agent.name} returned no conversation text. The current chat is unchanged.")
+        rememberDraft()
+        saveNavigation()
+        if (!historyMutex.withLock { historyStore.save(record) }) {
+            return historyFailure("Could not save this conversation locally.")
+        }
+        clearQueuedPrompt()
+        invalidateTurn()
+        clearFileMemory()
+        clearSessionSurface()
+        resetGoalLoop()
+        restoreTranscript(record, SessionRestoration.Loading)
+        externalPages = null
+        _state.update { state ->
+            state.copy(
+                sessionHistory = listOf(record) + state.sessionHistory.filterNot { it.id == record.id },
+                externalHistory = null,
+                switchPrompt = null,
+                stopState = AgentStopState.NONE,
+            )
+        }
+        replay.surface.forEach { applyUpdate(it) }
+        finishSessionLoad(row.id, loaded)
+        rememberDraft()
+        saveNavigation()
+    }
+
     /** Deletes a persisted conversation, clearing it when it is the active one. */
     private suspend fun deleteSession(recordIdToDelete: String) {
         if (recordIdToDelete == recordId) sessionChangeJob?.cancelAndJoin()
@@ -3360,7 +3593,10 @@ public class AgentSessionViewModel(
     }
 
     private suspend fun deleteSessionRecord(recordIdToDelete: String) {
-        historyMutex.withLock { historyStore.remove(recordIdToDelete) }
+        if (!historyMutex.withLock { historyStore.remove(recordIdToDelete) }) {
+            _state.update { it.copy(historyError = "Could not remove the local conversation.") }
+            return
+        }
         _state.update {
             it.copy(
                 taskNavigation =
@@ -3543,22 +3779,7 @@ public class AgentSessionViewModel(
                 transcriptOnly("The agent did not finish restoring this conversation.")
                 return
             }
-            mcpConnections?.sessionReady()
-            sessionId = savedSession
-            conversationSessionId = savedSession
-            applySessionModels(loaded.models)
-            applySessionModes(loaded.modes)
-            applySessionConfig(loaded.configOptions)
-            flushPendingSurface(
-                savedSession,
-                applyMode = loaded.modes == null,
-                applyConfig =
-                    loaded.configOptions == null,
-            )
-            _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null) }
-            if (_state.value.effectiveFullAccess) {
-                bridgeFullAccessToAgent()
-            }
+            finishSessionLoad(savedSession, loaded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3569,6 +3790,28 @@ public class AgentSessionViewModel(
             transcriptOnly(
                 "Could not resume this conversation: ${e.message ?: "the agent rejected the saved session"}.",
             )
+        }
+    }
+
+    private suspend fun finishSessionLoad(
+        savedSession: String,
+        loaded: LoadSessionResponse,
+    ) {
+        mcpConnections?.sessionReady()
+        sessionId = savedSession
+        conversationSessionId = savedSession
+        applySessionModels(loaded.models)
+        applySessionModes(loaded.modes)
+        applySessionConfig(loaded.configOptions)
+        flushPendingSurface(
+            savedSession,
+            applyMode = loaded.modes == null,
+            applyConfig =
+                loaded.configOptions == null,
+        )
+        _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null) }
+        if (_state.value.effectiveFullAccess) {
+            bridgeFullAccessToAgent()
         }
     }
 
@@ -4498,6 +4741,11 @@ public class AgentSessionViewModel(
         // Plan, mode, and slash commands belong to the session, so they also apply
         // outside a turn and while a saved session is still being restored.
         val update = notification.update
+        val replay = externalReplay
+        if (replay != null && replay.sessionId == notification.sessionId) {
+            if (isSessionSurface(update)) replay.surface += update else replay.accept(update)
+            return
+        }
         if (isSessionSurface(update)) {
             val active = notification.sessionId == sessionId
             val restoring = sessionId == null && notification.sessionId == conversationSessionId
@@ -5465,7 +5713,12 @@ public class AgentSessionViewModel(
         bridgedBooleanConfigId = null
         _state.update {
             it.copy(
-                imageAttachmentsSupported = false,
+                imageAttachmentsSupported =
+                    client
+                        ?.initializeResponse
+                        ?.agentCapabilities
+                        ?.promptCapabilities
+                        ?.image == true,
                 configOptions = null,
                 telemetry = AgentSessionTelemetry(),
                 changingConfigId = null,

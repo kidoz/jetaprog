@@ -57,6 +57,126 @@ class AgentHistoryPopupUiTest {
         )
 
     @Test
+    fun codexHistoryUsesTheSelectedProvider() = verifyProviderTab("codex", "Codex", true)
+
+    @Test
+    fun kimiHistoryUsesTheSelectedProvider() = verifyProviderTab("kimi", "Kimi", true)
+
+    @Test
+    fun grokHistoryHidesUnsupportedDeletion() = verifyProviderTab("grok", "Grok", false)
+
+    private fun verifyProviderTab(
+        id: String,
+        name: String,
+        canDelete: Boolean,
+    ) = runComposeUiTest {
+        val owner = AgentOption(id, name)
+        setContent {
+            var history by remember { mutableStateOf<ExternalHistory?>(null) }
+            JetaProgTheme(darkTheme = id != "kimi") {
+                AgentHistoryPopup(
+                    rows = emptyList(),
+                    offsetY = 0,
+                    onRestore = { error("Unexpected local restore") },
+                    onDeleteRequest = { error("Unexpected local removal") },
+                    onDismiss = {},
+                    historyAgent = owner,
+                    workspace = "/project",
+                    providerHistory = history,
+                    dispatch = { intent ->
+                        intents += intent
+                        if (intent == AgentIntent.BrowseExternal(id)) {
+                            history =
+                                ExternalHistory(
+                                    agent = owner,
+                                    rows = listOf(ExternalSession("one", "Parser task", null, saved = true)),
+                                    canLoad = true,
+                                    canDelete = canDelete,
+                                )
+                        }
+                    },
+                )
+            }
+        }
+        onNodeWithText(name).performClick()
+        onNodeWithText("Search loaded $name titles").assertIsDisplayed()
+        onNodeWithContentDescription("Refresh $name sessions").performClick()
+        onNodeWithText("Resume").performClick()
+        onNode(isRoot() and hasAnyDescendant(hasText("Parser task"))).saveUiArtifacts("$id-history")
+        runOnIdle { assertEquals(AgentIntent.ResumeExternal(id, "one"), intents.last()) }
+        if (canDelete) {
+            onNodeWithContentDescription("Delete from $name").performClick()
+            onNodeWithText("Delete from $name").performClick()
+            runOnIdle { assertEquals(AgentIntent.DeleteExternal(id, "one"), intents.last()) }
+        } else {
+            onNodeWithContentDescription("Delete from $name").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun claudeTabSearchesLoadedTitlesAndConfirmsProviderDeletion() =
+        runComposeUiTest {
+            setContent {
+                var history by remember { mutableStateOf<ExternalHistory?>(null) }
+                JetaProgTheme(darkTheme = true) {
+                    AgentHistoryPopup(
+                        rows = emptyList(),
+                        offsetY = 0,
+                        onRestore = { error("Unexpected local restore") },
+                        onDeleteRequest = { error("Unexpected local delete") },
+                        onDismiss = {},
+                        historyAgent = AgentOption("claude", "Claude"),
+                        workspace = "/project",
+                        providerHistory = history,
+                        dispatch = { intent ->
+                            intents += intent
+                            if (intent == AgentIntent.BrowseExternal("claude")) {
+                                history =
+                                    ExternalHistory(
+                                        agent = AgentOption("claude", "Claude"),
+                                        rows =
+                                            listOf(
+                                                ExternalSession("one", "Parser task", null, saved = true),
+                                                ExternalSession("two", "Build task", null, saved = false),
+                                            ),
+                                        canLoad = true,
+                                        canDelete = true,
+                                        more = true,
+                                    )
+                            }
+                        },
+                    )
+                }
+            }
+            onNodeWithText("Claude").performClick()
+            onNodeWithText("Build task").assertIsDisplayed()
+            onNode(isRoot() and hasAnyDescendant(hasText("Build task"))).saveUiArtifacts("claude-history-dark")
+            onNodeWithText("Load more").performClick()
+            onNodeWithContentDescription("Search tasks").performTextInput("parser")
+            onNodeWithText("Build task").assertDoesNotExist()
+            onNodeWithText("Resume").performClick()
+            onNodeWithContentDescription("Delete from Claude").performClick()
+            onNodeWithText("Cancel").performClick()
+            runOnIdle { assertEquals(3, intents.size) }
+            onNodeWithContentDescription("Delete from Claude").performClick()
+            onNodeWithText("Delete from Claude").performClick()
+            onNodeWithContentDescription("New chat").performClick()
+            runOnIdle {
+                assertEquals(
+                    listOf<AgentIntent>(
+                        AgentIntent.BrowseExternal("claude"),
+                        AgentIntent.BrowseExternal("claude", more = true),
+                        AgentIntent.ResumeExternal("claude", "one"),
+                        AgentIntent.DeleteExternal("claude", "one"),
+                        AgentIntent.HideHistory,
+                        AgentIntent.NewChat,
+                    ),
+                    intents,
+                )
+            }
+        }
+
+    @Test
     fun emptyHistoryExplainsItself() =
         runComposeUiTest {
             show(records = emptyList())

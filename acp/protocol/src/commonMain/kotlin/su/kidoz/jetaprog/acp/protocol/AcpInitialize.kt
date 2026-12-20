@@ -87,6 +87,8 @@ public data class AgentCapabilities(
     val mcpCapabilities: McpCapabilities = McpCapabilities(),
     /** Prompt content types the agent accepts. */
     val promptCapabilities: PromptCapabilities = PromptCapabilities(),
+    /** Optional history operations supported by this connection. */
+    val sessionCapabilities: AgentSessionCapabilities? = null,
 )
 
 /**

@@ -1044,6 +1044,7 @@ public class ProjectSession(
         AgentSessionViewModel(
             projectPath = projectPath,
             fileSystem = fileSystem,
+            historyProcesses = processExecutor,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, projectPath),
             ideMcpEndpoint = ideMcpEndpoint,
             mcpConnections = mcpConnections,
@@ -1857,6 +1858,7 @@ public class ProjectSession(
         return AgentSessionViewModel(
             projectPath = tree.path,
             fileSystem = fileSystem,
+            historyProcesses = processExecutor,
             workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, tree.path),
             ideMcpEndpoint = { null },
             editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },

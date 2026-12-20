@@ -451,6 +451,7 @@ public class AgentSessionHost(
 
     private fun show(target: AgentSessionViewModel) {
         val current = activeFlow.value
+        if (current !== target && current.state.value.historyVisible) current.dispatch(AgentIntent.HideHistory)
         if (current !== target && current.state.value.docked != target.state.value.docked) {
             val intent =
                 if (current.state.value.docked) {

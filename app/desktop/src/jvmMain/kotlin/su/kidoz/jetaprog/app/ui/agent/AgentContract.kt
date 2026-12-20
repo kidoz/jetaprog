@@ -800,6 +800,10 @@ public data class AgentUiState(
     val restoration: SessionRestoration? = null,
     /** Persisted conversations, most recent first (loaded on History). */
     val sessionHistory: List<AgentSessionRecord> = emptyList(),
+    /** External session metadata is held only while its History tab is open. */
+    val externalHistory: ExternalHistory? = null,
+    /** Local storage failure shown in the History popup. */
+    val historyError: String? = null,
     /** Whether the History popup is shown. */
     val historyVisible: Boolean = false,
     /** A session switch waiting for the user to decide what happens to the running agent. */
@@ -1056,6 +1060,33 @@ public sealed interface AgentIntent {
 
     /** Reload root instructions from this checkout for the context inspector. */
     public data object RefreshContext : AgentIntent
+
+    /** Provider history requests serialized with chat switches and prompts. */
+    public sealed interface ExternalHistoryRequest : AgentIntent {
+        /** Provider displayed when this action was selected. */
+        public val agentId: String
+    }
+
+    /** Browse external sessions for this checkout, starting over unless requesting another page. */
+    public data class BrowseExternal(
+        override val agentId: String,
+        val more: Boolean = false,
+    ) : ExternalHistoryRequest
+
+    /** Leave the agent’s history without changing the open conversation. */
+    public data object ShowLocalHistory : AgentIntent
+
+    /** Replay a listed conversation and save it locally. */
+    public data class ResumeExternal(
+        override val agentId: String,
+        val sessionId: String,
+    ) : ExternalHistoryRequest
+
+    /** Remove a listed, inactive session after confirmation. */
+    public data class DeleteExternal(
+        override val agentId: String,
+        val sessionId: String,
+    ) : ExternalHistoryRequest
 
     /** Close the session History popup. */
     public data object HideHistory : AgentIntent

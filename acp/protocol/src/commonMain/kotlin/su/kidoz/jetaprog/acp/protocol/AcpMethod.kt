@@ -20,6 +20,12 @@ public object AcpMethod {
     /** Creates a new conversation session. */
     public const val SESSION_NEW: String = "session/new"
 
+    /** Lists sessions known to the agent. */
+    public const val SESSION_LIST: String = "session/list"
+
+    /** Removes a session from the agent's history. */
+    public const val SESSION_DELETE: String = "session/delete"
+
     /** Loads a previously created session. */
     public const val SESSION_LOAD: String = "session/load"
 
