@@ -259,6 +259,21 @@ The [session tests](../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/ap
 cover plain text, script imports, unused import removal and a completion
 that imports a class declared in another Kotlin file.
 
+## Kotlin symbol index
+
+A session creates one shared [Kotlin symbol index](../../../plugins/bundled/kotlin/src/jvmMain/kotlin/su/kidoz/jetaprog/plugins/kotlin/KotlinSymbolIndex.kt)
+on first Kotlin use. A nonblank symbol search with a positive limit can
+create it before a file opens if the project scan found Kotlin sources
+and the higher-ranked workspace matches leave room for more results.
+A selected C# solution ignores sibling Kotlin files. Explicitly requesting
+a Kotlin file's outline makes its symbols searchable without scanning
+the rest of that folder.
+
+The memory monitor observes a file presence signal from session startup.
+Direct writes by the embedded server update it immediately. Eviction
+clears the symbols and scan history while preserving the shared index
+for navigation, the plugin and the server.
+
 ## Index monitoring on demand
 
 The [index monitor](../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexMemoryPressure.kt)

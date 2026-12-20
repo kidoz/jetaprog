@@ -120,6 +120,7 @@ class MixedProjectBenchmark {
             val expected = anchor + source.plugin
             val owner = root.resolve(source.path.substringBefore('/', ""))
             val allowed = source.servers.map { "$it · ${owner.path}" }.toSet()
+            if (source.plugin == "kotlin") assertNull(currentKotlinSymbolIndex, source.path)
             val activation =
                 measureTime {
                     open(file)
@@ -131,6 +132,7 @@ class MixedProjectBenchmark {
             assertEquals(expected, report.activeIds(), source.path)
             report.checkServers(allowed)
             assertEquals(source.plugin == "kotlin", embeddedServerRegistry.hasActiveServer("kotlin"), source.path)
+            if (source.plugin == "kotlin") assertNotNull(currentKotlinSymbolIndex, source.path)
             assertFalse(kotlinAnalyzerInitialized, source.path)
             if (source.plugin != "python") assertNull(pythonTools.value, source.path)
             val release =

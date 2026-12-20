@@ -63,6 +63,46 @@ class SessionFeaturesTest {
         }
 
     @Test
+    fun solutionSearchIgnoresSiblingKotlinFilesUntilExplicitlyRequested() =
+        withProject({ root ->
+            root.resolve("Sample.cs").writeText("public class SampleService {}")
+            root.resolve("Other.kts").writeText("class SampleScript")
+            createSolution(root)
+        }) { session, root ->
+            val script = root.resolve("Other.kts").path
+            session.kotlinIndex.changed(script)
+            assertFalse(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertEquals(listOf("SampleService"), session.searchIndexedSymbols("Sample", 20).map { it.name })
+            assertNull(session.currentKotlinSymbolIndex)
+
+            val structure = session.navigationService.getFileStructure(script)
+            assertTrue(structure.any { it.target.name == "SampleScript" })
+            val index = assertNotNull(session.currentKotlinSymbolIndex)
+            assertEquals("SampleScript", session.searchIndexedSymbols("SampleScript", 20).single().name)
+            assertFalse(session.kotlinIndex.started)
+            assertSame(index, session.currentKotlinSymbolIndex)
+        }
+
+    @Test
+    fun serverWritesRemainVisibleToTheMonitorAfterEviction() =
+        withProject({ root ->
+            root.resolve("Sample.kt").writeText("class Sample")
+            root
+        }) { session, root ->
+            val file = root.resolve("Sample.kt").path
+            session.navigationService.getFileStructure(file)
+            val index = assertNotNull(session.currentKotlinSymbolIndex)
+            assertTrue(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertFalse(session.kotlinIndex.resident)
+            index.indexFile(file)
+            assertTrue(session.kotlinIndex.resident)
+            assertFalse(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertTrue(session.kotlinIndex.releaseIfIdle(Duration.ZERO))
+            assertFalse(session.kotlinIndex.resident)
+            assertFalse(index.hasIndexedFiles)
+        }
+
+    @Test
     fun plainTextFixesAndCompletionsLeaveKotlinAssistanceUnused() =
         withProject({ root ->
             root.resolve("notes.txt").writeText("Wid")
@@ -79,6 +119,7 @@ class SessionFeaturesTest {
                 assertEquals("Widget", editor.state.value.content)
                 assertNull(session.currentKotlinQuickFixes)
                 assertFalse(session.kotlinIndex.resident)
+                assertNull(session.currentKotlinSymbolIndex)
             }
         }
 
@@ -316,6 +357,10 @@ class SessionFeaturesTest {
             assertTrue(session.workspaceIndex.resident)
             assertFalse(session.kotlinIndex.resident)
             assertFalse(session.workspaceIndex.started)
+            assertTrue(session.searchIndexedSymbols("  ", 20).isEmpty())
+            assertTrue(session.searchIndexedSymbols("Widget", 0).isEmpty())
+            assertFalse(session.workspaceIndex.started)
+            assertNull(session.currentKotlinSymbolIndex)
             val results =
                 kotlinx.coroutines.coroutineScope {
                     List(2) { async { session.searchIndexedSymbols("Widget", 20) } }.awaitAll()
@@ -325,6 +370,7 @@ class SessionFeaturesTest {
             }
             assertTrue(session.workspaceIndex.started)
             assertTrue(session.kotlinIndex.started)
+            assertNotNull(session.currentKotlinSymbolIndex)
             assertEquals(listOf("Workspace index", "Kotlin index"), session.loadedFeatures())
         }
 

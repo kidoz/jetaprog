@@ -82,7 +82,8 @@ class IndexedSymbolSearchTest {
                 val source = (1..5).joinToString("\n\n") { "public class Item$it {}" }
                 indexer.indexFile(File(root, "src/Items.java").absolutePath, source)
 
-                val hits = IndexedSymbolSearch(workspace, KotlinSymbolIndex()).search("Item", limit = 2)
+                val search = IndexedSymbolSearch(workspace) { error("Workspace results already filled the limit") }
+                val hits = search.search("Item", limit = 2)
 
                 assertEquals(listOf("Item1", "Item2"), hits.map { it.name })
             } finally {

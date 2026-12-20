@@ -53,7 +53,7 @@ import java.io.File
  */
 public class KotlinIndexNavigationService internal constructor(
     private val delegate: NavigationService,
-    private val symbolIndex: KotlinSymbolIndex,
+    symbols: Lazy<KotlinSymbolIndex>,
     private val fileSystem: FileSystem,
     private val workspacePath: String,
     projectSearch: Lazy<ProjectTextSearcher>,
@@ -71,7 +71,7 @@ public class KotlinIndexNavigationService internal constructor(
         liveContent: (String) -> String? = { null },
     ) : this(
         delegate,
-        symbolIndex,
+        lazyOf(symbolIndex),
         fileSystem,
         workspacePath,
         lazy { ProjectTextSearcher(fileSystem) },
@@ -79,6 +79,7 @@ public class KotlinIndexNavigationService internal constructor(
         liveContent,
     )
 
+    private val symbolIndex by symbols
     private val navigationProvider by lazy { KotlinNavigationProvider(symbolIndex) }
     private val textSearcher by projectSearch
 
@@ -479,8 +480,10 @@ public class KotlinIndexNavigationService internal constructor(
      * after its file. Recover the declaration's real name and kind from the
      * symbol index when it knows the symbol at that position.
      */
-    private suspend fun enrichWithIndexedSymbol(target: NavigationTarget): NavigationTarget =
-        symbolIndex.getSymbolAt(target.filePath, target.position)?.toNavigationTarget() ?: target
+    private suspend fun enrichWithIndexedSymbol(target: NavigationTarget): NavigationTarget {
+        if (!isKotlinFile(target.filePath)) return target
+        return symbolIndex.getSymbolAt(target.filePath, target.position)?.toNavigationTarget() ?: target
+    }
 
     private fun isKotlinFile(filePath: String): Boolean = filePath.endsWith(".kt") || filePath.endsWith(".kts")
 

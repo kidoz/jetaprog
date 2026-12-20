@@ -192,6 +192,26 @@ class KotlinIndexNavigationServiceTest {
         }
 
     @Test
+    fun onlyKotlinDefinitionTargetsNeedTheIndex() =
+        runTest {
+            val files = JvmFileSystem()
+            val symbols = lazy { symbolIndex }
+            val delegate = mockk<NavigationService>()
+            val search = lazy { ProjectTextSearcher(files) }
+            val layered = KotlinIndexNavigationService(delegate, symbols, files, projectDir.path, search)
+            val caret = TextPosition(2, 6)
+            val java = NavigationTarget("Main", "Main", NavigationSymbolKind.CLASS, "Main.java", caret)
+            val kotlin = java.copy(filePath = File(projectDir, "Greeter.kt").absolutePath)
+            coEvery { delegate.getDefinitions("Main.java", caret) } returns listOf(java) andThen listOf(kotlin)
+
+            assertSame(java, layered.getDefinition("Main.java", caret))
+            assertFalse(symbols.isInitialized())
+            symbolIndex.indexFile(kotlin.filePath)
+            assertEquals("Greeter", layered.getDefinition("Main.java", caret)?.name)
+            assertTrue(symbols.isInitialized())
+        }
+
+    @Test
     fun onlyAValidKotlinUsageFallbackCreatesTheProjectSearcher() =
         runTest {
             val files = JvmFileSystem()
@@ -200,7 +220,7 @@ class KotlinIndexNavigationServiceTest {
             val answer = mockk<FindUsagesResult>()
             coEvery { delegate.findUsages(any(), any(), any()) } returns answer andThen null
             coEvery { delegate.getDefinitions(any(), any()) } returns emptyList()
-            val layered = KotlinIndexNavigationService(delegate, symbolIndex, files, projectDir.path, search)
+            val layered = KotlinIndexNavigationService(delegate, lazyOf(symbolIndex), files, projectDir.path, search)
             val path = File(projectDir, "Greeter.kt").absolutePath
             val caret = TextPosition(2, 6)
 

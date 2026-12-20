@@ -27,14 +27,17 @@ public data class IndexedSymbolLookup(
  * The workspace index covers languages with a registered extractor. The Kotlin
  * index covers Kotlin. A blank query, or a name neither index extracted, returns
  * an empty list. This does not call a language server.
- *
- * @param workspaceIndex Generic workspace symbol index.
- * @param kotlinIndex Kotlin symbol index.
  */
-public class IndexedSymbolSearch(
+public class IndexedSymbolSearch internal constructor(
     private val workspaceIndex: SymbolIndex,
-    private val kotlinIndex: KotlinSymbolIndex,
+    private val kotlinIndex: () -> KotlinSymbolIndex?,
 ) {
+    /** Searches a workspace with an existing Kotlin index. */
+    public constructor(
+        workspaceIndex: SymbolIndex,
+        kotlinIndex: KotlinSymbolIndex,
+    ) : this(workspaceIndex, { kotlinIndex })
+
     /**
      * Returns matches for [query], best workspace matches first, then Kotlin matches.
      *
@@ -46,14 +49,15 @@ public class IndexedSymbolSearch(
     ): List<IndexedSymbolLookup> {
         val trimmed = query.trim()
         if (trimmed.isEmpty() || limit <= 0) return emptyList()
-        val workspace =
+        val matches =
             workspaceIndex
                 .findByPattern(trimmed, SearchScope.PROJECT, limit)
-                .map { it.symbol.toLookup() }
-        val kotlin = kotlinIndex.search(trimmed, limit).map { it.toLookup() }
-        return (workspace + kotlin)
-            .distinctBy { listOf(it.name, it.kind, it.filePath, it.line) }
-            .take(limit)
+                .mapTo(linkedSetOf()) { it.symbol.toLookup() }
+        // Workspace results rank first. Only request Kotlin symbols if they can still appear.
+        if (matches.size < limit) {
+            kotlinIndex()?.search(trimmed, limit)?.mapTo(matches) { it.toLookup() }
+        }
+        return matches.take(limit)
     }
 }
 

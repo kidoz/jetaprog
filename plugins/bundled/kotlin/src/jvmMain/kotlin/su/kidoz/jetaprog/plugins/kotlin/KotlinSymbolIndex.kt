@@ -19,13 +19,25 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Index of Kotlin symbols for a project.
  *
- * @param prepareRead Populates a file or the entire project (null) before reading symbols.
  * @param fileSystem Reads sources. Symbolic links are indexed only when their target stays in the root.
+ * @param prepareRead Populates a file or the entire project (null) before reading symbols.
+ * @param filesPresent Initially false signal that the host can monitor before creating the index.
+ * Only the index writes to this signal.
  */
 public class KotlinSymbolIndex(
-    private val fileSystem: FileSystem = JvmFileSystem(),
-    private val prepareRead: suspend (String?) -> Unit = {},
+    private val fileSystem: FileSystem,
+    private val prepareRead: suspend (String?) -> Unit,
+    private val filesPresent: MutableStateFlow<Boolean>,
 ) {
+    /** Creates an index with its own file presence signal. */
+    public constructor(
+        fileSystem: FileSystem = JvmFileSystem(),
+        prepareRead: suspend (String?) -> Unit = {},
+    ) : this(fileSystem, prepareRead, MutableStateFlow(false))
+
+    /** Creates a standalone index backed by the local file system. */
+    public constructor() : this(JvmFileSystem())
+
     private val mutex = Mutex()
     private val active = AtomicInteger()
 
@@ -37,8 +49,6 @@ public class KotlinSymbolIndex(
             active.decrementAndGet()
         }
     }
-
-    private val filesPresent = MutableStateFlow(false)
 
     /** Tracks file presence, including direct updates from the embedded server before any project query. */
     public val indexedFilesPresent: StateFlow<Boolean> = filesPresent.asStateFlow()

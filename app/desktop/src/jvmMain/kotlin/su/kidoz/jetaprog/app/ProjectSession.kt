@@ -364,13 +364,18 @@ public class ProjectSession(
      * Local Kotlin symbol index powering Go to Class/Symbol, file structure and
      * declaration navigation until a real language server is registered.
      */
-    private val kotlinSymbolIndex = KotlinSymbolIndex(fileSystem, ::prepareKotlinRead)
+    private val kotlinFilesPresent = MutableStateFlow(false)
+    private val kotlinSymbols = lazy { KotlinSymbolIndex(fileSystem, ::prepareKotlinRead, kotlinFilesPresent) }
+    private val kotlinSymbolIndex by kotlinSymbols
+    internal val currentKotlinSymbolIndex: KotlinSymbolIndex?
+        get() = if (kotlinSymbols.isInitialized()) kotlinSymbols.value else null
+
     internal val kotlinIndex =
         SessionIndex(
             sessionScope,
             scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
-            clearIfIdle = kotlinSymbolIndex::clearIfIdle,
-            externalFiles = kotlinSymbolIndex.indexedFilesPresent,
+            clearIfIdle = { currentKotlinSymbolIndex?.clearIfIdle() == true },
+            externalFiles = kotlinFilesPresent,
             update = { path ->
                 if (indexableFile(path)) kotlinSymbolIndex.indexFile(path) else kotlinSymbolIndex.removeFile(path)
             },
@@ -452,7 +457,10 @@ public class ProjectSession(
         if (path == null || workspaceSymbolIndexer.canIndex(path)) workspaceIndex.prepare(path)
     }
 
-    private val indexedSymbolSearch = IndexedSymbolSearch(workspaceSymbolIndex, kotlinSymbolIndex)
+    private val indexedSymbolSearch =
+        IndexedSymbolSearch(workspaceSymbolIndex) {
+            if (projectPlugins.features.value.kotlin) kotlinSymbolIndex else currentKotlinSymbolIndex
+        }
 
     /**
      * Looks up [query] in the symbol indexes Go to Symbol already fills.
@@ -512,7 +520,7 @@ public class ProjectSession(
                             history = navigationHistory,
                             liveContent = ::openDocumentContent,
                         ),
-                    symbolIndex = kotlinSymbolIndex,
+                    symbols = kotlinSymbols,
                     fileSystem = fileSystem,
                     workspacePath = projectPath,
                     projectSearch = kotlinProjectSearch,
