@@ -9,6 +9,7 @@ import su.kidoz.jetaprog.platform.process.ProcessResult
 import java.io.IOException
 import java.util.concurrent.TimeoutException
 
+private const val MAX_PLAN_COMMITS = 250
 private const val LOCAL_GIT_TIMEOUT_MILLIS = 30_000L
 private const val NETWORK_GIT_TIMEOUT_MILLIS = 120_000L
 
@@ -54,6 +55,28 @@ public interface GitService : VcsReview {
     /** Returns the most recent commits, newest first, up to [limit]. */
     public suspend fun log(limit: Int): Result<List<GitCommit>>
 
+    /** Integrates [target] into [currentBranch], checking the checkout before changing it. */
+    public suspend fun integrate(
+        operation: GitIntegration,
+        currentBranch: String,
+        target: GitBranch,
+    ): Result<String>
+
+    /** Lists a linear range of commits for editing before starting a rebase. */
+    public suspend fun planRebase(
+        currentBranch: String,
+        target: GitBranch,
+    ): Result<RebasePlan>
+
+    /** Revalidates [plan] before handing the reviewed sequence to Git. */
+    public suspend fun startRebase(plan: RebasePlan): Result<String>
+
+    /** Resumes a paused operation after staging resolutions, or aborts it. */
+    public suspend fun finishIntegration(
+        operation: GitIntegration,
+        abort: Boolean,
+    ): Result<String>
+
     /** Pushes the current branch to its upstream; returns git's output. */
     public suspend fun push(): Result<String>
 
@@ -96,7 +119,7 @@ public interface GitService : VcsReview {
  */
 public class DefaultGitService(
     private val processExecutor: ProcessExecutor,
-    private val repositoryPath: String,
+    internal val repositoryPath: String,
 ) : GitService {
     override suspend fun isRepository(): Boolean {
         val result = run("rev-parse", "--is-inside-work-tree").getOrNull() ?: return false
@@ -206,6 +229,105 @@ public class DefaultGitService(
             }
         }
     }
+
+    override suspend fun integrate(
+        operation: GitIntegration,
+        currentBranch: String,
+        target: GitBranch,
+    ): Result<String> =
+        gitCatching {
+            verifyIntegration(currentBranch, target)
+            val args =
+                when (operation) {
+                    GitIntegration.MERGE -> listOf("merge", "--no-edit", "--", target.fullRef)
+                    GitIntegration.REBASE -> listOf("rebase", "--", target.fullRef)
+                }
+            runIntegration(args).getOrThrow()
+        }
+
+    private suspend fun verifyIntegration(
+        currentBranch: String,
+        target: GitBranch,
+    ): String {
+        val status = status().getOrThrow()
+        check(status.branch == currentBranch) { "The checked out branch changed. Refresh and try again." }
+        check(target.isRemote || target.name != currentBranch) { "Select a different branch." }
+        check(status.changes.all { it.type == GitChangeType.UNTRACKED }) {
+            "Commit or stash tracked changes before starting a merge or rebase."
+        }
+        val ref = run("show-ref", "--verify", "--hash", target.fullRef).getOrThrow()
+        check(ref.isSuccess && (target.sha == null || ref.stdout.trim() == target.sha)) {
+            "The selected branch changed. Refresh and try again."
+        }
+        return ref.stdout.trim()
+    }
+
+    override suspend fun planRebase(
+        currentBranch: String,
+        target: GitBranch,
+    ): Result<RebasePlan> =
+        gitCatching {
+            val upstream = verifyIntegration(currentBranch, target)
+            val head = run("rev-parse", "--verify", "HEAD").getOrThrow()
+            check(head.isSuccess) { "Commit changes on the current branch before rebasing." }
+            val tip = head.stdout.trim()
+            val log =
+                run(
+                    "log",
+                    "--no-color",
+                    "--no-show-signature",
+                    "--reverse",
+                    "--topo-order",
+                    "-n",
+                    (MAX_PLAN_COMMITS + 1).toString(),
+                    "--pretty=format:${GitLogParser.PRETTY_FORMAT}",
+                    "$upstream..$tip",
+                    "--",
+                ).getOrThrow()
+            check(log.isSuccess) { log.stderr }
+            val commits = GitLogParser.parse(log.stdout)
+            check(commits.isNotEmpty()) { "No commits to replay. Use ordinary rebase to fast-forward." }
+            check(commits.size <= MAX_PLAN_COMMITS) { "Select a range of up to $MAX_PLAN_COMMITS commits." }
+            check(commits.none { it.parents.size > 1 }) { "The interactive plan requires a linear commit range." }
+            RebasePlan(currentBranch, tip, target.copy(sha = upstream), commits.map { RebaseStep(it) })
+        }
+
+    override suspend fun startRebase(plan: RebasePlan): Result<String> =
+        gitCatching {
+            val current = planRebase(plan.branch, plan.target).getOrThrow()
+            val sequence = plan.sequence(current)
+            // The editor script is constant. Only verified hashes and enum verbs enter its data.
+            val editor = "sh -c 'printf %s \"\$JETAPROG_SEQUENCE\" > \"\$1\"' editor"
+            runIntegration(
+                listOf(
+                    "rebase",
+                    "--interactive",
+                    "--no-autosquash",
+                    "--no-update-refs",
+                    "--no-rebase-merges",
+                    "--reapply-cherry-picks",
+                    "--no-fork-point",
+                    "--",
+                    requireNotNull(current.target.sha),
+                ),
+                mapOf("GIT_SEQUENCE_EDITOR" to editor, "JETAPROG_SEQUENCE" to sequence),
+            ).getOrThrow()
+        }
+
+    override suspend fun finishIntegration(
+        operation: GitIntegration,
+        abort: Boolean,
+    ): Result<String> = runIntegration(listOf(operation.name.lowercase(), if (abort) "--abort" else "--continue"))
+
+    private suspend fun runIntegration(
+        args: List<String>,
+        extra: Map<String, String> = emptyMap(),
+    ): Result<String> =
+        run(args, GIT_ENVIRONMENT + ("GIT_EDITOR" to "true") + extra).mapCatching { result ->
+            val output = listOf(result.stdout, result.stderr).filter(String::isNotBlank).joinToString("\n").trim()
+            if (!result.isSuccess) error(output.ifBlank { "git ${args.first()} failed" })
+            output
+        }
 
     override suspend fun push(): Result<String> =
         run("push").mapCatching { result ->
@@ -355,7 +477,7 @@ public class DefaultGitService(
         }
     }
 
-    private suspend fun runRaw(args: List<String>): Result<ProcessResult> {
+    internal suspend fun runRaw(args: List<String>): Result<ProcessResult> {
         val timeoutMillis = gitTimeout(args)
         return processExecutor
             .executeRaw(
@@ -370,13 +492,16 @@ public class DefaultGitService(
 
     private suspend fun run(vararg args: String) = run(args.asList())
 
-    private suspend fun run(args: List<String>): Result<ProcessResult> {
+    private suspend fun run(
+        args: List<String>,
+        environment: Map<String, String> = GIT_ENVIRONMENT,
+    ): Result<ProcessResult> {
         val timeoutMillis = gitTimeout(args)
         return processExecutor
             .execute(
                 command = listOf("git") + args,
                 workingDirectory = repositoryPath,
-                environment = GIT_ENVIRONMENT,
+                environment = environment,
                 timeoutMillis = timeoutMillis,
             ).withGitContext(args, timeoutMillis)
     }
@@ -408,7 +533,7 @@ private fun <T> Result<T>.withGitContext(
     return Result.failure(IOException(message, cause))
 }
 
-private inline fun <T> gitCatching(block: () -> T): Result<T> =
+internal inline fun <T> gitCatching(block: () -> T): Result<T> =
     try {
         Result.success(block())
     } catch (cancellation: CancellationException) {

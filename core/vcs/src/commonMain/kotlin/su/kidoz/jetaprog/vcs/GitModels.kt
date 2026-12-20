@@ -74,6 +74,15 @@ public data class VcsBranch(
         }
 }
 
+/** A branch integration that Git can pause for conflict resolution. */
+public enum class GitIntegration {
+    /** Incorporate another tip into the current branch. */
+    MERGE,
+
+    /** Replay the current branch onto another tip. */
+    REBASE,
+}
+
 /** The kind of change to a single line relative to HEAD. */
 public enum class GitLineChangeType {
     ADDED,

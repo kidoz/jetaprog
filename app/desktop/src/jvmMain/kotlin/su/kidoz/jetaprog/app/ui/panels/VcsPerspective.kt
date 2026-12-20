@@ -55,6 +55,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
 import su.kidoz.jetaprog.editor.syntax.highlighting.LightSyntaxTheme
@@ -108,6 +109,11 @@ public fun VcsMainArea(
             onReturnToEditor?.let { IntelliJButton("Return to editor", onClick = it) }
         }
         return
+    }
+    if (viewModel is GitViewModel) {
+        state.rebasePlan?.let { plan ->
+            RebaseEditor(plan, state, viewModel::dismissReview) { viewModel.applyRebase(it, onSaveOpenDocuments) }
+        }
     }
     val target =
         remember(state.selected, state.selectedCommit, state.selectedCommitFile) {

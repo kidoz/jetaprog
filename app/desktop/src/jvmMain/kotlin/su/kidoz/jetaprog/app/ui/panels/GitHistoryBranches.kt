@@ -29,18 +29,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
+import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsState
+import su.kidoz.jetaprog.vcs.GitIntegration
 import su.kidoz.jetaprog.vcs.VcsBranch
+import su.kidoz.jetaprog.vcs.VcsChangeType
 import su.kidoz.jetaprog.vcs.VcsRefKind
 
 @Composable
-@Suppress("UNUSED_PARAMETER")
 internal fun GitHistoryBranches(
     state: VcsState,
     viewModel: VcsReviewModel,
@@ -91,6 +95,19 @@ internal fun GitHistoryBranches(
                 items(refs, key = { it.fullRef }) { branch ->
                     BranchRow(branch, target?.fullRef == branch.fullRef) { viewModel.showHistory(branch) }
                 }
+            }
+        }
+        if (viewModel is GitViewModel && target != null && !target.isCurrent &&
+            state.branch != null && state.integration == null
+        ) {
+            IntegrationActions(
+                state.branch,
+                target,
+                !state.isBusy,
+                state.repositoryPath,
+                onPlan = { viewModel.previewRebase(state.branch, target) },
+            ) { operation ->
+                viewModel.integrate(operation, state.branch, target, prepare)
             }
         }
     }
@@ -145,5 +162,96 @@ private fun BranchRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun IntegrationActions(
+    current: String,
+    target: VcsBranch,
+    enabled: Boolean,
+    root: String,
+    onPlan: () -> Unit,
+    onConfirm: (GitIntegration) -> Unit,
+) {
+    var pending by remember(current, target) { mutableStateOf<GitIntegration?>(null) }
+    Row(Modifier.fillMaxWidth().padding(Spacing.xs.dp), horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        IntelliJButton("Merge…", { pending = GitIntegration.MERGE }, Modifier.weight(1f), enabled = enabled)
+        IntelliJButton("Rebase…", { pending = GitIntegration.REBASE }, Modifier.weight(1f), enabled = enabled)
+    }
+    IntelliJButton("Interactive rebase…", onPlan, Modifier.fillMaxWidth().padding(Spacing.xs.dp), enabled = enabled)
+    pending?.let { operation ->
+        val rebase = operation == GitIntegration.REBASE
+        val label = if (rebase) "Rebase" else "Merge"
+        val message =
+            if (rebase) {
+                "Replay commits from $current onto ${target.name}? This rewrites the history of $current. " +
+                    "Avoid rebasing commits others depend on."
+            } else {
+                "Merge ${target.name} into the checked out branch $current?"
+            }
+        ConfirmationDialog(
+            title = "$label branches",
+            message = "$message\n\n$root",
+            confirmLabel = label,
+            destructive = rebase,
+            onConfirm = {
+                pending = null
+                onConfirm(operation)
+            },
+            onDismiss = { pending = null },
+        )
+    }
+}
+
+@Composable
+internal fun IntegrationRecovery(
+    state: VcsState,
+    viewModel: GitViewModel,
+    prepare: suspend () -> Boolean,
+) {
+    val operation = state.integration ?: return
+    val name = operation.name.lowercase()
+    val conflicts = state.unstaged.filter { it.type == VcsChangeType.CONFLICTED }
+    val current = conflicts.find { it == state.selected } ?: conflicts.firstOrNull()
+    val conflicted = current != null
+    var confirmAbort by remember(operation) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        Text(
+            if (conflicted) {
+                "Resolve and stage conflicts to continue $name."
+            } else {
+                "Review staged changes to continue $name."
+            },
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 12.sp,
+        )
+        if (current != null) {
+            IntelliJButton(
+                "Resolve ${current.fileName()}…",
+                { viewModel.openConflict(current.path, prepare) },
+                Modifier.fillMaxWidth(),
+                enabled = !state.isBusy,
+            )
+        }
+        IntelliJButton(
+            "Continue $name",
+            { viewModel.finishIntegration(operation, abort = false) },
+            Modifier.fillMaxWidth(),
+            enabled = !state.isBusy && !conflicted,
+        )
+        IntelliJButton("Abort $name…", { confirmAbort = true }, Modifier.fillMaxWidth(), enabled = !state.isBusy)
+    }
+    if (confirmAbort) {
+        ConfirmationDialog(
+            title = "Abort $name?",
+            message = "Abort $name? Conflict resolutions may be lost.\n\n${state.repositoryPath}",
+            confirmLabel = "Abort $name",
+            onConfirm = {
+                confirmAbort = false
+                viewModel.finishIntegration(operation, abort = true)
+            },
+            onDismiss = { confirmAbort = false },
+        )
     }
 }

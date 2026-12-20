@@ -29,6 +29,8 @@ public data class GitLocalInfo(
     val branches: List<GitBranch>,
     /** Remote-tracking refs, excluding symbolic aliases. */
     val remoteBranches: List<GitBranch> = emptyList(),
+    /** Merge or rebase paused in this worktree. */
+    val integration: GitIntegration? = null,
 )
 
 /**
@@ -59,6 +61,20 @@ public class GitRepoInfoReader(
         val refs = readBranchShas(commonGitDir)
         val refName = headLine.takeIf { it.startsWith("ref: ") }?.removePrefix("ref: ")?.trim()
         val branchName = refName?.removePrefix("refs/heads/")
+        val integration =
+            when {
+                gitDir.resolve("rebase-merge").isDirectory || gitDir.resolve("rebase-apply/rebasing").exists() -> {
+                    GitIntegration.REBASE
+                }
+
+                gitDir.resolve("MERGE_HEAD").isFile -> {
+                    GitIntegration.MERGE
+                }
+
+                else -> {
+                    null
+                }
+            }
         val (remote, local) =
             refs
                 .map { (ref, sha) ->
@@ -76,6 +92,7 @@ public class GitRepoInfoReader(
             headSha = if (refName == null) headLine else refs[refName] ?: refSha(commonGitDir, refName),
             branches = local,
             remoteBranches = remote,
+            integration = integration,
         )
     }
 

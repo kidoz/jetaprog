@@ -275,7 +275,7 @@ public fun GitPanel(
                     Dimensions.gitChangeRowHeight * 5
             ).dp
         val compact = maxHeight < reviewHeight + Dimensions.gitCommitAreaMinHeight.dp
-        var composing by remember(compact) { mutableStateOf(false) }
+        var composing by remember(compact, state.integration) { mutableStateOf(false) }
         val available = (maxHeight - reviewHeight).coerceAtLeast(Dimensions.gitCommitAreaMinHeight.dp)
         Column(Modifier.fillMaxSize()) {
             if (!compact || !composing) {
@@ -447,7 +447,9 @@ public fun GitPanel(
                     }
                 }
             }
-            if (compact) {
+            if (state.integration != null) {
+                IntegrationRecovery(state, viewModel, onSaveOpenDocuments)
+            } else if (compact) {
                 IntelliJButton(
                     text = if (composing) "Back to changes" else "Commit… (${state.staged.size} staged)",
                     onClick = { composing = !composing },
@@ -464,7 +466,7 @@ public fun GitPanel(
                     },
                 )
             }
-            if (!compact || composing) {
+            if (state.integration == null && (!compact || composing)) {
                 CommitEditor(
                     snapshot,
                     viewModel,
@@ -480,16 +482,17 @@ public fun GitPanel(
         }
     }
 
+    state.conflict?.let { conflict ->
+        ConflictEditor(conflict, state, viewModel::dismissReview) { viewModel.applyResolution(conflict, it) }
+    }
+
     pendingRollback?.let { rollbackTargets ->
         val untrackedOnly = rollbackTargets.all { it.type == GitChangeType.UNTRACKED && !it.staged }
+        val message =
+            if (untrackedOnly) deleteUnversionedMessage(rollbackTargets) else revertChangesMessage(rollbackTargets)
         ConfirmationDialog(
             title = if (untrackedOnly) "Delete unversioned file(s)?" else "Revert uncommitted changes?",
-            message =
-                if (untrackedOnly) {
-                    deleteUnversionedMessage(rollbackTargets)
-                } else {
-                    revertChangesMessage(rollbackTargets)
-                },
+            message = "$message\n\n${state.repositoryPath}".trimEnd(),
             confirmLabel = if (untrackedOnly) "Delete" else "Revert changes",
             onConfirm = {
                 viewModel.discardChanges(rollbackTargets.distinctBy { it.path })

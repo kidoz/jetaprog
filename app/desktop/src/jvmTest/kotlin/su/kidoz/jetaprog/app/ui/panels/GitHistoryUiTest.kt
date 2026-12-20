@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -21,10 +22,12 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.vcs.GitBranch
+import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitDetails
 import su.kidoz.jetaprog.vcs.GitCommitFile
+import su.kidoz.jetaprog.vcs.GitIntegration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -113,6 +116,13 @@ class GitHistoryUiTest {
             onNodeWithText("origin/main").performClick()
             verify { vm.showHistory(state.value.remoteBranches.single()) }
             runOnIdle { state.value = state.value.copy(historyBranch = state.value.remoteBranches.single()) }
+            onNodeWithText("Rebase…").performClick()
+            onNodeWithText("Replay commits from main onto origin/main?", substring = true).assertIsDisplayed()
+            onNodeWithText("Cancel").performClick()
+            verify(exactly = 0) { vm.integrate(any(), any(), any(), any()) }
+            onNodeWithText("Merge…").performClick()
+            onNodeWithText("Merge").performClick()
+            verify { vm.integrate(GitIntegration.MERGE, "main", state.value.remoteBranches.single(), any()) }
             onNodeWithContentDescription("Commit regular expression").performClick()
             onNodeWithContentDescription("Message, author, ref or hash").performTextInput("^7ab")
             waitUntil { runCatching { onNodeWithText("1 / 6 commits").assertIsDisplayed() }.isSuccess }
@@ -145,10 +155,26 @@ class GitHistoryUiTest {
             onNodeWithText(topic.name).performClick()
             verify { vm.showHistory(topic) }
             runOnIdle { state.value = state.value.copy(historyBranch = topic, commitLog = commits.drop(1)) }
+            onNodeWithText("Merge…").assertIsDisplayed()
             onNodeWithContentDescription("Hide branches").performClick()
             onNodeWithText("Highlight search results").performClick()
             runOnIdle { state.value = state.value.copy(selectedCommit = commits[1]) }
             onNodeWithContentDescription("Close commit details").assertIsDisplayed().performClick()
             verify { vm.selectCommit(null) }
+        }
+
+    @Test
+    fun recoveryRequiresResolutionsAndConfirmsAbort() =
+        runComposeUiTest {
+            state.value =
+                state.value.copy(
+                    integration = GitIntegration.REBASE,
+                    unstaged = listOf(GitChange("Main.kt", GitChangeType.CONFLICTED, false)),
+                )
+            setContent { JetaProgTheme { GitPanel(vm) } }
+            onNodeWithText("Continue rebase").assertIsNotEnabled()
+            onNodeWithText("Abort rebase…").performClick()
+            onNodeWithText("Abort rebase").performClick()
+            verify { vm.finishIntegration(GitIntegration.REBASE, true) }
         }
 }

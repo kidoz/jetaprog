@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitFile
+import su.kidoz.jetaprog.vcs.GitIntegration
 import su.kidoz.jetaprog.vcs.GitStatusParser
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -116,6 +117,53 @@ class GitWorkflowRegressionTest {
                     git(dir, "push")
                     val pushed = vm.state.first { it.ahead == 0 && "origin/main" in it.commitLog.first().refs }
                     assertTrue("origin/main" !in pushed.commitLog.last().refs)
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun scopedHistoryAndConflictedMergeRefreshWithoutSwitchingBranches() =
+        runBlocking {
+            val dir = repo()
+            git(dir, "checkout", "-b", "topic")
+            dir.resolve("tracked.txt").writeText("topic\n")
+            git(dir, "commit", "-am", "Topic change")
+            git(dir, "checkout", "main")
+            dir.resolve("tracked.txt").writeText("main\n")
+            git(dir, "commit", "-am", "Main change")
+            val vm = GitViewModel(JvmProcessExecutor(), dir.path)
+            try {
+                withTimeout(15_000) {
+                    val initial = vm.state.first { it.commitLog.size == 3 }
+                    val topic = initial.branches.single { it.name == "topic" }
+                    vm.showHistory(topic)
+                    val scoped = vm.state.first { it.historyBranch == topic }
+                    assertEquals("main", scoped.branch)
+                    assertEquals(listOf("Topic change", "Create test fixture"), scoped.commitLog.map { it.message })
+                    vm.integrate(GitIntegration.MERGE, "main", topic) { true }
+                    val paused = vm.state.first { it.integration == GitIntegration.MERGE && !it.isBusy }
+                    assertEquals(GitChangeType.CONFLICTED, paused.unstaged.single().type)
+                    vm.finishIntegration(GitIntegration.MERGE, abort = true)
+                    val restored = vm.state.first { it.integration == null && !it.isBusy }
+                    assertEquals(initial.commitLog.map { it.hash }, restored.commitLog.map { it.hash })
+                    assertTrue(restored.unstaged.isEmpty())
+
+                    vm.previewRebase("main", topic)
+                    val plan = vm.state.first { it.rebasePlan != null && !it.isBusy }.rebasePlan!!
+                    vm.applyRebase(plan) { true }
+                    vm.state.first { it.integration == GitIntegration.REBASE && !it.isBusy }
+                    vm.openConflict("tracked.txt") { true }
+                    val file = vm.state.first { it.conflict != null && !it.isBusy }.conflict!!
+                    assertEquals("topic\n", file.ours)
+                    vm.applyResolution(file, "resolved\n")
+                    vm.state.first { it.conflict == null && !it.isBusy && it.staged.isNotEmpty() }
+                    vm.finishIntegration(GitIntegration.REBASE, abort = false)
+                    val rebased = vm.state.first { it.integration == null && !it.isBusy }
+                    assertEquals("main", rebased.branch)
+                    assertEquals("resolved\n", dir.resolve("tracked.txt").readText())
+                    assertEquals(listOf(topic.sha), rebased.commitLog.first().parents)
                 }
             } finally {
                 vm.dispose()

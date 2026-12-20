@@ -26,10 +26,15 @@ import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitDetails
 import su.kidoz.jetaprog.vcs.GitCommitFile
+import su.kidoz.jetaprog.vcs.GitConflict
+import su.kidoz.jetaprog.vcs.GitIntegration
 import su.kidoz.jetaprog.vcs.GitLineChange
 import su.kidoz.jetaprog.vcs.GitLocalInfo
 import su.kidoz.jetaprog.vcs.GitRepoInfoReader
+import su.kidoz.jetaprog.vcs.RebasePlan
 import su.kidoz.jetaprog.vcs.VcsSystem
+import su.kidoz.jetaprog.vcs.readConflict
+import su.kidoz.jetaprog.vcs.resolveConflict
 import java.io.File
 
 /** Available layouts for changes in the Git panel. */
@@ -58,6 +63,8 @@ public data class VcsState(
     val historyBranch: GitBranch? = null,
     /** Whether more commits can be requested. */
     val hasMoreHistory: Boolean = false,
+    /** Operation awaiting resolution in this worktree. */
+    val integration: GitIntegration? = null,
     /** Commits ahead of upstream. */
     val ahead: Int = 0,
     /** Commits behind upstream. */
@@ -102,6 +109,10 @@ public data class VcsState(
     val system: VcsSystem = VcsSystem.GIT,
     /** Local root included in confirmations. */
     val repositoryPath: String = "",
+    /** Pending Git rebase preview. */
+    val rebasePlan: RebasePlan? = null,
+    /** Unmerged file snapshot being edited. */
+    val conflict: GitConflict? = null,
 )
 
 /**
@@ -181,6 +192,7 @@ public class GitViewModel(
                         it.copy(
                             isRepository = true,
                             branch = localInfo?.currentBranch ?: status.branch,
+                            integration = localInfo?.integration,
                             ahead = status.ahead,
                             behind = status.behind,
                             staged = status.staged,
@@ -270,6 +282,104 @@ public class GitViewModel(
                 }
             }.onFailure { error -> _state.update { it.copy(error = error.message) } }
         return history.isSuccess
+    }
+
+    /** Runs a confirmed merge or rebase and reads back conflict state even on failure. */
+    public fun integrate(
+        operation: GitIntegration,
+        currentBranch: String,
+        target: GitBranch,
+        prepare: suspend () -> Boolean,
+    ) {
+        runOperation {
+            if (!prepare()) {
+                fail(IllegalStateException("Save open documents before starting a merge or rebase."))
+                return@runOperation
+            }
+            val result = service.integrate(operation, currentBranch, target)
+            if (result.isSuccess) showAllAfterIntegration()
+            refreshStatus(metadataChanged = true)
+            result.onFailure(::fail)
+        }
+    }
+
+    internal fun previewRebase(
+        current: String,
+        target: GitBranch,
+    ) {
+        runOperation {
+            service
+                .planRebase(current, target)
+                .onSuccess { plan -> _state.update { it.copy(rebasePlan = plan) } }
+                .onFailure(::fail)
+        }
+    }
+
+    internal fun dismissReview() {
+        _state.update { it.copy(rebasePlan = null, conflict = null) }
+    }
+
+    internal fun applyRebase(
+        plan: RebasePlan,
+        prepare: suspend () -> Boolean,
+    ) {
+        runOperation {
+            if (!prepare()) {
+                fail(IllegalStateException("Save open documents before rebasing."))
+                return@runOperation
+            }
+            dismissReview()
+            val result = service.startRebase(plan)
+            if (result.isSuccess) showAllAfterIntegration()
+            refreshStatus(metadataChanged = true)
+            result.onFailure(::fail)
+        }
+    }
+
+    internal fun openConflict(
+        path: String,
+        prepare: suspend () -> Boolean,
+    ) {
+        runOperation {
+            if (!prepare()) {
+                fail(IllegalStateException("Save open documents before resolving conflicts."))
+                return@runOperation
+            }
+            service
+                .readConflict(path)
+                .onSuccess { file -> _state.update { it.copy(conflict = file) } }
+                .onFailure(::fail)
+        }
+    }
+
+    internal fun applyResolution(
+        file: GitConflict,
+        text: String,
+    ) {
+        runOperation {
+            val result = service.resolveConflict(file, text)
+            if (result.isSuccess) dismissReview()
+            refreshStatus(metadataChanged = true)
+            result.onFailure(::fail)
+        }
+    }
+
+    /** Continues after staging resolutions, or aborts the confirmed operation. */
+    public fun finishIntegration(
+        operation: GitIntegration,
+        abort: Boolean,
+    ) {
+        runOperation {
+            val result = service.finishIntegration(operation, abort)
+            if (result.isSuccess) showAllAfterIntegration()
+            refreshStatus(metadataChanged = true)
+            result.onFailure(::fail)
+        }
+    }
+
+    private fun showAllAfterIntegration() {
+        selectCommit(null)
+        _state.update { it.copy(historyBranch = null) }
     }
 
     /**

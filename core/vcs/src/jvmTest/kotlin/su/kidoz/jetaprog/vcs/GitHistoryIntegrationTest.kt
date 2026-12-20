@@ -6,6 +6,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GitHistoryIntegrationTest {
@@ -51,9 +52,9 @@ class GitHistoryIntegrationTest {
     }
 
     @Test
-    fun allBranchesAndScopedAncestryListOrderedHistory() =
+    fun allBranchesAndScopedAncestryIncludeOrderedMergeParents() =
         runTest {
-            diverge()
+            val feature = diverge()
             val remote = reader.read()!!.remoteBranches.single()
             assertEquals("origin/api", remote.name)
             val history = git.history(10).getOrThrow()
@@ -61,5 +62,131 @@ class GitHistoryIntegrationTest {
             assertEquals("root", older.single().message)
             assertEquals(setOf("root", "main", "feature"), history.map { it.message }.toSet())
             assertEquals(listOf("feature", "root"), git.history(10, remote).getOrThrow().map { it.message })
+            val main = history.single { it.message == "main" }
+            assertTrue(git.integrate(GitIntegration.MERGE, "main", feature).isSuccess)
+            val merged = git.history(1).getOrThrow().single()
+            assertEquals(listOf(main.hash, feature.sha), merged.parents)
+            assertTrue(merged.refs.contains("main"))
+            assertEquals(
+                listOf("api"),
+                git
+                    .commitDetails(merged.hash)
+                    .getOrThrow()
+                    .files
+                    .map { it.path },
+            )
+            assertTrue(git.commitFileDiff(merged.hash, "api").getOrThrow().contains("+feature"))
         }
+
+    @Test
+    fun rebaseReplaysCurrentBranchAndRejectsChangedCheckoutAndDirtyFiles() =
+        runTest {
+            val feature = diverge()
+            assertTrue(git.integrate(GitIntegration.REBASE, "other", feature).isFailure)
+            assertTrue(git.integrate(GitIntegration.REBASE, "main", feature.copy(sha = "stale")).isFailure)
+            dir.resolve("shared").writeText("dirty")
+            assertTrue(git.integrate(GitIntegration.REBASE, "main", feature).isFailure)
+            assertEquals("dirty", dir.resolve("shared").readText())
+            dir.resolve("shared").writeText("main\n")
+            assertTrue(git.integrate(GitIntegration.REBASE, "main", feature).isSuccess)
+            val commits = git.history(10).getOrThrow()
+            assertEquals(listOf("main", "feature", "root"), commits.map { it.message })
+            assertEquals(listOf(feature.sha), commits.first().parents)
+            assertEquals("main", reader.read()!!.currentBranch)
+        }
+
+    @Test
+    fun planCanReorderFixupAndDropWithoutExecutingSubjectText() =
+        runTest {
+            val feature = diverge()
+            change("other", "other")
+            change("extra", "extra")
+            change("drop", "drop")
+            val plan = git.planRebase("main", feature).getOrThrow()
+            val (one, two, three) = plan.steps
+            val four = plan.steps.last()
+            val edited =
+                plan.copy(
+                    steps =
+                        listOf(
+                            two,
+                            one,
+                            three.copy(action = RebaseAction.FIXUP),
+                            four.copy(action = RebaseAction.DROP),
+                        ),
+                )
+            assertTrue(git.startRebase(plan.copy(steps = listOf(one))).isFailure)
+            assertTrue(git.startRebase(edited).getOrThrow().isNotBlank())
+            assertEquals(listOf("main", "other", "feature", "root"), git.history(10).getOrThrow().map { it.message })
+            assertTrue(dir.resolve("extra").isFile)
+            assertTrue(!dir.resolve("drop").exists())
+        }
+
+    @Test
+    fun refusesStalePlansAndSquashesMessages() =
+        runTest {
+            val feature = diverge()
+            val stale = git.planRebase("main", feature).getOrThrow()
+            change("second", "second")
+            assertTrue(git.startRebase(stale).isFailure)
+            val plan = git.planRebase("main", feature).getOrThrow()
+            val edited =
+                plan.copy(
+                    steps = listOf(plan.steps.first(), plan.steps.last().copy(action = RebaseAction.SQUASH)),
+                )
+            assertTrue(git.startRebase(edited).isSuccess)
+            assertTrue("second" in git.headCommitMessage().getOrThrow())
+            assertEquals(3, git.history(10).getOrThrow().size)
+        }
+
+    @Test
+    fun customShortMarkersRequireExternalResolution() =
+        runTest {
+            val feature = diverge(conflict = true)
+            dir.resolve(".gitattributes").writeText("shared conflict-marker-size=5\n")
+            assertTrue(git.integrate(GitIntegration.MERGE, "main", feature).isFailure)
+            assertTrue(dir.resolve("shared").readText().contains("<<<<< HEAD"))
+            assertTrue(git.readConflict("shared").isFailure)
+            assertTrue(git.finishIntegration(GitIntegration.MERGE, abort = true).isSuccess)
+        }
+
+    @Test
+    fun mergeConflictCanBeAbortedOrResolved() = runTest { recover(GitIntegration.MERGE) }
+
+    @Test
+    fun rebaseConflictCanBeAbortedOrResolved() = runTest { recover(GitIntegration.REBASE) }
+
+    private suspend fun recover(operation: GitIntegration) {
+        val feature = diverge(conflict = true)
+        val original = reader.read()!!.headSha
+        assertTrue(git.integrate(operation, "main", feature).isFailure)
+        assertEquals(operation, reader.read()!!.integration)
+        assertEquals(
+            GitChangeType.CONFLICTED,
+            git
+                .status()
+                .getOrThrow()
+                .unstaged
+                .single()
+                .type,
+        )
+        assertTrue(git.finishIntegration(operation, abort = true).isSuccess)
+        assertEquals(original, reader.read()!!.headSha)
+        assertNull(reader.read()!!.integration)
+
+        assertTrue(git.integrate(operation, "main", feature).isFailure)
+        val conflict = git.readConflict("shared").getOrThrow()
+        assertEquals("root\n", conflict.base)
+        assertEquals(if (operation == GitIntegration.MERGE) "main\n" else "feature\n", conflict.ours)
+        assertTrue(git.resolveConflict(conflict, conflict.working).isFailure)
+        dir.resolve("shared").writeText("external edit\n")
+        assertTrue(git.resolveConflict(conflict, "resolved\n").isFailure)
+        assertEquals("external edit\n", dir.resolve("shared").readText())
+        val updated = git.readConflict("shared").getOrThrow()
+        git.resolveConflict(updated, "resolved\n").getOrThrow()
+        assertTrue(git.finishIntegration(operation, abort = false).isSuccess)
+        assertNull(reader.read()!!.integration)
+        assertEquals("main", reader.read()!!.currentBranch)
+        assertTrue(git.status().getOrThrow().isClean)
+    }
 }

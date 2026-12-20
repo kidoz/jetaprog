@@ -56,6 +56,9 @@ private class GitMetadataWatcher(
         setOf(
             gitDir.resolve("HEAD"),
             gitDir.resolve("index"),
+            gitDir.resolve("MERGE_HEAD"),
+            gitDir.resolve("rebase-merge"),
+            gitDir.resolve("rebase-apply"),
             gitDir.resolve("config.worktree"),
             commonDir.resolve("config"),
             commonDir.resolve("packed-refs"),

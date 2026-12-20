@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -23,6 +25,10 @@ import su.kidoz.jetaprog.app.viewmodel.VcsRoot
 import su.kidoz.jetaprog.app.viewmodel.VcsState
 import su.kidoz.jetaprog.app.viewmodel.VcsWorkspace
 import su.kidoz.jetaprog.app.viewmodel.VcsWorkspaceState
+import su.kidoz.jetaprog.vcs.GitConflict
+import su.kidoz.jetaprog.vcs.GitIntegration
+import su.kidoz.jetaprog.vcs.RebasePlan
+import su.kidoz.jetaprog.vcs.RebaseStep
 import su.kidoz.jetaprog.vcs.VcsBranch
 import su.kidoz.jetaprog.vcs.VcsChange
 import su.kidoz.jetaprog.vcs.VcsChangeType
@@ -33,6 +39,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class VcsWorkspaceUiTest {
@@ -147,5 +154,70 @@ class VcsWorkspaceUiTest {
             }
             onNodeWithText("Before — Parent").assertIsDisplayed()
             onNodeWithText("Before — Index").assertDoesNotExist()
+        }
+
+    @Test
+    fun interactivePlanReordersAndChangesActions() =
+        runComposeUiTest {
+            val plan =
+                RebasePlan(
+                    "feature",
+                    second.hash,
+                    VcsBranch("main", false),
+                    listOf(RebaseStep(first), RebaseStep(second)),
+                )
+            var applied: RebasePlan? = null
+            setContent {
+                JetaProgTheme { RebaseEditor(plan, VcsState(repositoryPath = "/work/demo"), {}, { applied = it }) }
+            }
+            onNodeWithContentDescription("Move 2222222 up").performClick()
+            onNodeWithContentDescription("Action for 1111111, pick, collapsed").performClick()
+            onNodeWithText("fixup").performClick()
+            onAllNodes(isRoot())[1].saveUiArtifacts("git-rebase-plan")
+            onNodeWithText("Start rebase").performClick()
+            assertEquals(listOf(second, first), applied?.steps?.map { it.commit })
+            assertEquals(
+                "FIXUP",
+                applied
+                    ?.steps
+                    ?.last()
+                    ?.action
+                    ?.name,
+            )
+        }
+
+    @Test
+    fun conflictEditorPreservesContextAndRequiresAllBlocksResolved() =
+        runComposeUiTest {
+            val file = mockk<GitConflict>()
+            every { file.path } returns "example.txt"
+            every { file.base } returns "start\nold\nmiddle\nold\nend\n"
+            every { file.ours } returns "start\nleft\nmiddle\nleft\nend\n"
+            every { file.theirs } returns "start\nright\nmiddle\nright\nend\n"
+            val block = "<<<<<<< HEAD\nleft\n||||||| base\nold\n=======\nright\n>>>>>>> topic\n"
+            assertEquals(null, firstConflict(block.replace("=======", "") + block))
+            assertEquals(null, firstConflict(block.replace(">>>>>>> topic", "") + block))
+            every { file.working } returns "start\n${block}middle\n${block}end\n"
+            var saved: String? = null
+            setContent {
+                JetaProgTheme {
+                    ConflictEditor(
+                        file,
+                        VcsState(integration = GitIntegration.MERGE, repositoryPath = "/work/demo"),
+                        {},
+                        { saved = it },
+                    )
+                }
+            }
+            onNodeWithText("Show base").performClick()
+            onNodeWithText("Common ancestor").assertIsDisplayed()
+            onNodeWithText("Show result").performClick()
+            onAllNodes(isRoot())[1].saveUiArtifacts("git-conflict")
+            onNodeWithText("Take left").performClick()
+            onNodeWithText("Save and stage").assertIsNotEnabled()
+            onNodeWithText("Take right").performClick()
+            onNodeWithText("Save and stage").performClick()
+            assertEquals("start\nleft\nmiddle\nright\nend\n", saved)
+            assertTrue(firstConflict(block.replace("\n", "\r\n"))?.right == "right\r\n")
         }
 }
