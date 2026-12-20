@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.app.terminal.PtyTerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
 import su.kidoz.jetaprog.app.terminal.TerminalEmulator
+import su.kidoz.jetaprog.app.terminal.TerminalPlacement
 import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
 import su.kidoz.jetaprog.app.terminal.terminalProgram
@@ -76,6 +77,8 @@ public data class TerminalTab(
     val cursorRow: Int = 0,
     val runningProgram: String? = null,
     val customName: String? = null,
+    /** Image placements use the original line IDs and are hidden during filtered search. */
+    val images: List<TerminalPlacement> = emptyList(),
 ) {
     internal val displayName: String
         get() {
@@ -587,6 +590,7 @@ public class TerminalViewModel(
         copy(
             lines = snapshot.lines,
             styledLines = snapshot.styledLines,
+            images = snapshot.images,
             cursorLineIndex = snapshot.cursorLineIndex,
             cursorRow = snapshot.cursorRow,
             cursorColumn = snapshot.cursorColumn,

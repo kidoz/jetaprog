@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
+import su.kidoz.jetaprog.app.terminal.codexUpload
+import su.kidoz.jetaprog.app.terminal.kittyCommand
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
@@ -188,6 +190,36 @@ class TerminalViewModelTest {
             assertEquals(1, backend.disposeCount)
             viewModel.dispose()
             assertEquals(1, backend.disposeCount)
+        }
+
+    @Test
+    fun terminalGraphicsAndRepliesStayWithTheirOriginatingTab() =
+        runTest {
+            val first = FakeTerminalBackend()
+            val second = FakeTerminalBackend()
+            val model = viewModelWith(first, second)
+            try {
+                repeat(2) { model.dispatch(TerminalIntent.CreateTerminal()) }
+                val icon =
+                    checkNotNull(
+                        TerminalViewModelTest::class.java.getResourceAsStream("/icon.png"),
+                    ).use { it.readBytes() }
+                val query = kittyCommand("a=q,i=31,t=d,f=24,s=1,v=1", "AAAA")
+                first.emit(TerminalBackendOutput.Text(query + codexUpload(icon)))
+                assertEquals(listOf(kittyCommand("i=31", "OK")), first.writes)
+                assertTrue(second.writes.isEmpty())
+
+                fun activeImages() = checkNotNull(model.state.value.activeTab).images
+                assertTrue(activeImages().isEmpty())
+                model.dispatch(TerminalIntent.SwitchTerminal(0))
+                assertEquals(1, activeImages().size)
+                model.dispatch(TerminalIntent.ClearOutput)
+                assertTrue(activeImages().isEmpty())
+                model.dispatch(TerminalIntent.CloseTerminal(1))
+                assertTrue(activeImages().isEmpty())
+            } finally {
+                model.dispose()
+            }
         }
 
     @Test

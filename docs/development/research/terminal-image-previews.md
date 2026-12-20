@@ -1,15 +1,26 @@
 # Showing Codex image previews in the IDE terminal
 
-Research proposal · 20 December 2026 · Codex CLI 0.179.0
+Implemented 21 December 2026 · Verified on macOS with Codex CLI 0.179.0
 
-**Start with direct PNG uploads using the Kitty graphics protocol.** JetaProg
-needs to draw the images and Codex needs to detect that capability. Changing
-the terminal name today makes the warning disappear but leaves a blank area.
+## Start a session with previews
 
-For now, open the local image in a JetaProg editor tab. On macOS, the Codex
-sidebar can also offer [Open in Preview or Show in Finder][actions] for
-eligible local files. For inline previews today, run Codex directly in Kitty
-or Ghostty.
+Open the terminal, select the arrow beside **+** and choose **Codex**.
+[TerminalProfiles.kt][profiles] looks for an executable `codex` on macOS and
+Linux or `codex.exe` on Windows. The profile starts the CLI directly with
+`TERM_PROGRAM=JetaProg-kitty-graphics`. Ordinary shell profiles keep their
+existing environment. Starting `codex` in one of those shells can still show
+the warning.
+
+If the profile is missing, use **Settings → Tools → Terminal → Add profile**
+to select the executable and set that environment override. In an existing
+macOS or Linux shell, start a new session with
+`TERM_PROGRAM=JetaProg-kitty-graphics codex`. Existing Codex processes keep
+the capabilities detected at startup.
+
+Open an image link in the Codex sidebar or paste an image path into the
+composer. Use a direct session without tmux or Zellij. For larger images,
+open the file in an editor tab. On macOS, Codex may also offer
+[Open in Preview or Show in Finder][actions] for local files.
 
 ## Why the warning appears
 
@@ -26,13 +37,11 @@ back to `TERM`. Its [image detection][detection] does not recognize JetaProg.
 The [startup Kitty query][query] in this release only runs in direct herdr
 panes. Implementing query replies alone would leave Codex on the text path.
 
-On the receiving side, [TerminalEmulator.kt][emulator] consumes APC
-(`ESC _`) and DCS (`ESC P`) strings but only dispatches OSC (`ESC ]`).
-Kitty uses APC and Sixel uses DCS. The snapshot has no image placements.
-The image clipboard handling in [TerminalPanel.kt][panel] sends input to
-the CLI and cannot display output.
+The profile uses a version-specific substring match. Recheck it when
+upgrading Codex. Track the upstream requests for [general terminal
+probing][probe-issue] and [explicit configuration][config-issue].
 
-## Local reproduction
+## Original reproduction before graphics support
 
 I ran the installed CLI in an isolated macOS pseudo-terminal with 164 columns,
 46 rows, true color and no multiplexer. A loopback test server returned a
@@ -62,54 +71,48 @@ Sixel requires [measured cell dimensions][cells] and caps the sidebar raster
 at 160 × 80 pixels. JetaProg currently passes only columns and rows to
 pty4j. Codex 0.179.0 has no OSC 1337 sidebar output path.
 
-## Proposed first implementation
+## What JetaProg renders
 
-1. **Parse direct transfers per terminal tab.** Recognize `ESC _ G` in the
-   emulator. Follow [Codex's encoder][encoder] and the [Kitty specification][spec].
-   Accept `a=T,t=d,f=100` for direct PNGs, record the cursor anchor, image ID
-   and cell extent (`i,c,r`), preserve the cursor for `C=1` and suppress
-   responses for `q=2`. Assemble up to 4096 Base64 characters per chunk
-   through `m=0`. Keep the existing 16,384-character control string limit
-   and bound the whole upload separately. Support the standard small
-   `a=q` query through the existing response queue.
-2. **Separate image data from placements.** Codex repeatedly deleted and
-   reused ID 49408 as the sidebar expanded. Handle `a=d,d=I` by removing
-   placements and data, `a=d,d=i` by removing placements only and `a=p` by
-   placing retained data again. Use a generation per upload so a late decode
-   cannot revive an old frame. Cancel superseded work.
-3. **Decode bounded byte arrays off the UI thread.** Extract the byte decoder
-   from [ImagePreview.kt][decoder] and restrict terminal input to PNG.
-   Limit encoded bytes, dimensions, decoded pixels, pending work and total
-   resident bitmap memory. Reject file, temporary-file and shared-memory
-   transports. Never open a path supplied by terminal output. Discard invalid
-   transfers and resume normal text parsing.
-4. **Render against terminal rows.** Pass immutable placement metadata through
-   [TerminalViewModel.kt][vm]. Use [stable row IDs][rows] and the measured
-   cell bounds in [TerminalPanel.kt][panel]. Include blank rows covered by
-   images when trimming the screen. Clip to visible rows and hide placements
-   during filtered search. Keep primary and alternate screens separate.
-   Release unused pixels on delete, reset, history eviction and tab close.
-5. **Enable detection after rendering works.** Keep the normal JetaProg
-   identity. Prefer a general upstream probe or explicit Codex recognition.
-   Track [the startup probe request][probe-issue] and [custom terminal
-   configuration][config-issue]. For a development test only, launch
-   `TERM_PROGRAM=JetaProg-kitty-graphics codex` in a supporting build.
-   This relies on a version-specific substring match. Avoid global identity
-   changes and fabricated Kitty session IDs.
+[TerminalEmulator.kt][emulator] passes Kitty APC strings to
+[TerminalGraphics.kt][graphics]. The parser supports the [direct PNG
+transfers][encoder] used by Codex, with explicit IDs and cell extents,
+`C=1` cursor preservation, chunk continuation, placement, deletion and the
+small [Kitty capability query][spec]. Removing placements with `d=i` keeps
+the upload for reuse. Removing data with `d=I` releases it. File paths,
+shared memory, raw pixel uploads, animation, virtual placements, OSC 1337
+and Sixel rendering are outside this subset.
 
-## Verification before enabling support
+Each screen retains at most 32 images, 32 placements, 8 MiB of PNG data
+and 8,388,608 pixels. Oldest uploads are evicted first. One unfinished
+transfer can hold up to 8 MiB in at most 4096 chunks. The parser bounds
+header dimensions before scheduling work. The [Skia decoder][decoder]
+checks the format and dimensions again before allocating pixels.
 
-- Replay the same sidebar link and pasted path. Check actual pixels, aspect
-  ratio and cursor position, then close and reopen the sidebar. A missing
-  warning with an empty rectangle is a failure.
-- Split commands inside headers, payloads and terminators. Exercise repeated
-  IDs, deletion during decode, malformed input, oversized images and the next
-  printable character. Check that memory remains bounded.
-- Test scrolling, partial rows, resizing, high-density displays, switching
-  screens and closing tabs. Keep selection, copy and search text-only.
-- Repeat on macOS, Linux and Windows before advertising support on each.
-  Treat tmux virtual placements, Zellij, Sixel and animation as separate work.
+[TerminalViewModel.kt][vm] carries placements separately from text so an
+image-only update reaches the UI. [TerminalImages.kt][renderer] maps the
+[stable line IDs][rows] to measured cells in [TerminalPanel.kt][panel] and
+clips previews to the visible grid. Each upload owns a background decode
+while displayed. Replacing an upload cancels the previous job even if the
+ID is reused. Filtering hides previews and selection copies text only.
 
+## Verification
+
+A local test server returned a link to the project icon. The installed CLI
+ran through JetaProg’s PTY with the detected profile environment, and the
+Compose terminal screenshot showed the icon in the sidebar. Replaying full
+captures in fragments of 37, 201 and 8192 characters reproduced the exact
+416 × 416 sidebar PNG and 48 × 48 composer PNG. Linux and Windows still
+need live verification.
+
+Run the regression tests with `./gradlew :app:desktop:jvmTest --tests '*Terminal*'`.
+For light and dark screenshots, run
+`./gradlew :app:desktop:uiTest --tests '*TerminalImagesUiTest'` and inspect
+`app/desktop/build/reports/uiTest/artifacts/`. These tests use local samples
+and require no Codex account.
+
+[profiles]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/terminal/TerminalProfiles.kt
+[graphics]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/terminal/TerminalGraphics.kt
+[renderer]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/panels/TerminalImages.kt
 [actions]: https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/sidebar_file.rs#L38-L59
 [sidebar]: https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/sidebar_image.rs#L59-L140
 [message]: https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/app/sidebar_document/image_actions.rs#L11-L26

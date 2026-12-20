@@ -256,6 +256,11 @@ Open **Settings → Tools → Terminal** in the **User** scope. Select a default
 to configure an executable. **+** starts the default shell. The arrow beside it opens a specific profile
 without changing the default. Changes apply to new tabs.
 
+**Codex image previews** — Choose **Codex** from the arrow beside **+** to start a new session with
+inline previews. The profile appears when JetaProg finds the Codex executable on its terminal PATH.
+In an existing macOS or Linux shell, launch a new session with `TERM_PROGRAM=JetaProg-kitty-graphics codex`.
+The [terminal image support notes](docs/development/research/terminal-image-previews.md) cover detection and limits.
+
 - Enter one argument per line. A path containing spaces needs no surrounding quotes.
 - Leave the starting directory blank for the project root, enter a relative or absolute path, or use `~` for home.
 - Enter one environment override per line as `NAME=value`. User settings store values in plain text.

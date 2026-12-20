@@ -904,7 +904,14 @@ private fun TerminalContent(
                             .fillMaxSize()
                             .padding(Spacing.sm.dp)
                             .horizontalScroll(horizontalScrollState)
-                            .terminalMouse(tab, cellSize, listState, searching, onInput),
+                            .terminalMouse(tab, cellSize, listState, searching, onInput)
+                            .terminalImages(
+                                if (filter.isEmpty()) tab.images else emptyList(),
+                                listState,
+                                lines.size,
+                                cellSize.width,
+                                cellSize.height,
+                            ),
                     state = listState,
                 ) {
                     items(lines.size, key = { lines.lineId(it) }) { index ->

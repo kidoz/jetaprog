@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.app.OutputHistory
 internal data class TerminalScreenSnapshot(
     val lines: List<String>,
     val styledLines: List<TerminalStyledLine>,
+    val images: List<TerminalPlacement>,
     val cursorRow: Int,
     val cursorColumn: Int,
     val cursorLineIndex: Int,
@@ -65,6 +66,8 @@ internal class TerminalEmulator(
     private var scrollback = OutputHistory<TerminalStyledLine>(maxScrollbackLines)
     private var currentStyle: TerminalCellStyle = TerminalCellStyle()
     private var currentHyperlink: String? = null
+    private val primaryGraphics = TerminalGraphics()
+    private var graphics = primaryGraphics
     private var primaryScreen: MutableList<GridRow> = blankScreen()
     private var alternateScreen: MutableList<GridRow>? = null
     private var screen: MutableList<GridRow> = primaryScreen
@@ -110,6 +113,7 @@ internal class TerminalEmulator(
      */
     internal fun clear(): TerminalScreenSnapshot {
         setAlternateScreen(false)
+        graphics.clear()
         scrollback = OutputHistory(maxScrollbackLines)
         primaryScreen = blankScreen()
         screen = primaryScreen
@@ -147,6 +151,8 @@ internal class TerminalEmulator(
             alternateScreen?.let { resizeScreen(it, oldColumns, newColumns, newRows, cursorRow) }
         primaryScreen = resizedPrimary.first
         alternateScreen = resizedAlternate?.first
+        primaryGraphics.shift(0, rows - 1, -resizedPrimary.second, 0 until newRows)
+        if (resizedAlternate != null) graphics.shift(0, rows - 1, -resizedAlternate.second, 0 until newRows)
         this.columns = newColumns
         this.rows = newRows
         screen = alternateScreen ?: primaryScreen
@@ -170,6 +176,7 @@ internal class TerminalEmulator(
         return TerminalScreenSnapshot(
             lines = allLines.plainText,
             styledLines = allLines,
+            images = graphics.snapshot(scrollback.firstLine + scrollback.size),
             cursorRow = cursorRow,
             // The one-past-end position signals a pending wrap, never a drawable cell.
             cursorColumn = cursorColumn.coerceAtMost(columns - 1),
@@ -192,7 +199,7 @@ internal class TerminalEmulator(
     private fun visibleScreenLines(): List<TerminalStyledLine> {
         val lines = screen.map { row -> row.styled() }
         val lastContentRow = lines.indexOfLast { row -> row.plainText.isNotEmpty() }
-        return lines.take(maxOf(lastContentRow, cursorRow) + 1)
+        return lines.take(maxOf(lastContentRow, cursorRow, graphics.lastRow) + 1)
     }
 
     private fun acceptCodePoint(codePoint: Int) {
@@ -323,7 +330,17 @@ internal class TerminalEmulator(
     }
 
     private fun finishControlString() {
-        if (!sequenceOverflowed && controlStringType == ']') executeOsc(sequenceBuffer.toString())
+        if (controlStringType == '_') {
+            if (!sequenceOverflowed && sequenceBuffer.firstOrNull() == 'G') {
+                graphics
+                    .accept(sequenceBuffer.substring(1), cursorColumn.coerceAtMost(columns - 1), cursorRow)
+                    ?.let { pendingResponses += it }
+            } else {
+                graphics.abort()
+            }
+        } else if (!sequenceOverflowed && controlStringType == ']') {
+            executeOsc(sequenceBuffer.toString())
+        }
         sequenceBuffer.clear()
         parserState = ParserState.Ground
     }
@@ -700,11 +717,15 @@ internal class TerminalEmulator(
         val removedLine = screen.removeAt(scrollTop).styled()
         if (!isAlternateScreenActive() && scrollTop == 0) {
             scrollback = scrollback.append(removedLine)
+            graphics.shift(Int.MIN_VALUE, scrollBottom, -1, -scrollback.size..scrollBottom)
+        } else {
+            graphics.shift(scrollTop, scrollBottom, -1, scrollTop..scrollBottom)
         }
         screen.add(scrollBottom, blankLine())
     }
 
     private fun scrollDown() {
+        graphics.shift(scrollTop, scrollBottom, 1, scrollTop..scrollBottom)
         screen.add(scrollTop, blankLine())
         screen.removeAt(scrollBottom + 1)
     }
@@ -741,12 +762,15 @@ internal class TerminalEmulator(
             if (isAlternateScreenActive()) return
             primaryCursorRow = cursorRow
             primaryCursorColumn = cursorColumn
+            graphics.abort()
+            graphics = TerminalGraphics()
             alternateScreen = blankScreen()
             screen = alternateScreen ?: primaryScreen
             cursorRow = 0
             cursorColumn = 0
         } else {
             if (!isAlternateScreenActive()) return
+            graphics = primaryGraphics
             alternateScreen = null
             screen = primaryScreen
             moveCursor(primaryCursorRow, primaryCursorColumn)
@@ -759,20 +783,24 @@ internal class TerminalEmulator(
     private fun eraseDisplay(mode: Int) {
         when (mode) {
             0 -> {
+                graphics.erase(cursorRow + 1, rows - 1)
                 eraseLine(0)
                 for (row in cursorRow + 1 until rows) screen[row] = blankLine()
             }
 
             1 -> {
                 for (row in 0 until cursorRow) screen[row] = blankLine()
+                graphics.erase(0, cursorRow - 1)
                 eraseLine(1)
             }
 
             2 -> {
+                graphics.erase(0, rows - 1)
                 for (row in 0 until rows) screen[row] = blankLine()
             }
 
             3 -> {
+                primaryGraphics.erase(Int.MIN_VALUE, -1)
                 scrollback = OutputHistory(maxScrollbackLines)
             }
         }
@@ -805,6 +833,7 @@ internal class TerminalEmulator(
     private fun insertLines(count: Int) {
         if (cursorRow !in scrollTop..scrollBottom) return
         repeat(count.coerceIn(0, scrollBottom - cursorRow + 1)) {
+            graphics.shift(cursorRow, scrollBottom, 1, cursorRow..scrollBottom)
             screen.add(cursorRow, blankLine())
             screen.removeAt(scrollBottom + 1)
         }
@@ -813,6 +842,7 @@ internal class TerminalEmulator(
     private fun deleteLines(count: Int) {
         if (cursorRow !in scrollTop..scrollBottom) return
         repeat(count.coerceIn(0, scrollBottom - cursorRow + 1)) {
+            graphics.shift(cursorRow, scrollBottom, -1, cursorRow..scrollBottom)
             screen.removeAt(cursorRow)
             screen.add(scrollBottom, blankLine())
         }

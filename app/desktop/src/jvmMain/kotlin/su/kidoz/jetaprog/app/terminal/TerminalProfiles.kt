@@ -16,18 +16,42 @@ internal fun TerminalSettings.availableProfiles(detected: List<TerminalProfile>)
 
 internal suspend fun detectTerminalProfiles(): List<TerminalProfile> =
     withContext(Dispatchers.IO) {
-        if (TerminalProcessConfiguration.isWindows()) {
-            windowsProfiles(System.getenv(), CommandResolver.resolve("pwsh.exe"), File::isFile, ::wslDistributions)
-        } else {
-            val paths =
-                listOfNotNull(System.getenv("SHELL")) +
-                    listOf("/bin/zsh", "/bin/bash", "/bin/sh", "/usr/bin/fish", "/opt/homebrew/bin/fish")
-            paths.distinct().filter { File(it).canExecute() }.map { path ->
-                val args = TerminalProcessConfiguration.shellCommands(shell = path).single().drop(1)
-                TerminalProfile("unix:$path", File(path).name, path, args.joinToString("\n"))
+        val shells =
+            if (TerminalProcessConfiguration.isWindows()) {
+                windowsProfiles(System.getenv(), CommandResolver.resolve("pwsh.exe"), File::isFile, ::wslDistributions)
+            } else {
+                val paths =
+                    listOfNotNull(System.getenv("SHELL")) +
+                        listOf("/bin/zsh", "/bin/bash", "/bin/sh", "/usr/bin/fish", "/opt/homebrew/bin/fish")
+                paths.distinct().filter { File(it).canExecute() }.map { path ->
+                    val args = TerminalProcessConfiguration.shellCommands(shell = path).single().drop(1)
+                    TerminalProfile("unix:$path", File(path).name, path, args.joinToString("\n"))
+                }
             }
-        }
+        val codex = codexTerminalProfile(TerminalProcessConfiguration.environment())
+        if (codex == null) shells else shells + codex
     }
+
+// Codex 0.179 checks TERM_PROGRAM for "kitty" before trying a graphics query.
+// Limit the compatibility hint to the dedicated profile, preserving the identity of ordinary shells.
+internal fun codexTerminalProfile(environment: Map<String, String>): TerminalProfile? {
+    val path = environment.entries.firstOrNull { it.key.equals("PATH", ignoreCase = true) }?.value ?: return null
+    val name = if (TerminalProcessConfiguration.isWindows()) "codex.exe" else "codex"
+    val executable =
+        path
+            .split(File.pathSeparatorChar)
+            .asSequence()
+            .map { File(it.trim('"')) }
+            .filter { it.isAbsolute }
+            .map { File(it, name) }
+            .firstOrNull { it.isFile && it.canExecute() } ?: return null
+    return TerminalProfile(
+        id = "codex",
+        name = "Codex",
+        executable = executable.path,
+        environment = "TERM_PROGRAM=JetaProg-kitty-graphics",
+    )
+}
 
 internal fun windowsProfiles(
     environment: Map<String, String>,

@@ -79,7 +79,10 @@ private fun readImageBytes(target: Path): ByteArray {
     return bytes
 }
 
-private fun decodeImage(bytes: ByteArray): ImagePreview =
+internal fun decodeImage(
+    bytes: ByteArray,
+    pngPixelLimit: Long? = null,
+): ImagePreview =
     Data.makeFromBytes(bytes).use { data ->
         Codec.makeFromData(data).use { codec ->
             val format = codec.encodedImageFormat
@@ -88,6 +91,11 @@ private fun decodeImage(bytes: ByteArray): ImagePreview =
             val height = codec.height
             if (width !in 1..MAX_SIDE || height !in 1..MAX_SIDE || width.toLong() * height > MAX_PIXELS) {
                 throw ImagePreviewException("Image exceeds 32 megapixels or 32,768 pixels per side.")
+            }
+            if (pngPixelLimit != null &&
+                (format != EncodedImageFormat.PNG || width.toLong() * height > pngPixelLimit)
+            ) {
+                throw ImagePreviewException("Invalid terminal PNG.")
             }
             val bitmap = Bitmap()
             try {
