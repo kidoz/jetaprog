@@ -237,7 +237,11 @@ public class DefaultSettingsService(
             merged.copy(
                 languages = merged.languages.copy(dotNet = tools),
                 // Workspace settings cannot opt clients into grouped read-only permissions.
-                tools = merged.tools.copy(compactMcp = userSettingsState.value?.tools?.compactMcp == true),
+                tools =
+                    merged.tools.copy(
+                        compactMcp = userSettingsState.value?.tools?.compactMcp == true,
+                        terminal = (userSettingsState.value ?: AllSettings.DEFAULT).tools.terminal,
+                    ),
                 performance = merged.performance.normalized(),
                 explicitDefaults = emptySet(),
             )

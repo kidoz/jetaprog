@@ -319,6 +319,15 @@ public class SettingsSearchIndex {
         // Tools
         addEntry(
             SettingsSearchEntry(
+                "tools.terminal",
+                "Terminal",
+                "Shell profiles, working directory and environment",
+                "tools",
+                listOf("shell", "powershell", "cmd", "bash", "wsl", "cursor", "scrollback", "clipboard"),
+            ),
+        )
+        addEntry(
+            SettingsSearchEntry(
                 "tools.buildSystems.autoDetect",
                 "Auto Detect Build System",
                 "Automatically detect project build system",

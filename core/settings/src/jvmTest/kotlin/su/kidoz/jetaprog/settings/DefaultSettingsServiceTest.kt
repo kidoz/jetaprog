@@ -10,6 +10,8 @@ import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import su.kidoz.jetaprog.settings.model.TerminalSettings
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.schema.SettingsSchemaGenerator
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
@@ -20,6 +22,25 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DefaultSettingsServiceTest {
+    @Test
+    fun terminalProfilesAreUserOnlyAndSurviveReload() =
+        runTest {
+            val service = DefaultSettingsService(InMemorySettingsStorage())
+            service.initialize(PROJECT)
+            val profile = TerminalProfile("test", "Test", "cmd.exe", "/d", "src", "A=b=c")
+            val saved = TerminalSettings(profile.id, listOf(profile), useConPty = false)
+            service.updateTools(SettingsScope.USER) { copy(terminal = saved) }.getOrThrow()
+            service
+                .updateTools(SettingsScope.WORKSPACE) {
+                    copy(terminal = saved.withProfile(profile.copy(executable = "other")))
+                }.getOrThrow()
+            service.reload().getOrThrow()
+            val tools = service.getCurrentSettings().tools
+            assertEquals(saved, tools.terminal)
+            service.resetToDefaults(SettingsScope.USER, SettingsCategory.TOOLS).getOrThrow()
+            assertEquals(TerminalSettings(), service.getCurrentSettings().tools.terminal)
+        }
+
     @Test
     fun performanceValidationUsesTheSchemaLimits() {
         val registry = SettingsValidationRegistry()

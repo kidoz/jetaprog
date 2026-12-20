@@ -25,6 +25,7 @@ public data class ToolsSettings(
     val reviewMcpTools: Set<String> = emptySet(),
     /** User preference for on-demand discovery and smaller MCP result pages. */
     val compactMcp: Boolean = false,
+    val terminal: TerminalSettings = TerminalSettings(),
 ) {
     public companion object {
         public val DEFAULT: ToolsSettings = ToolsSettings()
