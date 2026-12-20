@@ -26,7 +26,7 @@ class GoSymbolExtractorTest {
 
         assertEquals(listOf(NavigationSymbolKind.STRUCT), symbolsByName.getValue("User").map { it.kind })
         assertEquals(listOf(NavigationSymbolKind.INTERFACE), symbolsByName.getValue("Loader").map { it.kind })
-        assertEquals(NavigationSymbolKind.TYPE_ALIAS, symbolsByName.getValue("UserID").single().kind)
+        assertEquals(listOf("UserID"), symbols.filter { it.kind == NavigationSymbolKind.TYPE_ALIAS }.map { it.name })
         assertEquals(NavigationSymbolKind.FUNCTION, symbolsByName.getValue("Load").single().kind)
         assertEquals(NavigationSymbolKind.METHOD, symbolsByName.getValue("Name").single().kind)
         assertEquals(NavigationSymbolKind.CONSTANT, symbolsByName.getValue("DefaultName").single().kind)
