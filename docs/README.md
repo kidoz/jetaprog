@@ -33,6 +33,7 @@ editing a small Kotlin file and checking the saved result.
 
 - **Research** · [Managing external AI agent sessions in History](development/research/external-agent-sessions.md)
 - **Research** · [Keeping Version Control in sync with terminal Git commands](development/research/git-terminal-refresh.md)
+- **Research** · [Showing Codex image previews in the IDE terminal](development/research/terminal-image-previews.md)
 - **Research** · [Loading plugins and features per project or solution](development/research/project-plugin-activation.md)
 - **Research** · [Improving MCP connections, edits and tool results](development/research/mcp-integration.md)
 - **Research** · [Scratches, notes and snippets across projects](development/research/scratches-notes-snippets.md)
