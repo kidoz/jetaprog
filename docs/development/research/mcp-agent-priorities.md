@@ -2,6 +2,11 @@
 
 Research and proposal · 21 December 2026 · JetaProg `9fc4fd33`
 
+> **Implementation update, 21 December 2026.** The [MCP guide][guide]
+> describes the changes now in the working tree, including optional
+> subscriptions, form input, Gradle tasks and the Java skill. The measurements
+> and missing fields below describe the original review before those changes.
+
 **Fix discovery first. Then make it easier for an agent to read the right
 source, apply a reviewed edit and verify the result.** The installed Codex
 and Claude Code clients used different protocol revisions. Both can benefit

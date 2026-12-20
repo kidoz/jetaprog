@@ -28,8 +28,46 @@ the main checkout. These are separate connections.
 
 The loopback HTTP endpoint accepts the 2025-06-18 initialization flow and
 2026-07-28 requests with per-request metadata. The newer flow supports
-`server/discover` and direct calls. This server returns JSON over HTTP.
-It does not offer a subscription stream.
+`server/discover` and direct calls. Both flows provide usage instructions
+for the enabled catalog. Modern discovery, lists and resource reads return
+`cacheScope: "private"` and `ttlMs: 0`. Refresh before relying on live state.
+Use `server/discover` for modern health checks. The IDE's connection test
+uses the legacy ping.
+
+## Use optional features with a 2026-07-28 client
+
+- **Catalog and resource changes.** POST `subscriptions/listen` with
+  `notifications` in the request parameters. Set `toolsListChanged`,
+  `resourcesListChanged` or `promptsListChanged` to true, or include
+  `resourceSubscriptions` with up to 64 enabled URIs. The server acknowledges
+  the subscription first on the HTTP event stream. The subscription ID
+  matches the request ID. Re-list or re-read on notification. Resource
+  updates identify the URI and omit the contents. Changes to the active
+  document and project context are sampled once per second and can be
+  grouped. Close the stream to unsubscribe. Up to four streams can run
+  alongside regular requests. Clients without streams can poll for changes.
+- **Configuration choices.** When a client advertises form elicitation,
+  calling `run_configurations` with `action: "select"` and no ID can return
+  `resultType: "input_required"`. Retry the original request with a new
+  JSON-RPC ID and `inputResponses.choice` containing the answer. The server
+  checks the selection against the current list and applies IDE approval
+  policy. Other clients can list configurations and send the ID directly.
+- **Java workflow.** When enabled, the server advertises
+  `io.modelcontextprotocol/skills`. Use `skills/list` or `skills/get` and
+  verify the size and digest of the Markdown returned by `resources/read`
+  for `skill://jetaprog/jetaprog-java-validation/SKILL.md`. This is a
+  bundled guide. The IDE never publishes local skill directories. Disable
+  its resource in Settings to remove it from discovery and block reads.
+- **Asynchronous Gradle.** With both Gradle tools enabled, a client that
+  declares `io.modelcontextprotocol/tasks` in its per-request capability
+  extensions can receive `resultType: "task"`. Use the returned `taskId`
+  with `tasks/get` at the suggested interval of two seconds. Check the
+  nested build status even when the task is completed. Failed tests are a
+  build outcome. `tasks/cancel` checks the current run and run policy.
+  These tasks need no mid-run input. The open project retains up to 16
+  task handles for one hour each. When all slots are occupied, or the
+  client lacks the extension, use the regular `runId` result instead.
+  Closing the project clears both task handles and build history.
 
 ## Reduce the initial tool catalog
 
@@ -357,7 +395,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 
 | Goal | Calls and result |
 | --- | --- |
-| Read a file | Call `read_file` with `path`. The default source is `disk`. Use `source: "editor"` for an open document. Optional `startLine` and `endLine` are one-based and inclusive. The structured result includes the path, source, dirty flag, text and SHA-256 of the entire source. |
+| Read a file | Call `read_file` with `path`. The default source is `disk`. Use `source: "editor"` for an open document. Optional `startLine` and `endLine` are one-based and inclusive. The structured result includes the path, source, dirty flag, text and SHA-256 of the entire source. Ordinary reads also return raw source and JSON metadata as separate text blocks. |
 | Edit selected lines | Send `path`, `expectedSha256` and `edits` to `write_file`. See [Apply a line patch](#apply-a-line-patch). |
 | Edit several files | Use `edit_files` to [preview and apply one batch](#review-a-multi-file-edit). |
 | Create or replace a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
@@ -365,7 +403,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Explore calls | Call `call_hierarchy` at the same coordinates. Set `direction` to `incoming` (the default) for callers or `outgoing` for callees. |
 | Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes and direct subtypes. |
 | Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
-| Track a build | Call `run_gradle_task` with a task path, then pass the returned `runId` to `build_status`. It reports the latest invocation only. A superseded ID returns an error. Results include up to 20 diagnostics and 20 test failures when available. |
+| Track a build | Call `run_gradle_task` with a task path, then pass the returned `runId` to `build_status`. It can query the current run and up to 16 previous runs in this project. Unknown and expired IDs return an error. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../../README.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
 For `read_file`, `search_text`, `list_directory`, `get_diagnostics` and navigation,
