@@ -240,13 +240,34 @@ changes to whitespace visible.
   on macOS) there to reuse one. Use **Up** and **Down**, then **Enter**
   to apply a pattern, or **Escape** to keep your draft. Choose a result
   separately to jump to it.
+- In **Recent file filters**, type in **Search filters** to find pinned
+  names and patterns or recent patterns. Search ignores case and treats punctuation
+  literally. For example, `*.kt` finds patterns containing those four
+  characters. The count shows matching patterns. Use **Up** or **Down**
+  to highlight one and **Enter** to apply it. **Escape** clears the
+  search first, then closes the menu without changing your file filter.
 - Click **Pin file filter** or press **Ctrl+P** (**Command+P** on macOS)
   in the filter field to keep a pattern at the top of **Recent file
   filters**. You can pin a pattern before choosing a result. To unpin
   it, select the pattern and click the filled pin or use the shortcut
   again. The pattern moves to the top of the recent list.
+- To edit a pin, click its pencil or highlight it and press **F2**.
+  Change the file pattern, give it an optional name, or clear the name
+  to show just the pattern. **Save** or **Enter** keeps the pin in place
+  without applying it. **Cancel** or **Escape** discards your edits.
+  Each pin needs a nonempty pattern distinct from the other pins.
+  If the saved pin no longer matches the history search, the search
+  clears so the edited pin stays visible.
+- To reorder two or more pins, open **Recent file filters** and drag a
+  pin by its handle onto another pin. You can also highlight a pin with
+  **Up** or **Down** and move it with **Alt+Up** or **Alt+Down**
+  (**Option+Up** or **Option+Down** on macOS). The moved pin stays
+  highlighted. Press **Enter** to apply it or **Escape** to keep your
+  current filter. Both actions keep the new order. When searching,
+  reordering affects only visible pins. Hidden pins keep their positions.
 - The preview keeps pins and up to ten other recent filters in memory.
-  **Clear recent filters** leaves pins and the current filter in place.
+  **Clear recent filters** appears when the search field is empty and
+  leaves pins and the current filter in place.
   Leaving the merge preview discards both lists.
 - Click a file heading to collapse or expand its matches. With multiple
   files, **Collapse all** and **Expand all** affect only files shown by

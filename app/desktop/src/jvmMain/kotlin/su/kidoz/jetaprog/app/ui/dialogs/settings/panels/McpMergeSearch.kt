@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -283,6 +284,17 @@ private fun McpMergeDiff.findHits(
 private const val MAX_RECENT_FILTERS = 10
 internal val openMergeMenu = KeyboardShortcut(Key.DirectionDown, alt = true)
 
+internal fun List<String>.matchingFilters(query: String): List<String> =
+    if (query.isEmpty()) this else filter { it.contains(query, ignoreCase = true) }
+
+internal data class PinnedFileFilter(
+    val pattern: String,
+    val name: String = "",
+) {
+    fun matches(query: String): Boolean =
+        pattern.contains(query, ignoreCase = true) || name.contains(query, ignoreCase = true)
+}
+
 internal class MergeSearch {
     var query by mutableStateOf<TextSearchQuery?>(null)
     val field = FocusRequester()
@@ -290,8 +302,9 @@ internal class MergeSearch {
     var expanded by mutableStateOf(false)
     var recentFilters by mutableStateOf(emptyList<String>())
         private set
-    var pinnedFilters by mutableStateOf(emptyList<String>())
+    var pins by mutableStateOf(emptyList<PinnedFileFilter>())
         private set
+    val pinnedFilters by derivedStateOf { pins.map { it.pattern } }
     val hasFilterHistory: Boolean get() = pinnedFilters.isNotEmpty() || recentFilters.isNotEmpty()
 
     // Keep paths local to this preview, including when Find is edited or reopened.
@@ -304,12 +317,62 @@ internal class MergeSearch {
     fun toggleFilterPin(value: String) {
         val filter = value.trim()
         if (filter in pinnedFilters) {
-            pinnedFilters = pinnedFilters - filter
+            pins = pins.filterNot { it.pattern == filter }
             recordFilter(filter)
         } else if (!McpMergePathFilter(filter).isEmpty) {
             recentFilters = recentFilters - filter
-            pinnedFilters = listOf(filter) + pinnedFilters
+            pins = listOf(PinnedFileFilter(filter)) + pins
         }
+    }
+
+    fun matchingPins(query: String): List<PinnedFileFilter> =
+        if (query.isEmpty()) {
+            pins
+        } else {
+            pins.filter {
+                it.matches(query)
+            }
+        }
+
+    fun pinEditError(
+        original: PinnedFileFilter,
+        value: String,
+    ): String? {
+        val pattern = value.trim()
+        return when {
+            original !in pins -> "This pin has changed. Reopen it to edit."
+            McpMergePathFilter(pattern).isEmpty -> "Enter a file pattern."
+            pattern != original.pattern && pattern in pinnedFilters -> "This pattern is already pinned."
+            else -> null
+        }
+    }
+
+    fun editPin(
+        original: PinnedFileFilter,
+        pattern: String,
+        name: String,
+    ): PinnedFileFilter? {
+        if (pinEditError(original, pattern) != null) return null
+        val replacement = PinnedFileFilter(pattern.trim(), name.trim())
+        pins = pins.map { if (it == original) replacement else it }
+        recentFilters = recentFilters - replacement.pattern
+        return replacement
+    }
+
+    fun movePinnedFilter(
+        source: String,
+        target: String,
+        visible: List<String> = pinnedFilters,
+    ) {
+        val from = visible.indexOf(source)
+        val to = visible.indexOf(target)
+        if (from < 0 || to < 0 || from == to) return
+        // Ignore stale drops and leave hidden pins in their original positions.
+        val included = visible.toSet()
+        val matches = pins.filter { it.pattern in included }
+        if (matches.map { it.pattern } != visible) return
+        val moved = matches.toMutableList().apply { add(to, removeAt(from)) }.iterator()
+        pins = pins.map { if (it.pattern in included) moved.next() else it }
     }
 
     fun clearRecentFilters() {

@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
@@ -66,8 +67,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
-import su.kidoz.jetaprog.app.ui.components.CommandPopup
-import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -387,12 +386,10 @@ private fun ResultFileFilter(
             },
         )
         if (cursor.historyOpen) {
-            val entries = filterHistoryEntries(search, cursor::filter)
-            CommandPopup(
-                offset = IntOffset(0, anchor.height),
-                modifier = Modifier.width(with(LocalDensity.current) { anchor.width.toDp() }),
-                entries = entries,
-                initialIndex = entries.indexOfFirst { it.enabled },
+            McpFilterHistoryPopup(
+                search = search,
+                anchor = anchor,
+                applyFilter = cursor::filter,
                 onDismiss = {
                     cursor.historyOpen = false
                     focus.requestFocus()
@@ -415,24 +412,6 @@ private fun ResultFileFilter(
         IntelliJButton("Collapse all", { setAll(true) }, enabled = groups.any { it !in collapsed })
     }
 }
-
-private fun filterHistoryEntries(
-    search: MergeSearch,
-    applyFilter: (String) -> Unit,
-): List<IdeContextMenuItem> =
-    buildList {
-        if (search.pinnedFilters.isNotEmpty()) {
-            add(IdeContextMenuItem("Pinned filters", {}, enabled = false))
-            for (pattern in search.pinnedFilters) add(IdeContextMenuItem(pattern, { applyFilter(pattern) }))
-        }
-        if (search.recentFilters.isNotEmpty()) {
-            if (search.pinnedFilters.isNotEmpty()) {
-                add(IdeContextMenuItem("Recent filters", {}, enabled = false, startsGroup = true))
-            }
-            for (pattern in search.recentFilters) add(IdeContextMenuItem(pattern, { applyFilter(pattern) }))
-            add(IdeContextMenuItem("Clear recent filters", search::clearRecentFilters, startsGroup = true))
-        }
-    }
 
 @Composable
 private fun ResultList(
@@ -515,7 +494,7 @@ private fun ResultHeader(
             modifier = Modifier.size(Dimensions.iconMd.dp),
             tint = colors.textPrimary,
         )
-        ResultPath(group.path, highlights, Modifier.weight(1f))
+        MergePathLabel(group.path, highlights, Modifier.weight(1f))
         Text(
             if (group.count == 1) "1 match" else "${group.count} matches",
             modifier = Modifier.padding(end = Spacing.sm.dp),
@@ -526,13 +505,13 @@ private fun ResultHeader(
 }
 
 @Composable
-private fun ResultPath(
+internal fun MergePathLabel(
     path: String,
     highlights: List<IntRange>,
     modifier: Modifier,
+    style: TextStyle = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp),
 ) {
     val colors = LocalIntelliJColors.current
-    val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont, fontSize = 12.sp)
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
         val measure = rememberTextMeasurer()

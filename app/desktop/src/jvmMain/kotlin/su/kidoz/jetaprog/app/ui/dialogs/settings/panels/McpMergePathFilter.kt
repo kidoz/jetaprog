@@ -58,6 +58,21 @@ private fun splitPatterns(input: String): List<String> =
         add(input.substring(start).trim())
     }
 
+/** Literal matches shared by plain path queries and searches of the saved pattern text. */
+internal fun literalFilterMatches(
+    text: String,
+    query: String,
+): List<IntRange> {
+    if (query.isEmpty()) return emptyList()
+    val ranges = mutableListOf<IntRange>()
+    var start = text.indexOf(query, ignoreCase = true)
+    while (start >= 0) {
+        ranges += start until start + query.length
+        start = text.indexOf(query, start + query.length, ignoreCase = true)
+    }
+    return ranges
+}
+
 private class PathPattern(
     private val query: String,
 ) {
@@ -65,7 +80,7 @@ private class PathPattern(
         if ('*' in query || '?' in query) query.split('/').map { it.codePoints().toArray() } else null
 
     fun match(normalized: String): List<IntRange>? {
-        val mask = pattern ?: return plain(normalized)
+        val mask = pattern ?: return literalFilterMatches(normalized, query).takeIf { it.isNotEmpty() }
         val start = if (mask.size == 1) normalized.lastIndexOf('/') + 1 else 0
         val parts = normalized.substring(start).split('/')
         val names = parts.map { it.codePoints().toArray() }
@@ -96,16 +111,6 @@ private class PathPattern(
                 }
             }
         }
-    }
-
-    private fun plain(path: String): List<IntRange>? {
-        val ranges = mutableListOf<IntRange>()
-        var start = path.indexOf(query, ignoreCase = true)
-        while (start >= 0) {
-            ranges += start until start + query.length
-            start = path.indexOf(query, start + query.length, ignoreCase = true)
-        }
-        return ranges.takeIf { it.isNotEmpty() }
     }
 
     private fun IntArray.isGlobStar(): Boolean = size == 2 && this[0] == '*'.code && this[1] == '*'.code

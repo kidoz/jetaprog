@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
@@ -29,6 +31,8 @@ import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -43,11 +47,14 @@ import su.kidoz.jetaprog.app.mcp.McpMergeReview
 import su.kidoz.jetaprog.app.mcp.mcpActions
 import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.mcp.preview
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpFilterHistoryPopup
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergeBrowser
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpMergePathFilter
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.MergeSearch
+import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.PinnedFileFilter
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.findMergeMatches
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.mcp.server.McpRequest
@@ -576,6 +583,279 @@ class McpSettingsUiTest {
     }
 
     @Test
+    fun editingAPinPreservesItsPositionAndNameAcrossReordering() {
+        val search = MergeSearch()
+        listOf("*.java", "src/*", "*.md").forEach(search::toggleFilterPin)
+        search.recordFilter("*.kt")
+        val original = search.pins[1]
+        assertEquals(null, search.editPin(original, " , ! ", "Empty"))
+        assertEquals(null, search.editPin(original, " *.md ", "Duplicate"))
+        assertEquals(listOf("*.md", "src/*", "*.java"), search.pinnedFilters)
+        val saved = checkNotNull(search.editPin(original, " *.kt ", " Kotlin sources "))
+        assertEquals(PinnedFileFilter("*.kt", "Kotlin sources"), saved)
+        assertEquals(listOf("*.md", "*.kt", "*.java"), search.pinnedFilters)
+        assertTrue(search.recentFilters.isEmpty())
+        assertEquals(null, search.editPin(original, "other", "Stale"))
+        assertEquals(listOf(saved), search.matchingPins("SOURCES"))
+        search.movePinnedFilter("*.kt", "*.md")
+        assertEquals(saved, search.pins.first())
+        assertEquals(PinnedFileFilter("*.kt"), search.editPin(saved, "*.kt", "  "))
+        assertTrue(search.matchingPins("sources").isEmpty())
+        search.toggleFilterPin("*.kt")
+        assertEquals(listOf("*.kt"), search.recentFilters)
+    }
+
+    @Test
+    fun darkEditPinnedFileFilter() = checkPinEditor(true, "dark")
+
+    @Test
+    fun lightEditPinnedFileFilter() = checkPinEditor(false, "light")
+
+    private fun checkPinEditor(
+        dark: Boolean,
+        theme: String,
+    ) = runComposeUiTest {
+        val files = listOf(McpMergeDiff("src/App.kt", listOf("+ flag")), McpMergeDiff("README.md", listOf("+ flag")))
+        setContent { JetaProgTheme(darkTheme = dark) { McpMergeBrowser(files, false) {} } }
+        onNodeWithText("Find").performClick()
+        onNodeWithContentDescription("Find in preview").performTextReplacement("flag")
+        waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Results").performClick()
+        val filter = onNodeWithContentDescription("Filter files")
+        val history = onNodeWithContentDescription("Recent file filters")
+        val search = onNodeWithContentDescription("Search filters")
+        val name = onNodeWithContentDescription("Name (optional)")
+        val pattern = onNodeWithContentDescription("File pattern")
+        val save = onNodeWithText("Save")
+        for (pin in listOf("src/*", "*.md")) {
+            filter.performTextReplacement(pin)
+            onNodeWithContentDescription("Pin file filter").performClick()
+        }
+        filter.performTextReplacement("draft")
+        history.performClick()
+        onNodeWithContentDescription("Edit pinned filter src/*").performMouseInput { click() }
+        name.assertIsFocused().performTextReplacement("Kotlin sources")
+        pattern.assertTextEquals("src/*").performTextReplacement(" , ! ")
+        onNodeWithText("Enter a file pattern.").assertIsDisplayed()
+        save.assertIsNotEnabled()
+        pattern.performTextReplacement("*.md")
+        pattern.performKeyInput { pressKey(Key.Enter) }
+        onNodeWithText("This pattern is already pinned.").assertIsDisplayed()
+        save.assertIsNotEnabled()
+        val updated = "src/**/*.kt, !*Test.kt"
+        pattern.performTextReplacement(updated)
+        onNode(isPopup() and hasAnyDescendant(hasText("Edit pinned filter"))).saveUiArtifacts("mcp-edit-pin-$theme")
+        save.performClick()
+        search.assertIsFocused()
+        val named = onNode(hasText("Kotlin sources") and hasText(updated))
+        named.assertIsSelected()
+        onNodeWithText("src/*").assertDoesNotExist()
+        onNode(isPopup() and hasAnyDescendant(hasText("Pinned filters"))).saveUiArtifacts("mcp-named-pin-$theme")
+        search.performTextReplacement("SOURCES")
+        named.assertIsSelected()
+        search.performKeyInput { pressKey(Key.F2) }
+        name.assertTextEquals("Kotlin sources").performTextReplacement("Canceled")
+        pattern.performTextReplacement("*.txt")
+        pattern.performKeyInput { pressKey(Key.Escape) }
+        search.assertIsFocused()
+        named.assertIsSelected()
+        search.performKeyInput { pressKey(Key.F2) }
+        pattern.assertTextEquals(updated)
+        name.performTextReplacement("Production Kotlin")
+        name.performKeyInput { pressKey(Key.Enter) }
+        search.assertIsFocused()
+        onNodeWithText("Production Kotlin").assertIsSelected()
+        onNodeWithText("*.md").assertIsDisplayed()
+        search.performKeyInput { pressKey(Key.Escape) }
+        filter.assertIsFocused().assertTextEquals("draft")
+        history.performClick()
+        search.performTextReplacement("production")
+        search.performKeyInput { pressKey(Key.Enter) }
+        filter.assertIsFocused().assertTextEquals(updated)
+        onNodeWithText("Match 1").assertIsSelected()
+    }
+
+    @Test
+    fun movingPinsNeverReordersRecentFiltersOrAcceptsStaleTargets() {
+        val search = MergeSearch()
+        listOf("c", "b", "a").forEach(search::toggleFilterPin)
+        search.recordFilter("recent")
+        search.movePinnedFilter("a", "c")
+        assertEquals(listOf("b", "c", "a"), search.pinnedFilters)
+        search.movePinnedFilter("recent", "b")
+        search.movePinnedFilter("c", "recent")
+        search.movePinnedFilter("a", "a")
+        assertEquals(listOf("b", "c", "a"), search.pinnedFilters)
+        search.movePinnedFilter("a", "b")
+        assertEquals(listOf("a", "b", "c"), search.pinnedFilters)
+        assertEquals(listOf("recent"), search.recentFilters)
+    }
+
+    @Test
+    fun pinnedFileFiltersMoveOnDropAndByKeyboardWithoutApplyingTheFilter() =
+        runComposeUiTest {
+            val files =
+                listOf(McpMergeDiff("src/App.kt", listOf("+ flag")), McpMergeDiff("README.md", listOf("+ flag")))
+            setContent { JetaProgTheme(darkTheme = true) { McpMergeBrowser(files, false) {} } }
+            onNodeWithText("Find").performClick()
+            onNodeWithContentDescription("Find in preview").performTextReplacement("flag")
+            waitUntil(timeoutMillis = 5000) { onAllNodesWithText("1 of 2").fetchSemanticsNodes().isNotEmpty() }
+            val results = onNodeWithText("Results")
+            val filter = onNodeWithContentDescription("Filter files")
+            val history = onNodeWithContentDescription("Recent file filters")
+            results.performClick()
+            for (pattern in listOf("*.md", "src/*", "*.kt")) {
+                filter.performTextReplacement(pattern)
+                onNodeWithContentDescription("Pin file filter").performClick()
+            }
+            filter.performTextReplacement("README")
+            filter.performKeyInput { pressKey(Key.Enter) }
+            results.performClick()
+            filter.performTextReplacement("draft")
+            history.performClick()
+            val popup = onNode(isPopup() and hasAnyDescendant(hasText("Pinned filters")))
+
+            fun order() =
+                listOf("*.kt", "src/*", "*.md").sortedBy { onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
+
+            fun startDrag(target: String) {
+                val grip = onNodeWithContentDescription("Reorder pin *.kt")
+                val start = grip.fetchSemanticsNode().boundsInRoot.center
+                val end = onNodeWithText(target).fetchSemanticsNode().boundsInRoot.center
+                grip.performMouseInput {
+                    updatePointerTo(center)
+                    press()
+                    moveTo(center + (end - start))
+                }
+            }
+            val grip = onNodeWithContentDescription("Reorder pin *.kt")
+            onNodeWithContentDescription("Reorder pin README").assertDoesNotExist()
+            startDrag("README")
+            grip.performMouseInput { release() }
+            assertEquals(listOf("*.kt", "src/*", "*.md"), order())
+            startDrag("*.md")
+            popup.saveUiArtifacts("mcp-pin-drag")
+            assertEquals(listOf("*.kt", "src/*", "*.md"), order())
+            grip.performMouseInput { release() }
+            assertEquals(listOf("src/*", "*.md", "*.kt"), order())
+            onNodeWithText("*.kt").assertIsSelected()
+            popup.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            assertEquals(listOf("src/*", "*.md", "*.kt"), order())
+            popup.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            assertEquals(listOf("src/*", "*.kt", "*.md"), order())
+            onNodeWithText("*.kt").assertIsSelected()
+            popup.performKeyInput { pressKey(Key.Escape) }
+            filter.assertIsFocused().assertTextEquals("draft")
+            history.performClick()
+            assertEquals(listOf("src/*", "*.kt", "*.md"), order())
+            onNodeWithText("src/*").assertIsSelected()
+            popup.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionDown) } }
+            onNodeWithText("src/*").assertIsSelected().performKeyInput { pressKey(Key.Enter) }
+            filter.assertIsFocused().assertTextEquals("src/*")
+            onNodeWithText("Match 1").assertIsSelected()
+        }
+
+    @Test
+    fun pinDragScrollsAndRepeatedKeysKeepTheMovedFilterVisible() =
+        runComposeUiTest {
+            val search = MergeSearch()
+            val pins = List(25) { "path$it" }
+            pins.asReversed().forEach(search::toggleFilterPin)
+            search.recordFilter("recent")
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    val width = with(LocalDensity.current) { Dimensions.popupListWidth.dp.roundToPx() }
+                    McpFilterHistoryPopup(search, IntSize(width, 0), { error("Unexpected filter selection") }) {
+                        error("Unexpected dismissal")
+                    }
+                }
+            }
+            val list = onNode(hasScrollToIndexAction())
+            val grip = onNodeWithContentDescription("Reorder pin path0")
+            val start = grip.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+            list.performMouseInput {
+                updatePointerTo(start)
+                press()
+                moveTo(bottomCenter)
+            }
+            mainClock.advanceTimeBy(2_000)
+            onNodeWithText("path24").assertIsDisplayed()
+            list.performMouseInput { release() }
+            onNodeWithText("path0").assertIsSelected().assertIsDisplayed()
+            runOnIdle { assertEquals(pins.drop(1) + "path0", search.pinnedFilters) }
+            list.performKeyInput {
+                withKeyDown(Key.AltLeft) { repeat(pins.size) { pressKey(Key.DirectionUp) } }
+            }
+            onNodeWithText("path0").assertIsSelected().assertIsDisplayed()
+            runOnIdle { assertEquals(pins, search.pinnedFilters) }
+        }
+
+    @Test
+    fun searchingHistoryKeepsHiddenPinsInPlaceDuringDragAndKeyboardMoves() =
+        runComposeUiTest {
+            val search = MergeSearch()
+            val first = "src/**/*.kt"
+            val last = "lib/**/*.KT"
+            val hidden = "samples/".repeat(12) + "docs/Quick Start.md"
+            val recent = "*.kt, !*Test.kt"
+            val original = listOf(first, hidden, last)
+            original.asReversed().forEach(search::toggleFilterPin)
+            search.recordFilter(recent)
+            search.recordFilter("*.java")
+            var applied: String? = null
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    val width = with(LocalDensity.current) { Dimensions.popupListWidth.dp.roundToPx() }
+                    McpFilterHistoryPopup(search, IntSize(width, 0), { applied = it }) {}
+                }
+            }
+            val field = onNodeWithContentDescription("Search filters")
+            field.assertIsFocused().performTextReplacement("*.Kt")
+            onNodeWithText("3 filters").assertIsDisplayed()
+            onNodeWithText(hidden).assertDoesNotExist()
+            onNodeWithText("*.java").assertDoesNotExist()
+            onNodeWithText("Clear recent filters").assertDoesNotExist()
+            onNodeWithText(first).assertIsSelected()
+            val grip = onNodeWithContentDescription("Reorder pin $first")
+            val start = grip.fetchSemanticsNode().boundsInRoot.center
+            val end = onNodeWithText(last).fetchSemanticsNode().boundsInRoot.center
+            grip.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center + (end - start))
+                release()
+            }
+            runOnIdle { assertEquals(listOf(last, hidden, first), search.pinnedFilters) }
+            onNodeWithText(first).assertIsSelected()
+            field.assertIsFocused().performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+            runOnIdle { assertEquals(original, search.pinnedFilters) }
+            field.performKeyInput { pressKey(Key.DirectionUp) }
+            onNodeWithText(recent).assertIsSelected()
+            field.performTextReplacement("quick start")
+            val compact = onNodeWithContentDescription(hidden).assertIsSelected().assertIsDisplayed()
+            val label = compact.fetchSemanticsNode().config[SemanticsProperties.Text].first()
+            val span = label.spanStyles.single()
+            assertEquals("Quick Start", label.text.substring(span.start, span.end))
+            onNodeWithContentDescription("Reorder pin $hidden").assertDoesNotExist()
+            field.performTextReplacement("! *")
+            onNodeWithText("No matching filters").assertIsDisplayed()
+            field.performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.DirectionUp)
+                pressKey(Key.Enter)
+            }
+            runOnIdle {
+                assertEquals(null, applied)
+                assertEquals(listOf("*.java", recent), search.recentFilters)
+            }
+            field.assertIsFocused().performTextReplacement(", !*")
+            onNodeWithText("1 filter").assertIsDisplayed()
+            onNodeWithText(recent).assertIsSelected()
+            field.performKeyInput { pressKey(Key.Enter) }
+            runOnIdle { assertEquals(recent, applied) }
+        }
+
+    @Test
     fun darkPinnedFileFilters() = checkPinnedFileFilters(true, "dark")
 
     @Test
@@ -617,6 +897,16 @@ class McpSettingsUiTest {
         history.performClick()
         onNodeWithText(pattern).assertIsSelected()
         onNode(isPopup() and hasAnyDescendant(hasText("Pinned filters"))).saveUiArtifacts("mcp-pins-$theme")
+        val search = onNodeWithContentDescription("Search filters")
+        search.assertIsFocused().performTextReplacement("*.")
+        onNodeWithText("2 filters").assertIsDisplayed()
+        onNode(isPopup() and hasAnyDescendant(hasText("Pinned filters"))).saveUiArtifacts("mcp-filter-search-$theme")
+        search.performTextReplacement(".KT")
+        val label = onNodeWithText(pattern).fetchSemanticsNode().config[SemanticsProperties.Text].first()
+        assertEquals(listOf(".kt", ".kt"), label.spanStyles.map { label.text.substring(it.start, it.end) })
+        onNodeWithText("*.md").assertDoesNotExist()
+        onNodeWithContentDescription("Clear filter search").performClick()
+        search.assertIsFocused()
         onNodeWithText(pattern).performKeyInput { pressKey(Key.DirectionDown) }
         onNodeWithText("*.md").assertIsSelected()
         val clear = onNodeWithText("Clear recent filters")
@@ -681,6 +971,11 @@ class McpSettingsUiTest {
             onNode(
                 isPopup() and hasAnyDescendant(hasText("Clear recent filters")),
             ).saveUiArtifacts("mcp-recent-filters")
+            val historySearch = onNodeWithContentDescription("Search filters")
+            historySearch.performTextReplacement("!*test")
+            onNodeWithText(kotlin).assertIsSelected()
+            historySearch.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("*.md").assertIsSelected()
             clear.performKeyInput { pressKey(Key.Escape) }
             filter.assertIsFocused().assertTextEquals("draft")
             history.performMouseInput { click() }
