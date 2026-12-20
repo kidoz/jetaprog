@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.debug.BreakpointHistory
+import su.kidoz.jetaprog.app.image.isImageFile
 import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.project.gitignorePathAt
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
@@ -292,7 +293,34 @@ public class EditorViewModel(
         }
     }
 
+    // Keep tab management and background saves available while the viewer owns keyboard focus.
+    private fun EditorIntent.allowedInImageViewer(): Boolean =
+        when (this) {
+            is EditorIntent.OpenFile,
+            is EditorIntent.OpenVirtualDocument,
+            is EditorIntent.RestoreSession,
+            is EditorIntent.AutoSave,
+            EditorIntent.SaveAll,
+            is EditorIntent.ReloadFile,
+            is EditorIntent.RecheckPath,
+            is EditorIntent.ReloadComparedFile,
+            is EditorIntent.CloseTab,
+            is EditorIntent.SaveAndCloseTab,
+            is EditorIntent.CloseAllTabs,
+            is EditorIntent.CloseOtherTabs,
+            is EditorIntent.SwitchTab,
+            is EditorIntent.NavigateTo,
+            is EditorIntent.SetReplacementPreview,
+            EditorIntent.OpenSymbolSearch,
+            EditorIntent.ToggleLineNumbers,
+            EditorIntent.ToggleWordWrap,
+            -> true
+
+            else -> false
+        }
+
     override suspend fun handleIntent(intent: EditorIntent) {
+        if (currentState.activeTab?.imageRevision != null && !intent.allowedInImageViewer()) return
         when (intent) {
             is EditorIntent.SetReplacementPreview -> {
                 setReplacementPreview(intent)
@@ -778,6 +806,15 @@ public class EditorViewModel(
             return
         }
 
+        if (isImageFile(fileName)) {
+            snapshotActiveDocument()
+            val tabs = currentState.tabs + EditorTab(uri, fileName, imageRevision = 0)
+            activateTab(tabs, tabs.lastIndex)
+            if (recordInHistory) recordActiveDocument()
+            emitEffect(EditorEffect.FileOpened(path))
+            return
+        }
+
         updateState { copy(isLoading = true, error = null) }
 
         try {
@@ -841,6 +878,7 @@ public class EditorViewModel(
         val existingIndex = currentState.tabs.indexOfFirst { it.uri == intent.uri }
         if (existingIndex >= 0) {
             switchTab(existingIndex)
+            if (currentState.activeDocumentUri != intent.uri) return
             if (currentState.languageId != intent.languageId) {
                 setActiveLanguage(intent.languageId)
             }
@@ -920,12 +958,23 @@ public class EditorViewModel(
             val file = tab.uri.toPath() ?: continue
             val target = Path.of(file).normalize()
             if (!target.startsWith(root)) continue
+            if (tab.imageRevision != null) {
+                invalidateImage(tab)
+                continue
+            }
             // Atomic saves often remove and replace the old path before the event reaches the editor.
             if (withContext(Dispatchers.IO) { Files.notExists(target) }) {
                 markMissing(tab.uri)
             } else {
                 reloadFile(file, discardChanges = false)
             }
+        }
+    }
+
+    private fun invalidateImage(tab: EditorTab) {
+        val revision = tab.imageRevision ?: return
+        updateState {
+            copy(tabs = tabs.map { if (it.uri == tab.uri) it.copy(imageRevision = revision + 1) else it })
         }
     }
 
@@ -960,6 +1009,7 @@ public class EditorViewModel(
     ) {
         val uri = DocumentUri.file(path)
         val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
+        if (tab.imageRevision != null) return invalidateImage(tab)
         val previous = documentSessions[uri.value] ?: return
         val needsReview = tab.isMissing || tab.replacementPreview != null || tab.diskChange != null
         if (!needsReview && tab.isDirty && !discardChanges) return
@@ -1125,7 +1175,7 @@ public class EditorViewModel(
         val failures = mutableListOf<String>()
         val restored =
             withContext(Dispatchers.IO) {
-                val seen = documentSessions.keys.toMutableSet()
+                val seen = currentState.tabs.mapTo(mutableSetOf()) { it.uri.value }
                 intent.filePaths.mapNotNull { path ->
                     try {
                         if (!fileSystem.exists(path)) return@mapNotNull null
@@ -1147,15 +1197,17 @@ public class EditorViewModel(
 
         if (restored.isNotEmpty()) {
             snapshotActiveDocument()
-            for ((_, tab, session) in restored) documentSessions[tab.uri.value] = session
+            for ((_, tab, session) in restored) {
+                if (session != null) documentSessions[tab.uri.value] = session
+            }
             val tabs = currentState.tabs + restored.map { it.tab }
             val index = tabs.indexOfFirst { it.uri == activeUri }.takeIf { it >= 0 } ?: tabs.lastIndex
             activateTab(tabs, index)
-            syncCursor(currentState.cursor, CaretScroll.Center)
+            if (currentState.activeDocumentUri != null) syncCursor(currentState.cursor, CaretScroll.Center)
             recordActiveDocument()
 
             for ((_, tab, session) in restored) {
-                syncDocumentOpened(tab.uri, session.languageId, session.content)
+                if (session != null) syncDocumentOpened(tab.uri, session.languageId, session.content)
             }
         }
         // The shell collects effects only after project initialization returns. A large
@@ -1171,9 +1223,10 @@ public class EditorViewModel(
         uri: DocumentUri,
         position: TextPosition?,
     ): RestoredTab {
+        val name = File(path).name
+        if (isImageFile(name)) return RestoredTab(path, EditorTab(uri, name, imageRevision = 0), null)
         val (content, target) = readDocument(path)
         val cursor = position?.let { clampCursorToContent(content, Cursor(it)) } ?: Cursor.Zero
-        val name = File(path).name
         val session =
             DocumentSession(content, detectLanguage(name), cursor, linkTarget = target, lintOnFirstActivation = true)
         return RestoredTab(path, EditorTab(uri, name), session)
@@ -1182,7 +1235,7 @@ public class EditorViewModel(
     private data class RestoredTab(
         val path: String,
         val tab: EditorTab,
-        val session: DocumentSession,
+        val session: DocumentSession?,
     )
 
     private class ExternalFileChangeException : IllegalStateException("File changed on disk")
@@ -1265,6 +1318,7 @@ public class EditorViewModel(
         val changed =
             withContext(Dispatchers.IO) {
                 tabs.filter { tab ->
+                    if (tab.imageRevision != null) return@filter false
                     val path = tab.uri.toPath() ?: return@filter false
                     Files.notExists(Path.of(path)) != tab.isMissing
                 }
@@ -1601,7 +1655,7 @@ public class EditorViewModel(
     }
 
     private suspend fun saveAllFiles() {
-        val originalUri = currentState.activeDocumentUri
+        val originalUri = currentState.activeTab?.uri
         val dirtyUris = currentState.tabs.filter { it.isDirty && it.replacementPreview == null }.map { it.uri }
         dirtyUris.forEach { uri ->
             val index = currentState.tabs.indexOfFirst { it.uri == uri }
@@ -1942,7 +1996,7 @@ public class EditorViewModel(
             updateState { copy(tabs = newTabs, activeTabIndex = newActiveIndex) }
         }
 
-        syncDocumentClosed(tab.uri, detectLanguage(tab.name))
+        if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name))
         autoSaveJobs.remove(tab.uri)?.cancel()
         documentSessions.remove(tab.uri.value)
         undoManagers.remove(tab.uri.value)
@@ -1955,7 +2009,7 @@ public class EditorViewModel(
 
     private fun closeAllTabs() {
         currentState.tabs.forEach { tab ->
-            syncDocumentClosed(tab.uri, detectLanguage(tab.name))
+            if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name))
         }
         undoManagers.clear()
         documentTokens.clear()
@@ -1993,7 +2047,7 @@ public class EditorViewModel(
         val keptUri = currentState.tabs.getOrNull(keepIndex)?.uri ?: return
         val others = currentState.tabs.filterNot { it.uri == keptUri }
         // Sessions are still in place for the language servers' close notifications.
-        others.forEach { tab -> syncDocumentClosed(tab.uri, detectLanguage(tab.name)) }
+        others.forEach { tab -> if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name)) }
         others.forEach { tab ->
             autoSaveJobs.remove(tab.uri)?.cancel()
             documentSessions.remove(tab.uri.value)
@@ -2035,6 +2089,20 @@ public class EditorViewModel(
         index: Int,
     ) {
         val tab = updatedTabs.getOrNull(index) ?: return
+        if (tab.imageRevision != null) {
+            clearLastDocumentContext()
+            updateState {
+                EditorState(
+                    tabs = updatedTabs,
+                    activeTabIndex = index,
+                    workspaceDiagnostics = workspaceDiagnostics,
+                    showLineNumbers = showLineNumbers,
+                    wordWrap = wordWrap,
+                    caretSyncVersion = caretSyncVersion,
+                )
+            }
+            return
+        }
         val session = documentSessions[tab.uri.value] ?: return
         resetDocumentContext()
         val tokens = tokenize(session.content, session.languageId, documentKey = tab.uri.value)
@@ -3127,7 +3195,7 @@ public class EditorViewModel(
         val origin = currentState.activeTab?.uri?.toPath()
         val caret = currentState.cursor.position
         openFile(path, recordInHistory = false)
-        if (currentState.activeDocumentUri != DocumentUri.file(path)) return
+        if (currentState.activeTab?.uri != DocumentUri.file(path)) return
 
         if (!intent.fromHistory) {
             if (origin != null && (origin != path || caret != position)) {
@@ -3135,7 +3203,7 @@ public class EditorViewModel(
             }
             navigationService?.recordNavigation(path, position)
         }
-        showNavigationTarget(position, intent.scroll, intent.highlight)
+        if (currentState.activeDocumentUri != null) showNavigationTarget(position, intent.scroll, intent.highlight)
     }
 
     private fun showNavigationTarget(
@@ -3166,7 +3234,7 @@ public class EditorViewModel(
         path: String,
         requestFocus: Boolean = true,
     ) {
-        if (currentState.activeDocumentUri == DocumentUri.file(path)) {
+        if (currentState.activeTab?.uri == DocumentUri.file(path)) {
             emitEffect(EditorEffect.RevealEditor(requestFocus))
         }
     }

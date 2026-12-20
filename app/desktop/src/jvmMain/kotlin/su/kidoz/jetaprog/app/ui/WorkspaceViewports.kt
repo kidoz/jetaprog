@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import su.kidoz.jetaprog.app.ui.editor.ImageViewport
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 
@@ -36,6 +37,7 @@ internal class WorkspaceViewports {
     }
 
     val editors = mutableMapOf<DocumentUri, Editor>()
+    val images = mutableMapOf<DocumentUri, ImageViewport>()
     var lastCaretSync: Long? = null
 
     data class DiffKey(

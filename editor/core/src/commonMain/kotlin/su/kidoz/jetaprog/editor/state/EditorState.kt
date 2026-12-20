@@ -48,6 +48,9 @@ public data class EditorTab(
     /** No file remains at this path. Keep the editor contents until recovery or explicit discard. */
     @Transient
     val isMissing: Boolean = false,
+    /** Non-null for a read-only image. Changes invalidate its preview without creating a text buffer. */
+    @Transient
+    val imageRevision: Int? = null,
 )
 
 /** The exact tab and local edit revision for which the user opened the recovery picker. */

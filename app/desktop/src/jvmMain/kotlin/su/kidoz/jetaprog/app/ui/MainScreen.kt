@@ -182,6 +182,7 @@ import su.kidoz.jetaprog.app.ui.editor.EditorHistory
 import su.kidoz.jetaprog.app.ui.editor.EditorLineCommands
 import su.kidoz.jetaprog.app.ui.editor.EditorLineIndexCache
 import su.kidoz.jetaprog.app.ui.editor.EmptyEditorPlaceholder
+import su.kidoz.jetaprog.app.ui.editor.ImageViewer
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorHistory
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCache
 import su.kidoz.jetaprog.app.ui.editor.LocalEditorLineCommands
@@ -672,7 +673,9 @@ private fun MainScreenContent(
     val viewports = rememberWorkspaceViewports()
     LaunchedEffect(editorTabs, viewports) {
         snapshotFlow { editorTabs.value }.collect { tabs ->
-            viewports.editors.keys.retainAll(tabs.map { it.uri }.toSet())
+            val open = tabs.map { it.uri }.toSet()
+            viewports.editors.keys.retainAll(open)
+            viewports.images.keys.retainAll(open)
         }
     }
     val build = session.gradle.state
@@ -1168,6 +1171,10 @@ private fun MainScreenContent(
         showFilePicker(FilePickerRequest.openFile(currentProjectPath))
     }
     val saveFileAs: () -> Unit = saveAs@{
+        if (editor.value.activeTab?.imageRevision != null) {
+            notificationCenter.info(title = "Image viewer", message = "Images are read-only.")
+            return@saveAs
+        }
         recoveryRequest(editor.value)?.let {
             showFilePicker(it)
             return@saveAs
@@ -1736,7 +1743,7 @@ private fun MainScreenContent(
                                         root = currentProjectPath,
                                         workspace = dotNetWorkspace,
                                         view = solutionView,
-                                        activePath = workspace.activeDocumentUri?.value?.filePath(),
+                                        activePath = workspace.activeTabUri?.value?.filePath(),
                                         dispatch = session.dotNet::dispatch,
                                         managePackages = { project, id ->
                                             session.packages.activate()?.dispatch(NuGetIntent.Open(project, id))
@@ -1859,7 +1866,7 @@ private fun MainScreenContent(
                                     }
                                     ProjectPanel(
                                         projectPath = currentProjectPath,
-                                        activePath = workspace.activeDocumentUri?.value?.filePath(),
+                                        activePath = workspace.activeTabUri?.value?.filePath(),
                                         revealRequest = projectReveal,
                                         onRevealHandled = { projectReveal = 0 },
                                         // Keep focus in the tree only when it stays on screen.
@@ -2003,7 +2010,8 @@ private fun MainScreenContent(
                                 var symbolBreadcrumbs by remember(filePath) {
                                     mutableStateOf<List<BreadcrumbSegment>>(emptyList())
                                 }
-                                LaunchedEffect(filePath, cursorLine) {
+                                LaunchedEffect(filePath, cursorLine, workspace.activeDocumentUri) {
+                                    if (workspace.activeDocumentUri == null) return@LaunchedEffect
                                     symbolBreadcrumbs =
                                         session.navigationService
                                             .getBreadcrumbs(filePath, TextPosition(cursorLine, 0))
@@ -2148,7 +2156,15 @@ private fun MainScreenContent(
                                 val editorState = editor.value
 
                                 val activeTab = editorState.activeTab
-                                if (activeTab != null) {
+                                if (activeTab?.imageRevision != null) {
+                                    ImageViewer(
+                                        tab = activeTab,
+                                        viewports = viewports,
+                                        modifier = menuFocus.editorModifier.fillMaxSize(),
+                                        focusRequest = editorFocusRequest,
+                                        onFocusRequestHandled = { editorFocusRequest = 0 },
+                                    )
+                                } else if (activeTab != null) {
                                     val isMarkdown =
                                         editorState.activeDocumentUri?.value?.let { path ->
                                             path.endsWith(".md") || path.endsWith(".markdown")
@@ -2933,7 +2949,7 @@ private fun WorkspaceStatusBar(
     IntelliJStatusBar(
         gitBranch = gitState.branch,
         lineEnding =
-            if (showingEditor && editorState.activeTab != null) {
+            if (showingEditor && editorState.activeDocumentUri != null) {
                 remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
             } else {
                 null
@@ -2958,13 +2974,13 @@ private fun WorkspaceStatusBar(
                 it.diagnostic.severity == DiagnosticSeverity.WARNING
             },
         lineInfo =
-            if (showingEditor && editorState.activeTab != null) {
+            if (showingEditor && editorState.activeDocumentUri != null) {
                 "${editorState.currentLine}:${editorState.currentColumn}"
             } else {
                 null
             },
         indentInfo =
-            if (showingEditor && editorState.activeTab != null) {
+            if (showingEditor && editorState.activeDocumentUri != null) {
                 if (editorSettings.useTabs) {
                     "Tab"
                 } else {
@@ -2974,7 +2990,7 @@ private fun WorkspaceStatusBar(
                 null
             },
         languageInfo =
-            if (showingEditor && editorState.activeTab != null) {
+            if (showingEditor && editorState.activeDocumentUri != null) {
                 pythonLabel ?: javaLabel ?: editorState.languageId.displayName
             } else {
                 null
