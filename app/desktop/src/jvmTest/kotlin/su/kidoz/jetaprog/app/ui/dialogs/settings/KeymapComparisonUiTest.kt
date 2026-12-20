@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.dialogs.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,7 +14,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -128,18 +132,7 @@ class KeymapComparisonUiTest {
             val original = base.addProfile("Desk", target).addProfile("Travel", source)
             var state by mutableStateOf(SettingsState(keymap = original))
             setContent {
-                JetaProgTheme(darkTheme = false) {
-                    KeymapPanel(
-                        settings = state.effectiveSettings.keymap,
-                        canUndo = state.keymapHistory.canUndo,
-                        canRedo = state.keymapHistory.canRedo,
-                        modifier =
-                            Modifier
-                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
-                                .background(LocalIntelliJColors.current.background),
-                        onIntent = { state = state.applyComparisonEdit(it) },
-                    )
-                }
+                ComparisonPanel(state, narrow = false) { state = it }
             }
 
             fun pending() = state.effectiveSettings.keymap
@@ -202,18 +195,7 @@ class KeymapComparisonUiTest {
             val original = base.addProfile("VS Code copy", base.snapshot()).addProfile("Work", disabled)
             var state by mutableStateOf(SettingsState(keymap = original))
             setContent {
-                JetaProgTheme(darkTheme = true) {
-                    KeymapPanel(
-                        settings = state.effectiveSettings.keymap,
-                        canUndo = state.keymapHistory.canUndo,
-                        canRedo = state.keymapHistory.canRedo,
-                        modifier =
-                            Modifier
-                                .width((Dimensions.settingsTreeBreakpoint - Dimensions.dialogSettingsNavWidth).dp)
-                                .background(LocalIntelliJColors.current.background),
-                        onIntent = { state = state.applyComparisonEdit(it) },
-                    )
-                }
+                ComparisonPanel(state, narrow = true) { state = it }
             }
             onNodeWithText("Compare…").performClick()
             onNodeWithContentDescription("Copy Find to right preset").performClick()
@@ -307,18 +289,7 @@ class KeymapComparisonUiTest {
             val original = base.addProfile("Desk", base.snapshot()).addProfile("Travel", source)
             var state by mutableStateOf(SettingsState(keymap = original))
             setContent {
-                JetaProgTheme(darkTheme = false) {
-                    KeymapPanel(
-                        settings = state.effectiveSettings.keymap,
-                        canUndo = state.keymapHistory.canUndo,
-                        canRedo = state.keymapHistory.canRedo,
-                        modifier =
-                            Modifier
-                                .width((Dimensions.dialogSettingsWidth - Dimensions.dialogSettingsNavWidth).dp)
-                                .background(LocalIntelliJColors.current.background),
-                        onIntent = { state = state.applyComparisonEdit(it) },
-                    )
-                }
+                ComparisonPanel(state, narrow = false) { state = it }
             }
             onNodeWithText("Compare…").performClick()
             onNodeWithContentDescription("Right preset, VS Code, collapsed").performClick()
@@ -365,18 +336,7 @@ class KeymapComparisonUiTest {
             val original = base.addProfile("Work", source)
             var state by mutableStateOf(SettingsState(keymap = original))
             setContent {
-                JetaProgTheme(darkTheme = true) {
-                    KeymapPanel(
-                        settings = state.effectiveSettings.keymap,
-                        canUndo = state.keymapHistory.canUndo,
-                        canRedo = state.keymapHistory.canRedo,
-                        modifier =
-                            Modifier
-                                .width((Dimensions.settingsTreeBreakpoint - Dimensions.dialogSettingsNavWidth).dp)
-                                .background(LocalIntelliJColors.current.background),
-                        onIntent = { state = state.applyComparisonEdit(it) },
-                    )
-                }
+                ComparisonPanel(state, narrow = true) { state = it }
             }
             onNodeWithText("Compare…").performClick()
             val all = onNodeWithContentDescription("Select all filtered differences")
@@ -405,6 +365,146 @@ class KeymapComparisonUiTest {
             onNodeWithContentDescription("Left preset, VS Code, collapsed").assertIsDisplayed()
             runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
         }
+
+    @Test
+    fun resolveBatchInEitherPreferenceAndRefineBeforeCopyingRight() =
+        runComposeUiTest {
+            val base = KeymapSettings(preset = KeymapPreset.VS_CODE)
+            val prefix = KeyboardShortcut(Key.F4)
+            val other = KeyboardShortcut(Key.F6).toSpec()
+            val chord = prefix.copy(second = KeyboardShortcut(Key.X)).toSpec()
+            val find = EditorActions.FIND
+            val file = NavigationActions.GOTO_FILE
+            val target = base.withShortcuts(file, listOf(prefix.toSpec(), other))
+            val shortcuts = listOf(chord, KeyboardShortcut(Key.F7).toSpec())
+            val source = base.withShortcuts(find, shortcuts).unassign(EditorActions.REPLACE)
+            val original = base.addProfile("Desk", target.snapshot()).addProfile("Travel", source.snapshot())
+            var state by mutableStateOf(SettingsState(keymap = original))
+            setContent { ComparisonPanel(state, narrow = false) { state = it } }
+            onNodeWithText("Compare…").performClick()
+            onNodeWithContentDescription("Right preset, VS Code, collapsed").performClick()
+            onNodeWithText("Desk").performClick()
+            onNodeWithContentDescription("Select Find").performClick()
+            onNodeWithContentDescription("Select Replace").performClick()
+            onNodeWithText("Copy right").performClick()
+            val current = target.resolveBindings().shortcutList(find)
+            val manual = onNodeWithContentDescription("Auto-resolve, Manual, collapsed")
+            manual.performClick()
+            onNodeWithText("Prefer destination").performClick()
+            onNodeWithText("1 changed · 1 skipped").assertIsDisplayed()
+            onNodeWithText("$current / F7").assertIsDisplayed()
+            onNodeWithText("Go to File").assertDoesNotExist()
+            onRoot().saveUiArtifacts("keymap-auto-copy-destination")
+            onNodeWithText("Prefer destination").performClick()
+            onNodeWithText("Prefer source").performClick()
+            onNodeWithText("2 changed · 0 skipped").assertIsDisplayed()
+            onNodeWithContentDescription("Copy choice for Find, Source first, collapsed").assertIsDisplayed()
+            onNodeWithText("F4, X / F7 / $current").assertIsDisplayed()
+            onNodeWithText("Go to File").assertIsDisplayed()
+            onNodeWithText("F6").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-auto-copy-source")
+            onNodeWithContentDescription("Include F7 for Find").performClick()
+            manual.assertIsDisplayed()
+            onNodeWithText("F4, X / $current").assertIsDisplayed()
+            runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
+            onNodeWithText("Reassign and copy").performClick()
+            val retained = target.resolveBindings().keys(find).map { it.toSpec() }
+            val updated =
+                target
+                    .withShortcuts(find, listOf(chord) + retained)
+                    .withShortcuts(file, listOf(other))
+                    .unassign(EditorActions.REPLACE)
+                    .snapshot()
+            val expected = original.copy(profiles = original.profiles + ("Desk" to updated))
+            runOnIdle { assertEquals(expected, state.effectiveSettings.keymap) }
+            val undo = onNodeWithContentDescription("Undo keymap change")
+            undo.performClick()
+            undo.assertIsNotEnabled()
+            runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
+            onNodeWithContentDescription("Redo keymap change").performClick()
+            runOnIdle { assertEquals(expected, state.effectiveSettings.keymap) }
+        }
+
+    @Test
+    fun automaticCopyLeftRespectsSingleAlternativeAndProtectsBuiltInPreset() =
+        runComposeUiTest {
+            val base = KeymapSettings(preset = KeymapPreset.VS_CODE)
+            val action = NavigationActions.GOTO_FILE
+            val key = KeyboardShortcut(Key.F5).toSpec()
+            val chord = KeyboardShortcut(Key.F4, second = KeyboardShortcut(Key.X)).toSpec()
+            val source = base.withShortcuts(action, listOf(key, chord)).snapshot()
+            val original = base.addProfile("Travel", source)
+            var state by mutableStateOf(SettingsState(keymap = original))
+            setContent { ComparisonPanel(state, narrow = true) { state = it } }
+            onNodeWithText("Compare…").performClick()
+            onNodeWithContentDescription("Swap presets").performClick()
+            val copyLeft = onNodeWithContentDescription("Copy Go to File to left preset")
+            copyLeft.performClick()
+            val manual = onNodeWithContentDescription("Auto-resolve, Manual, collapsed")
+            manual.performClick()
+            onNodeWithText("Prefer destination").performClick()
+            val current = base.resolveBindings().shortcutList(action)
+            onNodeWithText("$current / F4, X").assertIsDisplayed()
+            onNodeWithText("Copy shortcuts").performClick()
+            val existing = base.resolveBindings().keys(action).map { it.toSpec() }
+            runOnIdle {
+                val local = base.withShortcuts(action, existing + chord).snapshot()
+                val expected = original.copy(profiles = original.profiles + ("VS Code copy" to local))
+                assertEquals(expected, state.effectiveSettings.keymap)
+            }
+            onNodeWithContentDescription("Undo keymap change").performClick()
+            runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
+            copyLeft.performClick()
+            onNodeWithContentDescription("Copy choice for Go to File, Replace, collapsed").performClick()
+            onNodeWithText("Skip").performClick()
+            manual.performClick()
+            onNodeWithText("Prefer source").performClick()
+            onNodeWithText("All actions are skipped.").assertIsDisplayed()
+            onNodeWithText("Reset choices").performClick()
+            onNodeWithText("All shortcuts").performClick()
+            onNode(hasText("F5") and hasAnyAncestor(isPopup())).performClick()
+            manual.performClick()
+            onNodeWithText("Prefer destination").performClick()
+            onNodeWithText("All actions are skipped.").assertIsDisplayed()
+            onNodeWithText("Copy shortcuts").assertIsNotEnabled()
+            onNodeWithText("Prefer destination").performClick()
+            onNodeWithText("Manual").performClick()
+            onNodeWithContentDescription("Shortcuts to copy, F5, collapsed").assertIsDisplayed()
+            manual.performClick()
+            onNodeWithText("Prefer source").performClick()
+            onNodeWithText("F5 / $current").assertIsDisplayed()
+            onRoot().saveUiArtifacts("keymap-auto-copy-left")
+            onNodeWithText("Reassign and copy").performClick()
+            onNodeWithContentDescription("Left preset, VS Code copy, collapsed").assertIsDisplayed()
+            runOnIdle {
+                val saved = state.effectiveSettings.keymap
+                val local = saved.profiles.getValue("VS Code copy")
+                assertEquals(original, saved.copy(profiles = saved.profiles - "VS Code copy"))
+                assertEquals(listOf(key) + existing, local.shortcuts[action])
+                assertEquals(emptyList(), local.resolveBindings().keys(RunActions.DEBUG))
+            }
+        }
+
+    @Composable
+    private fun ComparisonPanel(
+        state: SettingsState,
+        narrow: Boolean,
+        onChange: (SettingsState) -> Unit,
+    ) {
+        val width = if (narrow) Dimensions.settingsTreeBreakpoint else Dimensions.dialogSettingsWidth
+        JetaProgTheme(darkTheme = narrow) {
+            KeymapPanel(
+                settings = state.effectiveSettings.keymap,
+                canUndo = state.keymapHistory.canUndo,
+                canRedo = state.keymapHistory.canRedo,
+                modifier =
+                    Modifier
+                        .width((width - Dimensions.dialogSettingsNavWidth).dp)
+                        .background(LocalIntelliJColors.current.background),
+                onIntent = { onChange(state.applyComparisonEdit(it)) },
+            )
+        }
+    }
 
     private fun SettingsState.applyComparisonEdit(intent: SettingsIntent): SettingsState =
         when (intent) {

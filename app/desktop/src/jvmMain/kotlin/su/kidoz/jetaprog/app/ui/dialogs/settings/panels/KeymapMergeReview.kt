@@ -21,7 +21,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-/** Choices are local to the preview. A validated file assigns each shortcut to only one action. */
+/** Choices are local to the preview. Each source shortcut belongs to only one action. */
 internal data class MergeChoices(
     val decisions: Map<String, MergeDecision> = emptyMap(),
     val omitted: Set<KeyboardShortcut> = emptySet(),
@@ -34,6 +34,8 @@ internal data class MergeChoices(
 @Composable
 internal fun MergeActionOptions(
     action: String,
+    merging: Boolean,
+    singleCopy: Boolean,
     keys: List<KeyboardShortcut>,
     canKeep: Boolean,
     decision: MergeDecision,
@@ -53,13 +55,25 @@ internal fun MergeActionOptions(
             selectedItem = decision,
             items = modes,
             onItemSelected = { onChange(choices.copy(decisions = choices.decisions + (action to it))) },
-            itemToString = { it.label },
-            accessibleLabel = "Merge choice for $label",
+            itemToString = { if (!merging && it == MergeDecision.FILE_FIRST) "Source first" else it.label },
+            accessibleLabel = if (merging) "Merge choice for $label" else "Copy choice for $label",
             modifier = Modifier.width(Dimensions.settingsScopeWidth.dp),
         )
         val align = Modifier.align(Alignment.CenterVertically)
-        if (keys.size > 1) {
-            val included = keys.count { it !in choices.omitted }
+        val included = keys.count { it !in choices.omitted }
+        if (keys.size > 1 && singleCopy && (included == 1 || included == keys.size)) {
+            IntelliJDropdown(
+                selectedItem = keys.singleOrNull { it !in choices.omitted },
+                items = listOf(null) + keys,
+                onItemSelected = { selected ->
+                    val omitted = if (selected == null) emptySet() else (keys - selected).toSet()
+                    onChange(choices.copy(omitted = omitted))
+                },
+                itemToString = { it?.toDisplayString(DefaultKeymap.isMac) ?: "All shortcuts" },
+                accessibleLabel = "Shortcuts to copy",
+                enabled = decision != MergeDecision.SKIP,
+            )
+        } else if (keys.size > 1) {
             for (key in keys) {
                 val text = key.toDisplayString(DefaultKeymap.isMac)
                 val checked = key !in choices.omitted
@@ -77,7 +91,8 @@ internal fun MergeActionOptions(
             }
         } else {
             val binding = keys.firstOrNull()?.toDisplayString(DefaultKeymap.isMac) ?: "Unassigned"
-            Text("From file · $binding", align, color = colors.textSecondary, fontSize = 12.sp)
+            val origin = if (merging) "From file" else "From source"
+            Text("$origin · $binding", align, color = colors.textSecondary, fontSize = 12.sp)
         }
     }
     HorizontalDivider(thickness = Dimensions.dividerThickness.dp, color = colors.border)

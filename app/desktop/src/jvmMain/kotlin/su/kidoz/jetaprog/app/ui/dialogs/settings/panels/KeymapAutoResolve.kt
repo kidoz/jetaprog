@@ -4,11 +4,12 @@ import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
 import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
 
 internal enum class MergePreference(
-    val label: String,
+    val mergeLabel: String,
+    val copyLabel: String,
 ) {
-    MANUAL("Manual"),
-    EXISTING("Prefer existing"),
-    IMPORTED("Prefer imported"),
+    MANUAL("Manual", "Manual"),
+    EXISTING("Prefer existing", "Prefer destination"),
+    IMPORTED("Prefer imported", "Prefer source"),
 }
 
 /** Derive a preview from the original selection, keeping explicit skips and unchecked alternatives. */

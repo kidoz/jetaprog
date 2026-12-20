@@ -68,17 +68,28 @@ removes the entire selection, as does changing or swapping presets. Choose
 **Copy left** or **Copy right** to preview all selected actions, including
 hidden ones and their alternative shortcuts.
 
-1. Review the current and proposed shortcuts, including other actions that
-   would lose or regain a shortcut. By default, copying replaces each list,
-   so an unassigned source clears the corresponding destination shortcuts.
-2. Select **Keep existing shortcuts** to append new alternatives, keep each
-   destination's primary shortcut and skip unassignments. If keeping both sets
-   creates a conflict, clear the checkbox or change the selection.
-3. Choose **Copy shortcuts** to confirm, **Reassign and copy** to move
-   conflicting shortcuts, or **Unassign** to clear all selected actions.
-   **Esc** or **Cancel** returns to the selection without making changes.
-4. **Undo keymap change** reverses the entire batch in one step, including
-   reassignments and any new preset. Choose **Apply** or **OK** to save.
+In **Auto-resolve**, choose how to handle conflicts and check **After copy**.
+
+| Preference | Result |
+| --- | --- |
+| **Manual** (default) | Replace each destination list with the selected source shortcuts. An unassigned source clears the destination. Check **Keep existing shortcuts** to append alternatives and skip removals instead. |
+| **Prefer destination** | Keep existing shortcuts, append compatible alternatives and skip removals. For example, if **F4** is already bound, JetaProg omits **F4, X** and can still add a free **F7**. |
+| **Prefer source** | Put source shortcuts first, reassign conflicts and retain compatible destination alternatives. An unassigned source clears the destination. |
+
+You can adjust individual rows with **Replace**, **Keep both**, **Source first**
+or **Skip**. In a batch, uncheck any alternatives you want to leave out.
+Both automatic preferences respect explicitly skipped rows and excluded
+shortcuts. Switching back to **Manual** restores your earlier choices. Editing
+a row in an automatic preview switches to **Manual** with that proposal as
+the starting point. **Reset choices** restores the original selection.
+
+Review other actions that would lose or regain a shortcut. Resolve any rows
+marked **Conflict** before confirming. Choose **Copy shortcuts** to confirm,
+**Reassign and copy** to move conflicting shortcuts, or **Unassign** to clear
+shortcuts. **Esc** or **Cancel** returns to the selection without making changes.
+**Undo keymap change** reverses the entire batch in one step, including
+reassignments and any new preset. **Redo keymap change** restores it.
+Choose **Apply** or **OK** to save.
 
 A local named destination is updated in place. For a built-in or inherited
 destination, the preview shows the name of the single local preset created
