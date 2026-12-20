@@ -456,6 +456,13 @@ public sealed interface SettingsIntent : Intent {
         val name: String,
     ) : SettingsIntent
 
+    /** Apply one reviewed copy to a local preset. A null original creates a new, inactive preset. */
+    public data class CopyKeymapShortcuts(
+        val destination: String,
+        val original: KeymapProfile?,
+        val updated: KeymapProfile,
+    ) : SettingsIntent
+
     /** Replace an action's primary shortcut and any alternatives at the selected scope. */
     public data class SetShortcut(
         val action: String,

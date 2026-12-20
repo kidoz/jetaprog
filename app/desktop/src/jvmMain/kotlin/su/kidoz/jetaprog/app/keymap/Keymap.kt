@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
 
@@ -627,7 +628,7 @@ internal data class ShortcutConflict(
 internal class ResolvedKeymap(
     val preset: KeymapPreset,
     val custom: Map<String, List<KeyboardShortcut>>,
-    private val mac: Boolean,
+    val mac: Boolean,
 ) {
     private val owners = linkedMapOf<KeyboardShortcut, String>()
     private val prefixes = mutableSetOf<KeyboardShortcut>()
@@ -707,10 +708,12 @@ internal class ResolvedKeymap(
 internal fun KeyEvent.stroke(): KeyboardShortcut =
     KeyboardShortcut(key, isCtrlPressed, isShiftPressed, isAltPressed, isMetaPressed)
 
-internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap {
-    val profile = snapshot()
+internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap =
+    snapshot().resolveBindings(mac)
+
+internal fun KeymapProfile.resolveBindings(mac: Boolean = DefaultKeymap.isMac): ResolvedKeymap {
     val custom =
-        profile.shortcuts
+        shortcuts
             .mapNotNull { (action, specs) ->
                 val keys =
                     specs
@@ -719,7 +722,7 @@ internal fun KeymapSettings.resolveBindings(mac: Boolean = DefaultKeymap.isMac):
                         .distinct()
                 if (keys.isEmpty() && specs.isNotEmpty()) null else action to keys
             }.toMap()
-    return ResolvedKeymap(profile.base, custom, mac)
+    return ResolvedKeymap(base, custom, mac)
 }
 
 /** The live keymap shared by project windows. Only applied settings reach this manager. */

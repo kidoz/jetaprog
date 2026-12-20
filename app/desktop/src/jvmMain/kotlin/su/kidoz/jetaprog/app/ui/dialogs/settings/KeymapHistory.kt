@@ -23,6 +23,19 @@ internal fun SettingsState.editKeymap(next: KeymapSettings): SettingsState {
     return withKeymap(next, KeymapHistory(undo = (keymapHistory.undo + current).takeLast(HISTORY_LIMIT)))
 }
 
+/** Apply the reviewed destination only if it still matches the preview, without switching presets. */
+internal fun SettingsState.copyKeymapShortcuts(edit: SettingsIntent.CopyKeymapShortcuts): SettingsState {
+    val current = effectiveSettings.keymap
+    if (current.profiles[edit.destination] != edit.original) return this
+    val updated =
+        if (edit.original == null) {
+            current.addProfile(edit.destination, edit.updated).copy(activeProfile = current.activeProfile)
+        } else {
+            current.copy(profiles = current.profiles + (edit.destination to edit.updated))
+        }
+    return editKeymap(updated)
+}
+
 internal fun SettingsState.undoKeymap(): SettingsState {
     val previous = keymapHistory.undo.lastOrNull() ?: return this
     return withKeymap(

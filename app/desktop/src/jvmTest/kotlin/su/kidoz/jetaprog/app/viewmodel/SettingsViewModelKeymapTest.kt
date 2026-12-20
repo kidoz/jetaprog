@@ -380,6 +380,32 @@ class SettingsViewModelKeymapTest {
         }
 
     @Test
+    fun comparisonEditsStayPendingAndRejectOutdatedPreviews() =
+        runTest {
+            val profile = KeymapProfile(KeymapPreset.CLASSIC)
+            val changed = profile.copy(shortcuts = mapOf(EditorActions.FIND to emptyList()))
+            val original =
+                AllSettings.DEFAULT.keymap
+                    .addProfile("Desk", profile)
+                    .addProfile("Work", profile)
+            val viewModel = viewModelWith()
+            viewModel.dispatch(SettingsIntent.LoadSettings(AllSettings(keymap = original)))
+            viewModel.dispatch(SettingsIntent.CopyKeymapShortcuts("Desk", profile, changed))
+            viewModel.dispatch(SettingsIntent.CopyKeymapShortcuts("Desk", profile, profile))
+            viewModel.dispatch(SettingsIntent.CopyKeymapShortcuts("Desk", null, profile))
+            val edited = original.copy(profiles = original.profiles + ("Desk" to changed))
+            assertEquals(edited, viewModel.state.value.effectiveSettings.keymap)
+            assertEquals(original, viewModel.state.value.keymap)
+            viewModel.dispatch(SettingsIntent.UndoKeymap)
+            assertFalse(viewModel.state.value.hasUnsavedChanges)
+            viewModel.dispatch(SettingsIntent.RedoKeymap)
+            assertEquals(edited, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispatch(SettingsIntent.Cancel)
+            assertEquals(original, viewModel.state.value.effectiveSettings.keymap)
+            viewModel.dispose()
+        }
+
+    @Test
     fun onlyTheLastHundredChangesCanBeUndone() =
         runTest {
             val viewModel = viewModelWith()

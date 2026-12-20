@@ -75,7 +75,7 @@ private data class Draft(
     val notices: List<String> = emptyList(),
 )
 
-private fun Set<String>.availableName(original: String): String =
+internal fun Set<String>.availableName(original: String): String =
     generateSequence(1) { it + 1 }
         .map { if (it == 1) original else "$original $it" }
         .first { candidate -> none { it.equals(candidate, ignoreCase = true) } }

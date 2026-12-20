@@ -54,7 +54,37 @@ the first one appears in menus.
 - Search by action name or shortcut in either column. **Unassigned** finds
   actions with no active shortcut on at least one side.
 - Choose **Back to Keymap** or press **Esc** to return to your original filter.
-  Comparing presets leaves pending changes and undo history intact.
+  Browsing and swapping presets leave your pending changes intact.
+
+### Copy shortcuts between presets
+
+For one action, click the arrow pointing **toward the destination**. If the
+source has alternatives, choose one shortcut or **All shortcuts** in the preview.
+
+For several actions, check the rows you want or use the header checkbox to
+select all differences matching the current filter. Changing the filter keeps
+your selection. The count shows how many selected actions are hidden. **Clear**
+removes the entire selection, as does changing or swapping presets. Choose
+**Copy left** or **Copy right** to preview all selected actions, including
+hidden ones and their alternative shortcuts.
+
+1. Review the current and proposed shortcuts, including other actions that
+   would lose or regain a shortcut. By default, copying replaces each list,
+   so an unassigned source clears the corresponding destination shortcuts.
+2. Select **Keep existing shortcuts** to append new alternatives, keep each
+   destination's primary shortcut and skip unassignments. If keeping both sets
+   creates a conflict, clear the checkbox or change the selection.
+3. Choose **Copy shortcuts** to confirm, **Reassign and copy** to move
+   conflicting shortcuts, or **Unassign** to clear all selected actions.
+   **Esc** or **Cancel** returns to the selection without making changes.
+4. **Undo keymap change** reverses the entire batch in one step, including
+   reassignments and any new preset. Choose **Apply** or **OK** to save.
+
+A local named destination is updated in place. For a built-in or inherited
+destination, the preview shows the name of the single local preset created
+for the batch. This keeps shared overrides and the parent preset intact.
+The new preset appears in the destination column. To activate it, return
+to **Keymap** and select it from the preset list.
 
 ## Reset all shortcuts
 

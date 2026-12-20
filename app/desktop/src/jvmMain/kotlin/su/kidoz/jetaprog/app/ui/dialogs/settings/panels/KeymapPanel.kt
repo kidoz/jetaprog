@@ -129,7 +129,7 @@ public fun KeymapPanel(
     }
     val colors = LocalIntelliJColors.current
     val overrides = settings.localOverrideActions
-    var view by remember(settings, parent, scope) { mutableStateOf(KeymapView.EDIT) }
+    var view by remember(parent, scope) { mutableStateOf(KeymapView.EDIT) }
 
     val historyFocus = remember { FocusRequester() }
     var controlsAvailable by remember { mutableStateOf(true) }
@@ -175,7 +175,7 @@ public fun KeymapPanel(
                 .padding(Spacing.sm.dp)
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || event.key != Key.Z || capturing ||
-                        filtering || view != KeymapView.EDIT || !controlsAvailable
+                        filtering || view == KeymapView.RESET || !controlsAvailable
                     ) {
                         return@onKeyEvent false
                     }
@@ -191,7 +191,15 @@ public fun KeymapPanel(
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
         if (view == KeymapView.COMPARE) {
-            KeymapComparison(settings, parent, onBack = { showView(KeymapView.EDIT) })
+            KeymapComparison(
+                settings = settings,
+                parent = parent,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onIntent = ::editKeymap,
+                onBack = { showView(KeymapView.EDIT) },
+                onHistoryBlocked = { filtering = it },
+            )
             return@Column
         }
         if (view == KeymapView.RESET) {

@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.ui.dialogs.settings.KeymapHistory
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsEffect
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsState
+import su.kidoz.jetaprog.app.ui.dialogs.settings.copyKeymapShortcuts
 import su.kidoz.jetaprog.app.ui.dialogs.settings.editKeymap
 import su.kidoz.jetaprog.app.ui.dialogs.settings.redoKeymap
 import su.kidoz.jetaprog.app.ui.dialogs.settings.undoKeymap
@@ -397,6 +398,10 @@ public class SettingsViewModel(
 
             is SettingsIntent.RemoveKeymapProfile -> {
                 updateKeymap { removeProfile(intent.name) }
+            }
+
+            is SettingsIntent.CopyKeymapShortcuts -> {
+                updateState { copyKeymapShortcuts(intent) }
             }
 
             is SettingsIntent.SetShortcut -> {
