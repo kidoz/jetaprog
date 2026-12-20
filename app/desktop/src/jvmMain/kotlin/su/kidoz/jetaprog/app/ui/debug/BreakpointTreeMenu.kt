@@ -88,19 +88,7 @@ private fun TriggerMenu(
                 val label = if (target == null) "Immediately" else labels.getValue(target.id)
                 IdeContextMenuItem(label, {
                     if (index != selected) {
-                        dispatch(
-                            DebugIntent.SetBreakpointProperties(
-                                file = bp.file,
-                                line = bp.line,
-                                enabled = bp.enabled,
-                                temporary = bp.temporary,
-                                condition = bp.condition,
-                                hitCount = bp.hitCount,
-                                create = false,
-                                group = bp.group,
-                                triggerId = target?.id,
-                            ),
-                        )
+                        dispatch(bp.withTrigger(target))
                     }
                 })
             },
@@ -109,3 +97,17 @@ private fun TriggerMenu(
         onDismiss = dismiss,
     )
 }
+
+/** Both the picker and a drop change only the link, keeping the marker's other properties intact. */
+internal fun BreakpointView.withTrigger(target: BreakpointView?): DebugIntent.SetBreakpointProperties =
+    DebugIntent.SetBreakpointProperties(
+        file = file,
+        line = line,
+        enabled = enabled,
+        temporary = temporary,
+        condition = condition,
+        hitCount = hitCount,
+        create = false,
+        group = group,
+        triggerId = target?.id,
+    )

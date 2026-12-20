@@ -187,11 +187,12 @@ internal fun breakpointTree(
 internal fun LazyListScope.dependencyRows(
     rows: List<DependencyRow>,
     state: DebugUiState,
+    drag: BreakpointDrag,
     dispatch: (DebugIntent) -> Unit,
     open: ((SourceLocation) -> Unit)?,
     toggle: (String) -> Unit,
 ) {
-    items(rows, key = { it.key }) { row ->
+    items(rows, key = { if (it is DependencyRow.Node) DebugDragKey(it.key) else it.key }) { row ->
         when (row) {
             is DependencyRow.Heading -> {
                 val colors = LocalIntelliJColors.current
@@ -205,7 +206,7 @@ internal fun LazyListScope.dependencyRows(
 
             is DependencyRow.Node -> {
                 val mark = row.bp.mark(state.status != DebugStatus.TERMINATED, state.breakpointsMuted)
-                DependencyNode(row, mark, state.breakpoints, dispatch, open, toggle)
+                DependencyNode(row, mark, state.breakpoints, drag, dispatch, open, toggle)
             }
         }
     }
@@ -217,6 +218,7 @@ private fun DependencyNode(
     node: DependencyRow.Node,
     mark: BreakpointMark,
     markers: List<BreakpointView>,
+    drag: BreakpointDrag,
     dispatch: (DebugIntent) -> Unit,
     open: ((SourceLocation) -> Unit)?,
     toggle: (String) -> Unit,
@@ -230,12 +232,32 @@ private fun DependencyNode(
     var menu by remember(bp.id, bp.temporaryId, bp.logMessage != null) { mutableStateOf<TreeMenu?>(null) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val status = if (mark == BreakpointMark.VERIFIED && bp.activated) "Active" else mark.label
+    val source = drag.source
+    val dragging = source?.id == bp.id
+    val target = !dragging && drag.target == bp.id
+    val allowed = target && drag.canLink(bp.id)
+    val status =
+        when {
+            allowed -> "Set trigger"
+            target && bp.triggerKey != null && bp.triggerKey == source?.dependsOn -> "Current trigger"
+            target -> "Not allowed"
+            mark == BreakpointMark.VERIFIED && bp.activated -> "Active"
+            else -> mark.label
+        }
     val tint =
-        when (mark) {
-            BreakpointMark.VERIFIED -> colors.success
-            BreakpointMark.UNVERIFIED -> colors.warning
+        when {
+            allowed -> colors.textLink
+            target -> colors.warning
+            mark == BreakpointMark.VERIFIED -> colors.success
+            mark == BreakpointMark.UNVERIFIED -> colors.warning
             else -> colors.textSecondary
+        }
+    val background =
+        when {
+            allowed -> colors.treeSelectionBackground
+            dragging -> colors.treeSelectionInactive
+            hovered || target -> colors.treeHoverBackground
+            else -> Color.Transparent
         }
     // Cap visual indentation to keep deep chains readable in a narrow tool window.
     val depth = node.depth.coerceAtMost(5)
@@ -243,11 +265,16 @@ private fun DependencyNode(
         Modifier
             .fillMaxWidth()
             .height(Dimensions.treeNodeHeight.dp)
-            .background(if (hovered) colors.treeHoverBackground else Color.Transparent)
+            .background(background)
             .hoverable(interaction)
             .drawBehind {
+                if (target) {
+                    val width = Dimensions.activeRule.dp.toPx()
+                    val accent = if (allowed) colors.treeSelectionAccent else colors.warning
+                    drawLine(accent, Offset(width / 2, 0f), Offset(width / 2, size.height), width)
+                }
                 repeat(depth) { level ->
-                    val x = Dimensions.compactActionSize.dp.toPx() / 2 + level * Spacing.lg.dp.toPx()
+                    val x = Dimensions.compactActionSize.dp.toPx() * 1.5f + level * Spacing.lg.dp.toPx()
                     drawLine(
                         colors.treeIndentGuide,
                         Offset(x, 0f),
@@ -255,7 +282,7 @@ private fun DependencyNode(
                         Dimensions.dividerThickness.dp.toPx(),
                     )
                 }
-            }.padding(start = (Spacing.lg * depth).dp, end = Spacing.sm.dp)
+            }.padding(end = Spacing.sm.dp)
             .contextMenuOpenDetector(bp.id) { position ->
                 focus.requestFocus()
                 anchor = position.round()
@@ -274,6 +301,12 @@ private fun DependencyNode(
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (bp.logMessage == null) {
+            DebugDragHandle("Drag ${node.label} to change trigger")
+        } else {
+            Spacer(Modifier.width(Dimensions.compactActionSize.dp))
+        }
+        Spacer(Modifier.width((Spacing.lg * depth).dp))
         if (expanded == null) {
             Spacer(Modifier.width(Dimensions.compactActionSize.dp))
         } else {
@@ -284,7 +317,7 @@ private fun DependencyNode(
             )
         }
         val hint = bp.id + " · " + bp.description(mark, markers)
-        ToolWindowTooltip(hint, beside = true, enabled = menu == null) {
+        ToolWindowTooltip(hint, beside = true, enabled = menu == null && source == null) {
             Row(
                 Modifier
                     .fillMaxWidth()

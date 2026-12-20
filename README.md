@@ -101,6 +101,14 @@ Click a chevron to toggle a branch. With the branch focused, press **Left**
 to collapse it or **Right** to expand it. Each view keeps its own expanded
 branches while you switch between them.
 
+Drag a breakpoint by its left handle onto the breakpoint that should
+activate it. Release when the target says **Set trigger**. The entire
+branch moves with its conditions, hit counts, and groups intact. Hold
+near the top or bottom of the list to scroll. To remove an existing
+link, drag the dependent breakpoint onto **Drop here to clear trigger**
+in the panel header. Press **Escape** or release outside a valid target
+to cancel.
+
 Right-click a tree row or focus it and press **Shift+Enter** or the
 **Menu** key. Choose **Breakpoint Properties…** to edit the marker, or
 **Edit Logpoint…** to change a log message. **Enable Breakpoint** and

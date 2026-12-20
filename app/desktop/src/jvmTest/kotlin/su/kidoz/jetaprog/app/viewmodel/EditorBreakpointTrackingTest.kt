@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.debug.DebugPrefsStore
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
+import su.kidoz.jetaprog.app.ui.debug.withTrigger
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -147,6 +148,29 @@ class EditorBreakpointTrackingTest {
                     .first()
                     .dependsOn,
             )
+        }
+
+    @Test
+    fun reparentingABranchRetainsItsChildrenAndPersistsOnlyTheNewLink() =
+        withEditor { _, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 1, true, false, null, null, true)
+            val root = debug.perform(add).breakpoints.single()
+            val middle =
+                add.copy(file = "Pay.cs", triggerId = root.id, group = "Cart", condition = "n > 1", hitCount = 3)
+            val parent = debug.perform(middle).breakpoints.last()
+            debug.perform(add.copy(line = 2, triggerId = parent.id))
+            val before = debug.perform(add.copy(line = 3)).breakpoints
+            val branch = before[1]
+            val leaf = before[2]
+            assertEquals(before, debug.perform(branch.withTrigger(leaf)).breakpoints)
+            val moved = debug.perform(branch.withTrigger(before.last())).breakpoints
+            val key = assertNotNull(moved.last().triggerKey)
+            assertEquals(branch.copy(dependsOn = key), moved[1])
+            assertEquals(moved[1], leaf.trigger(moved))
+            assertEquals(moved, DebugPrefsStore(JvmFileSystem(), source.parent).load().breakpoints)
+            val cleared = debug.perform(moved[1].withTrigger(null)).breakpoints
+            assertEquals(branch.copy(dependsOn = null), cleared[1])
+            assertEquals(cleared[1], leaf.trigger(cleared))
         }
 
     @Test

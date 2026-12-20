@@ -43,7 +43,7 @@ private data class RowDrag(
     val position: Offset,
 )
 
-private fun LazyListLayoutInfo.dragKeyAt(
+internal fun LazyListLayoutInfo.dragKeyAt(
     y: Float,
     allowTrailingSpace: Boolean = false,
 ): DebugDragKey? {
@@ -81,35 +81,7 @@ internal fun Modifier.debugListDrag(
     val showSource by rememberUpdatedState(onDragSource)
     val grip = Dimensions.compactActionSize.dp
     var drag by remember(ids, editingId) { mutableStateOf<RowDrag?>(null) }
-    LaunchedEffect(drag, lastDropIndex) {
-        val y = drag?.position?.y ?: return@LaunchedEffect
-        val height = list.layoutInfo.viewportSize.height
-        val edge =
-            list.layoutInfo.visibleItemsInfo
-                .firstOrNull()
-                ?.size
-                ?.coerceAtMost(height / 3) ?: return@LaunchedEffect
-        val speed =
-            when {
-                y < edge -> -edge / 4f
-                y > height - edge -> edge / 4f
-                else -> return@LaunchedEffect
-            }
-        while (true) {
-            // Stop at the last movable row when fixed items follow the pins.
-            val layout = list.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull() ?: break
-            if (speed > 0 && lastDropIndex != null && last.index > lastDropIndex) break
-            val step =
-                if (speed > 0 && last.index == lastDropIndex) {
-                    minOf(speed, (last.offset + last.size - height).coerceAtLeast(0).toFloat())
-                } else {
-                    speed
-                }
-            if (step == 0f || list.scrollBy(step) == 0f) break
-            delay(16)
-        }
-    }
+    DebugDragScroll(list, drag?.position?.y, lastDropIndex)
     // Own the gesture on the viewport so the source can scroll out of the lazy list.
     return this
         .pointerInput(ids, editingId) {
@@ -176,4 +148,42 @@ internal fun Modifier.debugListDrag(
             val y = if (below) boundary.offset + boundary.size - rule else boundary.offset.toFloat()
             drawRect(colors.accent, Offset(0f, y), Size(size.width, rule))
         }
+}
+
+/** Scroll while the pointer stays at an edge, even after the dragged item leaves the viewport. */
+@Composable
+internal fun DebugDragScroll(
+    list: LazyListState,
+    y: Float?,
+    lastDropIndex: Int? = null,
+) {
+    LaunchedEffect(y, lastDropIndex) {
+        if (y == null) return@LaunchedEffect
+        val height = list.layoutInfo.viewportSize.height
+        val edge =
+            list.layoutInfo.visibleItemsInfo
+                .firstOrNull()
+                ?.size
+                ?.coerceAtMost(height / 3) ?: return@LaunchedEffect
+        val speed =
+            when {
+                y < edge -> -edge / 4f
+                y > height - edge -> edge / 4f
+                else -> return@LaunchedEffect
+            }
+        while (true) {
+            // Stop at the last movable row when fixed items follow the pins.
+            val layout = list.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull() ?: break
+            if (speed > 0 && lastDropIndex != null && last.index > lastDropIndex) break
+            val step =
+                if (speed > 0 && last.index == lastDropIndex) {
+                    minOf(speed, (last.offset + last.size - height).coerceAtLeast(0).toFloat())
+                } else {
+                    speed
+                }
+            if (step == 0f || list.scrollBy(step) == 0f) break
+            delay(16)
+        }
+    }
 }

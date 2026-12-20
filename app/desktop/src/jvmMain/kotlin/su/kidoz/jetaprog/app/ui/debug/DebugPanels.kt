@@ -89,6 +89,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -430,12 +432,24 @@ private fun BreakpointsSection(
     var collapsedTriggers by remember { mutableStateOf(emptySet<String>()) }
     val groupScroll = rememberLazyListState()
     val treeScroll = rememberLazyListState()
+    val drag = remember(treeScroll) { BreakpointDrag(treeScroll) }
     Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
+        val headerColor = if (drag.clearing) LocalIntelliJColors.current.treeSelectionBackground else Color.Transparent
         Row(
-            modifier = Modifier.fillMaxWidth().height(30.dp).padding(horizontal = Spacing.md.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Dimensions.panelHeaderHeight.dp)
+                    .onGloballyPositioned { drag.header = it.boundsInWindow() }
+                    .background(headerColor)
+                    .padding(horizontal = Spacing.md.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (drag.source != null) {
+                drag.Header()
+                return@Row
+            }
             Text("Breakpoints", color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 BreakpointViewPicker(view) { view = it }
@@ -475,8 +489,17 @@ private fun BreakpointsSection(
                 }
             val groups = remember(state.breakpoints) { state.breakpoints.groupBy { it.group } }
             val live = state.status != DebugStatus.TERMINATED
+            val gesture =
+                if (tree == null) {
+                    Modifier
+                } else {
+                    drag.gesture(state.breakpoints) { source, target ->
+                        target?.triggerKey?.let { collapsedTriggers = collapsedTriggers - it }
+                        dispatch(source.withTrigger(target))
+                    }
+                }
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(gesture),
                 state = if (tree == null) groupScroll else treeScroll,
             ) {
                 items(state.dotNetExceptions.toList()) { filter ->
@@ -487,7 +510,7 @@ private fun BreakpointsSection(
                     )
                 }
                 if (tree != null) {
-                    dependencyRows(tree, state, dispatch, onOpenLocation) { key ->
+                    dependencyRows(tree, state, drag, dispatch, onOpenLocation) { key ->
                         collapsedTriggers = collapsedTriggers.toggle(key)
                     }
                 } else {
