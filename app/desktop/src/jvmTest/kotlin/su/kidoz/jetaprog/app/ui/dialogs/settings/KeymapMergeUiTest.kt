@@ -216,6 +216,69 @@ class KeymapMergeUiTest {
         }
 
     @Test
+    fun compareAutomaticPreferencesAndRefineTheProposalBeforeOneUndoableMerge() =
+        runComposeUiTest {
+            val path = Files.createTempFile("auto-resolve", ".json")
+            try {
+                val target = base.withShortcuts(file, listOf(prefix.toSpec(), other.toSpec()))
+                val original = base.addProfile("Desk", target.snapshot())
+                state = SettingsState(keymap = original)
+                val extra = KeyboardShortcut(Key.F7)
+                val imported = listOf(chord.toSpec(), extra.toSpec())
+                val incoming = base.withShortcuts(find, imported).unassign(EditorActions.REPLACE)
+                KeymapFile("Travel", incoming.snapshot()).write(path, replace = true)
+                setContent { Controls(path, narrow = true) }
+                onNodeWithText("Import…").performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithText("Merge into preset…").fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText("Merge into preset…").performClick()
+                onNodeWithContentDescription("Select all filtered differences").performClick()
+                onNodeWithText("Review merge…").performClick()
+                val manual = onNodeWithContentDescription("Auto-resolve, Manual, collapsed")
+                val current = target.resolveBindings().shortcutList(find)
+                manual.performClick()
+                onNodeWithText("Prefer existing").performClick()
+                onNodeWithText("1 changed · 1 skipped").assertIsDisplayed()
+                onNodeWithText("$current / F7").assertIsDisplayed()
+                onNodeWithText("Go to File").assertDoesNotExist()
+                onRoot().saveUiArtifacts("keymap-auto-existing")
+                onNodeWithText("Prefer existing").performClick()
+                onNodeWithText("Prefer imported").performClick()
+                onNodeWithText("2 changed · 0 skipped").assertIsDisplayed()
+                onNodeWithText("F4, X / F7 / $current").assertIsDisplayed()
+                onNodeWithText("Go to File").assertIsDisplayed()
+                onNodeWithText("F6").assertIsDisplayed()
+                onRoot().saveUiArtifacts("keymap-auto-imported")
+                onNodeWithText("Prefer imported").performClick()
+                onNodeWithText("Manual").performClick()
+                onNodeWithText("F4, X / F7").assertIsDisplayed()
+                manual.performClick()
+                onNodeWithText("Prefer imported").performClick()
+                onNodeWithContentDescription("Include F7 for Find").performClick()
+                manual.assertIsDisplayed()
+                onNodeWithText("F4, X / $current").assertIsDisplayed()
+                runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
+                onNodeWithText("Reassign and merge").performClick()
+                val retained = target.resolveBindings().keys(find).map { it.toSpec() }
+                val expected =
+                    original
+                        .withShortcuts(find, listOf(chord.toSpec()) + retained)
+                        .withShortcuts(file, listOf(other.toSpec()))
+                        .unassign(EditorActions.REPLACE)
+                runOnIdle { assertEquals(expected, state.effectiveSettings.keymap) }
+                val undo = onNodeWithContentDescription("Undo keymap change")
+                undo.performClick()
+                undo.assertIsNotEnabled()
+                runOnIdle { assertEquals(original, state.effectiveSettings.keymap) }
+                onNodeWithContentDescription("Redo keymap change").performClick()
+                runOnIdle { assertEquals(expected, state.effectiveSettings.keymap) }
+            } finally {
+                Files.deleteIfExists(path)
+            }
+        }
+
+    @Test
     fun xmlImportReportsSkippedActionsAndProtectsInheritedPreset() =
         runComposeUiTest {
             val path = Files.createTempFile("merge", ".xml")

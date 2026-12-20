@@ -239,8 +239,9 @@ omitted JetaProg-only overrides.
    stay checked across searches. Matching bindings are disabled. The list
    includes only entries saved in the file, regardless of its base layout.
 4. Choose **Review merge…** to see all changes, including other actions that
-   would lose or regain shortcuts. Use the menu under each selected action
-   to [choose how to merge its shortcuts](#choose-how-to-merge-each-action).
+   would lose or regain shortcuts. Use **Auto-resolve** to [preview a conflict
+   preference](#resolve-merge-conflicts-automatically) or [choose how to merge
+   each action](#choose-how-to-merge-each-action).
 5. Choose **Merge shortcuts**, **Reassign and merge** or **Unassign** to confirm.
    **Cancel** returns to the selection. **Back to Import** returns to the full
    import form without rereading the file.
@@ -249,12 +250,32 @@ The active preset stays selected. Choose the destination in the preset list
 to activate it. **Undo keymap change** reverses the entire merge before you
 save with **Apply** or **OK**.
 
+#### Resolve merge conflicts automatically
+
+**Auto-resolve** starts at **Manual** for each review. Switch between the two
+preferences to compare the proposed bindings in **After merge**.
+
+- **Prefer existing** keeps the current shortcuts and appends compatible
+  alternatives. It leaves out incoming shortcuts that conflict with an existing
+  binding and skips removals. For example, if **F4** already opens a file, an
+  incoming **F4, X** shortcut is omitted while a free **F7** is added.
+- **Prefer imported** puts file shortcuts first, reassigns conflicting bindings
+  and retains compatible existing alternatives. An explicit **Unassigned**
+  entry clears the destination's shortcuts. Review any affected actions outside
+  your selection before confirming.
+
+Both preferences respect actions you explicitly skipped and shortcuts you
+unchecked. Switching back to **Manual** restores your previous choices. Editing
+a row in an automatic preview switches to **Manual** with that proposal as
+the starting point. **Reset choices** restores the original file selection.
+
 #### Choose how to merge each action
 
 | Choice | Result |
 | --- | --- |
 | **Replace** (default) | Use the incoming shortcuts in file order. **Unassigned** clears the destination's shortcuts. |
 | **Keep both** | Keep the current primary shortcut and append new alternatives without duplicates. Available when both sides have shortcuts. |
+| **File first** | Put incoming shortcuts first, then keep compatible current alternatives. |
 | **Skip** | Ignore this file entry and protect the action's existing shortcuts. |
 
 Use **Keep existing shortcuts** to set the batch preference before adjusting

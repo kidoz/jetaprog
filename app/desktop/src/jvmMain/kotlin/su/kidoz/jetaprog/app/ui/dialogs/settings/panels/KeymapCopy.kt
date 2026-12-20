@@ -58,16 +58,20 @@ internal fun KeymapCopy(
     val alternatives = sourceKeys[single].orEmpty()
     var selected by remember { mutableStateOf<KeyboardShortcut?>(null) }
     var keep by remember { mutableStateOf(false) }
-    var choices by remember { mutableStateOf(MergeChoices()) }
+    var manual by remember { mutableStateOf(MergeChoices()) }
+    var preference by remember { mutableStateOf(MergePreference.MANUAL) }
+    val choices =
+        remember(before, sourceKeys, manual, preference) {
+            manual.autoResolve(before, sourceKeys, preference)
+        }
+    val automatic = preference != MergePreference.MANUAL
     val incoming =
         remember(sourceKeys, selected, choices.omitted) {
             val shortcut = selected
             if (single != null && shortcut != null) {
                 mapOf(single to listOf(shortcut))
-            } else if (choices.omitted.isEmpty()) {
-                sourceKeys
             } else {
-                sourceKeys.mapValues { (_, keys) -> keys.filterNot { it in choices.omitted } }
+                choices.included(sourceKeys)
             }
         }
     val plan =
@@ -116,19 +120,41 @@ internal fun KeymapCopy(
             )
         }
         val canKeep = sourceKeys.keys.any { before.keys(it).isNotEmpty() } && sourceKeys.values.any { it.isNotEmpty() }
-        val canReset = merging && (choices != MergeChoices() || keep)
+        if (merging) {
+            Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-resolve", color = colors.textPrimary, fontSize = 12.sp)
+                IntelliJDropdown(
+                    selectedItem = preference,
+                    items = MergePreference.entries,
+                    onItemSelected = { preference = it },
+                    itemToString = { it.label },
+                    accessibleLabel = "Auto-resolve",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        val canReset = merging && (automatic || manual != MergeChoices() || keep)
         if (canKeep || canReset) {
             Row(horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
-                if (canKeep) {
+                if (automatic) {
+                    val skipped = plan.decisions.values.count { it == MergeDecision.SKIP }
+                    Text(
+                        "${plan.changeCount} changed · $skipped skipped",
+                        Modifier.weight(1f),
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                } else if (canKeep) {
                     IntelliJCheckbox(keep, { value ->
                         keep = value
                         val skipped = choices.decisions.filterValues { it == MergeDecision.SKIP }
-                        choices = choices.copy(decisions = skipped)
+                        manual = choices.copy(decisions = skipped)
                     }, label = "Keep existing shortcuts")
                 }
                 if (canReset) {
                     IntelliJButton("Reset choices", {
-                        choices = MergeChoices()
+                        manual = MergeChoices()
+                        preference = MergePreference.MANUAL
                         keep = false
                     })
                 }
@@ -174,7 +200,13 @@ internal fun KeymapCopy(
                         canKeep = before.keys(action).isNotEmpty(),
                         decision = plan.decisions.getValue(action),
                         choices = choices,
-                        onChange = { choices = it },
+                        onChange = {
+                            manual = it
+                            if (automatic) {
+                                preference = MergePreference.MANUAL
+                                keep = false
+                            }
+                        },
                     )
                 }
             },

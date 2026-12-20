@@ -25,7 +25,10 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 internal data class MergeChoices(
     val decisions: Map<String, MergeDecision> = emptyMap(),
     val omitted: Set<KeyboardShortcut> = emptySet(),
-)
+) {
+    fun included(source: Map<String, List<KeyboardShortcut>>): Map<String, List<KeyboardShortcut>> =
+        if (omitted.isEmpty()) source else source.mapValues { (_, keys) -> keys.filterNot { it in omitted } }
+}
 
 /** Per-action choices stay available even when omitting a shortcut removes the associated conflict. */
 @Composable
@@ -39,7 +42,8 @@ internal fun MergeActionOptions(
 ) {
     val colors = LocalIntelliJColors.current
     val label = ACTION_DISPLAY_NAMES.getValue(action)
-    val modes = MergeDecision.entries.filter { it != MergeDecision.KEEP || (canKeep && keys.isNotEmpty()) }
+    val modes =
+        if (canKeep && keys.isNotEmpty()) MergeDecision.entries else listOf(MergeDecision.REPLACE, MergeDecision.SKIP)
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp).padding(bottom = Spacing.sm.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
