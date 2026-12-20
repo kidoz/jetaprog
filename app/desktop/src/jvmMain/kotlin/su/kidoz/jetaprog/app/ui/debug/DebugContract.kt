@@ -137,7 +137,7 @@ public data class BreakpointView(
     val hitCount: Int? = null,
     /** Project-local group name. Null means this marker is ungrouped. */
     val group: String? = null,
-    /** Persistent identity assigned when first chosen as a trigger. */
+    /** Persistent identity assigned when the marker first participates in a dependency. */
     val triggerKey: String? = null,
     /** Identity of the required trigger, independent of file and line changes. */
     val dependsOn: String? = null,
@@ -165,15 +165,20 @@ public data class BreakpointView(
     // Only permanent stops with a complete chain can trigger another marker.
     internal fun triggerOptions(markers: List<BreakpointView>): List<BreakpointView> {
         val byKey = markers.filter { it.triggerKey != null }.associateBy { it.triggerKey }
-        return markers.filter { candidate ->
-            var current = candidate
-            val visited = mutableSetOf(id)
-            while (visited.add(current.id) && current.logMessage == null && !current.temporary) {
-                val key = current.dependsOn ?: return@filter true
-                current = byKey[key] ?: return@filter false
-            }
-            false
+        return markers.filter { acceptsTrigger(it, byKey) }
+    }
+
+    internal fun acceptsTrigger(
+        candidate: BreakpointView,
+        byKey: Map<String?, BreakpointView>,
+    ): Boolean {
+        var current = candidate
+        val visited = mutableSetOf(id)
+        while (visited.add(current.id) && current.logMessage == null && !current.temporary) {
+            val key = current.dependsOn ?: return true
+            current = byKey[key] ?: return false
         }
+        return false
     }
 
     /** Stable id. */
@@ -266,6 +271,8 @@ public data class DebugUiState(
     val pinnedEvaluationHistory: List<String> = emptyList(),
     /** Recent output from the current or most recently finished debug session. */
     val console: List<DebugOutput> = emptyList(),
+    /** Project-local undo and redo for trigger links, independent of editor history. */
+    val triggerHistory: TriggerHistory = TriggerHistory(),
     /** Named searches shared between breakpoint views in the current project. */
     val breakpointFilters: Map<String, BreakpointFilter> = emptyMap(),
 ) {
@@ -442,6 +449,12 @@ public sealed interface DebugIntent {
         val name: String,
         val previous: BreakpointFilter,
     ) : DebugIntent
+
+    /** Reverse the most recent applicable trigger change without reverting other properties. */
+    public data object UndoTrigger : DebugIntent
+
+    /** Reapply a reversed trigger change. */
+    public data object RedoTrigger : DebugIntent
 
     /** Save one gutter draft. An edit cannot recreate a marker removed while the popup was open. */
     public data class SetBreakpointProperties(

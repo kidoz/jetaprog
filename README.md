@@ -130,6 +130,13 @@ link, drag the dependent breakpoint onto **Drop here to clear trigger**
 in the panel header. Press **Escape** or release outside a valid target
 to cancel.
 
+Use **Undo trigger change** and **Redo trigger change** in the Breakpoints
+header to reverse or repeat a link change. With focus in the panel, use
+**Ctrl+Z** and **Ctrl+Shift+Z** (**⌘Z** and **⇧⌘Z** on macOS) or your
+configured Undo and Redo shortcuts. Only the link changes. The breakpoint,
+its other settings, and source edits stay intact. History lasts until you
+close the project.
+
 Right-click a tree row or focus it and press **Shift+Enter** or the
 **Menu** key. Choose **Breakpoint Properties…** to edit the marker, or
 **Edit Logpoint…** to change a log message. **Enable Breakpoint** and

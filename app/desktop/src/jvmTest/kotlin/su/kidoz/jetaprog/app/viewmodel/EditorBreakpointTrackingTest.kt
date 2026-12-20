@@ -176,6 +176,69 @@ class EditorBreakpointTrackingTest {
         }
 
     @Test
+    fun triggerHistoryFollowsMovedLinesWithoutRevertingOtherEdits() =
+        withEditor { editor, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 1, true, false, null, null, true)
+            val root = debug.perform(add).breakpoints.single()
+            val branch = debug.perform(add.copy(line = 2, triggerId = root.id)).breakpoints.last()
+            debug.perform(add.copy(line = 3, triggerId = branch.id))
+            val initial = debug.perform(add.copy(file = "Other.kt")).breakpoints
+            val moved = debug.perform(initial[1].withTrigger(initial.last())).breakpoints
+            val cleared = debug.perform(moved[1].withTrigger(null)).breakpoints
+            val edit = cleared[1].withTrigger(null).copy(enabled = false, group = "Review", hitCount = 5)
+            val changed = debug.perform(edit).breakpoints
+            editor.perform(EditorIntent.UpdateContent("first\na\nb\nc", coalesceUndo = false))
+            withTimeout(5_000) { debug.pending.first { it == 0 } }
+            val undone = debug.perform(DebugIntent.UndoTrigger).breakpoints
+            assertEquals(changed[1].copy(line = 3, dependsOn = moved[1].dependsOn), undone[1])
+            assertEquals(undone[1], undone[2].trigger(undone))
+            val original = debug.perform(DebugIntent.UndoTrigger).breakpoints
+            assertEquals(original.first(), original[1].trigger(original))
+            assertEquals(original, DebugPrefsStore(JvmFileSystem(), source.parent).load().breakpoints)
+            assertEquals(undone, debug.perform(DebugIntent.RedoTrigger).breakpoints)
+            val redone = debug.perform(DebugIntent.RedoTrigger).breakpoints
+            assertEquals(changed[1].copy(line = 3), redone[1])
+            assertEquals(redone, DebugPrefsStore(JvmFileSystem(), source.parent).load().breakpoints)
+            assertEquals(redone, debug.perform(DebugIntent.RedoTrigger).breakpoints)
+        }
+
+    @Test
+    fun rejectedChangesPreserveRedoAndNewLinksDiscardIt() =
+        withEditor { _, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 1, true, false, null, null, true)
+            val first = debug.perform(add).breakpoints.single()
+            debug.perform(add.copy(line = 2))
+            val markers = debug.perform(add.copy(line = 3)).breakpoints
+            val linked = debug.perform(markers[1].withTrigger(first)).breakpoints
+            val undone = debug.perform(DebugIntent.UndoTrigger)
+            assertEquals(undone, debug.perform(markers[1].withTrigger(markers[1])))
+            assertEquals(undone, debug.perform(markers[1].withTrigger(null)))
+            assertEquals(linked, debug.perform(DebugIntent.RedoTrigger).breakpoints)
+            debug.perform(DebugIntent.UndoTrigger)
+            val alternate = debug.perform(markers[1].withTrigger(markers.last()))
+            assertEquals(alternate, debug.perform(DebugIntent.RedoTrigger))
+            assertEquals(alternate.triggerHistory, debug.idleState().triggerHistory)
+        }
+
+    @Test
+    fun triggerHistorySkipsDeletedMarkersAndNeverRetargetsTheirReplacements() =
+        withEditor { _, debug, source ->
+            val add = DebugIntent.SetBreakpointProperties(source.path, 1, true, false, null, null, true)
+            val first = debug.perform(add).breakpoints.single()
+            val second = debug.perform(add.copy(line = 2, triggerId = first.id)).breakpoints.last()
+            val last = debug.perform(add.copy(line = 3, triggerId = first.id)).breakpoints.last()
+            debug.perform(DebugIntent.RemoveBreakpoint(last.id))
+            val replacement = debug.perform(add.copy(line = 3)).breakpoints.last()
+            val undone = debug.perform(DebugIntent.UndoTrigger).breakpoints
+            assertEquals(second.copy(dependsOn = null), undone[1])
+            assertEquals(replacement, undone.last())
+            debug.perform(DebugIntent.RemoveBreakpoint(first.id))
+            val changed = debug.perform(add)
+            assertEquals(changed, debug.perform(DebugIntent.RedoTrigger))
+            assertEquals(changed, debug.perform(DebugIntent.UndoTrigger))
+        }
+
+    @Test
     fun breakpointPresetsSurviveReloadWithoutEditingMarkersOrReplayingStaleActions() =
         withEditor { _, debug, source ->
             val start = debug.perform(DebugIntent.ToggleBreakpoint(source.path, 2))

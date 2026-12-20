@@ -5,6 +5,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -111,7 +114,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.CommandPopup
@@ -126,6 +131,7 @@ import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
+import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -428,6 +434,19 @@ private fun CallStack(
 private val DebugUiState.canMuteBreakpoints: Boolean
     get() = breakpointsMuted || breakpoints.isNotEmpty() || dotNetExceptions.isNotEmpty()
 
+private fun DebugUiState.triggerTooltip(
+    action: String,
+    change: TriggerChange?,
+    shortcut: String?,
+): String =
+    buildString {
+        append("$action trigger change")
+        if (change != null) {
+            breakpoints.firstOrNull { it.triggerKey == change.source }?.let { append(" for ${it.where}") }
+            if (shortcut != null) append(" ($shortcut)")
+        }
+    }
+
 @Composable
 private fun BreakpointsSection(
     state: DebugUiState,
@@ -451,11 +470,37 @@ private fun BreakpointsSection(
     val drag = remember(treeScroll) { BreakpointDrag(treeScroll) }
     val scroll = if (view == BreakpointListView.GROUPED) groupScroll else treeScroll
     LaunchedEffect(filter, scroll) { if (filter.active) scroll.scrollToItem(0) }
+    val historyFocus = remember { FocusRequester() }
+    val bindings = editorBindings()
+    val keymap = LocalKeymapManager.current
+    val undo = remember(state.breakpoints, state.triggerHistory) { state.triggerHistory.next(state.breakpoints, false) }
+    val redo = remember(state.breakpoints, state.triggerHistory) { state.triggerHistory.next(state.breakpoints, true) }
+
+    fun restore(
+        change: TriggerChange?,
+        intent: DebugIntent,
+    ): Boolean {
+        if (change == null || drag.source != null) return false
+        historyFocus.requestFocus()
+        change.to?.let { collapsedTriggers = collapsedTriggers - it }
+        dispatch(intent)
+        return true
+    }
+
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .then(if (drag.source == null) search.shortcuts() else Modifier),
+                .then(if (drag.source == null) search.shortcuts() else Modifier)
+                .onPreviewKeyEvent { event ->
+                    if (search.editing || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (keymap?.findAction(event) ?: bindings.findAction(event)) {
+                        EditorActions.UNDO -> restore(undo, DebugIntent.UndoTrigger)
+                        EditorActions.REDO -> restore(redo, DebugIntent.RedoTrigger)
+                        else -> false
+                    }
+                }.focusRequester(historyFocus)
+                .focusable(),
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
         val headerColor = if (drag.clearing) LocalIntelliJColors.current.treeSelectionBackground else Color.Transparent
@@ -478,6 +523,22 @@ private fun BreakpointsSection(
                 BreakpointViewPicker(view) { view = it }
             }
             search.Toggle()
+            if (undo != null || redo != null) {
+                ToolWindowButton(
+                    Icons.AutoMirrored.Filled.Undo,
+                    { restore(undo, DebugIntent.UndoTrigger) },
+                    "Undo trigger change",
+                    enabled = undo != null,
+                    tooltipText = state.triggerTooltip("Undo", undo, bindings.label(EditorActions.UNDO)),
+                )
+                ToolWindowButton(
+                    Icons.AutoMirrored.Filled.Redo,
+                    { restore(redo, DebugIntent.RedoTrigger) },
+                    "Redo trigger change",
+                    enabled = redo != null,
+                    tooltipText = state.triggerTooltip("Redo", redo, bindings.label(EditorActions.REDO)),
+                )
+            }
             ToolWindowButton(
                 Icons.Default.DoNotDisturbOn,
                 { dispatch(DebugIntent.SetBreakpointsMuted(!state.breakpointsMuted)) },
@@ -520,6 +581,7 @@ private fun BreakpointsSection(
                     Modifier
                 } else {
                     drag.gesture(state.breakpoints) { source, target ->
+                        historyFocus.requestFocus()
                         target?.triggerKey?.let { collapsedTriggers = collapsedTriggers - it }
                         dispatch(source.withTrigger(target))
                     }

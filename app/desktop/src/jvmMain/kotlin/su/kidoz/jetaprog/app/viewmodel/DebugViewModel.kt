@@ -33,6 +33,7 @@ import su.kidoz.jetaprog.app.ui.debug.ThreadView
 import su.kidoz.jetaprog.app.ui.debug.VarView
 import su.kidoz.jetaprog.app.ui.debug.WatchEvaluation
 import su.kidoz.jetaprog.app.ui.debug.WatchView
+import su.kidoz.jetaprog.app.ui.debug.restoreTrigger
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.dap.protocol.DapStackFrame
 import su.kidoz.jetaprog.dap.protocol.DapVariable
@@ -387,6 +388,12 @@ public class DebugViewModel internal constructor(
                     if (current.breakpointFilters[intent.name] != intent.previous) return
                     current.copy(breakpointFilters = current.breakpointFilters - intent.name)
                 }
+                persist()
+            }
+
+            DebugIntent.UndoTrigger, DebugIntent.RedoTrigger -> {
+                _state.update { it.restoreTrigger(forward = intent == DebugIntent.RedoTrigger) ?: return }
+                syncBreakpoints()
                 persist()
             }
 
@@ -1014,6 +1021,12 @@ public class DebugViewModel internal constructor(
                 hitCount = intent.hitCount,
                 temporaryId = token,
                 group = group,
+                triggerKey =
+                    if (target.dependsOn != key && target.triggerKey == null) {
+                        UUID.randomUUID().toString()
+                    } else {
+                        target.triggerKey
+                    },
                 dependsOn = key,
                 activated = key == target.dependsOn && target.activated,
             )
@@ -1028,7 +1041,10 @@ public class DebugViewModel internal constructor(
                         else -> it
                     }
                 }
-            state.copy(breakpoints = if (bp == null) markers + edit else markers)
+            state.copy(
+                breakpoints = if (bp == null) markers + edit else markers,
+                triggerHistory = state.triggerHistory.record(target.dependsOn, edit),
+            )
         }
         syncBreakpoints(if (bp == null) setOf(intent.file) else emptySet())
         persist()
@@ -1177,6 +1193,7 @@ public class DebugViewModel internal constructor(
         return DebugUiState(
             breakpoints = current.breakpoints.map { it.copy(verified = false, message = null, activated = false) },
             breakpointsMuted = current.breakpointsMuted,
+            triggerHistory = current.triggerHistory,
             breakpointFilters = current.breakpointFilters,
             dotNetExceptions = current.dotNetExceptions,
             watches = current.resetWatches(paused = false),

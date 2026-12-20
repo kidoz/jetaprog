@@ -29,6 +29,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -54,6 +55,92 @@ class BreakpointTreeUiTest {
             selectedFrameId = 1,
             breakpoints = listOf(root, child, leaf),
         )
+
+    @Test
+    fun undoAndRedoUsePanelFocusAfterADropAndRevealRestoredChildren() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val other = root.copy(file = "/src/Submit.kt", triggerKey = "d")
+            val sibling = leaf.copy(file = "/src/Inventory.kt", dependsOn = "a")
+            val panelState = mutableStateOf(state.copy(breakpoints = state.breakpoints + other + sibling))
+            val commands = mutableListOf<DebugIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    DebugSidePanel(
+                        panelState.value,
+                        { intent ->
+                            commands.add(intent)
+                            val current = panelState.value
+                            panelState.value =
+                                when (intent) {
+                                    is DebugIntent.SetBreakpointProperties -> {
+                                        assertEquals(child.withTrigger(other), intent)
+                                        val moved = child.copy(dependsOn = other.triggerKey)
+                                        current.copy(
+                                            breakpoints = current.breakpoints.map { if (it == child) moved else it },
+                                            triggerHistory = current.triggerHistory.record(child.dependsOn, moved),
+                                        )
+                                    }
+
+                                    DebugIntent.UndoTrigger -> {
+                                        checkNotNull(current.restoreTrigger(false))
+                                    }
+
+                                    DebugIntent.RedoTrigger -> {
+                                        checkNotNull(current.restoreTrigger(true))
+                                    }
+
+                                    else -> {
+                                        error("Unexpected action $intent")
+                                    }
+                                }
+                        },
+                        Modifier.size(264.dp, 420.dp).testTag("panel"),
+                        onShowBreakpoints = {},
+                    )
+                }
+            }
+            val panel = onNodeWithTag("panel")
+            val picker = onNodeWithContentDescription("Breakpoint view")
+            val undo = onNodeWithContentDescription("Undo trigger change")
+            val redo = onNodeWithContentDescription("Redo trigger change")
+            val primary = if (DefaultKeymap.isMac) Key.MetaLeft else Key.CtrlLeft
+            picker.performClick()
+            onNodeWithText("Dependencies").performClick()
+            undo.assertDoesNotExist()
+            val handle = onNodeWithContentDescription("Drag Checkout.kt:12 to change trigger")
+            val from = handle.fetchSemanticsNode().boundsInRoot.center
+            val to = onNodeWithText(other.where).fetchSemanticsNode().boundsInRoot.center
+            handle.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(center + (to - from))
+                release()
+            }
+            undo.assertIsDisplayed()
+            onNodeWithText("Tree").assertIsDisplayed()
+            redo.assertIsNotEnabled()
+            panel.performKeyInput { withKeyDown(primary) { pressKey(Key.Z) } }
+            undo.assertIsNotEnabled()
+            panel.performKeyInput { withKeyDown(primary) { withKeyDown(Key.ShiftLeft) { pressKey(Key.Z) } } }
+            redo.assertIsNotEnabled()
+            onNodeWithContentDescription("Collapse Cart.kt:8").performClick()
+            onNodeWithText("Inventory.kt:24").assertDoesNotExist()
+            undo.performClick()
+            onNodeWithText("Inventory.kt:24").assertIsDisplayed()
+            onNodeWithText("Checkout.kt:12").assertIsDisplayed()
+            panel.performMouseInput { moveTo(topLeft) }
+            panel.saveUiArtifacts("breakpoint-history-dark")
+            runOnIdle { dark.value = false }
+            panel.saveUiArtifacts("breakpoint-history-light")
+            picker.performClick()
+            onNodeWithText("Grouped").performClick()
+            redo.performClick()
+            runOnIdle {
+                assertEquals(5, commands.size)
+                assertEquals(other.triggerKey, panelState.value.breakpoints[1].dependsOn)
+            }
+        }
 
     @Test
     fun switchesViewsNavigatesAndKeepsGroupAndBranchExpansionIndependent() =

@@ -246,7 +246,8 @@ class DebugViewModelPerformTest {
                 val linked = model.perform(child).breakpoints
                 val key = checkNotNull(linked.first().triggerKey)
                 val source = UserBreakpoint("/A.kt", 2, triggerKey = key)
-                val target = UserBreakpoint("/B.kt", 2, dependsOn = key)
+                val target =
+                    UserBreakpoint("/B.kt", 2, triggerKey = checkNotNull(linked.last().triggerKey), dependsOn = key)
                 val manager = session.breakpointManager
                 coVerify(exactly = 1) { manager.replaceFileBreakpoints("/B.kt", listOf(target)) }
                 coVerify(exactly = 1) { manager.editBreakpoints(listOf(source)) }
@@ -272,7 +273,21 @@ class DebugViewModelPerformTest {
                         .last()
                         .activated,
                 )
-                coVerify { manager.editBreakpoints(listOf(source, target.copy(dependsOn = null))) }
+                val immediate = target.copy(dependsOn = null)
+                coVerify(exactly = 1) { manager.editBreakpoints(listOf(source, immediate)) }
+                val undone = model.perform(DebugIntent.UndoTrigger).breakpoints.last()
+                assertEquals(key, undone.dependsOn)
+                assertFalse(undone.activated)
+                coVerify(exactly = 1) { manager.editBreakpoints(listOf(source, target)) }
+                assertEquals(
+                    null,
+                    model
+                        .perform(DebugIntent.RedoTrigger)
+                        .breakpoints
+                        .last()
+                        .dependsOn,
+                )
+                coVerify(exactly = 2) { manager.editBreakpoints(listOf(source, immediate)) }
             } finally {
                 model.dispose()
             }
