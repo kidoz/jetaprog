@@ -1,8 +1,10 @@
 package su.kidoz.jetaprog.app.ui.dialogs
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,9 +17,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextLayoutResult
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import kotlin.test.Test
@@ -81,7 +85,9 @@ class ConfirmationDialogUiTest {
             assertEquals(text.bottom, track.bottom)
             assertTrue(track.bottom < onNodeWithText("Cancel").fetchSemanticsNode().boundsInWindow.top)
             onNodeWithText(hint).assertIsDisplayed()
-            onNodeWithContentDescription("Scroll with Page Up and Page Down").assertIsDisplayed()
+            onNodeWithContentDescription(
+                "Up and Down scroll one line. Page Up and Page Down scroll one page.",
+            ).assertIsDisplayed()
             assertEquals(0f, range().value())
             assertTrue(actions.isEmpty())
         }
@@ -181,6 +187,8 @@ class ConfirmationDialogUiTest {
             onNodeWithText(hint).assertDoesNotExist()
             onNodeWithText("Home / End").assertDoesNotExist()
             capture("short")
+            press("Cancel", Key.DirectionUp)
+            press("Cancel", Key.DirectionDown)
             press("Cancel", Key.MoveHome)
             press("Cancel", Key.MoveEnd)
             press("Cancel", Key.PageDown)
@@ -257,6 +265,114 @@ class ConfirmationDialogUiTest {
             assertTrue(actions.isEmpty())
         }
 
+    private fun ComposeUiTest.lineStep(text: String): Float {
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 1)
+        return layout.getLineTop(1) - layout.getLineTop(0)
+    }
+
+    @Test
+    fun confirmationLineDownMovesExactlyOneRowPerPress() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = true)
+            val axis = range()
+            val step = lineStep(files)
+            val cancel = onNodeWithText("Cancel")
+            press("Cancel", Key.DirectionDown)
+            capture("line-down")
+            assertEquals(step, axis.value())
+            cancel.assertIsFocused().performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.DirectionDown)
+            }
+            waitForIdle()
+            assertEquals(3 * step, axis.value())
+            capture("line-three")
+            press("Cancel", Key.DirectionUp)
+            assertEquals(2 * step, axis.value())
+            capture("line-up")
+            press("Cancel", Key.MoveHome)
+            press("Cancel", Key.DirectionUp)
+            assertEquals(0f, axis.value())
+            assertTrue(actions.isEmpty())
+            press("Cancel", Key.Enter)
+            assertEquals(listOf("cancel"), actions)
+        }
+
+    @Test
+    fun confirmationLineUpFromEndPreservesDiscardAndSaveFocus() =
+        runDesktopComposeUiTest(480, 340) {
+            open(dark = false)
+            val axis = range()
+            val step = lineStep(files)
+            press("Cancel", Key.Tab)
+            press("Review", Key.MoveEnd)
+            press("Review", Key.Tab)
+            press("Discard", Key.DirectionUp)
+            capture("line-discard")
+            assertEquals(axis.maxValue() - step, axis.value())
+            press("Discard", Key.Tab)
+            press("Save all", Key.DirectionDown)
+            assertEquals(axis.maxValue(), axis.value())
+            press("Save all", Key.DirectionDown)
+            assertEquals(axis.maxValue(), axis.value())
+            capture("line-save")
+            assertTrue(actions.isEmpty())
+            press("Save all", Key.Enter)
+            assertEquals(listOf("save"), actions)
+        }
+
+    @Test
+    fun confirmationLineScrollFollowsWrappedTextAfterPaging() =
+        runDesktopComposeUiTest(360, 340) {
+            val path = "/project/" + "services/configuration/".repeat(36) + "Editor.kt"
+            open(dark = true) { path }
+            val axis = onNodeWithText(path).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val step = lineStep(path)
+            press("Cancel", Key.Tab)
+            press("Review", Key.PageDown)
+            val paged = axis.value()
+            assertTrue(paged > step && paged + step < axis.maxValue())
+            capture("line-wrapped")
+            press("Review", Key.DirectionDown)
+            capture("line-wrap-down")
+            assertEquals(paged + step, axis.value())
+            press("Review", Key.DirectionUp)
+            assertEquals(paged, axis.value())
+            onNodeWithText("Review").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
+    @Test
+    fun confirmationLineScrollUsesTheCurrentMessageTypography() =
+        runDesktopComposeUiTest(480, 340) {
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    val type = MaterialTheme.typography
+                    val taller = type.bodyLarge.copy(lineHeight = type.titleLarge.lineHeight)
+                    MaterialTheme(typography = type.copy(bodyLarge = taller)) {
+                        ConfirmationDialog(
+                            title = title,
+                            message = files,
+                            confirmLabel = "Discard",
+                            onConfirm = { actions += "discard" },
+                            onDismiss = { actions += "cancel" },
+                        )
+                    }
+                }
+            }
+            val step = lineStep(files)
+            press("Cancel", Key.DirectionDown)
+            assertEquals(step, range().value())
+            capture("line-tall")
+            press("Cancel", Key.DirectionUp)
+            assertEquals(0f, range().value())
+            onNodeWithText("Cancel").assertIsFocused()
+            assertTrue(actions.isEmpty())
+        }
+
     @Test
     fun confirmationPagingIgnoresModifiedNavigationKeys() =
         runDesktopComposeUiTest(480, 340) {
@@ -264,8 +380,9 @@ class ConfirmationDialogUiTest {
             press("Cancel", Key.PageDown)
             val initial = range().value()
             assertTrue(initial > 0f)
+            val keys = listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd, Key.DirectionUp, Key.DirectionDown)
             for (modifier in listOf(Key.CtrlLeft, Key.ShiftLeft, Key.AltLeft, Key.MetaLeft)) {
-                for (key in listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd)) {
+                for (key in keys) {
                     onNodeWithText("Cancel").performKeyInput {
                         withKeyDown(modifier) { pressKey(key) }
                     }

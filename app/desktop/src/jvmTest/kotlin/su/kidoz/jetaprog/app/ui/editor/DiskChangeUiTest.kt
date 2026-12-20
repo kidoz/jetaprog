@@ -565,9 +565,20 @@ class DiskChangeUiTest {
             val range = message.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             assertTrue(range.maxValue() > 0f)
             val cancel = onNodeWithText("Cancel")
-            cancel.performKeyInput { pressKey(Key.PageDown) }
+            cancel.performKeyInput { pressKey(Key.DirectionDown) }
             waitForIdle()
-            assertTrue(range.value() > 0f)
+            val oneLine = range.value()
+            assertTrue(oneLine > 0f)
+            assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            assertEquals(bounds, reload.assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            captureReload("line")
+            cancel.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            waitForIdle()
+            assertEquals(0f, range.value())
+            assertEquals(0, reloads)
+            cancel.assertIsFocused().performKeyInput { pressKey(Key.PageDown) }
+            waitForIdle()
+            assertTrue(range.value() > oneLine)
             assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
             assertEquals(bounds, reload.assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
             cancel.assertIsFocused().performKeyInput { pressKey(Key.PageUp) }

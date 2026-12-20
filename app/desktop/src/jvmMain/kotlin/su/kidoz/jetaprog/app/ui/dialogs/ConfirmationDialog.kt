@@ -32,6 +32,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +94,8 @@ internal fun ConfirmationDialogWithNotice(
     ) {
         val cancel = remember { FocusRequester() }
         LaunchedEffect(Unit) { cancel.requestFocus() }
+        val messageStyle = MaterialTheme.typography.bodyLarge
+        val lineHeight = with(LocalDensity.current) { messageStyle.lineHeight.roundToPx().coerceAtLeast(1) }
         val scroll = key(message) { rememberScrollState() }
         val scrollable = scroll.viewportSize > 0 && scroll.maxValue > 0
         val scope = rememberCoroutineScope()
@@ -114,6 +117,8 @@ internal fun ConfirmationDialogWithNotice(
                             when (event.key) {
                                 Key.MoveHome -> 0
                                 Key.MoveEnd -> scroll.maxValue
+                                Key.DirectionDown -> scroll.value + lineHeight
+                                Key.DirectionUp -> scroll.value - lineHeight
                                 Key.PageDown -> scroll.value + page
                                 Key.PageUp -> scroll.value - page
                                 else -> return@onPreviewKeyEvent false
@@ -145,7 +150,10 @@ internal fun ConfirmationDialogWithNotice(
                         ) {
                             Text(
                                 "PgUp / PgDn",
-                                Modifier.semantics { contentDescription = "Scroll with Page Up and Page Down" },
+                                Modifier.semantics {
+                                    contentDescription =
+                                        "Up and Down scroll one line. Page Up and Page Down scroll one page."
+                                },
                                 color = LocalIntelliJColors.current.textSecondary,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -167,7 +175,7 @@ internal fun ConfirmationDialogWithNotice(
                     text = message,
                     modifier = inset.verticalScroll(scroll),
                     color = LocalIntelliJColors.current.textSecondary,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = messageStyle,
                 )
                 // Use the existing margin so showing the bar never rewraps the message.
                 if (scrollable) {
