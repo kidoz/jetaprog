@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.asAwtTransferable
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -25,11 +26,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
+import su.kidoz.jetaprog.app.ui.RecoveryComparison
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.document.DocumentUri
@@ -38,10 +41,12 @@ import su.kidoz.jetaprog.editor.state.DiskChange
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.EditorTab
+import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import java.awt.datatransfer.DataFlavor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class DiskChangeUiTest {
@@ -389,5 +394,213 @@ class DiskChangeUiTest {
             mainClock.advanceTimeBy(1200)
             onNodeWithText("Copied").assertDoesNotExist()
             onNodeWithText("→val·item·=·1··").assertIsDisplayed()
+        }
+
+    private val notCopied = "Local text was not copied."
+    private val retryBeforeReload = "Cancel, then choose Copy local text to retry."
+
+    private fun ComposeUiTest.captureReload(name: String) {
+        onNode(isRoot() and hasAnyDescendant(hasText("Reload from disk?")), useUnmergedTree = true)
+            .saveUiArtifacts("reload-copy-$name")
+    }
+
+    private fun ComposeUiTest.failCopyAndReview() {
+        clipboardBusy = true
+        onNodeWithText("Copy local text").performClick()
+        onNodeWithText(retry).assertIsDisplayed()
+        onNodeWithText("Reload…").performClick()
+        onNodeWithText("Cancel").assertIsFocused()
+    }
+
+    @Test
+    fun reloadCopyWarningSurvivesCancelUntilTheFullDraftIsCopied() =
+        runComposeUiTest {
+            open(dark = true)
+            failCopyAndReview()
+            captureReload("busy")
+            onNodeWithText(notCopied).assertIsDisplayed()
+            onNodeWithText(retryBeforeReload).assertIsDisplayed()
+            onNodeWithText("discards the draft and any unsaved edits and clears undo history.", substring = true)
+                .assertIsDisplayed()
+            onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Keep editing").assertIsFocused()
+            onNodeWithText(chooseCopy).assertIsDisplayed()
+            captureCopy("review-return")
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText(notCopied).assertIsDisplayed()
+            onNodeWithText("Cancel").performClick()
+            clipboardBusy = false
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText("Copied").assertIsDisplayed()
+            assertEquals(listOf(local + suffix), copied)
+            captureCopy("review-retry")
+            mainClock.advanceTimeBy(2500)
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText("Cancel").assertIsFocused()
+            onNodeWithText(notCopied).assertDoesNotExist()
+            onNodeWithText(retryBeforeReload).assertDoesNotExist()
+            captureReload("cleared")
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText("Keep editing").performClick()
+            assertEquals(local + suffix, displayedEditorText().text)
+            assertEquals(emptyList(), requests)
+        }
+
+    @Test
+    fun reloadCopyWarningKeepsReloadExplicitAndTiedToTheReviewedRevision() =
+        runComposeUiTest {
+            open(dark = false)
+            failCopyAndReview()
+            captureReload("light")
+            mainClock.advanceTimeBy(5000)
+            onNodeWithText(notCopied).assertIsDisplayed()
+            onNodeWithText("Cancel").assertIsFocused()
+            assertEquals(emptyList(), copied)
+            assertEquals(emptyList(), requests)
+            val revision = checkNotNull(editor.value.activeTab?.diskChange)
+            onNodeWithText("Reload from disk").performClick()
+            waitForIdle()
+            assertEquals(listOf(EditorIntent.ReloadComparedFile(uri, 1, draft, revision)), requests)
+            assertEquals(emptyList(), copied)
+        }
+
+    @Test
+    fun reloadCopyWarningKeepsTheRecoveryPathAndSeparateSave() =
+        runDesktopComposeUiTest(480, 520) {
+            val changed = tab.copy(diskChange = DiskChange(disk + suffix))
+            var saves = 0
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        RecoveryComparison(
+                            RecoverySource(changed, 1),
+                            local + suffix,
+                            onBack = { error("Unexpected dismissal") },
+                            onCopy = { saves++ },
+                            onReload = { error("Unexpected reload") },
+                        )
+                    }
+                }
+            }
+            failCopyAndReview()
+            captureReload("recovery")
+            onNodeWithText(notCopied).assertIsDisplayed()
+            onNodeWithText(retryBeforeReload).assertIsDisplayed()
+            onNodeWithText("your draft and unsaved edits", substring = true).assertIsDisplayed()
+            onNodeWithText("/project/Editor.kt", substring = true).assertIsDisplayed()
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText("Back").assertIsFocused()
+            onNodeWithText(chooseCopy).assertIsDisplayed()
+            captureCopy("review-save")
+            onNodeWithText("Save draft as…").performClick()
+            waitForIdle()
+            assertEquals(1, saves)
+            assertEquals(emptyList(), copied)
+        }
+
+    @Test
+    fun reloadCopyWarningClearsWhenAnIdenticalDiskRevisionArrives() =
+        runComposeUiTest {
+            open(dark = false)
+            failCopyAndReview()
+            onNodeWithText(notCopied).assertIsDisplayed()
+            change(disk + suffix)
+            onNodeWithText("Reload from disk").assertDoesNotExist()
+            onNodeWithText("Clipboard busy", substring = true).assertDoesNotExist()
+            onNodeWithText("Keep editing").assertIsFocused()
+            captureCopy("review-revision")
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText("Cancel").assertIsFocused()
+            onNodeWithText(notCopied).assertDoesNotExist()
+            captureReload("revised")
+            assertEquals(emptyList(), requests)
+            assertEquals(emptyList(), copied)
+        }
+
+    @Test
+    fun reloadCopyWarningOnlyFollowsTheLastFailedAttempt() =
+        runComposeUiTest {
+            open(dark = false)
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText("Cancel").assertIsFocused()
+            onNodeWithText(notCopied).assertDoesNotExist()
+            captureReload("untouched")
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText("Copy local text").performClick()
+            onNodeWithText("Copied").assertIsDisplayed()
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText(notCopied).assertDoesNotExist()
+            onNodeWithText("Cancel").performClick()
+            failCopyAndReview()
+            val notice = onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(LiveRegionMode.Polite, notice.config[SemanticsProperties.LiveRegion])
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText(chooseCopy).assertIsDisplayed()
+            captureCopy("review-light")
+            assertEquals(listOf(local + suffix), copied)
+            assertEquals(emptyList(), requests)
+        }
+
+    @Test
+    fun reloadCopyWarningKeepsBothActionsReachableWithALongRecoveryPath() =
+        runDesktopComposeUiTest(480, 320) {
+            val path = "/project/" + "services/configuration/".repeat(18) + "Editor.kt"
+            val changed = EditorTab(DocumentUri.file(path), "Editor.kt", diskChange = DiskChange(disk))
+            val current = mutableStateOf(RecoverySource(changed, 1))
+            var reloads = 0
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        RecoveryComparison(current.value, local, {}, {}, { reloads++ })
+                    }
+                }
+            }
+            failCopyAndReview()
+            onNodeWithText(notCopied).assertIsDisplayed()
+            val message = onNodeWithText("your unsaved edits", substring = true).assertIsDisplayed()
+            val warning = onNodeWithText(notCopied).fetchSemanticsNode().boundsInWindow
+            val reload = onNodeWithText("Reload from disk").assertIsDisplayed()
+            val bounds = reload.fetchSemanticsNode().boundsInWindow
+            captureReload("long")
+            val range = message.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue(range.maxValue() > 0f)
+            val cancel = onNodeWithText("Cancel")
+            cancel.performKeyInput { pressKey(Key.PageDown) }
+            waitForIdle()
+            assertTrue(range.value() > 0f)
+            assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            assertEquals(bounds, reload.assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            cancel.assertIsFocused().performKeyInput { pressKey(Key.PageUp) }
+            waitForIdle()
+            assertEquals(0f, range.value())
+            assertEquals(0, reloads)
+            cancel.performKeyInput { pressKey(Key.MoveEnd) }
+            waitForIdle()
+            assertEquals(range.maxValue(), range.value())
+            assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            assertEquals(bounds, reload.assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            captureReload("jump")
+            cancel.assertIsFocused().performKeyInput { pressKey(Key.MoveHome) }
+            waitForIdle()
+            assertEquals(0f, range.value())
+            cancel.assertIsFocused()
+            assertEquals(0, reloads)
+            message.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue()).let { } }
+            waitForIdle()
+            assertEquals(range.maxValue(), range.value())
+            assertEquals(warning, onNodeWithText(notCopied).assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            assertEquals(bounds, reload.assertIsDisplayed().fetchSemanticsNode().boundsInWindow)
+            onNodeWithText("Cancel").assertIsFocused()
+            captureReload("end")
+            runOnIdle { current.value = RecoverySource(changed.copy(diskChange = DiskChange(disk)), 2) }
+            onNodeWithText("Reload from disk").assertDoesNotExist()
+            onNodeWithText("Back").assertIsFocused()
+            onNodeWithText("Clipboard busy", substring = true).assertDoesNotExist()
+            onNodeWithText("Reload…").performClick()
+            onNodeWithText(notCopied).assertDoesNotExist()
+            onNodeWithText("Cancel").assertIsFocused()
+            onNodeWithText("Reload from disk").performClick()
+            waitForIdle()
+            assertEquals(1, reloads)
         }
 }

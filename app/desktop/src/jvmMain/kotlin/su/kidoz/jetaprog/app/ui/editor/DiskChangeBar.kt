@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -82,7 +83,7 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
-import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialogWithNotice
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.panels.DiffKind
 import su.kidoz.jetaprog.app.ui.panels.DiffLine
@@ -125,34 +126,22 @@ internal fun DiskChangeBar(
     if (!comparing) return
     // A second watcher event refreshes the comparison and revokes any open discard prompt.
     key(change, version, tab.replacementPreview, local) {
-        var confirming by remember { mutableStateOf(false) }
-        if (confirming) {
-            val loss = if (tab.replacementPreview != null) "the draft and any unsaved edits" else "your editor contents"
-            ConfirmationDialog(
-                title = "Reload from disk?",
-                message = "Reloading ${tab.name} discards $loss and clears undo history.",
-                confirmLabel = "Reload from disk",
-                onDismiss = { confirming = false },
-                onConfirm = {
-                    comparing = false
-                    onIntent(EditorIntent.ReloadComparedFile(tab.uri, version, tab.replacementPreview, change))
-                    focusEditor()
-                },
-            )
-        } else {
-            DiskComparison(
-                name = tab.name,
-                filePath = tab.uri.value.filePath(),
-                local = local,
-                disk = change.content,
-                draft = tab.replacementPreview != null,
-                reload = { confirming = true },
-                keep = {
-                    comparing = false
-                    focusEditor()
-                },
-            )
-        }
+        DiskComparison(
+            name = tab.name,
+            filePath = tab.uri.value.filePath(),
+            local = local,
+            disk = change.content,
+            draft = tab.replacementPreview != null,
+            reload = {
+                comparing = false
+                onIntent(EditorIntent.ReloadComparedFile(tab.uri, version, tab.replacementPreview, change))
+                focusEditor()
+            },
+            keep = {
+                comparing = false
+                focusEditor()
+            },
+        )
     }
 }
 
@@ -196,6 +185,7 @@ internal fun DiskComparison(
     keep: () -> Unit,
     saveCopy: (() -> Unit)? = null,
     filePath: String = name,
+    reloadMessage: String? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val large = local.length.toLong() + disk.length > SYNC_COMPARISON_LIMIT
@@ -317,6 +307,21 @@ internal fun DiskComparison(
                     copyStatus = LocalCopyStatus.BUSY
                 }
             }
+    }
+
+    var confirming by remember(filePath, local, disk) { mutableStateOf(false) }
+    if (confirming) {
+        val loss = if (draft) "the draft and any unsaved edits" else "your editor contents"
+        ConfirmationDialogWithNotice(
+            title = "Reload from disk?",
+            message = reloadMessage ?: "Reloading $name discards $loss and clears undo history.",
+            confirmLabel = "Reload from disk",
+            onDismiss = { confirming = false },
+            onConfirm = reload,
+        ) {
+            if (copyStatus == LocalCopyStatus.BUSY) ReloadCopyWarning()
+        }
+        return
     }
 
     IntelliJDialog(
@@ -511,7 +516,7 @@ internal fun DiskComparison(
                 color = colors.textSecondary,
             )
             ComparisonActions(copyStatus, ::copyLocal) {
-                IntelliJButton("Reload…", reload)
+                IntelliJButton("Reload…", { confirming = true })
                 if (saveCopy == null) {
                     IntelliJButton("Keep editing", keep, Modifier.focusRequester(safe), style = ButtonStyle.PRIMARY)
                 } else {
@@ -523,6 +528,25 @@ internal fun DiskComparison(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReloadCopyWarning() {
+    val colors = LocalIntelliJColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.warningMuted, RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+            .padding(Spacing.md.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        Icon(Icons.Filled.Warning, null, Modifier.size(Dimensions.iconMd.dp), tint = colors.warning)
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp)) {
+            Text("Local text was not copied.", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+            Text("Cancel, then choose Copy local text to retry.", color = colors.textPrimary)
         }
     }
 }

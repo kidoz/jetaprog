@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -229,24 +230,17 @@ internal fun RecoveryComparison(
 ) {
     val tab = source.tab
     val change = tab.diskChange ?: return
-    var confirming by remember(source) { mutableStateOf(false) }
     val draft = tab.replacementPreview != null
-    if (confirming) {
-        val loss = if (draft) "your draft and unsaved edits" else "your unsaved edits"
-        ConfirmationDialog(
-            title = "Reload from disk?",
-            message = "Reloading ${tab.name} discards $loss and clears undo history.\n\n" + tab.uri.value.filePath(),
-            confirmLabel = "Reload from disk",
-            onDismiss = { confirming = false },
-            onConfirm = onReload,
-        )
-    } else {
+    val loss = if (draft) "your draft and unsaved edits" else "your unsaved edits"
+    val path = tab.uri.value.filePath()
+    key(source, local) {
         DiskComparison(
-            name = tab.uri.value.filePath(),
+            name = path,
             local = local,
             disk = change.content,
             draft = draft,
-            reload = { confirming = true },
+            reloadMessage = "Reloading ${tab.name} discards $loss and clears undo history.\n\n$path",
+            reload = onReload,
             keep = onBack,
             saveCopy = onCopy,
         )
