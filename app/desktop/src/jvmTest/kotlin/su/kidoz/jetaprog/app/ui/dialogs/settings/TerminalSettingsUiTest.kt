@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalSettings
+import su.kidoz.jetaprog.settings.model.TerminalTabTitle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -33,6 +34,9 @@ class TerminalSettingsUiTest {
                 }
             }
             onNodeWithText("Enable shell integration").performScrollTo().performClick()
+            onNodeWithContentDescription("Tab title, Automatic", substring = true).performScrollTo().performClick()
+            onNodeWithText("Running program").performClick()
+            onRoot().saveUiArtifacts("terminal-tab-title-options")
             val scrollback = onNodeWithContentDescription("Scrollback lines")
             scrollback.performScrollTo().performTextReplacement("100001")
             waitForIdle()
@@ -48,6 +52,7 @@ class TerminalSettingsUiTest {
                     blinkCursor = true,
                     copyOnSelection = true,
                     shellIntegration = false,
+                    tabTitle = TerminalTabTitle.RUNNING_PROGRAM,
                 ),
                 settings.value.options,
             )

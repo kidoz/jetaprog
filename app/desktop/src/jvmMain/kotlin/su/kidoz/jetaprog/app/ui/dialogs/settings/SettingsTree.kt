@@ -301,7 +301,21 @@ private val searchableRows =
 private fun String.searchKey(): String = filter { it.isLetterOrDigit() }.lowercase()
 
 private val terminalKeywords =
-    listOf("powershell", "cmd", "bash", "wsl", "shellprofile", "cursor", "scrollback", "clipboard", "conpty")
+    listOf(
+        "powershell",
+        "cmd",
+        "bash",
+        "wsl",
+        "shellprofile",
+        "cursor",
+        "scrollback",
+        "clipboard",
+        "conpty",
+        "tabtitle",
+        "applicationtitle",
+        "runningprogram",
+        "shellanddirectory",
+    )
 
 internal fun matchingSettings(
     category: SettingsCategory,

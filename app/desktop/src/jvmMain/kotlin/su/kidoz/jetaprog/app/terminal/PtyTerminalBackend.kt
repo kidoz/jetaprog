@@ -76,6 +76,7 @@ private class Pty4JProcessHandle(
 public class PtyTerminalBackend internal constructor(
     private val process: TerminalProcessHandle,
     override val shellName: String? = null,
+    override val shellPid: Long? = null,
 ) : TerminalBackend {
     private val outputEvents = Channel<TerminalBackendOutput>(Channel.BUFFERED)
     private val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -273,7 +274,12 @@ public class PtyTerminalBackend internal constructor(
                         builder.setUseWinConPty(false).start()
                     }
                 val shellName = if (windows) File(command.first()).name else null
-                PtyTerminalBackend(Pty4JProcessHandle(process), shellName)
+                val shellPid =
+                    when (shellName?.lowercase()?.removeSuffix(".exe")) {
+                        "powershell", "pwsh", "cmd", "bash" -> runCatching { process.pid() }.getOrNull()
+                        else -> null
+                    }
+                PtyTerminalBackend(Pty4JProcessHandle(process), shellName, shellPid)
             }
 
         private const val DEFAULT_COLUMNS = 120

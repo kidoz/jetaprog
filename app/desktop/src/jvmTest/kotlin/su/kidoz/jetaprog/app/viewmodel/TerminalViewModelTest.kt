@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
+import su.kidoz.jetaprog.settings.model.TerminalTabTitle
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -301,6 +302,52 @@ class TerminalViewModelTest {
             assertTrue(first.writes.isEmpty())
             release.complete(Unit)
             assertEquals(letters + listOf("\u001b[1;1R", "\r"), first.writes)
+            model.dispose()
+        }
+
+    @Test
+    fun titleModesRespectTheApplicationProgramAndShellFallbacks() {
+        val tab =
+            TerminalTab(
+                id = 1,
+                name = "Terminal 1",
+                workingDirectory = ".",
+                shellName = "powershell.exe",
+                reportedDirectory = "D:\\projects\\jetaprog\\",
+                terminalTitle = "Fix login tests",
+                runningProgram = "codex.exe",
+            )
+
+        fun label(mode: TerminalTabTitle) = tab.copy(options = TerminalOptions(tabTitle = mode)).displayName
+
+        assertEquals("Codex · Fix login tests", label(TerminalTabTitle.AUTOMATIC))
+        assertEquals("Fix login tests", label(TerminalTabTitle.APPLICATION_TITLE))
+        assertEquals("Codex", label(TerminalTabTitle.RUNNING_PROGRAM))
+        assertEquals("PowerShell 1 · jetaprog", label(TerminalTabTitle.SHELL_AND_DIRECTORY))
+        assertEquals("codex · working", tab.copy(terminalTitle = "codex · working").displayName)
+        assertEquals("Codex", tab.copy(terminalTitle = null).displayName)
+        assertEquals("PowerShell 1 · jetaprog", tab.copy(terminalTitle = null, runningProgram = null).displayName)
+    }
+
+    @Test
+    fun commandPromptDoesNotExposeCommandArgumentsAsAnApplicationTitle() =
+        runTest {
+            val backend = FakeTerminalBackend(shellName = "cmd.exe")
+            val model = viewModelWith(backend)
+            model.dispatch(TerminalIntent.CreateTerminal())
+            val shellTitle = "C:\\WINDOWS\\system32\\cmd.exe - codex --example private"
+            backend.emit(TerminalBackendOutput.Text("\u001b]0;$shellTitle\u0007"))
+            assertEquals(
+                "Command Prompt 1",
+                model.state.value.activeTab
+                    ?.displayName,
+            )
+            backend.emit(TerminalBackendOutput.Text("\u001b]0;Review changes\u0007"))
+            assertEquals(
+                "Review changes",
+                model.state.value.activeTab
+                    ?.displayName,
+            )
             model.dispose()
         }
 

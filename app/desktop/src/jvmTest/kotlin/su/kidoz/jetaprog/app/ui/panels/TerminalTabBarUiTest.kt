@@ -110,8 +110,8 @@ class TerminalTabBarUiTest {
                     assertEquals(0, backend.collectorCount)
                 }
                 onNodeWithText("New Terminal").performClick()
-                onNodeWithText("cmd.exe 1").assertIsSelected()
-                onNodeWithContentDescription("Close cmd.exe 1").assertIsDisplayed()
+                onNodeWithText("Command Prompt 1").assertIsSelected()
+                onNodeWithContentDescription("Close Command Prompt 1").assertIsDisplayed()
                 onRoot().saveUiArtifacts("terminal-windows-shell")
                 runOnIdle { shown.value = false }
                 runOnIdle {
@@ -122,7 +122,16 @@ class TerminalTabBarUiTest {
                     assertEquals(listOf("background output"), active?.lines)
                     shown.value = true
                 }
-                onNodeWithText("cmd.exe 1").assertIsSelected()
+                onNodeWithText("Command Prompt 1").assertIsSelected()
+                runOnIdle {
+                    val metadata = "\u001b]9;9;D:\\jetaprog\u0007\u001b]0;Codex · Fix tests\u0007"
+                    backend.emit(TerminalBackendOutput.Text(metadata))
+                }
+                onNodeWithText("Codex · Fix tests").assertIsSelected()
+                onNodeWithContentDescription("Close Codex · Fix tests").assertIsDisplayed()
+                onRoot().saveUiArtifacts("terminal-agent-title")
+                runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b]133;A\u0007")) }
+                onNodeWithText("Command Prompt 1 · jetaprog").assertIsSelected()
                 onNodeWithText("background output", substring = true, useUnmergedTree = true).assertIsDisplayed()
                 runOnIdle { assertEquals(1, backend.collectorCount) }
             }

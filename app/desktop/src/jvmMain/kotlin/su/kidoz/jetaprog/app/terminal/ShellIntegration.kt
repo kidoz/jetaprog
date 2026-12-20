@@ -20,7 +20,7 @@ internal fun integrateShell(
             val key = environment.keys.firstOrNull { it.equals("PROMPT", ignoreCase = true) } ?: "PROMPT"
             val prompt = environment[key] ?: "\$P\$G"
             if (args.isEmpty() && prompt.equals("\$P\$G", ignoreCase = true)) {
-                environment[key] = "\$E]9;9;\$P\$E\\\$P\$G"
+                environment[key] = "\$E]133;A\$E\\\$E]9;9;\$P\$E\\\$P\$G"
             }
         }
 
@@ -40,7 +40,7 @@ private val powerShellPrompt =
     ${'$'}global:JetaProgOriginalPrompt = ${'$'}function:prompt
     function global:prompt {
         ${'$'}text = & ${'$'}global:JetaProgOriginalPrompt
-        [Console]::Write(([string][char]27 + ']9;9;' + ${'$'}pwd.Path + [char]7))
+        [Console]::Write(([string][char]27 + ']133;A' + [char]7 + [char]27 + ']9;9;' + ${'$'}pwd.Path + [char]7))
         ${'$'}text
     }
     """.trimIndent()

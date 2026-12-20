@@ -23,11 +23,13 @@ import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
 import su.kidoz.jetaprog.app.terminal.TerminalEmulator
 import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
+import su.kidoz.jetaprog.app.terminal.terminalProgram
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
+import su.kidoz.jetaprog.settings.model.TerminalTabTitle
 import java.io.File
 
 private const val DEFAULT_TERMINAL_COLUMNS = 120
@@ -72,19 +74,46 @@ public data class TerminalTab(
     val reportedDirectory: String? = null,
     val lastCommandExit: Int? = null,
     val cursorRow: Int = 0,
+    val runningProgram: String? = null,
 ) {
     internal val displayName: String
         get() {
-            val label = if (shellName != null && name == "Terminal $id") "$shellName $id" else name
+            val label = if (shellName != null && name == "Terminal $id") "${shellName.programLabel()} $id" else name
             val folder = reportedDirectory?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
-            return when {
-                !folder.isNullOrBlank() -> "$label · $folder"
-                shellName == null -> terminalTitle ?: name
-                label == name || terminalTitle == null -> label
-                else -> "$label · $terminalTitle"
+            val fallback = if (folder.isNullOrBlank()) label else "$label · $folder"
+            val program = runningProgram?.programLabel()
+            val title = terminalTitle?.takeIf { it.isNotBlank() }
+            return when (options.tabTitle) {
+                TerminalTabTitle.SHELL_AND_DIRECTORY -> {
+                    fallback
+                }
+
+                TerminalTabTitle.RUNNING_PROGRAM -> {
+                    program ?: fallback
+                }
+
+                TerminalTabTitle.APPLICATION_TITLE -> {
+                    title ?: fallback
+                }
+
+                TerminalTabTitle.AUTOMATIC -> {
+                    when {
+                        title == null -> program ?: fallback
+                        program == null || title.contains(program, ignoreCase = true) -> title
+                        else -> "$program · $title"
+                    }
+                }
             }
         }
 }
+
+private fun String.programLabel(): String =
+    when (lowercase()) {
+        "powershell.exe" -> "PowerShell"
+        "pwsh.exe" -> "PowerShell 7"
+        "cmd.exe" -> "Command Prompt"
+        else -> (if (endsWith(".exe", ignoreCase = true)) dropLast(4) else this).replaceFirstChar(Char::uppercase)
+    }
 
 /**
  * State for the terminal panel.
@@ -386,11 +415,17 @@ public class TerminalViewModel(
 
         val job =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
+                val shellPid =
+                    backend.shellPid.takeUnless { preferences.options.tabTitle == TerminalTabTitle.SHELL_AND_DIRECTORY }
+                var monitor: Job? = null
                 // One writer per tab serializes user input and terminal protocol replies across IO suspensions.
                 val writer =
                     launch {
                         for (text in input) {
                             if (!backend.isAlive) break
+                            if (shellPid != null && ('\r' in text || '\n' in text) && monitor?.isActive != true) {
+                                monitor = launch { trackProgram(tabId, shellPid) }
+                            }
                             writeToBackend(tabId, backend, text.encodeToByteArray())
                         }
                     }
@@ -398,9 +433,17 @@ public class TerminalViewModel(
                     val exit =
                         backend.output.firstOrNull { output ->
                             when (output) {
-                                is TerminalBackendOutput.Text -> applyTerminalOutput(tabId, output.value)
-                                is TerminalBackendOutput.Error -> appendError(tabId, output.message)
-                                is TerminalBackendOutput.Exited -> return@firstOrNull true
+                                is TerminalBackendOutput.Text -> {
+                                    if (applyTerminalOutput(tabId, output.value)) monitor?.cancel()
+                                }
+
+                                is TerminalBackendOutput.Error -> {
+                                    appendError(tabId, output.message)
+                                }
+
+                                is TerminalBackendOutput.Exited -> {
+                                    return@firstOrNull true
+                                }
                             }
                             false
                         }
@@ -418,13 +461,26 @@ public class TerminalViewModel(
                     inputQueues.remove(tabId)?.cancel()
                     if (terminalBackends.remove(tabId) != null) {
                         backendJobs.remove(tabId)
-                        updateTab(tabId) { it.copy(isRunning = false) }
+                        terminalEmulators[tabId]?.clearTitle()
+                        updateTab(tabId) { it.copy(isRunning = false, runningProgram = null, terminalTitle = null) }
                         backend.dispose()
                     }
                 }
             }
         backendJobs[tabId] = job
         job.start()
+    }
+
+    private suspend fun trackProgram(
+        tabId: Int,
+        shellPid: Long,
+    ) {
+        terminalProgram(shellPid).collect { program ->
+            if (program == null) terminalEmulators[tabId]?.clearTitle()
+            updateTab(tabId) { tab ->
+                tab.copy(runningProgram = program, terminalTitle = tab.terminalTitle.takeIf { program != null })
+            }
+        }
     }
 
     private fun clearOutput() {
@@ -485,11 +541,17 @@ public class TerminalViewModel(
     private fun applyTerminalOutput(
         tabId: Int,
         text: String,
-    ) {
-        val emulator = terminalEmulators[tabId] ?: return
+    ): Boolean {
+        val emulator = terminalEmulators[tabId] ?: return false
+        val previousPrompt = emulator.promptRevision
         val snapshot = emulator.accept(text)
-        updateTab(tabId) { tab -> tab.applySnapshot(snapshot) }
+        val atPrompt = previousPrompt != emulator.promptRevision
+        updateTab(tabId) { tab ->
+            val next = tab.applySnapshot(snapshot)
+            if (atPrompt) next.copy(runningProgram = null) else next
+        }
         emulator.drainResponses().forEach { response -> inputQueues[tabId]?.trySend(response) }
+        return atPrompt
     }
 
     private suspend fun writeToBackend(
@@ -531,11 +593,17 @@ public class TerminalViewModel(
             focusReporting = snapshot.inputMode.focusReporting,
             reportWheel = snapshot.inputMode.reportWheel,
             applicationKeypad = snapshot.inputMode.applicationKeypad,
-            terminalTitle = snapshot.title?.takeIf(String::isNotBlank),
+            terminalTitle = snapshot.title?.takeUnless { it.isCommandPromptTitle() },
             reportedDirectory = snapshot.directory.takeIf { options.shellIntegration },
             lastCommandExit = snapshot.lastCommandExit.takeIf { options.shellIntegration },
             revision = revision + 1,
         )
+
+    // cmd.exe publishes its own path followed by the entire command line, including arguments.
+    private fun String.isCommandPromptTitle(): Boolean {
+        val prefix = substringBefore(" - ").substringAfterLast('\\')
+        return prefix.equals("cmd.exe", ignoreCase = true) || prefix.equals("Command Prompt", ignoreCase = true)
+    }
 
     private fun updateTab(
         tabId: Int,

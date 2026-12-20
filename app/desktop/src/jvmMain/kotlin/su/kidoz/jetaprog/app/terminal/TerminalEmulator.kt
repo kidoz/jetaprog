@@ -76,6 +76,9 @@ internal class TerminalEmulator(
     private var applicationKeypad: Boolean = false
     private var joinNextCodePoint: Boolean = false
     private var title: String? = null
+    internal var promptRevision: Long = 0
+        private set
+
     private var directory: String? = null
     private var lastCommandExit: Int? = null
     private val pendingResponses: ArrayDeque<String> = ArrayDeque()
@@ -97,6 +100,10 @@ internal class TerminalEmulator(
                 add(pendingResponses.removeFirst())
             }
         }
+
+    internal fun clearTitle() {
+        title = null
+    }
 
     /**
      * Clear visible output and scrollback.
@@ -334,7 +341,12 @@ internal class TerminalEmulator(
         val payload = sequence.substringAfter(';', missingDelimiterValue = "")
         when (command) {
             "0", "2" -> {
-                title = payload.take(MAX_TITLE_LENGTH)
+                title =
+                    payload
+                        .take(MAX_TITLE_LENGTH)
+                        .filterNot { it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' }
+                        .trim()
+                        .ifEmpty { null }
             }
 
             "7" -> {
@@ -348,10 +360,24 @@ internal class TerminalEmulator(
             }
 
             "133", "633" -> {
-                when (payload.substringBefore(';')) {
-                    "C" -> lastCommandExit = null
-                    "D" -> lastCommandExit = payload.substringAfter(';', "").substringBefore(';').toIntOrNull()
-                    "P" -> if (payload.startsWith("P;Cwd=")) directory = payload.removePrefix("P;Cwd=")
+                val marker = payload.substringBefore(';')
+                when (marker) {
+                    "A", "D" -> {
+                        // Prompt start or command completion. A directory update alone may come from an app.
+                        promptRevision++
+                        clearTitle()
+                        if (marker == "D") {
+                            lastCommandExit = payload.substringAfter(';', "").substringBefore(';').toIntOrNull()
+                        }
+                    }
+
+                    "C" -> {
+                        lastCommandExit = null
+                    }
+
+                    "P" -> {
+                        if (payload.startsWith("P;Cwd=")) directory = payload.removePrefix("P;Cwd=")
+                    }
                 }
             }
 

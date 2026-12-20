@@ -50,6 +50,14 @@ public enum class TerminalCursor {
 }
 
 @Serializable
+public enum class TerminalTabTitle {
+    AUTOMATIC,
+    APPLICATION_TITLE,
+    RUNNING_PROGRAM,
+    SHELL_AND_DIRECTORY,
+}
+
+@Serializable
 public data class TerminalOptions(
     val scrollbackLines: Int = 10_000,
     val cursor: TerminalCursor = TerminalCursor.BLOCK,
@@ -61,6 +69,7 @@ public data class TerminalOptions(
     val ctrlPaste: Boolean = false,
     val confirmClose: Boolean = true,
     val shellIntegration: Boolean = true,
+    val tabTitle: TerminalTabTitle = TerminalTabTitle.AUTOMATIC,
 )
 
 /** One argument or environment entry per line preserves spaces, quotes and Windows paths. */

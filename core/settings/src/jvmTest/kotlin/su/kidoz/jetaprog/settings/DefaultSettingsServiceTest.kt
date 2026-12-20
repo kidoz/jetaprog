@@ -10,8 +10,10 @@ import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ShortcutSpec
+import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
+import su.kidoz.jetaprog.settings.model.TerminalTabTitle
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.schema.SettingsSchemaGenerator
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
@@ -28,7 +30,8 @@ class DefaultSettingsServiceTest {
             val service = DefaultSettingsService(InMemorySettingsStorage())
             service.initialize(PROJECT)
             val profile = TerminalProfile("test", "Test", "cmd.exe", "/d", "src", "A=b=c")
-            val saved = TerminalSettings(profile.id, listOf(profile), useConPty = false)
+            val options = TerminalOptions(tabTitle = TerminalTabTitle.RUNNING_PROGRAM)
+            val saved = TerminalSettings(profile.id, listOf(profile), useConPty = false, options = options)
             service.updateTools(SettingsScope.USER) { copy(terminal = saved) }.getOrThrow()
             service
                 .updateTools(SettingsScope.WORKSPACE) {

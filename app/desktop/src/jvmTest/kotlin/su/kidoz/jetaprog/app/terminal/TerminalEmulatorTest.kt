@@ -339,6 +339,16 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun titlesAreSingleLineAndExpireOnCommandCompletion() {
+        val emulator = TerminalEmulator()
+        emulator.accept("\u001b]2;  Fix\r\n\u202e")
+        val snapshot = emulator.accept(" tests  \u001b\\\u001b]9;9;D:\\src\u0007")
+        assertEquals("Fix tests", snapshot.title)
+        assertEquals(null, emulator.accept("\u001b]633;D;1\u0007").title)
+        assertEquals(null, emulator.accept("\u001b]0;old\u0007\u001b]2;  \u0007").title)
+    }
+
+    @Test
     fun oversizedOscIsDiscardedWithoutChangingTitle() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
         emulator.accept("\u001b]0;original\u0007")

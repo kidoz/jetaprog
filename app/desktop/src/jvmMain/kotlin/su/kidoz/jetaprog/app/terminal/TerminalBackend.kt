@@ -37,6 +37,10 @@ public interface TerminalBackend : Disposable {
     public val shellName: String?
         get() = null
 
+    /** Local interactive shell, when the backend can identify its child processes. */
+    public val shellPid: Long?
+        get() = null
+
     /**
      * Stream of terminal backend output.
      */

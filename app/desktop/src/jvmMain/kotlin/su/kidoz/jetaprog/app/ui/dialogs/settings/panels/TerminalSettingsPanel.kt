@@ -34,6 +34,7 @@ import su.kidoz.jetaprog.settings.model.TerminalCursor
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
+import su.kidoz.jetaprog.settings.model.TerminalTabTitle
 import java.util.UUID
 
 @Composable
@@ -159,6 +160,27 @@ private fun TerminalControls(
         label = "Confirm before closing a running terminal",
     )
     Text("Appearance", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+    IntelliJDropdown(
+        selectedItem = options.tabTitle,
+        items = TerminalTabTitle.entries,
+        onItemSelected = { change(options.copy(tabTitle = it)) },
+        label = "Tab title",
+        itemToString = {
+            it.name
+                .lowercase()
+                .replace('_', ' ')
+                .replaceFirstChar(Char::uppercase)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Note(
+        when (options.tabTitle) {
+            TerminalTabTitle.AUTOMATIC -> "Show the application title and detected program, or the shell and folder."
+            TerminalTabTitle.APPLICATION_TITLE -> "Show the title sent by the application, such as a CLI task name."
+            TerminalTabTitle.RUNNING_PROGRAM -> "Detect the executable started by a Windows shell when possible."
+            TerminalTabTitle.SHELL_AND_DIRECTORY -> "Show the shell and the folder reported by shell integration."
+        },
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         var empty by remember { mutableStateOf(false) }
         IntelliJTextField(
