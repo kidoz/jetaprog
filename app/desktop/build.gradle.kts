@@ -1,9 +1,35 @@
+import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
     id("jetaprog.multiplatform")
     id("jetaprog.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val appVersion = rootProject.version.toString()
+
+// Windows MSI limits MAJOR and MINOR to 255, so the calendar year uses its last two digits.
+val windowsVersion =
+    appVersion.split('.').let { parts ->
+        if (parts.size == 3) "${parts[0].takeLast(2)}.${parts[1]}.${parts[2]}" else appVersion
+    }
+
+val generateAppVersion by tasks.registering {
+    description = "Writes the project version to a resource used by the app UI."
+    val version = appVersion
+    val outputDir = layout.buildDirectory.dir("generated/appVersion")
+    inputs.property("version", version)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().file("jetaprog-version.txt").asFile
+        file.parentFile.mkdirs()
+        file.writeText("$version\n")
+    }
+}
+
+tasks.named<ProcessResources>("jvmProcessResources") {
+    from(generateAppVersion)
 }
 
 kotlin {
@@ -237,7 +263,7 @@ compose.desktop {
             )
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "JetaProg"
-            packageVersion = "1.0.0"
+            packageVersion = appVersion
             description = "JetaProg IDE - Modern Cross-Platform IDE"
             vendor = "Aleksandr Pavlov"
             licenseFile.set(rootProject.file("LICENSE"))
@@ -249,6 +275,7 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("src/jvmMain/resources/icon.ico"))
                 menuGroup = "JetaProg"
+                msiPackageVersion = windowsVersion
             }
             linux {
                 iconFile.set(project.file("src/jvmMain/resources/icon.png"))

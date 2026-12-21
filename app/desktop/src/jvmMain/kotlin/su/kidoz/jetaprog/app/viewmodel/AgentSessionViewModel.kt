@@ -80,6 +80,7 @@ import su.kidoz.jetaprog.acp.protocol.ToolKind
 import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitRequest
 import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitResponse
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
+import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.agent.AGENT_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentBringOutcome
 import su.kidoz.jetaprog.app.agent.AgentBroughtChange
@@ -1534,7 +1535,7 @@ public class AgentSessionViewModel(
                                 compaction = SessionFeatureCapability,
                             ),
                     ),
-                clientInfo = Implementation("JetaProg", "1.0"),
+                clientInfo = Implementation("JetaProg", AppVersion.current),
                 handler = this,
             )
         client = acpClient

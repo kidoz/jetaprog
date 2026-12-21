@@ -735,6 +735,7 @@ internal fun newProjectMcpServer(
             transports = TransportsConfig(sse = SseConfig(port = port)),
             security = SecurityConfig(authenticationEnabled = true, authToken = UUID.randomUUID().toString()),
         ),
+        serverVersion = AppVersion.current,
         allowTool = allowed,
         allowResource = allowed,
     )

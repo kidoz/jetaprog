@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.CommandActions
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
@@ -302,7 +303,7 @@ private fun BrandHeader() {
                 fontFamily = JetaProgFonts.jetBrainsMono,
             )
             Text(
-                text = "2026.1 · Desktop",
+                text = "${AppVersion.current} · Desktop",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 10.sp,
             )

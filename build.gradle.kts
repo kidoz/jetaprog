@@ -1,5 +1,5 @@
 group = "su.kidoz.jetaprog"
-version = "1.0.0-SNAPSHOT"
+version = "2026.12.1"
 
 val projectTaskPaths: (String) -> List<String> = { taskName ->
     subprojects

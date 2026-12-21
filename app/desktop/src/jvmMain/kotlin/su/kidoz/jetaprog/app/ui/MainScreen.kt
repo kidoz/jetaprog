@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
@@ -3631,7 +3632,8 @@ private fun IntelliJMenuBar(
                     MenuEntry("About JetaProg") {
                         app.notificationCenter.info(
                             title = "JetaProg IDE",
-                            message = "Cross-platform IDE built with Kotlin and Compose Multiplatform.",
+                            message =
+                                "Version ${AppVersion.current} — cross-platform IDE built with Kotlin and Compose Multiplatform.",
                         )
                     },
                 ),

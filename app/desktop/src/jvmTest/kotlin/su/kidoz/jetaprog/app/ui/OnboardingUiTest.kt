@@ -23,6 +23,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import io.mockk.coEvery
 import io.mockk.mockk
+import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.project.ProjectLanguage
 import su.kidoz.jetaprog.app.ui.dialogs.newproject.NewProjectDialog
 import su.kidoz.jetaprog.app.ui.dialogs.newproject.NewProjectIntent
@@ -62,6 +63,7 @@ class OnboardingUiTest {
                         }
                     }
                 }
+                onNodeWithText("${AppVersion.current} · Desktop").assertIsDisplayed()
                 onNodeWithText("New Project").assertIsFocused()
                 onRoot().saveUiArtifacts("hub-empty-$dark")
                 listOf("New Project", "Open", "Clone Repository").forEach { onNodeWithText(it).performClick() }
