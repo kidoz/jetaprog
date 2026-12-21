@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,6 +23,7 @@ import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
+import su.kidoz.jetaprog.vcs.GitPushPreview
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -28,6 +31,34 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class GitUiEnhancementsTest {
+    @Test
+    fun forcePushIsOptInAndOnlyTheConfirmationSubmits() =
+        runComposeUiTest {
+            val preview = mockk<GitPushPreview>()
+            every { preview.branch } returns "main"
+            every { preview.destination } returns "origin/main"
+            every { preview.remoteTip } returns "1234abcd"
+            every { preview.outgoing } returns 1
+            every { preview.remoteOnly } returns 0
+            every { preview.commits } returns
+                listOf(
+                    GitCommit("abcdef12", "abcdef1", "Update the preview", "Ada", "ada@example.test", "now"),
+                )
+            var confirmed: Boolean? = null
+            setContent {
+                JetaProgTheme {
+                    PushDialog(preview, "/work/project", false, {}, { confirmed = it })
+                }
+            }
+            onNodeWithText("main → origin/main").assertIsDisplayed()
+            onNodeWithText("Update the preview").assertIsDisplayed()
+            onNodeWithText("Force push").assertIsOff().performClick()
+            onNodeWithText("Force push").assertIsOn()
+            assertEquals(null, confirmed)
+            onNodeWithText("Force Push").performClick()
+            assertEquals(true, confirmed)
+        }
+
     @Test
     fun branchSelectorExposesBranchNameAndFiltersBranches() =
         runComposeUiTest {

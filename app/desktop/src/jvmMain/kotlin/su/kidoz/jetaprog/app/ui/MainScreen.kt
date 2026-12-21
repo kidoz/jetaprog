@@ -207,6 +207,7 @@ import su.kidoz.jetaprog.app.ui.panels.BuildOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.FindInFilesPanel
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
+import su.kidoz.jetaprog.app.ui.panels.PushDialog
 import su.kidoz.jetaprog.app.ui.panels.RunOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.SolutionExplorer
 import su.kidoz.jetaprog.app.ui.panels.SolutionView
@@ -702,6 +703,17 @@ private fun MainScreenContent(
     val review = if (inVcs) vcs.model else session.gitViewModel
     val activeGit = review as? GitViewModel
     val gitState by key(review) { review.state.collectAsState() }
+    if (activeGit != null) {
+        gitState.pushPreview?.let { preview ->
+            PushDialog(
+                preview = preview,
+                repository = gitState.repositoryPath,
+                busy = gitState.isBusy,
+                onDismiss = activeGit::dismissPush,
+                onConfirm = { force -> activeGit.confirmPush(preview, force) },
+            )
+        }
+    }
     val selectorBranches =
         remember(gitState.branches, gitState.remoteBranches) { gitState.branches + gitState.remoteBranches }
     val projectGit by session.gitViewModel.state.collectAsState()

@@ -52,6 +52,42 @@ class GitHistoryIntegrationTest {
     }
 
     @Test
+    fun pushOnlySendsReviewedCommitsAndProtectsUnseenRemoteChanges() =
+        runTest {
+            diverge()
+            assertTrue(git.previewPush().isFailure)
+            val bare = dir.resolve("remote.git").path
+            command("init", "--bare", bare)
+            command("remote", "add", "origin", bare)
+            val initial = git.previewPush().getOrThrow()
+            assertNull(initial.remoteTip)
+            assertTrue(git.pushReviewed(initial, force = true).isFailure)
+            assertTrue(git.pushReviewed(initial, force = false).getOrThrow().isNotBlank())
+            command("branch", "--set-upstream-to=origin/main")
+            val original = git.previewPush().getOrThrow()
+            assertEquals(0, original.outgoing)
+            change("new", "outgoing")
+            val plan = git.previewPush().getOrThrow()
+            assertEquals("origin/main", plan.destination)
+            assertEquals(listOf("outgoing"), plan.commits.map { it.message })
+            assertTrue(git.pushReviewed(original, force = true).isFailure)
+            assertTrue(git.pushReviewed(plan, force = false).getOrThrow().isNotBlank())
+            command("reset", "--soft", "HEAD~1")
+            assertTrue(git.commit("amended history").getOrThrow().isNotBlank())
+            val rewrite = git.previewPush().getOrThrow()
+            assertEquals(1, rewrite.remoteOnly)
+            assertTrue(git.pushReviewed(rewrite, force = false).isFailure)
+            // Change the server without updating the local tracking ref.
+            command("--git-dir=$bare", "update-ref", "refs/heads/main", requireNotNull(original.remoteTip))
+            assertTrue(git.pushReviewed(rewrite, force = true).isFailure)
+            command("--git-dir=$bare", "update-ref", "refs/heads/main", requireNotNull(rewrite.remoteTip))
+            assertTrue(git.pushReviewed(rewrite, force = true).getOrThrow().isNotBlank())
+            val result = git.previewPush().getOrThrow()
+            assertEquals(rewrite.commits.first().hash, result.remoteTip)
+            assertEquals(0, result.outgoing)
+        }
+
+    @Test
     fun allBranchesAndScopedAncestryIncludeOrderedMergeParents() =
         runTest {
             val feature = diverge()

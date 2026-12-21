@@ -33,6 +33,22 @@ create a commit or configure a remote. For Git, select the files to stage
 under **Unversioned Files** and write your first commit message. For
 Mercurial, use `hg` to add and commit files, then refresh the view.
 
+## Review a push
+
+1. Choose **Git → Push** or click **Push** on the toolbar. **Commit and Push**
+   creates the local commit first and opens the same preview.
+2. Check the repository, branch, destination and outgoing commits. The preview
+   uses the last fetched branch and lists up to 250 commits. On a new branch,
+   the list includes its ancestry. Choose **Cancel** to keep everything local.
+3. Leave **Force push** unchecked for a normal push. Choose **Push** in the
+   preview to send the reviewed branch.
+
+If you deliberately rewrote history, check the number of remote commits that
+would be removed from the branch. Select **Force push**, then **Force Push**
+to confirm. JetaProg uses an explicit lease on the last fetched commit. If the
+remote changed, fetch and review again. Without a local tracking ref, the IDE
+can only create a new branch and disables force pushing.
+
 ## Switch Git branches
 
 Click the branch name in the toolbar or status bar. Expand **Local** or

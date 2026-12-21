@@ -30,9 +30,12 @@ import su.kidoz.jetaprog.vcs.GitConflict
 import su.kidoz.jetaprog.vcs.GitIntegration
 import su.kidoz.jetaprog.vcs.GitLineChange
 import su.kidoz.jetaprog.vcs.GitLocalInfo
+import su.kidoz.jetaprog.vcs.GitPushPreview
 import su.kidoz.jetaprog.vcs.GitRepoInfoReader
 import su.kidoz.jetaprog.vcs.RebasePlan
 import su.kidoz.jetaprog.vcs.VcsSystem
+import su.kidoz.jetaprog.vcs.previewPush
+import su.kidoz.jetaprog.vcs.pushReviewed
 import su.kidoz.jetaprog.vcs.readConflict
 import su.kidoz.jetaprog.vcs.resolveConflict
 import java.io.File
@@ -109,6 +112,8 @@ public data class VcsState(
     val system: VcsSystem = VcsSystem.GIT,
     /** Local root included in confirmations. */
     val repositoryPath: String = "",
+    /** Outgoing commits awaiting a separate user confirmation. */
+    val pushPreview: GitPushPreview? = null,
     /** Pending Git rebase preview. */
     val rebasePlan: RebasePlan? = null,
     /** Unmerged file snapshot being edited. */
@@ -692,7 +697,7 @@ public class GitViewModel(
     }
 
     /**
-     * Commits the staged changes after [prepare] succeeds, then pushes to the upstream.
+     * Commits the staged changes after [prepare] succeeds, then opens the push preview.
      * The operation is canceled when [prepare] returns false.
      */
     public fun commitAndPush(prepare: suspend () -> Boolean = { true }) {
@@ -717,28 +722,42 @@ public class GitViewModel(
                     clearSelection()
                     _state.update { it.copy(commitMessage = "", amendMode = false) }
                     refreshStatus()
-                    if (pushAfterCommit) {
-                        service
-                            .push()
-                            .onSuccess { refreshStatus() }
-                            .onFailure { error ->
-                                fail(
-                                    IllegalStateException(
-                                        "Committed locally, but push failed: " + error.message,
-                                        error,
-                                    ),
-                                )
-                            }
-                    }
+                    if (pushAfterCommit) preparePush(committed = true)
                 }.onFailure { error -> fail(error) }
         }
     }
 
-    /** Pushes the current branch to its upstream. */
+    /** All push entry points stop at review, including the keyboard shortcut. */
     public fun push() {
+        runOperation { preparePush(committed = false) }
+    }
+
+    private suspend fun preparePush(committed: Boolean) {
+        service
+            .previewPush()
+            .onSuccess { preview -> _state.update { it.copy(pushPreview = preview) } }
+            .onFailure { error ->
+                if (committed) {
+                    fail(IllegalStateException("Committed locally, but push preview failed: " + error.message, error))
+                } else {
+                    fail(error)
+                }
+            }
+    }
+
+    internal fun dismissPush() {
+        _state.update { it.copy(pushPreview = null) }
+    }
+
+    internal fun confirmPush(
+        preview: GitPushPreview,
+        force: Boolean,
+    ) {
+        if (_state.value.pushPreview !== preview) return
         runOperation {
+            dismissPush()
             service
-                .push()
+                .pushReviewed(preview, force)
                 .onSuccess { refreshStatus() }
                 .onFailure { error -> fail(error) }
         }

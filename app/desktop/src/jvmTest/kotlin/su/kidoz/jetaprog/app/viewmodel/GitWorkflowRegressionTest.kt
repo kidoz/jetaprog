@@ -659,7 +659,42 @@ class GitWorkflowRegressionTest {
         }
 
     @Test
-    fun successfulCommitRefreshesStatusEvenWhenPushFails() =
+    fun commitAndPushWaitsForReviewAndCancelKeepsTheLocalCommit() =
+        runBlocking {
+            val root = repo()
+            val remote = root.resolve("remote.git")
+            git(root, "init", "--bare", remote.path)
+            git(root, "remote", "add", "origin", remote.path)
+            git(root, "push", "-u", "origin", "main")
+            val before = git(remote, "rev-parse", "main")
+            root.resolve("tracked.txt").writeText("new version")
+            git(root, "add", "tracked.txt")
+            val vm = GitViewModel(JvmProcessExecutor(), root.path)
+            try {
+                withTimeout(15_000) {
+                    vm.state.first { it.staged.isNotEmpty() && !it.isBusy }
+                    vm.setCommitMessage("Reviewed commit")
+                    vm.commitAndPush()
+                    val plan = checkNotNull(vm.state.first { it.pushPreview != null && !it.isBusy }.pushPreview)
+                    assertEquals("Reviewed commit", plan.commits.single().message)
+                    assertEquals(before, git(remote, "rev-parse", "main"))
+                    vm.dismissPush()
+                    vm.confirmPush(plan, force = true)
+                    assertTrue(vm.state.value.pushPreview == null && !vm.state.value.isBusy)
+                    assertEquals(before, git(remote, "rev-parse", "main"))
+                    vm.push()
+                    val next = checkNotNull(vm.state.first { it.pushPreview != null && !it.isBusy }.pushPreview)
+                    vm.confirmPush(next, force = false)
+                    vm.state.first { !it.isBusy }
+                    assertEquals(git(root, "rev-parse", "HEAD"), git(remote, "rev-parse", "main"))
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun successfulCommitRefreshesStatusEvenWhenPushPreviewFails() =
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
             var committed = false
@@ -675,8 +710,16 @@ class GitWorkflowRegressionTest {
                             ProcessResult(0, "committed", "")
                         }
 
+                        "symbolic-ref" -> {
+                            ProcessResult(0, "refs/heads/main", "")
+                        }
+
+                        "for-each-ref" -> {
+                            ProcessResult(0, "head\t\t\t", "")
+                        }
+
                         "push" -> {
-                            ProcessResult(128, "", "No configured push destination")
+                            error("An unconfirmed push must never run")
                         }
 
                         else -> {
@@ -691,7 +734,10 @@ class GitWorkflowRegressionTest {
                 vm.commitAndPush()
                 advanceUntilIdle()
                 assertTrue(committed)
-                assertEquals("Committed locally, but push failed: No configured push destination", vm.state.value.error)
+                assertEquals(
+                    "Committed locally, but push preview failed: Configure a push remote for main before pushing.",
+                    vm.state.value.error,
+                )
                 assertTrue(
                     vm.state.value.staged
                         .isEmpty(),
