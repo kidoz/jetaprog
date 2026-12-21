@@ -78,7 +78,7 @@ public enum class ActivityBarItem(
     BUILD(Icons.Default.Build, "Build"),
     DEBUG(Icons.Default.BugReport, "Debug tools"),
     TERMINAL(Icons.Default.Terminal, "Terminal"),
-    VCS(Icons.Default.AccountTree, "Git"),
+    VCS(Icons.Default.AccountTree, "Version Control"),
     DATABASE(Icons.Default.Storage, "Database"),
     AGENT(Icons.Default.AutoAwesome, "AI Agent"),
     SETTINGS(Icons.Default.Settings, "Settings"),
@@ -125,7 +125,7 @@ public fun ActivityBar(
 ) {
     BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
         val colors = LocalIntelliJColors.current
-        val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL)
+        val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL, ActivityBarItem.VCS)
         val items =
             ActivityBarItem.entries.filterNot {
                 val dotNetItem = it == ActivityBarItem.SOLUTION || it == ActivityBarItem.TEST_EXPLORER

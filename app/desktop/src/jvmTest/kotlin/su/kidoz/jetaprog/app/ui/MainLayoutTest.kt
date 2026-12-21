@@ -9,6 +9,7 @@ import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.keymap.keyDown
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
+import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.state.BuildResult
 import su.kidoz.jetaprog.build.gradle.state.GradleState
@@ -21,14 +22,17 @@ import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.editor.state.EditorTab
+import su.kidoz.jetaprog.project.state.PanelLayout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Tests the layout rules behind tool-window shortcuts and the editor taking the
- * main area back from the Git and Agent perspectives.
+ * main area back from the Agent perspective.
  */
 class MainLayoutTest {
     @Test
@@ -102,7 +106,7 @@ class MainLayoutTest {
     }
 
     @Test
-    fun projectShortcutSwitchesFromGitToTheProjectToolWindowOnEveryPlatform() {
+    fun projectShortcutSwitchesFromSearchToTheProjectToolWindowOnEveryPlatform() {
         platforms().forEach { platform ->
             val action = platform.actions.onKeyEvent(platform.stripeChord(Key.One))
             val target = requireNotNull(toolWindowItemFor(requireNotNull(action) { platform.name }))
@@ -110,7 +114,7 @@ class MainLayoutTest {
             assertEquals(ActivityBarItem.PROJECT, target, platform.name)
             assertEquals(
                 ActivityBarItem.PROJECT,
-                toggledActivityItem(current = ActivityBarItem.VCS, target = target),
+                toggledActivityItem(current = ActivityBarItem.SEARCH, target = target),
                 platform.name,
             )
         }
@@ -123,7 +127,6 @@ class MainLayoutTest {
             val target = requireNotNull(toolWindowItemFor(requireNotNull(action) { platform.name }))
 
             assertEquals(ActivityBarItem.VCS, target, platform.name)
-            assertEquals(ActivityBarItem.VCS, toggledActivityItem(current = null, target = target), platform.name)
         }
     }
 
@@ -138,37 +141,22 @@ class MainLayoutTest {
     }
 
     @Test
-    fun gitPerspectiveGivesWayToTheProjectToolWindow() {
-        assertEquals(
-            EditorReveal.SelectActivityItem(ActivityBarItem.PROJECT),
-            editorRevealFor(selectedItem = ActivityBarItem.VCS, agentDocked = false),
-        )
-        assertEquals(
-            EditorReveal.SelectActivityItem(ActivityBarItem.PROJECT),
-            editorRevealFor(selectedItem = ActivityBarItem.VCS, agentDocked = true),
-        )
+    fun legacyGitLayoutMovesToTheBottomOnceAndHonorsAnExistingTab() {
+        val old = PanelLayout().withSidebar(ActivityBarItem.VCS)
+        val migrated = old.dockVersionControl()
+        assertEquals(ActivityBarItem.PROJECT, migrated.restoredSidebar())
+        assertEquals(BottomTab.VCS.name, migrated.activeBottomPanel)
+        assertNull(migrated.copy(activeBottomPanel = null).dockVersionControl().activeBottomPanel)
+        val terminal = old.copy(activeBottomPanel = BottomTab.TERMINAL.name)
+        assertEquals(BottomTab.TERMINAL.name, terminal.dockVersionControl().activeBottomPanel)
     }
 
     @Test
-    fun agentPerspectiveIsDockedBesideTheEditor() {
-        assertEquals(
-            EditorReveal.DockAgent,
-            editorRevealFor(selectedItem = ActivityBarItem.AGENT, agentDocked = false),
-        )
-    }
-
-    @Test
-    fun dockedAgentKeepsItsPlaceBesideTheEditor() {
-        assertNull(editorRevealFor(selectedItem = ActivityBarItem.AGENT, agentDocked = true))
-    }
-
-    @Test
-    fun layoutsThatAlreadyShowTheEditorNeedNoChange() {
-        assertNull(editorRevealFor(selectedItem = null, agentDocked = false))
-        assertNull(editorRevealFor(selectedItem = ActivityBarItem.PROJECT, agentDocked = false))
-        assertNull(editorRevealFor(selectedItem = ActivityBarItem.SEARCH, agentDocked = true))
-        assertNull(editorRevealFor(selectedItem = ActivityBarItem.DATABASE, agentDocked = false))
-        assertNull(editorRevealFor(selectedItem = ActivityBarItem.SETTINGS, agentDocked = false))
+    fun onlyTheUndockedAgentNeedsToMoveForTheEditor() {
+        assertTrue(shouldDockAgentForEditor(ActivityBarItem.AGENT, agentDocked = false))
+        assertFalse(shouldDockAgentForEditor(ActivityBarItem.AGENT, agentDocked = true))
+        assertFalse(shouldDockAgentForEditor(ActivityBarItem.PROJECT, agentDocked = false))
+        assertFalse(shouldDockAgentForEditor(null, agentDocked = false))
     }
 }
 

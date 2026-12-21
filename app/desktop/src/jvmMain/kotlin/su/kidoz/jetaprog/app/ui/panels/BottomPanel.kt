@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
@@ -69,6 +70,7 @@ public enum class BottomTab {
     TESTS,
     PROBLEMS,
     DEBUGGER,
+    VCS,
     DATABASE,
     LIBRARY,
 }
@@ -96,7 +98,7 @@ private const val EDITOR_TAB_HEIGHT_FRACTION = 0.5f
  *
  * Replaces the previously stacked panels with a single resizable container whose
  * tab strip switches the foreground tool. The Problems tab shows a live count badge.
- * Query Results and Scratches & Notes start at half the available height to fit their editors.
+ * Version Control, Query Results and Scratches & Notes start at half the available height.
  *
  * @param selectedTab The currently foreground tab.
  * @param problemsCount Total workspace diagnostics for the Problems badge.
@@ -128,16 +130,21 @@ public fun BottomPanel(
         val preferredMinimum =
             when (selectedTab) {
                 BottomTab.LIBRARY, BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
+                BottomTab.VCS -> Dimensions.bottomPanelInitialHeight.dp
                 else -> Dimensions.bottomPanelMinHeight.dp
             }
-        // Full-screen terminal applications adapt to the actual PTY rows. Allow a taller user resize.
+        // Leave room for a full terminal or a larger changes and history review.
         val room = (available - editorMinimum).coerceAtLeast(Spacing.none.dp)
-        val limit = if (selectedTab == BottomTab.TERMINAL) room else minOf(room, Dimensions.bottomPanelMaxHeight.dp)
+        val limit =
+            when (selectedTab) {
+                BottomTab.TERMINAL, BottomTab.VCS -> room
+                else -> minOf(room, Dimensions.bottomPanelMaxHeight.dp)
+            }
         val minimum = minOf(preferredMinimum, limit)
+        val largeTab =
+            selectedTab == BottomTab.DATABASE || selectedTab == BottomTab.LIBRARY || selectedTab == BottomTab.VCS
         val automatic =
-            if ((selectedTab == BottomTab.DATABASE || selectedTab == BottomTab.LIBRARY) &&
-                constraints.hasBoundedHeight
-            ) {
+            if (largeTab && constraints.hasBoundedHeight) {
                 maxOf(Dimensions.bottomPanelInitialHeight.dp, maxHeight * EDITOR_TAB_HEIGHT_FRACTION)
             } else {
                 Dimensions.bottomPanelInitialHeight.dp
@@ -240,6 +247,13 @@ public fun BottomPanel(
                         label = "Debugger",
                         selected = selectedTab == BottomTab.DEBUGGER,
                         onClick = { onSelectTab(BottomTab.DEBUGGER) },
+                    )
+                    BottomTabItem(
+                        scroll = tabScroll,
+                        icon = Icons.Filled.AccountTree,
+                        label = "Version Control",
+                        selected = selectedTab == BottomTab.VCS,
+                        onClick = { onSelectTab(BottomTab.VCS) },
                     )
                     BottomTabItem(
                         scroll = tabScroll,

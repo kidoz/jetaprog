@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +23,8 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
+import su.kidoz.jetaprog.app.viewmodel.VcsRoot
+import su.kidoz.jetaprog.app.viewmodel.VcsWorkspaceState
 import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
@@ -28,6 +32,7 @@ import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitDetails
 import su.kidoz.jetaprog.vcs.GitCommitFile
 import su.kidoz.jetaprog.vcs.GitIntegration
+import su.kidoz.jetaprog.vcs.VcsSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -166,6 +171,49 @@ class GitHistoryUiTest {
             verify { vm.selectCommit(old) }
             runOnIdle { state.value = state.value.copy(selectedCommit = old) }
             onNodeWithContentDescription("Close commit details").assertIsDisplayed()
+        }
+
+    @Test
+    fun dockedReviewAdaptsToNarrowWindowsInBothThemes() =
+        runComposeUiTest {
+            val width = mutableStateOf(1000.dp)
+            val dark = mutableStateOf(true)
+            val workspace = VcsWorkspaceState(VcsRoot("/work/project", VcsSystem.GIT), vm)
+            val change = GitChange("SearchPanel.kt", GitChangeType.MODIFIED, false)
+            state.value = state.value.copy(unstaged = listOf(change))
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    Box(Modifier.size(width.value, 440.dp)) {
+                        BottomPanel(BottomTab.VCS, 0, onSelectTab = {}, onClose = {}) {
+                            VcsBottomPanel(
+                                workspace = workspace,
+                                requestedDiff = null,
+                                onSelectRoot = {},
+                                onInitialize = {},
+                                onSaveOpenDocuments = { true },
+                                onOpenProject = {},
+                                onOpenFile = {},
+                                onGitignoreUpdated = {},
+                                onCopyHash = {},
+                            )
+                        }
+                    }
+                }
+            }
+            onNodeWithText("SearchPanel.kt").assertIsDisplayed()
+            onNodeWithContentDescription("Delete branch ${topic.name}").assertIsDisplayed()
+            onRoot().saveUiArtifacts("version-control-dark")
+            runOnIdle { dark.value = false }
+            onNodeWithText("Merge feature/search").assertIsDisplayed()
+            onRoot().saveUiArtifacts("version-control-light")
+            runOnIdle { width.value = 360.dp }
+            onNodeWithText("Branch history").performClick()
+            onNodeWithContentDescription("Show branches").performClick()
+            onNodeWithContentDescription("Delete branch ${topic.name}").assertIsDisplayed()
+            onNodeWithText("Back to changes").performClick()
+            onNodeWithText("SearchPanel.kt").performClick()
+            verify { vm.select(change) }
+            onNodeWithText("Back to changes").assertIsDisplayed()
         }
 
     @Test

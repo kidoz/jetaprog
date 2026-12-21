@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,9 +79,8 @@ private data class DiffTarget(
 )
 
 /**
- * The main-area **Version Control perspective**: a side-by-side or unified diff of
- * the selected change (or historical commit file) above the resizable commit log
- * and commit inspector. Rendered in place of the editor when the VCS activity item is active.
+ * Shows the diff of the selected change or historical file above the resizable
+ * commit log and inspector in the Version Control tab.
  *
  * @param viewModel the selected repository’s review model.
  * @param modifier the layout modifier.
@@ -218,16 +218,20 @@ public fun VcsMainArea(
                 )
             }
         }
-        GitLogTable(
-            state = state,
-            viewModel = viewModel,
-            expanded = isLogExpanded,
-            expandedHeight = if (historyOnly) null else logHeightDp,
-            onHeightChange = { logHeightDp = it },
-            onToggleExpanded = { logOverride = !isLogExpanded },
-            prepare = onSaveOpenDocuments,
-            onCopyHash = onCopyHash,
-        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Reserve room for the diff even when the panel was resized for another tool.
+            val limit = (maxHeight - Dimensions.gitLogMinHeight.dp).coerceAtLeast(Dimensions.gitLogMinHeight.dp)
+            GitLogTable(
+                state = state,
+                viewModel = viewModel,
+                expanded = isLogExpanded,
+                expandedHeight = if (historyOnly) null else minOf(logHeightDp, limit),
+                onHeightChange = { logHeightDp = it },
+                onToggleExpanded = { logOverride = !isLogExpanded },
+                prepare = onSaveOpenDocuments,
+                onCopyHash = onCopyHash,
+            )
+        }
     }
 }
 

@@ -212,8 +212,7 @@ import su.kidoz.jetaprog.app.ui.panels.SolutionExplorer
 import su.kidoz.jetaprog.app.ui.panels.SolutionView
 import su.kidoz.jetaprog.app.ui.panels.TestExplorer
 import su.kidoz.jetaprog.app.ui.panels.TestResultsPanel
-import su.kidoz.jetaprog.app.ui.panels.VcsChangesPanel
-import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
+import su.kidoz.jetaprog.app.ui.panels.VcsBottomPanel
 import su.kidoz.jetaprog.app.ui.panels.WorkspaceTerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
@@ -275,7 +274,6 @@ private val SIDEBAR_PANEL_ITEMS =
         ActivityBarItem.SOLUTION,
         ActivityBarItem.TEST_EXPLORER,
         ActivityBarItem.SEARCH,
-        ActivityBarItem.VCS,
         ActivityBarItem.AGENT,
         ActivityBarItem.DEBUG,
         ActivityBarItem.DATABASE,
@@ -459,31 +457,17 @@ internal fun MainScreen(window: ProjectWindow) {
         val narrow = panelBudget < Dimensions.toolWindowMinWidth.dp
         // Preserve the saved selection while space is temporarily constrained.
         var selectedActivityItem by remember(currentSession) {
-            mutableStateOf(currentSession.panelLayout.value.restoredSidebar())
+            mutableStateOf(
+                currentSession.panelLayout.value
+                    .restoredSidebar(),
+            )
         }
         var compactItem by remember(currentSession, narrow) {
-            val initial =
-                selectedActivityItem.takeIf {
-                    it == ActivityBarItem.VCS || it == ActivityBarItem.AGENT
-                }
-            mutableStateOf(initial)
+            mutableStateOf(selectedActivityItem.takeIf { it == ActivityBarItem.AGENT })
         }
         val selected = if (narrow) compactItem else selectedActivityItem
         val sidebarLimit =
-            when {
-                selected == ActivityBarItem.VCS -> {
-                    val workspaceWidth = maxWidth - Dimensions.activityBarWidth.dp - Dimensions.splitterHandleHitArea.dp
-                    (workspaceWidth / 2).coerceIn(Dimensions.toolWindowMinWidth.dp, Dimensions.toolWindowMaxWidth.dp)
-                }
-
-                narrow -> {
-                    Dimensions.toolWindowDefaultWidth.dp
-                }
-
-                else -> {
-                    minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
-                }
-            }
+            if (narrow) Dimensions.toolWindowDefaultWidth.dp else minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
         WorkspaceViewportHost(currentSession) {
             MainScreenContent(
                 window = window,
@@ -603,7 +587,12 @@ private fun MainScreenContent(
     val shortcuts = bindings.shortcuts
     // Layout persisted in the workspace state: seed the initial UI values once
     // per session and write changes back so they survive a restart.
-    val restoredLayout = remember(session) { session.panelLayout.value }
+    var selectedBottomTab by remember(session) {
+        val saved =
+            session.panelLayout.value
+                .activeBottomPanel
+        mutableStateOf(BottomTab.entries.firstOrNull { it.name == saved })
+    }
     val editor = session.editorViewModel.state.collectAsState()
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
@@ -699,7 +688,7 @@ private fun MainScreenContent(
     val gradleSyncState by session.gradle.syncState.collectAsState()
     val configurationState by session.configurationViewModel.state.collectAsState()
     val vcs by session.versionControl.state.collectAsState()
-    val inVcs = selectedActivityItem == ActivityBarItem.VCS
+    val inVcs = selectedBottomTab == BottomTab.VCS
     var requestedDiff by remember(session) { mutableStateOf<String?>(null) }
     var createdRoot by remember(session) { mutableStateOf<VcsRoot?>(null) }
     LaunchedEffect(session, inVcs, requestedDiff, createdRoot) {
@@ -791,14 +780,6 @@ private fun MainScreenContent(
     val viewingWorktree = agentViewModel !== session.agentSessionViewModel
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
-    // Unified bottom tool window (Terminal / Build / Problems). null = hidden.
-    var selectedBottomTab by remember(session) {
-        mutableStateOf<BottomTab?>(
-            restoredLayout.activeBottomPanel?.let { name ->
-                BottomTab.entries.firstOrNull { it.name == name }
-            },
-        )
-    }
     val panelOnly = shortWorkspace && selectedBottomTab != null
     if (selectedActivityItem == ActivityBarItem.DEBUG || selectedBottomTab == BottomTab.DEBUGGER ||
         showBreakpointsDialog
@@ -815,7 +796,7 @@ private fun MainScreenContent(
             onDispose { session.gradle.hidePanel() }
         }
     }
-    LaunchedEffect(selectedBottomTab) {
+    LaunchedEffect(session, selectedBottomTab) {
         session.panelLayout.update { it.copy(activeBottomPanel = selectedBottomTab?.name) }
     }
     // Bumped whenever the editor is revealed. The editor takes the keyboard and
@@ -826,12 +807,10 @@ private fun MainScreenContent(
     var terminalFocusRequest by remember(session) { mutableStateOf(0) }
     val closeBottomPanel: () -> Unit = { selectedBottomTab = null }
 
-    var compactDiff by remember(narrowWorkspace, selectedActivityItem) { mutableStateOf(false) }
     val compactTool =
         narrowWorkspace && selectedActivityItem in SIDEBAR_PANEL_ITEMS &&
-            !(selectedActivityItem == ActivityBarItem.VCS && compactDiff) &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
-    if (selectedActivityItem == ActivityBarItem.VCS) {
+    if (inVcs) {
         LaunchedEffect(review, gitState.staged, gitState.unstaged) {
             val state = review.state.value
             if (activeGit != null && state.selected == null && state.selectedCommit == null) {
@@ -841,7 +820,6 @@ private fun MainScreenContent(
     }
     val showingEditor =
         !compactTool &&
-            selectedActivityItem != ActivityBarItem.VCS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
 
     val lineCache = remember(showingEditor, workspace.activeDocumentUri) { EditorLineIndexCache() }
@@ -851,6 +829,10 @@ private fun MainScreenContent(
         if (showingEditor && workspace.activeTabUri != null) {
             editorFocusRequest++
         }
+    }
+
+    val toggleVcsTab: () -> Unit = {
+        if (inVcs) dismissBottomPanel() else selectedBottomTab = BottomTab.VCS
     }
 
     var beforeDebug by remember(session) { mutableStateOf<ActivityBarItem?>(null) }
@@ -902,7 +884,7 @@ private fun MainScreenContent(
         session.repositorySetup.effects.collect { created ->
             requestedDiff = null
             createdRoot = created.root
-            selectActivityItem(ActivityBarItem.VCS)
+            selectedBottomTab = BottomTab.VCS
             app.notificationCenter.success(
                 title = created.root.system.label,
                 message = "Initialized repository in ${created.root.path}",
@@ -949,7 +931,7 @@ private fun MainScreenContent(
         session.gitViewModel.diffFocus.collect { path ->
             createdRoot = null
             requestedDiff = path
-            selectActivityItem(ActivityBarItem.VCS)
+            selectedBottomTab = BottomTab.VCS
         }
     }
 
@@ -1027,18 +1009,13 @@ private fun MainScreenContent(
     // Same as the Dock button in the agent header.
     val dockAgent: () -> Unit = { dockAgentToToolWindow(agentViewModel::dispatch, mirrorLayout) }
 
-    // A file was opened or navigated to while Git or the Agent had the main area:
-    // hand the main area back to the editor.
+    // Keep the bottom pane open whenever there is room for the editor above it.
     val revealEditor: () -> Unit = {
         if (panelOnly) closeBottomPanel()
         if (narrowWorkspace) {
             changeActivity(null)
-        } else {
-            when (val reveal = editorRevealFor(selectedActivityItem, mainDocked)) {
-                is EditorReveal.SelectActivityItem -> changeActivity(reveal.item)
-                EditorReveal.DockAgent -> dockAgent()
-                null -> Unit
-            }
+        } else if (shouldDockAgentForEditor(selectedActivityItem, mainDocked)) {
+            dockAgent()
         }
     }
     val currentRevealEditor by rememberUpdatedState(revealEditor)
@@ -1377,7 +1354,7 @@ private fun MainScreenContent(
             }
 
             VcsActions.COMMIT -> {
-                onSelectedActivityItemChange(ActivityBarItem.VCS)
+                selectedBottomTab = BottomTab.VCS
             }
 
             VcsActions.UPDATE -> {
@@ -1407,6 +1384,7 @@ private fun MainScreenContent(
             else -> {
                 when (val item = toolWindowItemFor(action)) {
                     ActivityBarItem.TERMINAL -> openTerminalTab()
+                    ActivityBarItem.VCS -> toggleVcsTab()
                     null -> Unit
                     else -> onSelectedActivityItemChange(toggledActivityItem(selectedActivityItem, item))
                 }
@@ -1465,6 +1443,7 @@ private fun MainScreenContent(
                 onSelectedActivityItemChange = onSelectedActivityItemChange,
                 onSelectBottomTab = { selectedBottomTab = it },
                 onOpenTerminalTab = openTerminalTab,
+                onToggleVcsTab = toggleVcsTab,
                 onOpenBuildTab = openBuildTab,
                 onToggleBuildTab = {
                     if (selectedBottomTab == BottomTab.BUILD) dismissBottomPanel() else openBuildTab()
@@ -1577,7 +1556,6 @@ private fun MainScreenContent(
                                 ActivityBarItem.SOLUTION,
                                 ActivityBarItem.TEST_EXPLORER,
                                 ActivityBarItem.SEARCH,
-                                ActivityBarItem.VCS,
                                 ActivityBarItem.DATABASE,
                                 -> {
                                     onSelectedActivityItemChange(if (selectedActivityItem == item) null else item)
@@ -1593,6 +1571,10 @@ private fun MainScreenContent(
                                 ActivityBarItem.DEBUG -> {
                                     val selecting = selectedActivityItem != ActivityBarItem.DEBUG
                                     onSelectedActivityItemChange(if (selecting) ActivityBarItem.DEBUG else null)
+                                }
+
+                                ActivityBarItem.VCS -> {
+                                    toggleVcsTab()
                                 }
 
                                 ActivityBarItem.TERMINAL -> {
@@ -1619,6 +1601,7 @@ private fun MainScreenContent(
                         activeOutput =
                             when (selectedBottomTab) {
                                 BottomTab.BUILD -> ActivityBarItem.BUILD
+                                BottomTab.VCS -> ActivityBarItem.VCS
                                 BottomTab.TERMINAL -> ActivityBarItem.TERMINAL
                                 else -> null
                             },
@@ -1744,7 +1727,7 @@ private fun MainScreenContent(
                                 ),
                         )
                     val agentInPerspective = sidebarItem == ActivityBarItem.AGENT && !mainDocked
-                    if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective && !compactDiff) {
+                    if (sidebarItem in SIDEBAR_PANEL_ITEMS && !agentInPerspective) {
                         WorkspaceSidebar(
                             compact = compactTool,
                             layout = session.panelLayout,
@@ -1828,39 +1811,6 @@ private fun MainScreenContent(
                                             }
                                         },
                                         modifier = panelModifier,
-                                    )
-                                }
-
-                                ActivityBarItem.VCS -> {
-                                    VcsChangesPanel(
-                                        workspace = vcs,
-                                        onSelectRoot = session.versionControl::select,
-                                        onInitialize = { initializeRepository(currentProjectPath) },
-                                        onPreview = { if (narrowWorkspace) compactDiff = true },
-                                        onShowHistory =
-                                            if (narrowWorkspace) {
-                                                {
-                                                    review.clearDiff()
-                                                    compactDiff = true
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                        modifier = panelModifier,
-                                        onSaveOpenDocuments = {
-                                            session.editorViewModel
-                                                .perform(EditorIntent.SaveAll)
-                                                .tabs
-                                                .none { it.isDirty }
-                                        },
-                                        onOpenFile = { relativePath ->
-                                            val fullPath = "${vcs.root.path}/$relativePath"
-                                            session.editorViewModel.dispatch(
-                                                EditorIntent.OpenFile(fullPath, requestFocus = true),
-                                            )
-                                            revealEditor()
-                                        },
-                                        onGitignoreUpdated = { gitignoreVersion++ },
                                     )
                                 }
 
@@ -1959,7 +1909,7 @@ private fun MainScreenContent(
                                             session.gitViewModel.openWorkingTreeDiff(relativePath)
                                         },
                                         onFileCreated = { absolutePath ->
-                                            if (gitState.isRepository) {
+                                            if (projectGit.isRepository) {
                                                 val normalizedRoot =
                                                     currentProjectPath
                                                         .trimEnd(
@@ -2004,7 +1954,7 @@ private fun MainScreenContent(
                     }
 
                     if (compactTool) return@main
-                    // Editor area — replaced by a full perspective when VCS or the Agent is active
+                    // The undocked Agent occupies the editor area.
                     Column(modifier = Modifier.weight(1f)) {
                         if (agentInPerspective) {
                             if (restoringCheckouts) {
@@ -2022,41 +1972,6 @@ private fun MainScreenContent(
                                         workspaceSwitcherActions = workspaceSwitcherActions,
                                     )
                                 }
-                            }
-                        } else if (selectedActivityItem == ActivityBarItem.VCS) {
-                            key(vcs.root) {
-                                VcsMainArea(
-                                    viewModel = review,
-                                    rootLabel = vcs.root.label,
-                                    onInitialize = { initializeRepository(currentProjectPath) },
-                                    modifier = Modifier.fillMaxSize(),
-                                    onReturnToEditor = {
-                                        revealEditor()
-                                        editorFocusRequest++
-                                    },
-                                    onSaveOpenDocuments = {
-                                        session.editorViewModel
-                                            .perform(EditorIntent.SaveAll)
-                                            .tabs
-                                            .none { it.isDirty }
-                                    },
-                                    onShowChanges = if (compactDiff) ({ compactDiff = false }) else null,
-                                    onOpenProject = openProject,
-                                    onOpenFile = { relativePath ->
-                                        val fullPath = "${vcs.root.path}/$relativePath"
-                                        session.editorViewModel.dispatch(
-                                            EditorIntent.OpenFile(fullPath, requestFocus = true),
-                                        )
-                                        revealEditor()
-                                    },
-                                    onCopyHash = { hash ->
-                                        copyToClipboard(hash)
-                                        notificationCenter.info(
-                                            title = vcs.root.system.label,
-                                            message = "Copied commit hash",
-                                        )
-                                    },
-                                )
                             }
                         } else {
                             WorkspaceEditorTabs(
@@ -2539,6 +2454,7 @@ private fun MainScreenContent(
                         onSelectTab = { newTab ->
                             when (newTab) {
                                 BottomTab.TERMINAL -> openTerminalTab()
+                                BottomTab.VCS -> selectedBottomTab = BottomTab.VCS
                                 BottomTab.RUN -> selectedBottomTab = BottomTab.RUN
                                 BottomTab.BUILD -> openBuildTab()
                                 BottomTab.TESTS -> openTestsTab()
@@ -2555,6 +2471,37 @@ private fun MainScreenContent(
                                 WorkspaceTerminalPanel(session.terminalViewModel, terminalFocusRequest) {
                                     app.settingsViewModel.dispatch(SettingsIntent.ShowTerminal)
                                 }
+                            }
+
+                            BottomTab.VCS -> {
+                                VcsBottomPanel(
+                                    workspace = vcs,
+                                    requestedDiff = requestedDiff,
+                                    onSelectRoot = session.versionControl::select,
+                                    onInitialize = { initializeRepository(currentProjectPath) },
+                                    onSaveOpenDocuments = {
+                                        session.editorViewModel
+                                            .perform(EditorIntent.SaveAll)
+                                            .tabs
+                                            .none { it.isDirty }
+                                    },
+                                    onOpenProject = openProject,
+                                    onOpenFile = { relativePath ->
+                                        val fullPath = "${vcs.root.path}/$relativePath"
+                                        session.editorViewModel.dispatch(
+                                            EditorIntent.OpenFile(fullPath, requestFocus = true),
+                                        )
+                                        revealEditor()
+                                    },
+                                    onGitignoreUpdated = { gitignoreVersion++ },
+                                    onCopyHash = { hash ->
+                                        copyToClipboard(hash)
+                                        notificationCenter.info(
+                                            title = vcs.root.system.label,
+                                            message = "Copied commit hash",
+                                        )
+                                    },
+                                )
                             }
 
                             BottomTab.RUN -> {
@@ -2752,7 +2699,7 @@ private fun MainScreenContent(
                 gradleSyncState = gradleSyncState,
                 onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
                 onBuildClick = openBuildTab,
-                onChangesClick = { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                onChangesClick = { selectedBottomTab = BottomTab.VCS },
                 branchSelector = {
                     if (activeGit != null) {
                         gitState.branch?.let { branch ->
@@ -3301,6 +3248,7 @@ private fun IntelliJMenuBar(
     onSelectedActivityItemChange: (ActivityBarItem?) -> Unit,
     onSelectBottomTab: (BottomTab?) -> Unit,
     onOpenTerminalTab: () -> Unit,
+    onToggleVcsTab: () -> Unit,
     onOpenBuildTab: () -> Unit,
     onToggleBuildTab: () -> Unit,
     onOpenTestsTab: () -> Unit,
@@ -3406,9 +3354,10 @@ private fun IntelliJMenuBar(
                         keymapShortcut(ToolWindowActions.FIND_IN_FILES),
                     ) { toggleActivityItem(ActivityBarItem.SEARCH) },
                     MenuEntry(
-                        "Git",
+                        "Version Control",
                         keymapShortcut(ToolWindowActions.VCS),
-                    ) { toggleActivityItem(ActivityBarItem.VCS) },
+                        onClick = onToggleVcsTab,
+                    ),
                     MenuEntry(
                         "Agent",
                         keymapShortcut(ToolWindowActions.AGENT),
@@ -3575,7 +3524,7 @@ private fun IntelliJMenuBar(
                         MenuEntry(
                             "Show Version Control",
                             keymapShortcut(ToolWindowActions.VCS),
-                        ) { onSelectedActivityItemChange(ActivityBarItem.VCS) },
+                        ) { onSelectBottomTab(BottomTab.VCS) },
                     )
                     add(
                         MenuEntry("Initialize Repository…", enabled = !gitState.isBusy) {
@@ -3586,7 +3535,7 @@ private fun IntelliJMenuBar(
                     if (review is GitViewModel && gitState.isRepository) {
                         add(
                             MenuEntry("Commit...", keymapShortcut(VcsActions.COMMIT)) {
-                                onSelectedActivityItemChange(ActivityBarItem.VCS)
+                                onSelectBottomTab(BottomTab.VCS)
                             },
                         )
                         add(

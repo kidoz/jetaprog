@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
+import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.project.state.PanelLayout
 
 /** The activity-bar button a tool-window action drives, or null for any other action. */
@@ -34,33 +35,18 @@ internal fun toggledActivityItem(
     target: ActivityBarItem,
 ): ActivityBarItem? = if (current == target) null else target
 
-/** The layout change that hands the main area back to the editor. */
-internal sealed interface EditorReveal {
-    /** Selects [item] in the activity bar, which leaves the main area to the editor. */
-    data class SelectActivityItem(
-        val item: ActivityBarItem,
-    ) : EditorReveal
-
-    /** Keeps the Agent selected but docks it into the left tool window. */
-    data object DockAgent : EditorReveal
-}
-
-/**
- * What must change for the editor to become visible after a file was opened or
- * navigated to, or null when the editor already has the main area.
- *
- * The Git perspective gives way to the Project tool window. The Agent
- * perspective is docked instead, so the conversation stays visible beside the
- * editor.
- */
-internal fun editorRevealFor(
+/** Only the undocked Agent occupies the editor area. */
+internal fun shouldDockAgentForEditor(
     selectedItem: ActivityBarItem?,
     agentDocked: Boolean,
-): EditorReveal? =
-    when {
-        selectedItem == ActivityBarItem.VCS -> EditorReveal.SelectActivityItem(ActivityBarItem.PROJECT)
-        selectedItem == ActivityBarItem.AGENT && !agentDocked -> EditorReveal.DockAgent
-        else -> null
+): Boolean = selectedItem == ActivityBarItem.AGENT && !agentDocked
+
+/** Move the former Version Control sidebar to the bottom without replacing an already open tab. */
+internal fun PanelLayout.dockVersionControl(): PanelLayout =
+    if (sidebarItem == ActivityBarItem.VCS.name) {
+        withSidebar(ActivityBarItem.PROJECT).copy(activeBottomPanel = activeBottomPanel ?: BottomTab.VCS.name)
+    } else {
+        this
     }
 
 /** A fresh workspace opens Project. An explicitly closed sidebar stays closed. */

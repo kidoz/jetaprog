@@ -1,7 +1,11 @@
 # Initialize a repository, browse history and integrate Git branches
 
-Open **Version Control**. JetaProg uses the repository containing the active
-file when it opens this view. If the project has several repositories, use
+Open the **Version Control** tab after **Debugger** in the bottom panel.
+If the panel is closed, choose **Git → Show Version Control** (or **VCS →
+Show Version Control**). Drag the top edge of the panel to resize it.
+
+JetaProg uses the repository containing the active file when it opens this
+view. If the project has several repositories, use
 **Repository root** above the changes list to choose one. Check the system
 and path before changing a branch. Each root keeps its own selection.
 

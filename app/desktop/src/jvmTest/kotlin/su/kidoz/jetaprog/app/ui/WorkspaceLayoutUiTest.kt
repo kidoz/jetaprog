@@ -55,10 +55,25 @@ class WorkspaceLayoutUiTest {
                 waitUntil(timeoutMillis = 10000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
 
                 fun positions() =
-                    listOf("AI Agent", "Settings", "Git").map {
+                    listOf("AI Agent", "Settings", "Version Control").map {
                         onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot
                     }
                 val initial = positions()
+                onNodeWithText("VCS").performClick()
+                onNodeWithText("Show Version Control").performClick()
+                onNodeWithText("Version Control").assertIsSelected().assertIsDisplayed()
+                onNodeWithContentDescription("Version Control").assertIsSelected()
+                onNodeWithContentDescription("Project").assertIsSelected()
+                onNode(hasSetTextAction()).assertIsDisplayed()
+                val debugger = onNodeWithText("Debugger").fetchSemanticsNode().boundsInRoot
+                val versionControl = onNodeWithText("Version Control").fetchSemanticsNode().boundsInRoot
+                assertEquals(debugger.right, versionControl.left)
+                onNodeWithText("Problems").performClick()
+                onNodeWithText("Version Control").performClick()
+                onNodeWithText("Version Control").assertIsSelected()
+                onNodeWithContentDescription("Version Control").performClick()
+                onNodeWithText("Version Control").assertDoesNotExist()
+                assertEquals(initial, positions())
                 onNodeWithContentDescription("Build").performSemanticsAction(SemanticsActions.OnClick)
                 repeat(2) { index ->
                     onNodeWithText("View").performSemanticsAction(SemanticsActions.OnClick)

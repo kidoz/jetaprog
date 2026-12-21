@@ -118,6 +118,7 @@ import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
+import su.kidoz.jetaprog.app.ui.dockVersionControl
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
@@ -1757,7 +1758,7 @@ public class ProjectSession(
     private suspend fun restoreWorkspaceState() {
         val state = projectDirectoryService.loadWorkspaceState().getOrNull() ?: return
 
-        panelLayout.value = state.panelLayout
+        panelLayout.value = state.panelLayout.dockVersionControl()
         treeExpansion.value = state.expandedPaths
         navigationService.seedRecentFiles(state.recentFiles)
         restoredSearchHistory = state.searchHistory.take(WorkspaceState.MAX_HISTORY_SIZE)

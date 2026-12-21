@@ -109,7 +109,7 @@ import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 
 /**
- * The Git **commit panel** (left tool window of the Version Control perspective):
+ * The Git commit panel on the left side of the Version Control tab shows
  * changed files grouped into Staged Changes, Unstaged Changes, and Unversioned Files
  * with stage checkboxes, context menus, compact IntelliJ-style toolbar actions,
  * resizable commit message area, and Commit / Commit and Push.

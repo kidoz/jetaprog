@@ -154,7 +154,7 @@ public class GitViewModel(
     private val _diffFocus = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     /**
-     * Emits a repository-relative path when the version-control diff should take the editor area.
+     * Emits a repository-relative path when the Version Control tab should show a diff.
      */
     public val diffFocus: SharedFlow<String> = _diffFocus.asSharedFlow()
 
@@ -390,7 +390,7 @@ public class GitViewModel(
     }
 
     /**
-     * Shows the working-tree diff for [relativePath] in the version-control perspective.
+     * Shows the working-tree diff for [relativePath] in the Version Control tab.
      *
      * The unstaged change wins when the file is both staged and unstaged. When Git
      * has no change for the path, [GitState.error] names it and the diff stays unselected.
