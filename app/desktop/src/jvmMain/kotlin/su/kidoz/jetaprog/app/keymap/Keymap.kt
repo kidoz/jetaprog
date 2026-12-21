@@ -367,6 +367,8 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         FileActions.OPEN_FILE to "Open File…",
         FileActions.OPEN_PROJECT to "Open Project…",
         FileActions.SETTINGS to "Settings…",
+        ProjectTreeActions.COPY to "Copy Files in Project Tree",
+        ProjectTreeActions.PASTE to "Paste Files in Project Tree",
         RunActions.RUN to "Run",
         RunActions.DEBUG to "Start debugging",
         RunActions.STOP to "Stop",

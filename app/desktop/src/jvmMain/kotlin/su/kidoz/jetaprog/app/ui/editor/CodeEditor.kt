@@ -93,6 +93,7 @@ import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.keymap.ProjectTreeActions
 import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
 import su.kidoz.jetaprog.app.keymap.RunActions
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
@@ -1661,7 +1662,10 @@ public fun CodeEditor(
                                     }.padding(start = Spacing.sm.dp, top = Spacing.xs.dp)
                                     .then(EditorPage(edit, syntaxRows))
                                     .onPreviewKeyEvent { keyEvent ->
-                                        val action = keymap?.findAction(keyEvent) ?: bindings.findAction(keyEvent)
+                                        // Tree-only bindings must leave the editor's text clipboard commands available.
+                                        val action =
+                                            (keymap?.findAction(keyEvent) ?: bindings.findAction(keyEvent))
+                                                .takeUnless { it in ProjectTreeActions.all }
                                         if (controls != null && textFieldValue.composition == null) {
                                             if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key == breakpointHeld) {
                                                 breakpointHeld = null

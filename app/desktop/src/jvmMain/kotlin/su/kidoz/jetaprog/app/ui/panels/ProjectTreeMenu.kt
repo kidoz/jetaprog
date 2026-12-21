@@ -15,6 +15,8 @@ public data class ProjectTreeMenuItem(
     val isDestructive: Boolean = false,
     /** Draws a horizontal separator above this entry. */
     val startsGroup: Boolean = false,
+    /** Effective keyboard shortcut, when assigned. */
+    val shortcut: String? = null,
 )
 
 /**
@@ -37,6 +39,7 @@ public fun ProjectTreeContextMenu(
                 IdeContextMenuItem(
                     label = item.label,
                     onClick = item.onClick,
+                    shortcut = item.shortcut,
                     isDestructive = item.isDestructive,
                     startsGroup = index > 0 && (item.startsGroup || item.isDestructive),
                 )

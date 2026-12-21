@@ -39,7 +39,7 @@ class ShortcutSequenceTest {
         assertEquals(EditorActions.COMMENT, manager.findAction(second))
         assertTrue(preview(second))
         assertFalse(preview(keyUp(Key.C)))
-        assertNull(manager.findAction(second))
+        assertEquals(ProjectTreeActions.COPY, manager.findAction(second))
         val shell = IdeActions(manager)
         assertTrue(preview(first))
         preview(keyUp(Key.K))

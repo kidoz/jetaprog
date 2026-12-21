@@ -47,10 +47,10 @@ internal fun List<ProjectEntry>.selectablePaths(filter: String): Set<String> =
     }
 
 /** Rows are in preorder, so a selected folder covers all deeper rows until its next sibling. */
-internal fun List<ProjectEntry>.deleteTargets(paths: Set<String>): List<ProjectEntry> =
+internal fun List<ProjectEntry>.selectedRoots(paths: Set<String>): List<ProjectEntry> =
     buildList {
         var coveredDepth = Int.MAX_VALUE
-        for (entry in this@deleteTargets) {
+        for (entry in this@selectedRoots) {
             if (entry.depth > coveredDepth) continue
             coveredDepth = Int.MAX_VALUE
             if (entry.depth > 0 && entry.path in paths) {

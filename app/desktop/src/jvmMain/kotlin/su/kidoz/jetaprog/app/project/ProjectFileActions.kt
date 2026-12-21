@@ -1,6 +1,19 @@
 package su.kidoz.jetaprog.app.project
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.io.File
+import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.io.path.CopyActionResult
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.copyToRecursively
+import kotlin.io.path.deleteRecursively
 
 /** Result of a project-tree file operation. */
 public sealed interface FileActionResult {
@@ -16,7 +29,7 @@ public sealed interface FileActionResult {
 }
 
 /**
- * Create, rename and delete operations for the project tree.
+ * Create, paste, rename and delete operations for the project tree.
  *
  * Names are validated before touching disk so the tree reports a clear reason
  * instead of surfacing a raw I/O failure, and existing files are never
@@ -25,6 +38,55 @@ public sealed interface FileActionResult {
 public class ProjectFileActions(
     private val fileSystem: FileSystem,
 ) {
+    /** Copy one native clipboard entry without merging directories or following nested links. */
+    @OptIn(ExperimentalPathApi::class)
+    internal suspend fun paste(
+        root: File,
+        directory: File,
+        source: File,
+    ): FileActionResult =
+        withContext(Dispatchers.IO) {
+            val name = source.name
+            if (!source.isAbsolute || name.isEmpty() || name == "." || name == "..") {
+                return@withContext invalidName(name)
+            }
+            try {
+                val parent = directory.toPath().toRealPath()
+                if (!parent.startsWith(root.toPath().toRealPath())) {
+                    return@withContext FileActionResult.Failure("Cannot paste outside the project.")
+                }
+                val target = parent.resolve(name)
+                if (Files.exists(target, NOFOLLOW_LINKS)) throw FileAlreadyExistsException(name)
+                val from = source.toPath()
+                if (Files.isDirectory(from, NOFOLLOW_LINKS) && parent.startsWith(from.toRealPath())) {
+                    return@withContext FileActionResult.Failure("Cannot paste \"$name\" inside itself.")
+                }
+
+                // Publish only a complete copy. Never clean up a path that belonged to the user.
+                val staging = Files.createTempDirectory(parent, ".jetaprog-paste-")
+                try {
+                    val copy = staging.resolve(name)
+                    from.copyToRecursively(copy, followLinks = false) { entry, destination ->
+                        ensureActive()
+                        if (Files.readAttributes(entry, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isOther) {
+                            throw IOException("Unsupported file \"$entry\".")
+                        }
+                        Files.copy(entry, destination, NOFOLLOW_LINKS)
+                        CopyActionResult.CONTINUE
+                    }
+                    ensureActive()
+                    Files.move(copy, target)
+                } finally {
+                    staging.deleteRecursively()
+                }
+                FileActionResult.Success(directory.resolve(name).absolutePath)
+            } catch (_: FileAlreadyExistsException) {
+                FileActionResult.Failure("\"$name\" already exists.")
+            } catch (error: IOException) {
+                FileActionResult.Failure("Could not paste \"$name\": ${error.message}")
+            }
+        }
+
     /** Creates an empty file named [name] inside [parentDirectory]. */
     public suspend fun createFile(
         parentDirectory: String,

@@ -1,12 +1,16 @@
 package su.kidoz.jetaprog.app.project
 
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
+import java.nio.file.Files
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -26,6 +30,53 @@ class ProjectFileActionsTest {
     fun tearDown() {
         projectDir.deleteRecursively()
     }
+
+    @Test
+    fun pasteCopiesNestedAndEmptyFoldersAndNeverMergesExistingItems() =
+        runTest {
+            val source = projectDir.resolve("source").apply { mkdir() }
+            val destination = projectDir.resolve("target").apply { mkdir() }
+            val bytes = byteArrayOf(0, -1, 42)
+            source.resolve("nested/empty").mkdirs()
+            source.resolve("nested/icon.bin").writeBytes(bytes)
+            val copy = destination.resolve(source.name)
+            assertEquals(FileActionResult.Success(copy.path), actions.paste(projectDir, destination, source))
+            assertTrue(copy.resolve("nested/empty").isDirectory)
+            assertContentEquals(bytes, copy.resolve("nested/icon.bin").readBytes())
+            source.resolve("later").createNewFile()
+            assertIs<FileActionResult.Failure>(actions.paste(projectDir, destination, source))
+            assertFalse(copy.resolve("later").exists())
+            assertTrue(source.resolve("later").exists())
+            assertEquals(listOf(source.name), destination.list()!!.toList())
+        }
+
+    @Test
+    fun pasteRejectsRecursiveTargetsMissingFilesAndFileConflicts() =
+        runTest {
+            val folder = projectDir.resolve("src").apply { mkdir() }
+            val target = folder.resolve("child").apply { mkdir() }
+            assertIs<FileActionResult.Failure>(actions.paste(projectDir, target, folder))
+            val file = projectDir.resolve("notes.txt")
+            assertIs<FileActionResult.Failure>(actions.paste(projectDir, target, file))
+            assertTrue(target.list()!!.isEmpty())
+            file.writeText("new")
+            target.resolve(file.name).writeText("old")
+            assertIs<FileActionResult.Failure>(actions.paste(projectDir, target, file))
+            assertEquals("old", target.resolve(file.name).readText())
+        }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun pasteRefusesDestinationSymlinksOutsideTheProject() =
+        runTest {
+            val root = projectDir.resolve("project").apply { mkdir() }
+            val source = projectDir.resolve("source").apply { createNewFile() }
+            val outside = projectDir.resolve("outside").apply { mkdir() }
+            val link = root.resolve("link")
+            Files.createSymbolicLink(link.toPath(), outside.toPath())
+            assertIs<FileActionResult.Failure>(actions.paste(root, link, source))
+            assertTrue(outside.list()!!.isEmpty())
+        }
 
     @Test
     fun `creates an empty file`() =

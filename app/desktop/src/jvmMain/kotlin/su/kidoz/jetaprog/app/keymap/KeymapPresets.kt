@@ -3,6 +3,13 @@ package su.kidoz.jetaprog.app.keymap
 import androidx.compose.ui.input.key.Key
 import su.kidoz.jetaprog.settings.model.KeymapPreset
 
+/** File clipboard commands handled by the focused Project tree. */
+internal object ProjectTreeActions {
+    const val COPY = "projectTree.copy"
+    const val PASTE = "projectTree.paste"
+    val all = setOf(COPY, PASTE)
+}
+
 /** Commands handled by the focused source editor. */
 internal object EditorActions {
     const val UNDO = "editor.undo"
@@ -39,6 +46,8 @@ internal fun KeymapPreset.bindings(mac: Boolean): Map<String, KeyboardShortcut> 
         DefaultKeymap.toolWindowDigits.forEach { (action, key) ->
             put(action, KeyboardShortcut(key, alt = !mac, meta = mac))
         }
+        put(ProjectTreeActions.COPY, primaryShortcut(Key.C, mac = mac))
+        put(ProjectTreeActions.PASTE, primaryShortcut(Key.V, mac = mac))
         put(EditorActions.UNDO, primaryShortcut(Key.Z, mac = mac))
         put(EditorActions.REDO, primaryShortcut(Key.Z, shift = true, mac = mac))
         put(EditorActions.FIND, primaryShortcut(Key.F, mac = mac))

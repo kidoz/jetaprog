@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,7 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -85,6 +87,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.keymap.KeymapManager
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.keymap.ProjectTreeActions
 import su.kidoz.jetaprog.app.project.FileActionResult
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
@@ -174,6 +179,9 @@ public fun ProjectPanel(
         }
     val selected = selection ?: ProjectTreeSelection(activeRow)
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
+    val keymap = LocalKeymapManager.current ?: remember { KeymapManager() }
+    val bindings by keymap.bindings.collectAsState()
 
     LaunchedEffect(activeFile) {
         if (activeFile?.absolutePath !in selected.paths) selection = null
@@ -271,10 +279,40 @@ public fun ProjectPanel(
         }
     }
 
+    fun copyFiles(file: File) {
+        val files =
+            if (file.absolutePath in selected.paths) {
+                rows.selectedRoots(selected.paths).map { it.file }
+            } else {
+                listOf(file)
+            }
+        scope.launch { clipboard.copyProjectFiles(files, onMessage) }
+    }
+
+    fun pasteFiles(directory: File) {
+        val actions = fileActions ?: return
+        scope.launch {
+            val files = clipboard.projectFiles(onMessage)
+            val failures = mutableListOf<String>()
+            for (file in files) {
+                when (val result = actions.paste(root, directory, file)) {
+                    is FileActionResult.Success -> Unit
+                    is FileActionResult.Failure -> failures.add(result.reason)
+                }
+            }
+            if (files.size > failures.size) {
+                if (directory == root) project.rootExpanded = true else expandedDirs[directory.absolutePath] = true
+                project.reload(directory.absolutePath)
+                invalidateGitignore()
+            }
+            if (failures.isNotEmpty()) onMessage(failures.joinToString("\n"))
+        }
+    }
+
     val menuItemsFor: (File) -> List<ProjectTreeMenuItem> = { file ->
         val deleteSelection =
             if (file.absolutePath in selected.paths && selected.paths.size > 1) {
-                ProjectFileAction.Delete(rows.deleteTargets(selected.paths))
+                ProjectFileAction.Delete(rows.selectedRoots(selected.paths))
             } else {
                 null
             }
@@ -301,6 +339,30 @@ public fun ProjectPanel(
             gitStatus = gitStatus,
             hasChangedChild = hasChangedChild,
             enabled = fileActions != null,
+            clipboardItems =
+                buildList {
+                    if (file != root) {
+                        add(
+                            ProjectTreeMenuItem(
+                                "Copy",
+                                { copyFiles(file) },
+                                startsGroup = true,
+                                shortcut = bindings.label(ProjectTreeActions.COPY),
+                            ),
+                        )
+                    }
+                    if (deleteSelection == null) {
+                        val directory = if (file.isDirectory) file else file.parentFile
+                        add(
+                            ProjectTreeMenuItem(
+                                "Paste",
+                                { pasteFiles(directory) },
+                                startsGroup = file == root,
+                                shortcut = bindings.label(ProjectTreeActions.PASTE),
+                            ),
+                        )
+                    }
+                },
             onAction = { action -> pendingAction = action },
             // Renaming is edited in the row itself rather than in a dialog.
             onRename = { path -> renamingPath = path },
@@ -448,7 +510,18 @@ public fun ProjectPanel(
                         if (focusPath == path) focusPath = null
                     },
                     onNavigate = { event ->
+                        val action = keymap.findAction(event)
                         when {
+                            action == ProjectTreeActions.COPY && !isRoot && fileActions != null -> {
+                                copyFiles(entry.file)
+                                true
+                            }
+
+                            action == ProjectTreeActions.PASTE && fileActions != null -> {
+                                pasteFiles(if (entry.directory) entry.file else entry.file.parentFile)
+                                true
+                            }
+
                             event.opensTreeFilter() -> {
                                 if (filter == null) filter = "" else filterFocus.requestFocus()
                                 true
@@ -473,7 +546,7 @@ public fun ProjectPanel(
                             event.key == Key.Delete || (event.key == Key.Backspace && event.isMetaPressed) -> {
                                 if (fileActions != null) {
                                     val paths = selection?.paths ?: setOf(path)
-                                    val targets = rows.deleteTargets(paths)
+                                    val targets = rows.selectedRoots(paths)
                                     if (targets.isNotEmpty()) {
                                         if (selection == null) selection = ProjectTreeSelection(path)
                                         pendingAction = ProjectFileAction.Delete(targets)
@@ -566,6 +639,7 @@ internal fun buildProjectTreeMenu(
     onShowGitDiff: ((String) -> Unit)?,
     deleteSelection: ProjectFileAction.Delete? = null,
     onInitializeRepository: ((String) -> Unit)? = null,
+    clipboardItems: List<ProjectTreeMenuItem> = emptyList(),
 ): List<ProjectTreeMenuItem> {
     if (!enabled) return emptyList()
     val path = file.absolutePath
@@ -576,7 +650,7 @@ internal fun buildProjectTreeMenu(
             onClick = { onAction(deleteSelection ?: ProjectFileAction.Delete(listOf(file), file.isDirectory)) },
             isDestructive = true,
         )
-    if (!isRoot && deleteSelection != null) return listOf(delete)
+    if (!isRoot && deleteSelection != null) return clipboardItems + delete
     return buildList {
         if (file.isDirectory) {
             add(
@@ -601,6 +675,7 @@ internal fun buildProjectTreeMenu(
                 )
             }
         }
+        addAll(clipboardItems)
         if (!isRoot && !isIgnored && relativePath.isNotEmpty()) {
             var startedGitGroup = false
             val canAdd =
