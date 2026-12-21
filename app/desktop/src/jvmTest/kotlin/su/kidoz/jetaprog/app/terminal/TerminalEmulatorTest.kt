@@ -42,6 +42,39 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun characterSetSelectionDoesNotPrintOnBlankLinesOrAfterText() {
+        val emulator = TerminalEmulator()
+
+        val reset = "\u001b[?2004l\u001b(B\u000f\u001b[0m"
+        val snapshot = emulator.accept("$reset\r\nMessage$reset")
+
+        assertEquals(listOf("", "Message"), snapshot.lines)
+        assertEquals(7, snapshot.cursorColumn)
+    }
+
+    @Test
+    fun splitEscapeSequencesConsumeOnlyTheirOwnFinalByte() {
+        val emulator = TerminalEmulator()
+
+        emulator.accept("\u001b")
+        emulator.accept("(")
+        emulator.accept("BB\u001b(%")
+        val snapshot = emulator.accept("5!\u001b(\u001b[1BOK")
+
+        assertEquals(listOf("B!", "  OK"), snapshot.lines)
+        assertEquals(4, snapshot.cursorColumn)
+    }
+
+    @Test
+    fun cancelAndSubstituteAbortCharacterSetSelection() {
+        val emulator = TerminalEmulator()
+
+        val snapshot = emulator.accept("\u001b(\u0018B\u001b(\u001aB\u001b(\u007fB")
+
+        assertEquals(listOf("BB"), snapshot.lines)
+    }
+
+    @Test
     fun csiCursorMovementWritesAtRequestedCell() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

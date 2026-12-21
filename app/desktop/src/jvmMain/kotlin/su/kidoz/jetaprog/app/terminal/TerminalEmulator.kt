@@ -214,6 +214,7 @@ internal class TerminalEmulator(
         when (parserState) {
             ParserState.Ground -> acceptGround(character)
             ParserState.Escape -> acceptEscape(character)
+            ParserState.EscapeIntermediate -> acceptEscapeIntermediate(character)
             ParserState.Csi -> acceptCsi(character)
             ParserState.ControlString -> acceptControlString(character)
             ParserState.ControlStringEscape -> acceptControlStringEscape(character)
@@ -260,6 +261,10 @@ internal class TerminalEmulator(
 
     private fun acceptEscape(character: Char) {
         when (character) {
+            in ESC_INTERMEDIATES -> {
+                parserState = ParserState.EscapeIntermediate
+            }
+
             '[' -> {
                 startSequence(ParserState.Csi)
             }
@@ -303,6 +308,16 @@ internal class TerminalEmulator(
             }
         }
         if (parserState == ParserState.Escape) parserState = ParserState.Ground
+    }
+
+    // Consume unsupported sequences such as ESC ( B (select ASCII) through their final byte.
+    private fun acceptEscapeIntermediate(character: Char) {
+        when (character) {
+            in ESC_INTERMEDIATES, DEL -> return
+            CAN, SUB -> parserState = ParserState.Ground
+            in C0_CONTROLS -> acceptGround(character)
+            else -> parserState = ParserState.Ground
+        }
     }
 
     private fun startSequence(state: ParserState) {
@@ -937,6 +952,7 @@ internal class TerminalEmulator(
     private enum class ParserState {
         Ground,
         Escape,
+        EscapeIntermediate,
         Csi,
         ControlString,
         ControlStringEscape,
@@ -984,6 +1000,9 @@ internal class TerminalEmulator(
         private const val TAB_WIDTH = 8
         private const val ESC = '\u001b'
         private const val BEL = '\u0007'
+        private const val CAN = '\u0018'
+        private const val SUB = '\u001a'
+        private const val DEL = '\u007f'
         private const val WIDE_CELL_WIDTH = 2
         private const val CURSOR_POSITION_REPORT = 6
         private const val MAX_TITLE_LENGTH = 512
@@ -994,6 +1013,7 @@ internal class TerminalEmulator(
         private const val GRAYSCALE_START = 8
         private const val GRAYSCALE_STEP = 10
         private val C0_CONTROLS: CharRange = '\u0000'..'\u001f'
+        private val ESC_INTERMEDIATES: CharRange = '\u0020'..'\u002f'
         private val CSI_FINAL_RANGE: IntRange = 0x40..0x7e
         private val COLOR_CUBE_LEVELS = intArrayOf(0, 95, 135, 175, 215, 255)
         private val ANSI_COLORS =
