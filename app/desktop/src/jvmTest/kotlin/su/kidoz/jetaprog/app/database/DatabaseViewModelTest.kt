@@ -16,6 +16,7 @@ import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.ui.database.extractEditorSqlStatement
 import su.kidoz.jetaprog.app.ui.database.isSqlDocument
 import su.kidoz.jetaprog.app.ui.database.resultToCsv
+import su.kidoz.jetaprog.app.ui.database.sqlScope
 import su.kidoz.jetaprog.common.completion.CompletionContext
 import su.kidoz.jetaprog.common.completion.CompletionTriggerKind
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -46,6 +47,25 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class DatabaseViewModelTest {
+    @Test
+    fun `deleting the bound connection never retargets the console`() =
+        runBlocking {
+            val a = DatabaseConnectionProfile.create()
+            val b = DatabaseConnectionProfile.create()
+            val vm =
+                DatabaseViewModel(
+                    InMemoryProfileStore(listOf(a, b)),
+                    SessionDatabaseCredentialStore(),
+                    FakeExecutionService(),
+                )
+            val uri = "sql-console://a/1"
+            vm.perform(DatabaseIntent.BindDocumentProfile(uri, a.id))
+            assertEquals(a, vm.perform(DatabaseIntent.SelectProfile(b.id)).profileForDocument(uri))
+            assertNull(vm.perform(DatabaseIntent.DeleteProfile(a.id)).profileForDocument(uri))
+            assertEquals(b, vm.perform(DatabaseIntent.BindDocumentProfile(uri, b.id)).profileForDocument(uri))
+            vm.dispose()
+        }
+
     @Test
     fun `idle session skips profiles and caches even an empty first read`() =
         runBlocking {
@@ -548,6 +568,160 @@ internal class DatabaseViewModelTest {
             )
             assertNull(vm.state.value.pendingPasswordPrompt)
             assertNull(vm.state.value.authRetryAction)
+            vm.dispose()
+        }
+
+    @Test
+    fun `highlight and chooser use the same editor offsets including blank gaps and selections`() {
+        val uri = DocumentUri("sql-console://test")
+        val editor =
+            EditorState(
+                tabs = listOf(EditorTab(uri, "demo.sql")),
+                activeTabIndex = 0,
+                activeDocumentUri = uri,
+                content = "SELECT ';';\n\nSELECT 2;",
+                cursor = Cursor(TextPosition(2, 4)),
+            )
+
+        fun scope(cursor: Cursor) = sqlScope(editor.copy(cursor = cursor), DatabaseDialect.POSTGRESQL)
+        val current = scope(editor.cursor)
+        assertEquals("SELECT 2", editor.content.substring(assertNotNull(current.highlight)))
+        assertEquals(
+            3,
+            current.choices
+                .single()
+                .source
+                ?.line,
+        )
+        val gap = scope(Cursor(TextPosition(1, 0)))
+        assertTrue(gap.ambiguous)
+        assertNull(gap.highlight)
+        assertEquals(2, gap.choices.size)
+        val selected = scope(Cursor(TextPosition(2, 9), TextPosition(0, 0)))
+        assertEquals(gap.choices, selected.choices)
+        assertNull(selected.highlight)
+        assertTrue(scope(Cursor(TextPosition(2, 0), TextPosition(1, 0))).choices.isEmpty())
+    }
+
+    @Test
+    fun `review runs one statement and rejects a removed target and stale confirmation`() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create()
+            val calls = mutableListOf<String>()
+            val service =
+                FakeExecutionService { _, _, sql, _ ->
+                    calls += sql
+                    DatabaseQueryResult(emptyList(), emptyList(), 1, 1, false, emptyList())
+                }
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
+            val review = assertNotNull(vm.perform(DatabaseIntent.ExecuteSql("SELECT 1; SELECT 2")).review)
+            assertTrue(calls.isEmpty())
+            val confirm = SqlIntent.Confirm(review, review.choices.last(), emptyMap())
+            vm.perform(confirm)
+            awaitCondition { !vm.state.value.isBusy }
+            vm.perform(confirm)
+            assertEquals(listOf("SELECT 2"), calls)
+            val write = assertNotNull(vm.perform(DatabaseIntent.ExecuteSql("DELETE FROM demo")).review)
+            vm.perform(DatabaseIntent.DeleteProfile(profile.id))
+            vm.perform(SqlIntent.Confirm(write, write.choices.single(), emptyMap()))
+            assertEquals(listOf("SELECT 2"), calls)
+            vm.dispose()
+        }
+
+    @Test
+    fun `pin survives later results and failure and captures original connection`() =
+        runBlocking {
+            val a = DatabaseConnectionProfile.create().copy(name = "First")
+            val b = DatabaseConnectionProfile.create().copy(name = "Second")
+            val service =
+                FakeExecutionService { _, _, sql, _ ->
+                    if (sql == "bad") error("failed")
+                    DatabaseQueryResult(emptyList(), emptyList(), 1, 1, false, emptyList())
+                }
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(a, b)), SessionDatabaseCredentialStore(), service)
+            vm.perform(DatabaseIntent.ExecuteSql("SELECT 1", a.id))
+            awaitCondition { !vm.state.value.isBusy }
+            val pinned = assertNotNull(vm.perform(SqlIntent.Pin).pinned)
+            vm.perform(DatabaseIntent.ExecuteSql("SELECT 1", b.id))
+            awaitCondition { !vm.state.value.isBusy }
+            assertFalse(vm.state.value.showPinned)
+            assertEquals(
+                b.id,
+                vm.state.value.run
+                    ?.context
+                    ?.profileId,
+            )
+            assertEquals(2, vm.state.value.history.size)
+            vm.perform(DatabaseIntent.ExecuteSql("bad", b.id))
+            awaitCondition { !vm.state.value.isBusy }
+            assertEquals(
+                "Failed",
+                vm.state.value.history
+                    .first()
+                    .outcome,
+            )
+            assertEquals(pinned, vm.perform(SqlIntent.ShowPinned(true)).pinned)
+            assertEquals(a.id, pinned.run.context.profileId)
+            assertNull(vm.perform(SqlIntent.Unpin).pinned)
+            vm.dispose()
+        }
+
+    @Test
+    fun `failed metadata refresh keeps previous objects marked stale`() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create()
+            var fail = false
+            val schemas = List(100) { DatabaseSchema(null, "scope$it", emptyList()) }
+            val service =
+                FakeExecutionService(onIntrospect = { _, _, _ ->
+                    if (fail) error("unavailable")
+                    schemas
+                })
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), SessionDatabaseCredentialStore(), service)
+            vm.perform(DatabaseIntent.RefreshSchema)
+            awaitCondition { !vm.state.value.isBusy }
+            assertTrue(
+                vm.state.value.loads
+                    .getValue(profile.id)
+                    .limited,
+            )
+            fail = true
+            vm.perform(DatabaseIntent.RefreshSchema)
+            awaitCondition { !vm.state.value.isBusy }
+            assertEquals(schemas, vm.state.value.schemas)
+            assertTrue(
+                vm.state.value.loads
+                    .getValue(profile.id)
+                    .stale,
+            )
+            vm.dispose()
+        }
+
+    @Test
+    fun `panel follows its own target and keeps a removed profile unbound`() =
+        runBlocking {
+            val first = DatabaseConnectionProfile.create()
+            val second = DatabaseConnectionProfile.create()
+            val calls = mutableListOf<String>()
+            val service =
+                FakeExecutionService { profile, _, _, _ ->
+                    calls += profile.id
+                    DatabaseQueryResult(emptyList(), emptyList(), 1, 1, false, emptyList())
+                }
+            val store = InMemoryProfileStore(listOf(first, second))
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), service)
+            vm.perform(DatabaseIntent.UpdateQuery("SELECT 1"))
+            vm.perform(DatabaseIntent.SelectProfile(second.id))
+            vm.perform(DatabaseIntent.ExecuteQuery)
+            awaitCondition { !vm.state.value.isBusy }
+            assertEquals(listOf(first.id), calls)
+            assertNull(vm.perform(DatabaseIntent.DeleteProfile(first.id)).panelProfile)
+            vm.perform(DatabaseIntent.ExplainQuery)
+            assertEquals(listOf(first.id), calls)
+            vm.perform(SqlIntent.BindPanel(second.id))
+            vm.perform(DatabaseIntent.ExplainQuery)
+            awaitCondition { !vm.state.value.isBusy }
+            assertEquals(listOf(first.id, second.id), calls)
             vm.dispose()
         }
 

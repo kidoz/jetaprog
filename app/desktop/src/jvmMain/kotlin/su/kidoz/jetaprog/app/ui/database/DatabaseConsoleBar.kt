@@ -108,6 +108,7 @@ public fun DatabaseConsoleBar(
     onOpenResults: () -> Unit,
     onOpenDatabasePanel: () -> Unit,
     modifier: Modifier = Modifier,
+    documentUri: String? = null,
 ) {
     val colors = LocalIntelliJColors.current
 
@@ -115,6 +116,8 @@ public fun DatabaseConsoleBar(
         // A narrow editor (the default window with a side panel open) cannot fit everything: the
         // target summary goes first and the row-limit picker next, so Run, Explain and Results
         // stay visible.
+        val owner = databaseState.transaction?.uri
+        val canRun = attachedProfile != null && !databaseState.isBusy && (owner == null || owner == documentUri)
         val isCompact = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
         val isTight = maxWidth < Dimensions.databaseConsoleBarTightWidth.dp
 
@@ -142,6 +145,8 @@ public fun DatabaseConsoleBar(
                             selectedItem = attachedProfile,
                             items = databaseState.profiles,
                             onItemSelected = onSelectProfile,
+                            enabled = owner == null || owner != documentUri,
+                            accessibleLabel = "Connection",
                             itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
                             modifier =
                                 Modifier
@@ -166,6 +171,16 @@ public fun DatabaseConsoleBar(
                                 foreground = colors.textSecondary,
                             )
                         }
+                    } else if (databaseState.profiles.isNotEmpty()) {
+                        IntelliJDropdown<DatabaseConnectionProfile?>(
+                            selectedItem = null,
+                            items = databaseState.profiles,
+                            onItemSelected = { it?.let(onSelectProfile) },
+                            itemToString = { item ->
+                                item?.let { "[${it.dialect.shortBadge}] ${it.name}" } ?: "Choose connection"
+                            },
+                            accessibleLabel = "Choose connection",
+                        )
                     } else {
                         if (!isTight) {
                             Text(
@@ -201,17 +216,17 @@ public fun DatabaseConsoleBar(
                         },
                     onClick = onRun,
                     style = ButtonStyle.PRIMARY,
-                    enabled = attachedProfile != null && !databaseState.isBusy,
+                    enabled = canRun,
                     icon = Icons.Default.PlayArrow,
                 )
 
                 IntelliJButton(
                     text = "Explain",
                     onClick = onExplain,
-                    enabled = attachedProfile != null && !databaseState.isBusy,
+                    enabled = canRun,
                 )
 
-                if (databaseState.isBusy) {
+                if (databaseState.isBusy && databaseState.operation != DatabaseOperation.TRANSACTION) {
                     IntelliJButton(
                         text = "Stop",
                         onClick = onStop,

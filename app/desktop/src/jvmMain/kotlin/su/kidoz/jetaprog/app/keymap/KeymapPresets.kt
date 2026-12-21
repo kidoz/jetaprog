@@ -12,6 +12,7 @@ internal object ProjectTreeActions {
 
 /** Commands handled by the focused source editor. */
 internal object EditorActions {
+    const val RUN_SQL = "database.runStatement"
     const val UNDO = "editor.undo"
     const val REDO = "editor.redo"
     const val FIND = "editor.find"

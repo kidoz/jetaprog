@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -23,7 +25,11 @@ import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
+import su.kidoz.jetaprog.app.database.PinnedResult
 import su.kidoz.jetaprog.app.database.QueryContext
+import su.kidoz.jetaprog.app.database.SqlChoice
+import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.database.SqlRun
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.database.DatabaseColumn
@@ -165,6 +171,52 @@ internal class DatabasePanelsUiTest {
             }
             onNodeWithText("$prefix…").assertIsDisplayed().performClick()
             onNodeWithText(value).assertIsDisplayed()
+        }
+
+    @Test
+    fun `local filter keeps the original row count and does not execute SQL`() =
+        runComposeUiTest {
+            val result =
+                DatabaseQueryResult(
+                    listOf(DatabaseResultColumn("region", "text")),
+                    listOf(listOf("East"), listOf("West"), listOf(null)),
+                    null,
+                    2,
+                    true,
+                    emptyList(),
+                )
+            val run = SqlRun(1, checkNotNull(initial.queryContext), SqlChoice(initial.query), "Warehouse · sales")
+            val model = mutableStateOf(initial.copy(run = run, result = result))
+            val intents = mutableListOf<DatabaseIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    DatabaseQueryResultsPanel(
+                        model.value,
+                        { intents.add(it) },
+                        Modifier.size(920.dp, 350.dp).testTag("panel"),
+                    )
+                }
+            }
+            val filter = onNodeWithContentDescription("Filter loaded rows")
+            filter.performTextInput("west")
+            onNodeWithText("1 of 3 loaded rows", substring = true).assertIsDisplayed()
+            onNodeWithText("East").assertDoesNotExist()
+            onNodeWithText("West").assertIsDisplayed()
+            filter.performTextClearance()
+            filter.performTextInput("none")
+            onNodeWithText("0 of 3 loaded rows", substring = true).assertIsDisplayed()
+            filter.performTextClearance()
+            filter.performTextInput("NULL")
+            onNodeWithText("East").assertDoesNotExist()
+            assertEquals(emptyList(), intents)
+            onNodeWithText("Pin").performClick()
+            assertEquals(listOf<DatabaseIntent>(SqlIntent.Pin), intents)
+            model.value = initial.copy(result = result, run = run.copy(id = 2), pinned = PinnedResult(run, result))
+            onNodeWithText("East").assertIsDisplayed()
+            onNodeWithText("Pinned #1").performClick()
+            model.value = model.value.copy(showPinned = true)
+            onNodeWithText("East").assertDoesNotExist()
+            onNodeWithTag("panel").saveUiArtifacts("database-pinned")
         }
 
     @Test

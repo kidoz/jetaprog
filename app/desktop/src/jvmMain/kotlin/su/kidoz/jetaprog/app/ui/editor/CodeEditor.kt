@@ -202,6 +202,8 @@ public fun CodeEditor(
     onClipboardChange: (String) -> Unit = onContentChange,
     onFocusRequestHandled: () -> Unit = {},
     onRunAction: (() -> Unit)? = null,
+    sqlHighlight: IntRange? = null,
+    sqlTiming: Pair<Int, Long>? = null,
     runTargets: Map<Int, List<GutterRunTarget>> = emptyMap(),
     onSaveSelection: ((String, Int) -> Unit)? = null,
     onInsertSnippet: (() -> Unit)? = null,
@@ -828,6 +830,7 @@ public fun CodeEditor(
             state.findReplaceState.currentMatchIndex,
             diagnosticSpans,
             usageMatches,
+            sqlHighlight,
             navigation?.range,
         ) {
             buildHighlightedText(
@@ -840,6 +843,7 @@ public fun CodeEditor(
                 state.findReplaceState.currentMatchIndex,
                 diagnosticSpans,
                 usageMatches,
+                sqlHighlight,
                 navigation?.range,
             )
         }
@@ -1237,6 +1241,30 @@ public fun CodeEditor(
                                     .height(lineHeightDp)
                                     .background(LocalIntelliJColors.current.executionLineBackground),
                         )
+                    }
+
+                    // Position the timing after the executed line without changing the editable text.
+                    if (sqlTiming != null && textFieldValue.text == state.content) {
+                        val (end, millis) = sqlTiming
+                        val line = documentLines.lineOfOffset(end)
+                        if (projection.folds.none { line in it.startLine..it.endLine }) {
+                            val position = documentLines.position(documentLines.end(line))
+                            Text(
+                                text = "$millis ms",
+                                color = palette.textSecondary,
+                                fontFamily = textStyle.fontFamily,
+                                fontSize = textStyle.fontSize,
+                                maxLines = 1,
+                                modifier =
+                                    Modifier.offset {
+                                        IntOffset(
+                                            editorPaddingStartPx + (caretX(position) + 2 * charWidthPx).roundToInt() -
+                                                horizontalScrollState.value,
+                                            editorPaddingTopPx + positionTop(position) - verticalScrollState.value,
+                                        )
+                                    },
+                            )
+                        }
                     }
 
                     // End-of-line inline variable values (debugger)
@@ -1961,12 +1989,7 @@ public fun CodeEditor(
                                                 true
                                             }
 
-                                            // Run the current statement with Cmd/Ctrl+Enter.
-                                            keyEvent.key == Key.Enter &&
-                                                ctrlOrMeta &&
-                                                !keyEvent.isAltPressed &&
-                                                !keyEvent.isShiftPressed &&
-                                                onRunAction != null -> {
+                                            action == EditorActions.RUN_SQL && onRunAction != null -> {
                                                 onRunAction()
                                                 true
                                             }
@@ -2464,6 +2487,7 @@ private fun buildHighlightedText(
     currentMatchIndex: Int,
     diagnostics: List<DiagnosticSpan>,
     usages: List<FindMatch>,
+    sqlHighlight: IntRange?,
     navigation: OffsetRange?,
 ): AnnotatedString {
     val spans =
@@ -2478,6 +2502,7 @@ private fun buildHighlightedText(
                 if (from < to) add(AnnotatedString.Range(style, from, to))
             }
 
+            sqlHighlight?.let { span(SpanStyle(background = palette.editorSelection), it.first, it.last + 1) }
             for (token in tokens.intersecting(syntaxRange)) {
                 val style = styles[token.type] ?: continue
                 span(style, maxOf(token.start, syntaxRange.first), minOf(token.end, syntaxRange.last + 1))

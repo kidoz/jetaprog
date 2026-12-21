@@ -369,6 +369,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         FileActions.SETTINGS to "Settings…",
         ProjectTreeActions.COPY to "Copy Files in Project Tree",
         ProjectTreeActions.PASTE to "Paste Files in Project Tree",
+        EditorActions.RUN_SQL to "Run SQL Statement",
         RunActions.RUN to "Run",
         RunActions.DEBUG to "Start debugging",
         RunActions.STOP to "Stop",
@@ -443,6 +444,7 @@ public object DefaultKeymap {
             FileActions.OPEN_PROJECT to KeyboardShortcut(Key.O, ctrl = true, shift = true),
             FileActions.SETTINGS to KeyboardShortcut(Key.Comma, ctrl = true),
             // Run menu, as its items advertise them
+            EditorActions.RUN_SQL to KeyboardShortcut(Key.Enter, ctrl = true),
             RunActions.RUN to KeyboardShortcut(Key.F10, shift = true),
             RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
             RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),

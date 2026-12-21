@@ -76,18 +76,35 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.QueryContext
+import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.database.SqlRun
+import su.kidoz.jetaprog.app.database.updateSql
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.revealSelection
+import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 
-private data class SelectedCell(
+internal class GridMemory {
+    var selections by mutableStateOf(emptyMap<Long?, SelectedCell?>())
+    var filters by mutableStateOf(emptyMap<Long?, String>())
+
+    fun retain(ids: Set<Long?>) {
+        selections = selections.filterKeys { it in ids }
+        filters = filters.filterKeys { it in ids }
+    }
+}
+
+internal data class SelectedCell(
     val rowIndex: Int,
     val columnIndex: Int,
     val columnLabel: String,
@@ -97,13 +114,47 @@ private data class SelectedCell(
 
 @Composable
 internal fun QueryResultGrid(
-    result: DatabaseQueryResult,
+    original: DatabaseQueryResult,
+    memory: GridMemory,
+    run: SqlRun?,
+    state: DatabaseState,
+    dispatch: (DatabaseIntent) -> Unit,
     context: QueryContext?,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalIntelliJColors.current
-    var selectedCell by remember(result) { mutableStateOf<SelectedCell?>(null) }
+    val id = run?.id
+    var selections by memory::selections
+    var filters by memory::filters
+    val selectedCell = selections[id]
+    val filter = filters[id].orEmpty()
+    val identities = run?.table != null
+    val visible =
+        remember(original, identities) {
+            if (identities) {
+                original.copy(
+                    columns = original.columns.dropLast(2),
+                    rows =
+                        original.rows.map {
+                            it.dropLast(2)
+                        },
+                )
+            } else {
+                original
+            }
+        }
+    val indices =
+        remember(visible, filter) {
+            visible.rows.indices.filter { index ->
+                filter.isBlank() || visible.rows[index].any { (it ?: "NULL").contains(filter, ignoreCase = true) }
+            }
+        }
+    val result =
+        remember(visible, indices) {
+            if (indices.size == visible.rows.size) visible else visible.copy(rows = indices.map { visible.rows[it] })
+        }
+    var editing by remember(id, filter) { mutableStateOf<SelectedCell?>(null) }
     var copying by remember(result) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -123,7 +174,11 @@ internal fun QueryResultGrid(
                     "${result.affectedRows ?: 0} rows affected · ${result.elapsedMillis} ms"
                 } else {
                     val limitNote = if (result.truncated) " (limit ${context?.rowLimit ?: result.rows.size})" else ""
-                    "${result.rows.size} rows$limitNote · ${result.columns.size} cols · ${result.elapsedMillis} ms"
+                    if (filter.isNotBlank()) {
+                        "${result.rows.size} of ${visible.rows.size} loaded rows$limitNote · Local filter"
+                    } else {
+                        "${result.rows.size} rows$limitNote · ${result.columns.size} cols · ${result.elapsedMillis} ms"
+                    }
                 }
             Text(
                 text =
@@ -141,8 +196,25 @@ internal fun QueryResultGrid(
                 modifier = Modifier.weight(1f),
             )
             if (result.columns.isNotEmpty()) {
+                IntelliJTextField(
+                    value = filter,
+                    onValueChange = {
+                        filters = filters + (id to it)
+                        selections = selections - id
+                    },
+                    inputModifier = Modifier.semantics { contentDescription = "Filter loaded rows" },
+                    placeholder = "Filter loaded rows",
+                    modifier = Modifier.width(Dimensions.databaseResultCellWidth.dp),
+                )
                 IntelliJButton(
-                    text = if (copying) "Copying…" else "Copy CSV",
+                    text =
+                        if (copying) {
+                            "Copying…"
+                        } else if (filter.isBlank()) {
+                            "Copy CSV"
+                        } else {
+                            "Copy visible"
+                        },
                     enabled = !copying,
                     onClick = {
                         copying = true
@@ -160,6 +232,29 @@ internal fun QueryResultGrid(
             }
         }
 
+        editing?.let { cell ->
+            if (run != null && run.transaction != null && run.transaction == state.transaction?.token) {
+                var value by remember { mutableStateOf(cell.value.orEmpty()) }
+                IntelliJDialog(onDismissRequest = { editing = null }) {
+                    Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        Text(
+                            "Review update · ${run.context.profileName} · row ${cell.rowIndex + 1}",
+                            color = colors.textPrimary,
+                        )
+                        Text(run.updateSql(original, cell.columnIndex), color = colors.textSecondary)
+                        IntelliJTextField(value, { value = it }, label = cell.columnLabel)
+                        Text("Changes remain pending until Commit.", color = colors.textSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                            IntelliJButton("Cancel", { editing = null })
+                            IntelliJButton("Apply to transaction", {
+                                editing = null
+                                dispatch(SqlIntent.EditCell(run.id, indices[cell.rowIndex], cell.columnIndex, value))
+                            }, enabled = value != cell.value)
+                        }
+                    }
+                }
+            }
+        }
         result.warnings.forEach { warning ->
             InlineStatus(warning, colors.warning)
         }
@@ -168,7 +263,7 @@ internal fun QueryResultGrid(
             ResultViewport(
                 result = result,
                 selection = selectedCell,
-                onSelect = { selectedCell = it },
+                onSelect = { selections = selections + (id to it) },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
 
@@ -177,7 +272,15 @@ internal fun QueryResultGrid(
                     cell = cell,
                     compact = compact,
                     onCopy = { copyToClipboard(cell.value ?: "NULL") },
-                    onDismiss = { selectedCell = null },
+                    onEdit =
+                        if (identities && state.transaction?.token == run.transaction && !state.showPinned &&
+                            !state.isBusy && cell.value?.endsWith("…") != true
+                        ) {
+                            { editing = cell }
+                        } else {
+                            null
+                        },
+                    onDismiss = { selections = selections - id },
                 )
             }
         }
@@ -526,6 +629,7 @@ private fun CellInspectorBar(
     cell: SelectedCell,
     compact: Boolean,
     onCopy: () -> Unit,
+    onEdit: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -553,6 +657,9 @@ private fun CellInspectorBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (onEdit != null) {
+                IntelliJButton("Edit…", onEdit)
+            }
             ToolWindowButton(
                 icon = Icons.Default.ContentCopy,
                 onClick = onCopy,

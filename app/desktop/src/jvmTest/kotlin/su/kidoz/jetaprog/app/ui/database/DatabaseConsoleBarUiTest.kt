@@ -1,21 +1,33 @@
 package su.kidoz.jetaprog.app.ui.database
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
+import su.kidoz.jetaprog.app.database.SqlChoice
+import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.database.SqlSource
+import su.kidoz.jetaprog.app.database.SqlTransaction
+import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseDialect
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The bar must keep Run, Explain and Results on screen whatever width the editor gets. */
@@ -53,6 +65,49 @@ class DatabaseConsoleBarUiTest {
             assertTrue(picker.left >= 0.dp && picker.right <= NARROW_WIDTH.dp, "Connection picker is cut off: $picker")
             assertTrue(picker.right - picker.left >= READABLE_PICKER_MIN, "Connection name is truncated: $picker")
             assertActionsOnScreen(width = NARROW_WIDTH)
+        }
+
+    @Test
+    fun `removed binding disables run and explain and offers an explicit picker`() =
+        runComposeUiTest {
+            val state = DatabaseState(profiles = listOf(PROFILE), documentProfileBindings = mapOf("a" to "removed"))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    Column(Modifier.requiredSize(640.dp, 100.dp).testTag("unbound")) {
+                        DatabaseConsoleBar(state, null, false, {}, {}, {}, {}, {}, {}, {})
+                        SqlContextBar(state, "a", null, SqlScope(emptyList(), false), {}) {}
+                    }
+                }
+            }
+            onNodeWithText("Run").assertIsNotEnabled()
+            onNodeWithText("Explain").assertIsNotEnabled()
+            onNodeWithText("Connection removed", substring = true).assertIsDisplayed()
+            onNodeWithText("Choose connection").assertIsDisplayed()
+            onNodeWithTag("unbound").saveUiArtifacts("database-unbound")
+        }
+
+    @Test
+    fun `manual session actions stay with owner and commit needs review`() =
+        runComposeUiTest {
+            val tx = SqlTransaction("id", "doc", PROFILE.id)
+            val state = DatabaseState(profiles = listOf(PROFILE), transaction = tx)
+            val source = SqlSource("doc", 1, 0, 1, "orders.sql")
+            val scope = SqlScope(listOf(SqlChoice("SELECT 1", source)), false)
+            val actions = mutableListOf<DatabaseIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Column(Modifier.requiredSize(960.dp, 100.dp).testTag("manual")) {
+                        DatabaseConsoleBar(state, PROFILE, false, {}, {}, {}, {}, {}, {}, {}, documentUri = "doc")
+                        SqlContextBar(state, "doc", PROFILE, scope, { actions.add(it) }) {}
+                    }
+                }
+            }
+            onNodeWithTag("manual").saveUiArtifacts("database-manual")
+            onNodeWithText("Commit…").performClick()
+            onNodeWithText("Cancel").performClick()
+            assertTrue(actions.isEmpty())
+            onNodeWithText("Rollback").performClick()
+            assertEquals(listOf<DatabaseIntent>(SqlIntent.Finish(tx.token, false)), actions)
         }
 
     private fun ComposeUiTest.showBar(width: Int) {

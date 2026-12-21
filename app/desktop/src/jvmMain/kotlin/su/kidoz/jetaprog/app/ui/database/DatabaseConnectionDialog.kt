@@ -341,6 +341,33 @@ internal fun DatabaseConnectionDialog(
                     label = "Read-only session (recommended for production connections)",
                 )
 
+                var scope by remember(initialProfile) { mutableStateOf(profile.includedSchemas.joinToString(", ")) }
+                IntelliJTextField(
+                    value = scope,
+                    onValueChange = { input ->
+                        scope = input
+                        profile =
+                            profile.copy(
+                                includedSchemas =
+                                    input
+                                        .split(',')
+                                        .map { it.trim() }
+                                        .filter { it.isNotEmpty() }
+                                        .toSet(),
+                            )
+                        onClearTestState()
+                    },
+                    label =
+                        if (profile.dialect ==
+                            DatabaseDialect.POSTGRESQL
+                        ) {
+                            "Schemas to load"
+                        } else {
+                            "Databases to load"
+                        },
+                    placeholder = "Comma-separated names · empty for all eligible",
+                )
+
                 // Live JDBC URL preview
                 val previewUrl =
                     draftProfile

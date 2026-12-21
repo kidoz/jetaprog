@@ -66,8 +66,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -84,6 +82,9 @@ import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PendingDatabaseAction
+import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -96,6 +97,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -143,6 +145,7 @@ public fun DatabaseToolWindow(
                 icon = Icons.Default.Add,
                 onClick = addConnection,
                 contentDescription = "Add connection",
+                enabled = state.transaction == null && !state.isBusy,
             )
             ToolWindowButton(
                 icon = Icons.Default.Terminal,
@@ -159,7 +162,7 @@ public fun DatabaseToolWindow(
                     }
                 },
                 contentDescription = "Edit connection",
-                enabled = state.selectedProfile != null && !state.isBusy,
+                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
             )
             ToolWindowButton(
                 icon = Icons.Default.Refresh,
@@ -170,10 +173,28 @@ public fun DatabaseToolWindow(
                 enabled = state.selectedProfile != null && !state.isBusy,
             )
             ToolWindowButton(
+                icon = Icons.Default.ContentCopy,
+                onClick = {
+                    state.selectedProfile?.let { original ->
+                        dispatch(DatabaseIntent.ClearDialogTestState)
+                        dialogRequest =
+                            ConnectionDialogRequest(
+                                original.copy(
+                                    id = DatabaseConnectionProfile.create().id,
+                                    name = "${original.name} copy",
+                                ),
+                                isNew = true,
+                            )
+                    }
+                },
+                contentDescription = "Duplicate connection without password",
+                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
+            )
+            ToolWindowButton(
                 icon = Icons.Default.Delete,
                 onClick = { pendingDeleteProfile = state.selectedProfile },
                 contentDescription = "Delete connection",
-                enabled = state.selectedProfile != null && !state.isBusy,
+                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
             )
         },
     ) {
@@ -193,8 +214,10 @@ public fun DatabaseToolWindow(
                     height = connectionsHeight,
                     dispatch = dispatch,
                     onEdit = { profile ->
-                        dispatch(DatabaseIntent.ClearDialogTestState)
-                        dialogRequest = ConnectionDialogRequest(profile, isNew = false)
+                        if (state.transaction == null) {
+                            dispatch(DatabaseIntent.ClearDialogTestState)
+                            dialogRequest = ConnectionDialogRequest(profile, isNew = false)
+                        }
                     },
                 )
                 HorizontalDragHandle(
@@ -207,11 +230,34 @@ public fun DatabaseToolWindow(
                     },
                 )
                 ConnectionToolbar(state = state, dispatch = dispatch)
+                state.loads[state.selectedProfileId]?.let { load ->
+                    val label =
+                        when {
+                            state.operation == DatabaseOperation.INTROSPECTING -> "Refreshing…"
+                            load.stale -> "Stale"
+                            load.limited -> "Partial · Edit scope"
+                            state.schemas.isEmpty() -> "No schemas in scope"
+                            else -> "${state.schemas.size} loaded"
+                        }
+                    Text(
+                        "$label · ${load.time}",
+                        color =
+                            if (load.stale ||
+                                load.limited
+                            ) {
+                                LocalIntelliJColors.current.warning
+                            } else {
+                                LocalIntelliJColors.current.textSecondary
+                            },
+                        modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                    )
+                }
                 DatabaseSchemaTree(
                     profile = state.selectedProfile,
                     schemas = state.schemas,
                     filter = state.schemaFilter,
                     includeSystemSchemas = state.includeSystemSchemas,
+                    loaded = state.selectedProfileId in state.loads,
                     isLoading = state.operation == DatabaseOperation.INTROSPECTING,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
@@ -479,7 +525,7 @@ private fun ConnectionToolbar(
             onClick = { dispatch(DatabaseIntent.OpenSqlConsole()) },
             enabled = state.selectedProfile != null,
         )
-        if (state.isBusy) {
+        if (state.isBusy && state.operation != DatabaseOperation.TRANSACTION) {
             ToolWindowButton(
                 icon = Icons.Default.Cancel,
                 onClick = { dispatch(DatabaseIntent.CancelOperation) },
@@ -501,6 +547,7 @@ private fun DatabaseSchemaTree(
     schemas: List<DatabaseSchema>,
     filter: String,
     includeSystemSchemas: Boolean,
+    loaded: Boolean,
     isLoading: Boolean,
     dispatch: (DatabaseIntent) -> Unit,
     modifier: Modifier = Modifier,
@@ -523,7 +570,7 @@ private fun DatabaseSchemaTree(
                 IntelliJTextField(
                     value = filter,
                     onValueChange = { dispatch(DatabaseIntent.UpdateSchemaFilter(it)) },
-                    placeholder = "Filter objects…",
+                    placeholder = "Filter loaded objects",
                     inputModifier =
                         Modifier
                             .semantics { contentDescription = "Filter database objects" }
@@ -555,7 +602,7 @@ private fun DatabaseSchemaTree(
         }
 
         when {
-            isLoading -> {
+            isLoading && schemas.isEmpty() -> {
                 SkeletonList(
                     rowHeight = Dimensions.databaseSchemaRowHeight.dp,
                     count = 6,
@@ -573,7 +620,9 @@ private fun DatabaseSchemaTree(
             schemas.isEmpty() -> {
                 EmptyNavigatorMessage(
                     text =
-                        if (profile.dialect == DatabaseDialect.STARROCKS) {
+                        if (loaded) {
+                            "No schemas in scope. Edit connection to change scope."
+                        } else if (profile.dialect == DatabaseDialect.STARROCKS) {
                             "Click Load to browse StarRocks catalog databases and tables."
                         } else {
                             "Click Load to browse PostgreSQL schemas and tables."
@@ -610,6 +659,9 @@ private fun DatabaseSchemaTree(
                                     val next = if (node.key in toggles) toggles - node.key else toggles + node.key
                                     if (searching) collapsed = next else expanded = next
                                 },
+                                onOpenConsole = { schema ->
+                                    dispatch(DatabaseIntent.OpenSqlConsole(profile.id, schema = schema.name))
+                                },
                                 onPreviewTable = { schema, table ->
                                     dispatch(DatabaseIntent.PreviewTable(schema, table))
                                 },
@@ -638,6 +690,7 @@ private fun SchemaTreeRow(
     dialect: DatabaseDialect,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onOpenConsole: (DatabaseSchema) -> Unit,
     onPreviewTable: (DatabaseSchema, DatabaseTable) -> Unit,
     onInspectDdl: (DatabaseSchema, DatabaseTable) -> Unit,
     onCopyQualifiedName: (String) -> Unit,
@@ -769,6 +822,13 @@ private fun SchemaTreeRow(
         )
 
         if (node is SchemaTreeNode.SchemaNode) {
+            if (showActions) {
+                ToolWindowButton(
+                    icon = Icons.Default.Terminal,
+                    onClick = { onOpenConsole(node.schema) },
+                    contentDescription = "Open console for ${node.schema.name}",
+                )
+            }
             Text(
                 text =
                     node.schema.tables.size
@@ -822,141 +882,155 @@ public fun DatabaseQueryResultsPanel(
         val narrow = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
         val showLimit = maxWidth >= Dimensions.databaseConsoleBarTightWidth.dp
         val running = state.operation == DatabaseOperation.EXECUTING
-        val context = state.queryContext
+        val pinned = state.pinned?.takeIf { state.showPinned }
+        val context = pinned?.run?.context ?: state.queryContext
+        val shown = pinned?.result ?: state.result
+        val run = pinned?.run ?: state.run
+        val bindings = editorBindings()
+        val manager = LocalKeymapManager.current
+        val memory = remember { GridMemory() }
+        LaunchedEffect(state.run?.id, state.pinned?.run?.id) {
+            memory.retain(setOf(state.run?.id, state.pinned?.run?.id))
+        }
+        var history by remember { mutableStateOf(false) }
+        if (history) SqlHistory(state, dispatch) { history = false }
+        val canRun =
+            state.panelProfile != null && !state.isBusy && state.transaction == null && state.query.isNotBlank()
+        var showInput by remember(state.run?.id) { mutableStateOf(state.run == null) }
         Column(Modifier.fillMaxSize()) {
-            // Console context & actions bar
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .background(colors.surface)
-                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (state.profiles.isNotEmpty() && state.selectedProfile != null) {
-                    IntelliJDropdown(
-                        selectedItem = state.selectedProfile!!,
-                        items = state.profiles,
-                        onItemSelected = { dispatch(DatabaseIntent.SelectProfile(it.id)) },
-                        itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
-                        accessibleLabel = "Connection",
-                        modifier =
-                            Modifier
-                                .weight(
-                                    1f,
-                                    fill = false,
-                                ).widthIn(max = Dimensions.databaseProfilePickerWidth.dp),
-                    )
-                } else {
-                    Text(
-                        text = "No connection selected",
-                        color = colors.textMuted,
-                        fontSize = 11.sp,
-                    )
-                }
-
-                if (showLimit) {
-                    IntelliJDropdown(
-                        selectedItem = state.rowLimit,
-                        items = ROW_LIMIT_OPTIONS,
-                        onItemSelected = { dispatch(DatabaseIntent.UpdateRowLimit(it)) },
-                        itemToString = { "Limit $it" },
-                        modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
-                    )
-                }
-
-                if (state.queryHistory.isNotEmpty() && !narrow) {
-                    IntelliJDropdown(
-                        selectedItem = state.queryHistory.firstOrNull { it == state.query } ?: "History",
-                        accessibleLabel = "Query history",
-                        items = state.queryHistory,
-                        onItemSelected = { dispatch(DatabaseIntent.UpdateQuery(it)) },
-                        itemToString = { sql ->
-                            val singleLine = sql.take(HISTORY_PREVIEW_CHARS + 1).replace('\n', ' ').trim()
-                            if (singleLine.length <= HISTORY_PREVIEW_CHARS) {
-                                singleLine
-                            } else {
-                                singleLine.take(HISTORY_PREVIEW_CHARS) + "…"
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                } else if (!narrow || state.selectedProfile == null) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-
-                if (!state.isBusy || !narrow) {
-                    IntelliJButton(
-                        text = if (running) "Running…" else "Run",
-                        onClick = { dispatch(DatabaseIntent.ExecuteQuery) },
-                        style = ButtonStyle.PRIMARY,
-                        enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
-                        icon = Icons.Default.PlayArrow,
-                    )
-                }
-                IntelliJButton(
-                    text = "Explain",
-                    onClick = { dispatch(DatabaseIntent.ExplainQuery) },
-                    enabled = state.selectedProfile != null && !state.isBusy && state.query.isNotBlank(),
-                )
-                if (state.isBusy) {
-                    IntelliJButton(
-                        text = "Stop",
-                        onClick = { dispatch(DatabaseIntent.CancelOperation) },
-                        style = ButtonStyle.DANGER,
-                        icon = Icons.Default.Cancel,
-                    )
-                }
-                IntelliJButton(
-                    text = "Clear",
-                    onClick = { dispatch(DatabaseIntent.ClearResult) },
-                    enabled = !state.isBusy && (state.result != null || state.error != null || state.queryStopped),
-                )
+            if (state.run != null || state.pinned != null || (narrow && state.history.isNotEmpty())) {
+                ResultTabs(state, dispatch, showInput, { showInput = !showInput }, { history = true })
             }
-
-            // SQL input with Cmd/Ctrl+Enter execution shortcut
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                IntelliJTextField(
-                    value = state.query,
-                    onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
-                    placeholder = "Enter SQL statement (Cmd/Ctrl+Enter to run)",
-                    singleLine = false,
-                    inputModifier =
-                        Modifier.semantics { contentDescription = "SQL statement" }.onPreviewKeyEvent { keyEvent ->
-                            val isRunShortcut =
-                                keyEvent.type == KeyEventType.KeyDown &&
-                                    keyEvent.key == Key.Enter &&
-                                    (keyEvent.isMetaPressed || keyEvent.isCtrlPressed)
-                            if (isRunShortcut && state.selectedProfile != null && !state.isBusy &&
-                                state.query.isNotBlank()
-                            ) {
-                                dispatch(DatabaseIntent.ExecuteQuery)
-                                true
-                            } else {
-                                false
-                            }
-                        },
+            if (showInput) {
+                Row(
                     modifier =
-                        Modifier.fillMaxWidth().heightIn(
-                            max = if (compact) Dimensions.inputHeight.dp else Dimensions.databaseQueryEditorHeight.dp,
-                        ),
+                        Modifier
+                            .fillMaxWidth()
+                            .background(colors.surface)
+                            .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.profiles.isNotEmpty()) {
+                        IntelliJDropdown<DatabaseConnectionProfile?>(
+                            selectedItem = state.panelProfile,
+                            items = state.profiles,
+                            onItemSelected = { profile -> profile?.let { dispatch(SqlIntent.BindPanel(it.id)) } },
+                            itemToString = { profile ->
+                                val scope = state.panelSchema?.takeIf { profile?.id == state.panelProfileId }
+                                profile?.let {
+                                    "[${it.dialect.shortBadge}] ${it.name}" +
+                                        scope?.let { " · $it" }.orEmpty()
+                                }
+                                    ?: "Choose connection"
+                            },
+                            accessibleLabel = "Connection",
+                            modifier =
+                                Modifier
+                                    .weight(
+                                        1f,
+                                        fill = false,
+                                    ).widthIn(max = Dimensions.databaseProfilePickerWidth.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "No connection selected",
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+
+                    if (showLimit) {
+                        IntelliJDropdown(
+                            selectedItem = state.rowLimit,
+                            items = ROW_LIMIT_OPTIONS,
+                            onItemSelected = { dispatch(DatabaseIntent.UpdateRowLimit(it)) },
+                            itemToString = { "Limit $it" },
+                            modifier = Modifier.width(Dimensions.databaseRowLimitDropdownWidth.dp),
+                        )
+                    }
+
+                    if (state.history.isNotEmpty() && !narrow && state.run == null) {
+                        IntelliJButton("History", { history = true })
+                    } else if (!narrow || state.selectedProfile == null) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    if (!state.isBusy || !narrow) {
+                        IntelliJButton(
+                            text = if (running) "Running…" else "Run",
+                            onClick = { dispatch(DatabaseIntent.ExecuteQuery) },
+                            style = ButtonStyle.PRIMARY,
+                            enabled = canRun,
+                            icon = Icons.Default.PlayArrow,
+                        )
+                    }
+                    IntelliJButton(
+                        text = "Explain",
+                        onClick = { dispatch(DatabaseIntent.ExplainQuery) },
+                        enabled = canRun,
+                    )
+                    if (state.isBusy && state.operation != DatabaseOperation.TRANSACTION) {
+                        IntelliJButton(
+                            text = "Stop",
+                            onClick = { dispatch(DatabaseIntent.CancelOperation) },
+                            style = ButtonStyle.DANGER,
+                            icon = Icons.Default.Cancel,
+                        )
+                    }
+                    IntelliJButton(
+                        text = "Clear",
+                        onClick = { dispatch(DatabaseIntent.ClearResult) },
+                        enabled = !state.isBusy && (state.result != null || state.error != null || state.queryStopped),
+                    )
+                }
+
+                // Resolve the shortcut from the same keymap as the editor.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    IntelliJTextField(
+                        value = state.query,
+                        onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
+                        placeholder =
+                            bindings.label(EditorActions.RUN_SQL)?.let { "SQL · $it to run" } ?: "Enter SQL statement",
+                        singleLine = false,
+                        inputModifier =
+                            Modifier.semantics { contentDescription = "SQL statement" }.onPreviewKeyEvent { keyEvent ->
+                                val isRunShortcut =
+                                    keyEvent.type == KeyEventType.KeyDown &&
+                                        (manager?.findAction(keyEvent) ?: bindings.findAction(keyEvent)) ==
+                                        EditorActions.RUN_SQL
+                                if (isRunShortcut && canRun) {
+                                    dispatch(DatabaseIntent.ExecuteQuery)
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                        modifier =
+                            Modifier.fillMaxWidth().heightIn(
+                                max =
+                                    if (compact) {
+                                        Dimensions.inputHeight.dp
+                                    } else {
+                                        Dimensions.databaseQueryEditorHeight.dp
+                                    },
+                            ),
+                    )
+                }
+
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(Dimensions.editorGuideWidth.dp)
+                            .background(colors.divider),
                 )
             }
-
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(Dimensions.editorGuideWidth.dp)
-                        .background(colors.divider),
-            )
-
-            state.error?.let { error ->
+            state.error?.takeIf { pinned == null }?.let { error ->
                 DatabaseErrorBanner(
                     message = error,
                     retry = state.authRetryAction.takeIf { state.isAuthError },
@@ -965,9 +1039,13 @@ public fun DatabaseQueryResultsPanel(
                 )
             }
 
-            if (state.result != null) {
+            if (shown != null) {
                 QueryResultGrid(
-                    result = state.result,
+                    original = shown,
+                    memory = memory,
+                    state = state,
+                    run = run,
+                    dispatch = dispatch,
                     context = context,
                     compact = compact,
                     modifier = Modifier.weight(1f),
@@ -981,8 +1059,8 @@ public fun DatabaseQueryResultsPanel(
                                 running && context?.explain == true -> "Explaining query…$target"
                                 running -> "Executing query…$target"
                                 state.queryStopped -> "Stop requested$target"
-                                state.selectedProfile == null -> "Select a connection in Database to run SQL."
-                                else -> "Run a query (Cmd/Ctrl+Enter) or preview a table from the Database explorer."
+                                state.panelProfile == null -> "Choose a connection to run SQL."
+                                else -> "Run a query or preview a table from the Database explorer."
                             },
                         color = colors.textSecondary,
                         fontSize = 12.sp,
@@ -1240,5 +1318,3 @@ internal fun copyToClipboard(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }.onFailure { /* Clipboard may be unavailable. */ }
 }
-
-private const val HISTORY_PREVIEW_CHARS = 48

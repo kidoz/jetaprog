@@ -74,6 +74,7 @@ import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
+import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.build.DotNetSelection
 import su.kidoz.jetaprog.app.build.NuGetDialog
@@ -82,6 +83,9 @@ import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.database.DatabaseEffect
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
+import su.kidoz.jetaprog.app.database.GoToSql
+import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.database.SqlReview
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.AgentActions
@@ -146,9 +150,12 @@ import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
 import su.kidoz.jetaprog.app.ui.database.DatabaseToolWindow
-import su.kidoz.jetaprog.app.ui.database.extractEditorSqlStatement
+import su.kidoz.jetaprog.app.ui.database.SqlContextBar
+import su.kidoz.jetaprog.app.ui.database.SqlReviewDialog
+import su.kidoz.jetaprog.app.ui.database.inlineTiming
 import su.kidoz.jetaprog.app.ui.database.isSqlDocument
 import su.kidoz.jetaprog.app.ui.database.languageIdForDialect
+import su.kidoz.jetaprog.app.ui.database.sqlScope
 import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
@@ -1009,6 +1016,32 @@ private fun MainScreenContent(
     LaunchedEffect(session) {
         session.databaseViewModel.effects.collect { effect ->
             when (effect) {
+                is GoToSql -> {
+                    val source = effect.choice.source ?: return@collect
+                    val index = editor.value.tabs.indexOfFirst { it.uri.value == source.uri }
+                    val state =
+                        if (index >=
+                            0
+                        ) {
+                            session.editorViewModel.perform(EditorIntent.SwitchTab(index, requestFocus = true))
+                        } else {
+                            null
+                        }
+                    if (state?.activeTab?.uri?.value == source.uri && state.documentVersion == source.version &&
+                        state.content.startsWith(effect.choice.sql, source.offset)
+                    ) {
+                        session.editorViewModel.dispatch(
+                            EditorIntent.MoveCursor(TextDocumentAdapter(state).positionAt(source.offset)),
+                        )
+                        session.editorViewModel.dispatch(EditorIntent.GoToLine(source.line))
+                    } else {
+                        notificationCenter.info(
+                            title = "Database",
+                            message = "Source changed or closed. Open the query from History.",
+                        )
+                    }
+                }
+
                 DatabaseEffect.OpenQueryResults -> {
                     openDatabaseTab()
                 }
@@ -2158,35 +2191,40 @@ private fun MainScreenContent(
                                     } else {
                                         DatabaseDialect.POSTGRESQL
                                     }
-                            val runActiveSql: () -> Unit = {
-                                val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
-                                if (extracted != null) {
-                                    session.databaseViewModel.dispatch(
-                                        DatabaseIntent.ExecuteSql(
-                                            sql = extracted.sql,
-                                            profileId = attachedSqlProfile?.id,
-                                        ),
-                                    )
+                            val sqlRange =
+                                if (isSqlTab) {
+                                    val state = editor.value
+                                    remember(
+                                        state.content,
+                                        state.cursor,
+                                        state.documentVersion,
+                                        activeUri,
+                                        sqlDialect,
+                                    ) {
+                                        sqlScope(state, sqlDialect)
+                                    }
                                 } else {
-                                    notificationCenter.info(
-                                        title = "Database",
-                                        message = "No SQL statement found at caret or selection.",
-                                    )
+                                    null
                                 }
-                            }
-                            val explainActiveSql: () -> Unit = {
-                                val extracted = extractEditorSqlStatement(editor.value, sqlDialect)
-                                if (extracted != null) {
+                            val requestSql: (Boolean) -> Unit = { explain ->
+                                if (attachedSqlProfile == null || sqlRange == null) {
+                                    notificationCenter.info(title = "Database", message = "Choose a connection first.")
+                                } else {
                                     session.databaseViewModel.dispatch(
-                                        DatabaseIntent.ExplainSql(
-                                            sql = extracted.sql,
-                                            profileId = attachedSqlProfile?.id,
+                                        SqlIntent.Request(
+                                            SqlReview(
+                                                attachedSqlProfile,
+                                                sqlRange.choices,
+                                                explain,
+                                                databaseState.transaction?.token,
+                                            ),
+                                            sqlRange.ambiguous,
                                         ),
                                     )
                                 }
                             }
-
-                            if (activeUri != null && isSqlDocument(activeUri, workspace.languageId)) {
+                            val runActiveSql: () -> Unit = { requestSql(false) }
+                            if (activeUri != null && sqlRange != null) {
                                 LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
                                 DatabaseConsoleBar(
                                     databaseState = databaseState,
@@ -2204,7 +2242,8 @@ private fun MainScreenContent(
                                         session.databaseViewModel.dispatch(DatabaseIntent.UpdateRowLimit(limit))
                                     },
                                     onRun = runActiveSql,
-                                    onExplain = explainActiveSql,
+                                    onExplain = { requestSql(true) },
+                                    documentUri = activeUri.value,
                                     onStop = {
                                         session.databaseViewModel.dispatch(DatabaseIntent.CancelOperation)
                                     },
@@ -2213,6 +2252,26 @@ private fun MainScreenContent(
                                         onSelectedActivityItemChange(ActivityBarItem.DATABASE)
                                     },
                                 )
+                                SqlContextBar(
+                                    databaseState,
+                                    activeUri.value,
+                                    attachedSqlProfile,
+                                    sqlRange,
+                                    session.databaseViewModel::dispatch,
+                                ) {
+                                    val state = editor.value
+                                    val offset = TextDocumentAdapter(state).offsetAt(state.cursor.position)
+                                    val name =
+                                        state.content.take(offset).takeLastWhile { it.isLetterOrDigit() || it == '_' } +
+                                            state.content.drop(offset).takeWhile { it.isLetterOrDigit() || it == '_' }
+                                    attachedSqlProfile?.let {
+                                        session.databaseViewModel.dispatch(
+                                            DatabaseIntent.SelectProfile(it.id),
+                                        )
+                                    }
+                                    session.databaseViewModel.dispatch(DatabaseIntent.UpdateSchemaFilter(name))
+                                    onSelectedActivityItemChange(ActivityBarItem.DATABASE)
+                                }
                             }
 
                             MissingFileBar(
@@ -2454,6 +2513,8 @@ private fun MainScreenContent(
                                             focusRequest = editorFocusRequest,
                                             onFocusRequestHandled = { editorFocusRequest = 0 },
                                             onRunAction = if (isSqlTab) runActiveSql else null,
+                                            sqlHighlight = sqlRange?.highlight,
+                                            sqlTiming = if (isSqlTab) databaseState.inlineTiming(editorState) else null,
                                             runTargets =
                                                 if (pythonPath != null && !activeTab.isDirty &&
                                                     python?.environment?.executable != null
@@ -2887,6 +2948,14 @@ private fun MainScreenContent(
             )
         }
 
+        databaseState.review?.let { SqlReviewDialog(it, session.databaseViewModel::dispatch) }
+        databaseState.transaction?.let { tx ->
+            LaunchedEffect(tx, editorTabs.value) {
+                if (editorTabs.value.none { it.uri.value == tx.uri }) {
+                    session.databaseViewModel.dispatch(SqlIntent.CloseOwner(tx.token))
+                }
+            }
+        }
         // Session-level, so it also opens while the Database tool window is hidden.
         DatabasePasswordPromptHost(
             state = databaseState,
@@ -3041,7 +3110,22 @@ private fun WorkspaceEditorTabs(
     gitStatuses: Map<String, GitChangeType>,
     currentProjectPath: String,
 ) {
-    val tabs = editorTabs.value
+    val database by session.databaseViewModel.state.collectAsState()
+    val tabs =
+        editorTabs.value.map { tab ->
+            if (tab.uri.value in database.documentProfileBindings) {
+                val label = database.profileForDocument(tab.uri.value)?.name ?: "Unbound"
+                val name =
+                    if (tab.uri.value.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX)) {
+                        "console " + tab.uri.value.substringAfterLast('/')
+                    } else {
+                        tab.name
+                    }
+                tab.copy(name = "$name [$label]")
+            } else {
+                tab
+            }
+        }
     if (tabs.isEmpty()) return
     IntelliJEditorTabs(
         tabs = tabs,

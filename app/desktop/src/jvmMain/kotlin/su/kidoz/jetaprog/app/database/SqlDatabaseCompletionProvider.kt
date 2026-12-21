@@ -25,6 +25,9 @@ public class SqlDatabaseCompletionProvider(
         val profile = state.profileForDocument(document.uri.value)
         val dialect =
             profile?.dialect
+                ?: state.selectedProfile?.dialect?.takeIf {
+                    document.languageId == LanguageId.SQL && document.uri.value !in state.documentProfileBindings
+                }
                 ?: when (document.languageId) {
                     LanguageId.STARROCKS -> DatabaseDialect.STARROCKS
                     else -> DatabaseDialect.POSTGRESQL

@@ -16,6 +16,21 @@ import kotlin.test.assertTrue
  */
 class KeymapManagerTest {
     @Test
+    fun sqlExecutionFollowsRebindingAndUnassignment() {
+        val manager = KeymapManager(mac = false)
+        val action = EditorActions.RUN_SQL
+        val old = KeyboardShortcut(Key.Enter, ctrl = true)
+        val replacement = KeyboardShortcut(Key.F6, ctrl = true, alt = true)
+        assertEquals(old, manager.getShortcut(action))
+        manager.setShortcut(action, replacement)
+        assertEquals(listOf(replacement), manager.getShortcuts(action))
+        assertNull(manager.bindings.value.owner(old))
+        manager.applyFromSettings(manager.toSettings().unassign(action))
+        assertNull(manager.bindings.value.label(action))
+        assertNull(manager.bindings.value.owner(replacement))
+    }
+
+    @Test
     fun shortcutSpecRoundTriipsThroughSettings() {
         val shortcut = KeyboardShortcut(Key.N, ctrl = true, shift = true)
 
