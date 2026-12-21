@@ -165,7 +165,15 @@ public fun GitPanel(
     val changes = remember(trackedChanges, untracked) { trackedChanges + untracked }
     val headerStageTargets = if (trackedChanges.isNotEmpty()) trackedChanges else untracked
     val headerStageSelection = remember(headerStageTargets) { headerStageTargets.stageSelection() }
-    val fileCount = remember(changes) { changes.mapTo(mutableSetOf()) { it.path }.size }
+    val files = remember(changes) { changes.distinctBy { it.path } }
+    val duplicateNames =
+        remember(files) {
+            files
+                .groupingBy { it.fileName() }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+        }
 
     var stagedExpanded by remember { mutableStateOf(true) }
     var unstagedExpanded by remember { mutableStateOf(true) }
@@ -252,7 +260,7 @@ public fun GitPanel(
         viewModel.select(change)
         if (!toggle && !extend) onPreview()
     }
-    val selection = remember(changes, selectedKeys) { GitChangeSelection(selectedKeys, changes) }
+    val selection = remember(changes, selectedKeys) { GitChangeSelection(selectedKeys, changes, duplicateNames) }
     val requestRollback: (List<GitChange>) -> Unit = { targets ->
         if (!state.isBusy && targets.isNotEmpty()) pendingRollback = targets
     }
@@ -327,7 +335,7 @@ public fun GitPanel(
                 }
 
                 ChangesHeader(
-                    fileCount = fileCount,
+                    fileCount = files.size,
                     stagingMessage = state.stagingMessage,
                     stagedCount = state.staged.size,
                     stageSelection = headerStageSelection,
@@ -801,6 +809,7 @@ private fun GitChange.selectionKey(): GitChangeKey = GitChangeKey(path, staged)
 private class GitChangeSelection(
     val keys: Set<GitChangeKey>,
     changes: List<GitChange>,
+    val duplicateNames: Set<String>,
 ) {
     val files = changes.filter { it.selectionKey() in keys }.distinctBy { it.path }
     val deleteOnly = files.all { it.type == GitChangeType.UNTRACKED && !it.staged }
@@ -903,6 +912,8 @@ private fun ChangeRow(
         with(LocalDensity.current) {
             IntOffset(Spacing.lg.dp.roundToPx(), Dimensions.gitChangeRowHeight.dp.roundToPx())
         }
+    val showDirectory = showParentPath && change.fileName() in selection.duplicateNames
+    val rowHeight = Dimensions.gitChangeRowHeight.dp + if (showDirectory) Spacing.lg.dp else Spacing.none.dp
     val isSelected = change.selectionKey() in selection.keys
     val isUntracked = change.type == GitChangeType.UNTRACKED && !change.staged
     val deleteOnly = if (isSelected) selection.deleteOnly else isUntracked
@@ -922,7 +933,7 @@ private fun ChangeRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(Dimensions.gitChangeRowHeight.dp)
+                    .height(rowHeight)
                     .background(backgroundColor)
                     .focusOutline()
                     .semantics { selected = isSelected }
@@ -960,18 +971,28 @@ private fun ChangeRow(
                 onToggle = onToggle,
             )
             FileBadge(fileName = change.fileName())
-            ToolWindowPath(
-                path = change.path,
-                parent = if (showParentPath) change.parentPath() else "",
-                color =
-                    if (isSelected || isUntracked) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        change.type.statusColor()
-                    },
-                fontSize = 13.sp,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                ToolWindowPath(
+                    path = change.path,
+                    parent = if (showParentPath && !showDirectory) change.parentPath() else "",
+                    color =
+                        if (isSelected || isUntracked) {
+                            LocalIntelliJColors.current.textPrimary
+                        } else {
+                            change.type.statusColor()
+                        },
+                    fontSize = 13.sp,
+                )
+                if (showDirectory) {
+                    Text(
+                        change.parentPath().ifEmpty { "." },
+                        color = LocalIntelliJColors.current.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Box(modifier = Modifier.size(Dimensions.iconLg.dp)) {
                 if (isHovered || isSelected) {
                     IconButton(
@@ -1029,7 +1050,7 @@ private fun ChangeRow(
                     Modifier
                         .align(Alignment.CenterStart)
                         .width(Dimensions.selectionAccentWidth.dp)
-                        .height(Dimensions.gitChangeRowHeight.dp)
+                        .height(rowHeight)
                         .background(LocalIntelliJColors.current.accent),
             )
         }

@@ -171,6 +171,23 @@ class GitUiEnhancementsTest {
         }
 
     @Test
+    fun flatChangesDistinguishDuplicateNamesButKeepPartialStagingOnOneLine() =
+        runComposeUiTest {
+            val vm = mockk<GitViewModel>(relaxed = true)
+            val readme = GitChange("docs/README.md", GitChangeType.MODIFIED, false)
+            val client = GitChange("src/client/NotificationSubscriptionPreferences.kt", GitChangeType.MODIFIED, false)
+            val server = client.copy(path = "src/server/NotificationSubscriptionPreferences.kt")
+            every { vm.state } returns
+                MutableStateFlow(
+                    GitState(staged = listOf(readme.copy(staged = true)), unstaged = listOf(readme, client, server)),
+                )
+            setContent { JetaProgTheme { GitPanel(vm) } }
+            onNodeWithText("src/client", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("src/server", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("1 staged · 3 total").assertIsDisplayed()
+        }
+
+    @Test
     fun trailingSlashPathsKeepValidDisplayNames() {
         val dirEntry = GitChange("new-dir/", GitChangeType.UNTRACKED, staged = false)
         assertEquals("new-dir", dirEntry.fileName())
