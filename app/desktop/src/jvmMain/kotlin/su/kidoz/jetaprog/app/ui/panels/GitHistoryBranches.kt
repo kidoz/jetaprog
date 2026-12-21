@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.panels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -71,7 +74,7 @@ internal fun GitHistoryBranches(
             LogSearchField(query, { query = it }, "Branch or hash", Modifier.weight(1f))
             SearchOptionToggle(".*", "Branch regular expression", regex) { regex = !regex }
         }
-        BranchRow(null, target == null) { viewModel.showHistory(null) }
+        BranchRow(null, target == null, onClick = { viewModel.showHistory(null) })
         LazyColumn(Modifier.weight(1f)) {
             if (matches.items.isEmpty()) {
                 item {
@@ -93,7 +96,11 @@ internal fun GitHistoryBranches(
                     )
                 }
                 items(refs, key = { it.fullRef }) { branch ->
-                    BranchRow(branch, target?.fullRef == branch.fullRef) { viewModel.showHistory(branch) }
+                    BranchRow(branch, target?.fullRef == branch.fullRef, onClick = { viewModel.showHistory(branch) }) {
+                        if (viewModel is GitViewModel && !branch.isRemote && !branch.isCurrent) {
+                            DeleteBranchAction(branch, state, viewModel)
+                        }
+                    }
                 }
             }
         }
@@ -125,6 +132,7 @@ private fun BranchRow(
     branch: VcsBranch?,
     active: Boolean,
     onClick: () -> Unit,
+    action: @Composable () -> Unit = {},
 ) {
     val palette = LocalIntelliJColors.current
     val name =
@@ -134,34 +142,68 @@ private fun BranchRow(
             branch?.name ?: "All branches"
         }
     val tip = branch?.sha?.let { "$name · $it" } ?: name
-    ToolWindowTooltip(tip) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(Dimensions.gitChangeRowHeight.dp)
-                .background(if (active) palette.treeSelectionBackground else Color.Transparent)
-                .semantics { selected = active }
-                .clickable(onClick = onClick)
-                .padding(horizontal = Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-        ) {
-            val current = branch?.isCurrent == true
-            Icon(
-                if (current) Icons.Default.Check else Icons.Default.AccountTree,
-                if (current) "Current branch" else null,
-                tint = if (current) palette.success else palette.textMuted,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
-            )
-            Text(
-                name,
-                color = palette.textPrimary,
-                fontFamily = JetaProgFonts.codeFont,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(Dimensions.gitChangeRowHeight.dp)
+            .background(if (active) palette.treeSelectionBackground else Color.Transparent)
+            .semantics { selected = active }
+            .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        val current = branch?.isCurrent == true
+        Icon(
+            if (current) Icons.Default.Check else Icons.Default.AccountTree,
+            if (current) "Current branch" else null,
+            tint = if (current) palette.success else palette.textMuted,
+            modifier = Modifier.size(Dimensions.iconSm.dp),
+        )
+        Box(Modifier.weight(1f)) {
+            ToolWindowTooltip(tip) {
+                Text(
+                    name,
+                    color = palette.textPrimary,
+                    fontFamily = JetaProgFonts.codeFont,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+        action()
+    }
+}
+
+@Composable
+private fun DeleteBranchAction(
+    branch: VcsBranch,
+    state: VcsState,
+    viewModel: GitViewModel,
+) {
+    val enabled = !state.isBusy && state.integration == null
+    var confirming by remember(viewModel, state.repositoryPath, branch, enabled) { mutableStateOf(false) }
+    ToolWindowButton(
+        icon = Icons.Default.Delete,
+        onClick = { confirming = true },
+        contentDescription = "Delete branch ${branch.name}",
+        enabled = enabled,
+        tint = LocalIntelliJColors.current.textMuted,
+    )
+    if (confirming) {
+        ConfirmationDialog(
+            title = "Delete branch?",
+            message =
+                "Delete local branch \"${branch.name}\"? " +
+                    "Git refuses to delete branches that are not fully merged.\n\n${state.repositoryPath}",
+            confirmLabel = "Delete",
+            onConfirm = {
+                confirming = false
+                viewModel.deleteBranch(branch.name)
+            },
+            onDismiss = { confirming = false },
+        )
     }
 }
 

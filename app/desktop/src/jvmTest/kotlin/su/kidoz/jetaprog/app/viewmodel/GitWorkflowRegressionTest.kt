@@ -152,6 +152,36 @@ class GitWorkflowRegressionTest {
         }
 
     @Test
+    fun deletingSelectedLocalBranchRestoresAllHistoryAndProtectsUnmergedWork() =
+        runBlocking {
+            val dir = repo()
+            git(dir, "branch", "feature/done")
+            git(dir, "checkout", "-b", "unfinished")
+            git(dir, "commit", "--allow-empty", "-m", "Unmerged work")
+            git(dir, "checkout", "main")
+            val vm = GitViewModel(JvmProcessExecutor(), dir.path)
+            try {
+                withTimeout(15_000) {
+                    val initial = vm.state.first { it.commitLog.size == 2 }
+                    val done = initial.branches.single { it.name == "feature/done" }
+                    vm.showHistory(done)
+                    vm.state.first { it.historyBranch == done }
+                    vm.deleteBranch(done.name)
+                    val updated = vm.state.first { !it.isBusy && it.historyBranch == null }
+                    assertEquals(setOf("main", "unfinished"), updated.branches.map { it.name }.toSet())
+                    assertEquals(2, updated.commitLog.size)
+                    assertTrue(updated.commitLog.none { done.name in it.refs })
+                    vm.deleteBranch("unfinished")
+                    vm.state.first { !it.isBusy && it.error != null }
+                    assertEquals("Unmerged work", git(dir, "log", "-1", "--format=%s", "unfinished").trim())
+                    assertEquals("main", git(dir, "branch", "--show-current").trim())
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
     fun scopedHistoryAndConflictedMergeRefreshWithoutSwitchingBranches() =
         runBlocking {
             val dir = repo()

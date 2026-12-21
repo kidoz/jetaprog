@@ -131,6 +131,29 @@ class GitHistoryUiTest {
         }
 
     @Test
+    fun deleteRequiresConfirmationAndOnlyTargetsInactiveLocalBranches() =
+        runComposeUiTest {
+            state.value = state.value.copy(repositoryPath = "/work/project")
+            setContent { JetaProgTheme { VcsMainArea(vm, Modifier.size(1000.dp, 440.dp)) } }
+            onNodeWithContentDescription("Delete branch main").assertDoesNotExist()
+            onNodeWithContentDescription("Delete branch origin/main").assertDoesNotExist()
+            val delete = onNodeWithContentDescription("Delete branch ${topic.name}")
+            delete.performClick()
+            onNodeWithText("Delete local branch \"${topic.name}\"?", substring = true).assertIsDisplayed()
+            onNodeWithText("/work/project", substring = true).assertIsDisplayed()
+            onNodeWithText("Cancel").performClick()
+            verify(exactly = 0) { vm.deleteBranch(any()) }
+            delete.performClick()
+            onNodeWithText("Delete").performClick()
+            verify(exactly = 1) { vm.deleteBranch(topic.name) }
+            verify(exactly = 0) { vm.showHistory(any()) }
+            runOnIdle { state.value = state.value.copy(isBusy = true) }
+            delete.assertIsNotEnabled()
+            runOnIdle { state.value = state.value.copy(isBusy = false, integration = GitIntegration.REBASE) }
+            delete.assertIsNotEnabled()
+        }
+
+    @Test
     fun searchFindsOlderCommitInSelectedBranchAndOpensInspector() =
         runComposeUiTest {
             state.value = state.value.copy(historyBranch = topic, hasMoreHistory = true)

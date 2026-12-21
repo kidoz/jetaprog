@@ -66,6 +66,16 @@ and use **Show branches** or **Hide branches** to switch views.
    its diff. A ring marks a merge. Its file list and diff use the first parent.
    Graph lines connect visible direct parents. Filtering can leave gaps.
 
+## Delete a local Git branch
+
+In **Log**, click the trash icon beside a branch under **Local**. Check the
+branch name and repository path, then choose **Delete**. If you delete the
+branch you were viewing, the log returns to **All branches**.
+
+JetaProg uses `git branch -d`. Git checks that the branch is merged into its
+upstream, or into HEAD if it has no upstream. Switch to another branch first
+if the branch you want to delete is checked out. Remote branches are unchanged.
+
 ## Merge or rebase in Git
 
 Check out the branch you want to change using the toolbar. Commit or stash
