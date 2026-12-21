@@ -70,7 +70,7 @@ public enum class DatabaseDialect(
     public fun explainQuery(sql: String): String {
         val trimmed = sql.trim().trimEnd(';')
         return when (this) {
-            POSTGRESQL -> "EXPLAIN (ANALYZE, BUFFERS)\n$trimmed;"
+            POSTGRESQL -> "EXPLAIN (ANALYZE FALSE)\n$trimmed;"
             STARROCKS -> "EXPLAIN\n$trimmed;"
         }
     }
@@ -191,6 +191,8 @@ public data class DatabaseConnectionProfile(
     val readOnly: Boolean = false,
     /** Optional PostgreSQL initial schema (`currentSchema`); ignored by StarRocks. */
     val defaultSchema: String = "",
+    /** Exact schema or database names to introspect. Empty loads all eligible names. */
+    val includedSchemas: Set<String> = emptySet(),
 ) {
     /** Returns field-keyed validation errors, or an empty map when the profile is usable. */
     public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
@@ -241,12 +243,8 @@ public data class DatabaseConnectionProfile(
             }
 
             DatabaseDialect.STARROCKS -> {
-                val target =
-                    if (database.isNotBlank()) {
-                        "$catalog.$database"
-                    } else {
-                        catalog
-                    }
+                // A lone path segment names a database, even when it matches a catalog.
+                val target = if (database.isBlank()) "" else "$catalog.$database"
                 "jdbc:starrocks://$host:$port/$target"
             }
         }

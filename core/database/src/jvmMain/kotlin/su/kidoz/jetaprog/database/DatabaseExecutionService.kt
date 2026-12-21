@@ -13,9 +13,11 @@ import su.kidoz.jetaprog.common.Disposable
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.DriverManager
+import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Statement
+import java.sql.Types
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicReference
 
@@ -54,10 +56,17 @@ public interface DatabaseExecutionService : Disposable {
 /** Standard JDBC implementation with a single cancellable operation lane. */
 public class JvmDatabaseExecutionService internal constructor(
     private val connectionFactory: JdbcConnectionFactory,
-) : DatabaseExecutionService {
+) : DatabaseSessionService {
     /** Creates a service backed by JDBC [DriverManager]. */
     public constructor() : this(DriverManagerJdbcConnectionFactory)
 
+    private class Session(
+        val token: String,
+        val profile: DatabaseConnectionProfile,
+        val connection: Connection,
+    )
+
+    private val manual = AtomicReference<Session?>()
     private val operationMutex = Mutex()
     private val activeConnection = AtomicReference<Connection?>()
     private val activeStatement = AtomicReference<Statement?>()
@@ -97,16 +106,88 @@ public class JvmDatabaseExecutionService internal constructor(
         credential: DatabaseCredential,
         sql: String,
         rowLimit: Int,
+    ): DatabaseQueryResult = executeCommand(profile, credential, SqlCommand(sql), rowLimit)
+
+    override suspend fun begin(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        token: String,
+    ) {
+        require(profile.dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly)
+        require(profile.validationErrors().isEmpty())
+        operationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                check(manual.get() == null) { "A transaction is already open" }
+                val connection = connectionFactory.open(profile, credential)
+                try {
+                    connection.autoCommit = false
+                    currentCoroutineContext().ensureActive()
+                    val session = Session(token, profile, connection)
+                    check(manual.compareAndSet(null, session))
+                    if (!currentCoroutineContext().isActive) {
+                        manual.compareAndSet(session, null)
+                        currentCoroutineContext().ensureActive()
+                    }
+                } finally {
+                    if (manual.get()?.connection !== connection) connection.closeQuietly()
+                }
+            }
+        }
+    }
+
+    override suspend fun finish(
+        token: String,
+        commit: Boolean,
+    ) {
+        operationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val session = checkNotNull(manual.get()) { "Transaction closed" }
+                check(session.token == token && manual.compareAndSet(session, null))
+                session.connection.use {
+                    if (commit) it.commit() else it.rollback()
+                }
+            }
+        }
+    }
+
+    override fun abort() {
+        val session = manual.getAndSet(null) ?: return
+        session.connection.closeQuietly()
+    }
+
+    override suspend fun executeCommand(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        command: SqlCommand,
+        rowLimit: Int,
     ): DatabaseQueryResult {
-        require(sql.isNotBlank()) { "SQL statement cannot be blank" }
         require(rowLimit > 0) { "Row limit must be positive" }
-        return withConnection(profile, credential) { connection ->
+        require(SqlStatementExtractor.splitStatements(command.sql, profile.dialect).size == 1) {
+            "Choose a single SQL statement"
+        }
+        require(!command.singleUpdate || command.transaction != null)
+        val parameters = SqlParameters.parse(command.sql, profile.dialect)
+        require(parameters.names.toSet() == command.values.keys) { "Review SQL parameters" }
+        if (command.transaction != null) {
+            val text = SqlStatementExtractor.executableText(command.sql, profile.dialect)
+            require(
+                !TRANSACTION_CONTROL.containsMatchIn(text),
+            ) { "Use the transaction controls to finish this session" }
+        }
+        return withConnection(profile, credential, command.transaction) { connection ->
             val startedAt = System.nanoTime()
-            connection.createStatement().use { statement ->
+            val prepared = if (parameters.names.isEmpty()) null else connection.prepareStatement(parameters.jdbcSql)
+            (prepared ?: connection.createStatement()).use { statement ->
                 activeStatement.set(statement)
                 try {
                     statement.maxRows = rowLimit + 1
-                    val hasResultSet = statement.execute(sql)
+                    val hasResultSet =
+                        if (prepared == null) {
+                            statement.execute(command.sql)
+                        } else {
+                            prepared.bind(parameters, command.values, profile.dialect)
+                            prepared.execute()
+                        }
                     if (hasResultSet) {
                         statement.resultSet.use { resultSet ->
                             materializeResult(statement, resultSet, rowLimit, startedAt)
@@ -115,6 +196,11 @@ public class JvmDatabaseExecutionService internal constructor(
                         val updated =
                             runCatching { statement.largeUpdateCount }
                                 .getOrElse { statement.updateCount.toLong() }
+                        if (command.singleUpdate) {
+                            check(
+                                updated == 1L,
+                            ) { "Row changed or disappeared. Reload the preview." }
+                        }
                         DatabaseQueryResult(
                             columns = emptyList(),
                             rows = emptyList(),
@@ -136,13 +222,32 @@ public class JvmDatabaseExecutionService internal constructor(
         activeConnection.getAndSet(null)?.closeQuietly()
     }
 
+    private fun PreparedStatement.bind(
+        parameters: SqlParameters,
+        values: Map<String, String>,
+        dialect: DatabaseDialect,
+    ) {
+        parameters.names.forEachIndexed { index, name ->
+            val value = values.getValue(name)
+            if (dialect ==
+                DatabaseDialect.POSTGRESQL
+            ) {
+                setObject(index + 1, value, Types.OTHER)
+            } else {
+                setString(index + 1, value)
+            }
+        }
+    }
+
     override fun dispose() {
         cancel()
+        abort()
     }
 
     private suspend fun <T> withConnection(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
+        token: String? = null,
         block: suspend (Connection) -> T,
     ): T {
         val validationErrors = profile.validationErrors()
@@ -150,11 +255,18 @@ public class JvmDatabaseExecutionService internal constructor(
         return operationMutex.withLock {
             withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
-                val connection = runInterruptible { connectionFactory.open(profile, credential) }
+                val connection =
+                    if (token != null) {
+                        val session = checkNotNull(manual.get()) { "Transaction closed" }
+                        check(session.token == token && session.profile == profile) { "Transaction target changed" }
+                        session.connection
+                    } else {
+                        runInterruptible { connectionFactory.open(profile, credential) }
+                    }
                 activeConnection.set(connection)
                 try {
                     if (profile.readOnly) {
-                        runCatching { connection.isReadOnly = true }.onFailure { /* Ignore read-only hint failures. */ }
+                        connection.isReadOnly = true
                     }
                     block(connection)
                 } catch (error: SQLException) {
@@ -165,7 +277,7 @@ public class JvmDatabaseExecutionService internal constructor(
                 } finally {
                     activeStatement.set(null)
                     activeConnection.compareAndSet(connection, null)
-                    connection.closeQuietly()
+                    if (token == null) connection.closeQuietly()
                 }
             }
         }
@@ -199,16 +311,16 @@ public class JvmDatabaseExecutionService internal constructor(
         includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> {
         val metadata = connection.metaData
-        val databases = readStarRocksDatabases(connection, metadata, profile, includeSystemSchemas)
+        val databases = readStarRocksDatabases(connection, profile, includeSystemSchemas)
         var remainingTableCount = MAX_TOTAL_TABLES
         return databases.map { databaseSchema ->
             currentCoroutineContext().ensureActive()
-            // MySQL/StarRocks Connector/J maps the database name to the JDBC catalog argument.
+            // StarRocks Connector/J exposes the catalog and database as distinct metadata dimensions.
             val tables =
                 readTablesWithBatchedColumns(
                     metadata = metadata,
-                    jdbcCatalog = databaseSchema.name,
-                    jdbcSchemaPattern = null,
+                    jdbcCatalog = databaseSchema.catalog,
+                    jdbcSchemaPattern = databaseSchema.name,
                     tableTypes = STARROCKS_TABLE_TYPES,
                     remainingTableCount = remainingTableCount,
                 )
@@ -226,6 +338,7 @@ public class JvmDatabaseExecutionService internal constructor(
         metadata.schemas.use { resultSet ->
             while (resultSet.next() && schemas.size < MAX_SCHEMAS) {
                 val name = resultSet.getString("TABLE_SCHEM") ?: profile.database
+                if (profile.includedSchemas.isNotEmpty() && name !in profile.includedSchemas) continue
                 val isSystem = isPostgresSystemSchema(name)
                 if (!includeSystemSchemas && isSystem) continue
                 schemas +=
@@ -237,7 +350,7 @@ public class JvmDatabaseExecutionService internal constructor(
                     )
             }
         }
-        if (schemas.isEmpty()) {
+        if (schemas.isEmpty() && profile.includedSchemas.isEmpty()) {
             val fallbackName = profile.defaultSchema.ifBlank { "public" }
             schemas +=
                 DatabaseSchema(
@@ -258,7 +371,6 @@ public class JvmDatabaseExecutionService internal constructor(
 
     private fun readStarRocksDatabases(
         connection: Connection,
-        metadata: DatabaseMetaData,
         profile: DatabaseConnectionProfile,
         includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> {
@@ -267,11 +379,11 @@ public class JvmDatabaseExecutionService internal constructor(
             if (profile.database.isNotBlank()) {
                 listOf(profile.database)
             } else {
-                queryStarRocksDatabases(connection, catalogName)
-                    .ifEmpty { readJdbcCatalogNames(metadata) }
+                queryStarRocksDatabases(connection, catalogName, profile.includedSchemas)
             }
         return names
             .distinct()
+            .filter { profile.includedSchemas.isEmpty() || it in profile.includedSchemas }
             .map { dbName ->
                 DatabaseSchema(
                     catalog = catalogName,
@@ -287,35 +399,28 @@ public class JvmDatabaseExecutionService internal constructor(
     private fun queryStarRocksDatabases(
         connection: Connection,
         catalogName: String,
-    ): List<String> =
-        runCatching {
-            val quotedCatalog = DatabaseDialect.STARROCKS.quoteIdentifier(catalogName)
-            connection.createStatement().use { statement ->
-                activeStatement.set(statement)
-                try {
-                    statement.executeQuery("SHOW DATABASES FROM $quotedCatalog").use { resultSet ->
-                        buildList {
-                            while (resultSet.next() && size < MAX_SCHEMAS) {
-                                resultSet.getString(1)?.takeIf { it.isNotBlank() }?.let(::add)
-                            }
+        scope: Set<String>,
+    ): List<String> {
+        val quotedCatalog = DatabaseDialect.STARROCKS.quoteIdentifier(catalogName)
+        return connection.createStatement().use { statement ->
+            activeStatement.set(statement)
+            try {
+                statement.executeQuery("SHOW DATABASES FROM $quotedCatalog").use { resultSet ->
+                    buildList {
+                        while (resultSet.next() && size < MAX_SCHEMAS) {
+                            resultSet
+                                .getString(
+                                    1,
+                                )?.takeIf { it.isNotBlank() && (scope.isEmpty() || it in scope) }
+                                ?.let(::add)
                         }
                     }
-                } finally {
-                    activeStatement.compareAndSet(statement, null)
                 }
+            } finally {
+                activeStatement.compareAndSet(statement, null)
             }
-        }.getOrElse { emptyList() }
-
-    private fun readJdbcCatalogNames(metadata: DatabaseMetaData): List<String> =
-        runCatching {
-            metadata.catalogs.use { resultSet ->
-                buildList {
-                    while (resultSet.next() && size < MAX_SCHEMAS) {
-                        resultSet.getString("TABLE_CAT")?.takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
-            }
-        }.getOrElse { emptyList() }
+        }
+    }
 
     private suspend fun readTablesWithBatchedColumns(
         metadata: DatabaseMetaData,
@@ -413,13 +518,17 @@ public class JvmDatabaseExecutionService internal constructor(
             }
         val rows = mutableListOf<List<String?>>()
         var truncated = false
+        var clipped = false
         while (resultSet.next()) {
             currentCoroutineContext().ensureActive()
             if (rows.size == rowLimit) {
                 truncated = true
                 break
             }
-            rows += (1..metadata.columnCount).map { index -> resultSet.getObject(index).renderCellValue() }
+            rows +=
+                (1..metadata.columnCount).map { index ->
+                    resultSet.getObject(index).renderCellValue { clipped = true }
+                }
         }
         return DatabaseQueryResult(
             columns = columns,
@@ -427,11 +536,22 @@ public class JvmDatabaseExecutionService internal constructor(
             affectedRows = null,
             elapsedMillis = elapsedMillis(startedAt),
             truncated = truncated,
-            warnings = statement.collectWarnings(),
+            warnings =
+                statement.collectWarnings() +
+                    if (clipped) {
+                        listOf("Long values were shortened. CSV and cell copy use the displayed data.")
+                    } else {
+                        emptyList()
+                    },
         )
     }
 
     private companion object {
+        val TRANSACTION_CONTROL =
+            Regex(
+                """^[\s;]*(BEGIN|START|COMMIT|END|ABORT|ROLLBACK|PREPARE|SAVEPOINT|RELEASE)\b""",
+                RegexOption.IGNORE_CASE,
+            )
         val POSTGRES_TABLE_TYPES =
             arrayOf("TABLE", "PARTITIONED TABLE", "VIEW", "MATERIALIZED VIEW", "FOREIGN TABLE")
         val STARROCKS_TABLE_TYPES = arrayOf("TABLE", "VIEW", "MATERIALIZED VIEW")
@@ -459,13 +579,16 @@ public class JvmDatabaseExecutionService internal constructor(
 
         fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000L
 
-        fun Any?.renderCellValue(): String? =
+        fun Any?.renderCellValue(onClip: () -> Unit): String? =
             when (this) {
                 null -> null
                 is ByteArray -> joinToString(prefix = "0x", separator = "") { byte -> "%02x".format(byte) }
                 else -> toString()
             }?.let { value ->
-                if (value.length <= MAX_CELL_LENGTH) value else value.take(MAX_CELL_LENGTH) + "…"
+                if (value.length <= MAX_CELL_LENGTH) return@let value
+                onClip()
+                val length = if (value[MAX_CELL_LENGTH - 1].isHighSurrogate()) MAX_CELL_LENGTH - 1 else MAX_CELL_LENGTH
+                value.take(length) + "…"
             }
 
         fun Statement.collectWarnings(): List<String> =
@@ -522,7 +645,20 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
                     }
                 }
             }
-        return DriverManager.getConnection(profile.jdbcUrl(), properties)
+        val connection = DriverManager.getConnection(profile.jdbcUrl(), properties)
+        if (profile.dialect == DatabaseDialect.STARROCKS && profile.database.isBlank() &&
+            profile.catalog != DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG
+        ) {
+            try {
+                connection.createStatement().use { statement ->
+                    statement.execute("SET CATALOG ${profile.dialect.quoteIdentifier(profile.catalog)}")
+                }
+            } catch (failure: SQLException) {
+                connection.close()
+                throw failure
+            }
+        }
+        return connection
     }
 
     private const val MILLIS_PER_SECOND = 1_000

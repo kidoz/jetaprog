@@ -18,7 +18,7 @@ internal class DatabaseModelsTest {
 
         assertEquals("jdbc:postgresql://localhost:5432/demo", postgresql.jdbcUrl())
         assertEquals("jdbc:starrocks://localhost:9030/analytics.demo", starRocksWithDb.jdbcUrl())
-        assertEquals("jdbc:starrocks://localhost:9030/analytics", starRocksCatalogOnly.jdbcUrl())
+        assertEquals("jdbc:starrocks://localhost:9030/", starRocksCatalogOnly.jdbcUrl())
         assertTrue(starRocksCatalogOnly.validationErrors().isEmpty())
     }
 
@@ -62,7 +62,7 @@ internal class DatabaseModelsTest {
             DatabaseDialect.STARROCKS.previewQuery(srSchema, srTable, limit = 50),
         )
         assertEquals(
-            "EXPLAIN (ANALYZE, BUFFERS)\nSELECT 1;",
+            "EXPLAIN (ANALYZE FALSE)\nSELECT 1;",
             DatabaseDialect.POSTGRESQL.explainQuery("SELECT 1;"),
         )
         assertEquals(

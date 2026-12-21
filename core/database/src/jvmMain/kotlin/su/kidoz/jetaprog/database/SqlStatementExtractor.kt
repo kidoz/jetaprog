@@ -86,6 +86,31 @@ public object SqlStatementExtractor {
     ): List<ExtractedSqlStatement> {
         val result = mutableListOf<ExtractedSqlStatement>()
         var stmtStart = 0
+        scan(sql, dialect) { i ->
+            if (sql[i] == ';') {
+                addTrimmedStatement(sql, stmtStart, i, result)
+                stmtStart = i + 1
+            }
+        }
+        if (stmtStart < sql.length) addTrimmedStatement(sql, stmtStart, sql.length, result)
+        return result
+    }
+
+    /** Replaces quoted content and comments with spaces, preserving offsets. */
+    public fun executableText(
+        sql: String,
+        dialect: DatabaseDialect,
+    ): String {
+        val text = CharArray(sql.length) { ' ' }
+        scan(sql, dialect) { text[it] = sql[it] }
+        return text.concatToString()
+    }
+
+    private inline fun scan(
+        sql: String,
+        dialect: DatabaseDialect,
+        visit: (Int) -> Unit,
+    ) {
         var i = 0
         val len = sql.length
 
@@ -142,23 +167,12 @@ public object SqlStatementExtractor {
                     i = skipQuoted(sql, i + 1, quote = '`', backslashEscapes = false)
                 }
 
-                // Top-level statement terminator
-                ch == ';' -> {
-                    addTrimmedStatement(sql, stmtStart, i, result)
-                    i++
-                    stmtStart = i
-                }
-
                 else -> {
+                    visit(i)
                     i++
                 }
             }
         }
-
-        if (stmtStart < len) {
-            addTrimmedStatement(sql, stmtStart, len, result)
-        }
-        return result
     }
 
     private fun addTrimmedStatement(

@@ -7,6 +7,19 @@ import kotlin.test.assertNull
 
 internal class SqlStatementExtractorTest {
     @Test
+    fun `bind names exclude casts strings identifiers comments and dollar blocks`() {
+        val query = "SELECT :n::int, :n, ':value', \":id\", $$:skip$$, payload ? :key /* :ignored */ -- :comment"
+        val parsed = SqlParameters.parse(query, DatabaseDialect.POSTGRESQL)
+        assertEquals(listOf("n", "n", "key"), parsed.names)
+        assertEquals(
+            "SELECT ?::int, ?, ':value', \":id\", $$:skip$$, payload ?? ? /* :ignored */ -- :comment",
+            parsed.jdbcSql,
+        )
+        val star = SqlParameters.parse("SELECT `:id`, :p # :ignored", DatabaseDialect.STARROCKS)
+        assertEquals(listOf("p"), star.names)
+    }
+
+    @Test
     fun `extracts statement at caret across multi-statement script`() {
         val sql = "SELECT 1;\nSELECT id, name FROM users WHERE active = true;\nSELECT 3;"
         val caretInSecond = sql.indexOf("users")

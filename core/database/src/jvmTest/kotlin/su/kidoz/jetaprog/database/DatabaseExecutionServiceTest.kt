@@ -129,12 +129,12 @@ internal class DatabaseExecutionServiceTest {
             every { dbRows.close() } just runs
             every { dbRows.next() } returnsMany listOf(true, true, false)
             every { dbRows.getString(1) } returnsMany listOf("information_schema", "sales")
-            every { metadata.getTables("sales", null, "%", any()) } returns tables
+            every { metadata.getTables("iceberg_cat", "sales", "%", any()) } returns tables
             every { tables.close() } just runs
             every { tables.next() } returnsMany listOf(true, false)
             every { tables.getString("TABLE_NAME") } returns "orders"
             every { tables.getString("TABLE_TYPE") } returns "TABLE"
-            every { metadata.getColumns("sales", null, "%", "%") } returns columns
+            every { metadata.getColumns("iceberg_cat", "sales", "%", "%") } returns columns
             every { columns.close() } just runs
             every { columns.next() } returnsMany listOf(true, false)
             every { columns.getString("TABLE_NAME") } returns "orders"
