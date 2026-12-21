@@ -226,14 +226,6 @@ public fun BottomPanel(
                         icon = Icons.Filled.Science,
                         label = "Tests",
                         selected = selectedTab == BottomTab.TESTS,
-                        iconTint =
-                            if (failedTestsCount >
-                                0
-                            ) {
-                                LocalIntelliJColors.current.error
-                            } else {
-                                LocalIntelliJColors.current.textSecondary
-                            },
                         badgeCount = failedTestsCount,
                         badgeColor = LocalIntelliJColors.current.error,
                         onClick = { onSelectTab(BottomTab.TESTS) },
@@ -243,7 +235,6 @@ public fun BottomPanel(
                         icon = Icons.Filled.Warning,
                         label = "Problems",
                         selected = selectedTab == BottomTab.PROBLEMS,
-                        iconTint = LocalIntelliJColors.current.warning,
                         badgeCount = problemsCount,
                         onClick = { onSelectTab(BottomTab.PROBLEMS) },
                     )
@@ -297,12 +288,13 @@ private fun BottomTabItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    iconTint: Color = LocalIntelliJColors.current.textSecondary,
     badgeCount: Int = 0,
     badgeColor: Color = LocalIntelliJColors.current.warning,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val colors = LocalIntelliJColors.current
+    val labelColor = if (selected) colors.textPrimary else colors.textSecondary
     Box(
         modifier =
             Modifier
@@ -314,7 +306,7 @@ private fun BottomTabItem(
                     if (isHovered &&
                         !selected
                     ) {
-                        LocalIntelliJColors.current.tabBackgroundHover
+                        colors.tabBackgroundHover
                     } else {
                         Color.Transparent
                     },
@@ -324,6 +316,7 @@ private fun BottomTabItem(
                     role = Role.Tab,
                     onClick = onClick,
                 ),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = Spacing.md.dp),
@@ -333,17 +326,12 @@ private fun BottomTabItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) LocalIntelliJColors.current.textPrimary else iconTint,
+                tint = if (!selected && badgeCount > 0) badgeColor else labelColor,
                 modifier = Modifier.size(15.dp),
             )
             Text(
                 text = label,
-                color =
-                    if (selected) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        LocalIntelliJColors.current.textSecondary
-                    },
+                color = labelColor,
                 fontSize = 12.sp,
             )
             if (badgeCount > 0) {
@@ -357,7 +345,7 @@ private fun BottomTabItem(
                 ) {
                     Text(
                         text = badgeCount.toString(),
-                        color = LocalIntelliJColors.current.background,
+                        color = colors.background,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -372,7 +360,7 @@ private fun BottomTabItem(
                         .padding(horizontal = Spacing.sm.dp)
                         .fillMaxWidth()
                         .height(2.dp)
-                        .background(LocalIntelliJColors.current.accent),
+                        .background(colors.accent),
             )
         }
     }

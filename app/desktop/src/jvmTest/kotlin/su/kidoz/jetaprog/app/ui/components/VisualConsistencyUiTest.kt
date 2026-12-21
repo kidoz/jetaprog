@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -25,6 +26,8 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ui.panels.BottomPanel
+import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
@@ -34,9 +37,40 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class VisualConsistencyUiTest {
+    @Test
+    fun problemsTabStaysCenteredAndWarnsOnlyWithDiagnostics() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val count = mutableIntStateOf(0)
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        BottomPanel(BottomTab.TESTS, count.intValue, onSelectTab = {}, onClose = {}) {}
+                    }
+                }
+                val tab = onNodeWithText("Problems")
+                val label = onNodeWithText("Problems", useUnmergedTree = true)
+                val colors = if (dark) IntelliJColors else IntelliJLightColors
+                for (problems in listOf(0, 3)) {
+                    runOnIdle { count.intValue = problems }
+                    val bounds = tab.fetchSemanticsNode().boundsInRoot
+                    val text = label.fetchSemanticsNode().boundsInRoot
+                    assertEquals(bounds.center.y, text.center.y, absoluteTolerance = 0.5f)
+                    val pixels = tab.captureToImage().toPixelMap()
+                    val iconArea = 0 until (text.left - bounds.left).toInt()
+                    val tint = if (problems > 0) colors.warning else colors.textSecondary
+                    assertTrue(iconArea.any { x -> pixels[x, pixels.height / 2] == tint })
+                    tab.performMouseInput { moveTo(center) }
+                    tab.saveUiArtifacts("problems-tab-$dark-$problems")
+                    tab.performMouseInput { exit() }
+                }
+            }
+        }
+    }
+
     @Test
     fun focusAndHoverRemainIndependentInBothThemes() {
         for (dark in listOf(true, false)) {
