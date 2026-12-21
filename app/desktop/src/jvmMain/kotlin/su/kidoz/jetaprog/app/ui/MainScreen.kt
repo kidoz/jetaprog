@@ -221,6 +221,7 @@ import su.kidoz.jetaprog.app.ui.panels.VcsHistoryPanel
 import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
 import su.kidoz.jetaprog.app.ui.panels.WorkspaceTerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
+import su.kidoz.jetaprog.app.ui.panels.rememberDiffEditor
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
@@ -833,6 +834,15 @@ private fun MainScreenContent(
         narrowWorkspace && selectedActivityItem in SIDEBAR_PANEL_ITEMS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
     val previewOpen = previewRequested && (gitState.selected != null || gitState.selectedCommitFile != null)
+    val diffEditor =
+        rememberDiffEditor(
+            vcs.root.path,
+            vcs.model,
+            gitState.selected.takeIf { previewOpen },
+            app.fileSystem,
+            session.editorViewModel,
+            rememberCoroutineScope(),
+        )
     val showingEditor =
         !previewOpen && !compactTool &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
@@ -1264,7 +1274,9 @@ private fun MainScreenContent(
             ),
         )
     }
-    val saveActiveDocument: () -> Unit = { session.editorViewModel.dispatch(EditorIntent.Save) }
+    val saveActiveDocument: () -> Unit = {
+        if (diffEditor?.draft != null) diffEditor.save() else session.editorViewModel.dispatch(EditorIntent.Save)
+    }
     val openSettings: () -> Unit = { app.settingsViewModel.dispatch(SettingsIntent.Show) }
 
     // Run / Debug / Stop, shared by the Run menu, the toolbar and their shortcuts.
@@ -2036,6 +2048,7 @@ private fun MainScreenContent(
                             VcsMainArea(
                                 viewModel = vcs.model,
                                 rootLabel = vcs.root.label,
+                                diffEditor = diffEditor,
                                 onReturnToEditor = {
                                     previewRequested = false
                                     editorFocusRequest++

@@ -1,16 +1,19 @@
 package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,14 +34,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +127,7 @@ public fun VcsMainArea(
     onOpenFile: ((String) -> Unit)? = null,
     onReturnToEditor: (() -> Unit)? = null,
     rootLabel: String = "",
+    diffEditor: DiffEditor? = null,
 ) {
     val state by viewModel.state.collectAsState()
     val target =
@@ -160,7 +171,17 @@ public fun VcsMainArea(
     val revision = if (state.selected == null) state.selectedCommit?.hash else null
     val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision, rootLabel) }
     val prepared = rememberDiffReview(if (target != null) state.diff else "")
-    val review = prepared ?: emptyReview
+    val editing =
+        diffEditor?.takeIf {
+            val change = state.selected ?: return@takeIf false
+            if (change.staged || change.type == VcsChangeType.DELETED || change.path != it.relativePath) {
+                return@takeIf false
+            }
+            if (it.draft != null) return@takeIf true
+            if (!state.isDiffLoaded || prepared == null) return@takeIf false
+            prepared.new.isNotEmpty() || (target?.isNewFile == true && !state.diff.contains("Binary files"))
+        }
+    val review = editing?.draft?.review ?: prepared ?: emptyReview
     val singlePaneNewFile = target?.isNewFile == true && !review.hasOriginal
     val unified = viewports.unifiedDiff && !singlePaneNewFile
     val viewMode = if (unified) DiffViewMode.UNIFIED else DiffViewMode.SIDE_BY_SIDE
@@ -172,6 +193,19 @@ public fun VcsMainArea(
 
     Column(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
         DiffHeader(
+            editActions = {
+                if (editing != null) {
+                    DiffEditActions(editing) {
+                        val row = review.blocks.getOrNull(navigation.current) ?: 0
+                        val line =
+                            review.new
+                                .asSequence()
+                                .drop(row)
+                                .firstNotNullOfOrNull { it.number }
+                        editing.begin(review, line ?: review.new.lastOrNull { it.number != null }?.number ?: 1)
+                    }
+                }
+            },
             onReturn = onReturnToEditor,
             rootLabel = rootLabel,
             target = target,
@@ -193,16 +227,18 @@ public fun VcsMainArea(
                     .height(Dimensions.splitterThickness.dp)
                     .background(LocalIntelliJColors.current.divider),
         )
+        editing?.error?.let {
+            Text(it, color = LocalIntelliJColors.current.error, modifier = Modifier.padding(Spacing.sm.dp))
+        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             DiffBody(
+                editing = editing,
+                review = review,
                 target = target,
                 cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
                 isDiffLoading = state.isDiffLoading || prepared == null,
                 isDiffLoaded = state.isDiffLoaded && prepared != null,
                 rawDiff = state.diff,
-                oldLines = review.old,
-                newLines = review.new,
-                unifiedRows = review.unified,
                 extension = extension,
                 viewMode = viewMode,
                 singlePaneNewFile = singlePaneNewFile,
@@ -220,9 +256,8 @@ private fun DiffBody(
     isDiffLoading: Boolean,
     isDiffLoaded: Boolean,
     rawDiff: String,
-    oldLines: List<DiffLine>,
-    newLines: List<DiffLine>,
-    unifiedRows: List<UnifiedDiffRow>,
+    review: DiffReview,
+    editing: DiffEditor?,
     extension: String,
     viewMode: DiffViewMode,
     singlePaneNewFile: Boolean,
@@ -236,7 +271,7 @@ private fun DiffBody(
                 fontSize = 13.sp,
             )
         }
-    } else if (oldLines.isEmpty() && newLines.isEmpty()) {
+    } else if (review.new.isEmpty()) {
         Text(
             text =
                 when {
@@ -250,15 +285,16 @@ private fun DiffBody(
         )
     } else if (singlePaneNewFile) {
         NewFileDiffColumn(
-            lines = newLines,
+            review = review,
+            editing = editing,
             extension = extension,
             headerTitle = "New file — ${target.afterTitle.removePrefix("After — ")}",
             listState = listState,
         )
     } else if (viewMode == DiffViewMode.SIDE_BY_SIDE) {
         SideBySideDiffColumns(
-            oldLines = oldLines,
-            newLines = newLines,
+            review = review,
+            editing = editing,
             extension = extension,
             beforeTitle = target.beforeTitle,
             afterTitle = target.afterTitle,
@@ -266,7 +302,8 @@ private fun DiffBody(
         )
     } else {
         UnifiedDiffColumn(
-            rows = unifiedRows,
+            review = review,
+            editing = editing,
             extension = extension,
             headerTitle = "${target.beforeTitle} → ${target.afterTitle}",
             listState = listState,
@@ -276,7 +313,8 @@ private fun DiffBody(
 
 @Composable
 private fun NewFileDiffColumn(
-    lines: List<DiffLine>,
+    review: DiffReview,
+    editing: DiffEditor?,
     extension: String,
     headerTitle: String,
     listState: LazyListState,
@@ -304,13 +342,15 @@ private fun NewFileDiffColumn(
                     .background(palette.divider),
         )
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            items(lines.size) { index ->
-                val line = lines[index]
+            items(review.new.size) { index ->
+                val line = review.new[index]
                 if (line.kind == DiffKind.HUNK) {
                     HunkSeparatorRow(label = line.text)
                 } else {
                     DiffRow(
                         line = line,
+                        editing = editing,
+                        review = review,
                         counterpartText = null,
                         extension = extension,
                         horizontalScroll = scroll,
@@ -325,6 +365,7 @@ private fun NewFileDiffColumn(
 @Composable
 @Suppress("LongParameterList")
 private fun DiffHeader(
+    editActions: @Composable () -> Unit,
     rootLabel: String,
     onReturn: (() -> Unit)?,
     target: DiffTarget?,
@@ -464,6 +505,7 @@ private fun DiffHeader(
                 )
             }
         }
+        editActions()
         if (onOpenFile != null) {
             IconButton(
                 onClick = onOpenFile,
@@ -501,14 +543,16 @@ private fun DiffStat(
 @Composable
 @Suppress("LongParameterList")
 private fun SideBySideDiffColumns(
-    oldLines: List<DiffLine>,
-    newLines: List<DiffLine>,
+    review: DiffReview,
+    editing: DiffEditor?,
     extension: String,
     beforeTitle: String,
     afterTitle: String,
     listState: LazyListState,
 ) {
     val palette = LocalIntelliJColors.current
+    val oldLines = review.old
+    val newLines = review.new
     val oldScroll = rememberScrollState()
     val newScroll = rememberScrollState()
     Column(modifier = Modifier.fillMaxSize()) {
@@ -557,7 +601,7 @@ private fun SideBySideDiffColumns(
                 if (old.kind == DiffKind.HUNK) {
                     HunkSeparatorRow(label = old.text)
                 } else {
-                    Row(modifier = Modifier.fillMaxWidth().height(Dimensions.lineHeightCode.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
                         DiffRow(
                             line = old,
                             counterpartText = old.counterpart?.let { newLines[it].text },
@@ -569,11 +613,13 @@ private fun SideBySideDiffColumns(
                             modifier =
                                 Modifier
                                     .width(Dimensions.splitterThickness.dp)
-                                    .fillMaxHeight()
+                                    .height(Dimensions.lineHeightCode.dp)
                                     .background(palette.divider),
                         )
                         DiffRow(
                             line = new,
+                            editing = editing,
+                            review = review,
                             counterpartText = new.counterpart?.let { oldLines[it].text },
                             extension = extension,
                             horizontalScroll = newScroll,
@@ -588,7 +634,8 @@ private fun SideBySideDiffColumns(
 
 @Composable
 private fun UnifiedDiffColumn(
-    rows: List<UnifiedDiffRow>,
+    review: DiffReview,
+    editing: DiffEditor?,
     extension: String,
     headerTitle: String,
     listState: LazyListState,
@@ -616,12 +663,12 @@ private fun UnifiedDiffColumn(
                     .background(palette.divider),
         )
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            items(rows.size) { index ->
-                val row = rows[index]
+            items(review.unified.size) { index ->
+                val row = review.unified[index]
                 if (row.line.kind == DiffKind.HUNK) {
                     HunkSeparatorRow(label = row.line.text)
                 } else {
-                    UnifiedDiffLineRow(row = row, extension = extension, horizontalScroll = scroll)
+                    UnifiedDiffLineRow(row, extension, scroll, editing, review)
                 }
             }
         }
@@ -633,6 +680,8 @@ private fun UnifiedDiffLineRow(
     row: UnifiedDiffRow,
     extension: String,
     horizontalScroll: androidx.compose.foundation.ScrollState,
+    editing: DiffEditor?,
+    review: DiffReview,
 ) {
     val palette = LocalIntelliJColors.current
     val theme = if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
@@ -641,7 +690,7 @@ private fun UnifiedDiffLineRow(
     val annotated = remember(line.text, extension, palette.isDark) { highlightDiffLine(line.text, extension, theme) }
 
     Row(
-        modifier = Modifier.fillMaxWidth().height(Dimensions.lineHeightCode.dp).background(background),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.lineHeightCode.dp).background(background),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LineNumberCell(number = row.oldNumber)
@@ -650,7 +699,7 @@ private fun UnifiedDiffLineRow(
             modifier =
                 Modifier
                     .width(Dimensions.splitterThickness.dp)
-                    .fillMaxHeight()
+                    .height(Dimensions.lineHeightCode.dp)
                     .background(palette.divider.copy(alpha = GUTTER_DIVIDER_ALPHA)),
         )
         Spacer(modifier = Modifier.width(Spacing.xs.dp))
@@ -662,14 +711,7 @@ private fun UnifiedDiffLineRow(
             modifier = Modifier.width(Dimensions.gitDiffSignWidth.dp),
             maxLines = 1,
         )
-        Text(
-            text = annotated.ifEmpty { AnnotatedString(" ") },
-            color = diffTextColor(line.kind, palette),
-            fontSize = 14.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            maxLines = 1,
-            modifier = Modifier.weight(1f).horizontalScroll(horizontalScroll).padding(end = Spacing.sm.dp),
-        )
+        DiffLineText(line, annotated, horizontalScroll, editing, review, Modifier.weight(1f))
     }
 }
 
@@ -735,6 +777,8 @@ private fun DiffRow(
     extension: String,
     horizontalScroll: androidx.compose.foundation.ScrollState,
     modifier: Modifier = Modifier,
+    editing: DiffEditor? = null,
+    review: DiffReview? = null,
 ) {
     val palette = LocalIntelliJColors.current
     val isDark = palette.isDark
@@ -773,7 +817,7 @@ private fun DiffRow(
             }
         }
     Row(
-        modifier = modifier.fillMaxWidth().height(Dimensions.lineHeightCode.dp).background(background),
+        modifier = modifier.fillMaxWidth().heightIn(min = Dimensions.lineHeightCode.dp).background(background),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LineNumberCell(number = line.number)
@@ -781,7 +825,7 @@ private fun DiffRow(
             modifier =
                 Modifier
                     .width(Dimensions.splitterThickness.dp)
-                    .fillMaxHeight()
+                    .height(Dimensions.lineHeightCode.dp)
                     .background(palette.divider.copy(alpha = GUTTER_DIVIDER_ALPHA)),
         )
         Spacer(modifier = Modifier.width(Spacing.xs.dp))
@@ -793,15 +837,52 @@ private fun DiffRow(
             modifier = Modifier.width(Dimensions.gitDiffSignWidth.dp),
             maxLines = 1,
         )
-        Text(
-            text = styled.ifEmpty { AnnotatedString(" ") },
-            color = diffTextColor(line.kind, palette),
-            fontSize = 14.sp,
-            fontFamily = JetaProgFonts.codeFont,
-            maxLines = 1,
-            modifier = Modifier.weight(1f).horizontalScroll(horizontalScroll).padding(end = Spacing.sm.dp),
-        )
+        DiffLineText(line, styled, horizontalScroll, editing, review, Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun DiffLineText(
+    line: DiffLine,
+    text: AnnotatedString,
+    scroll: androidx.compose.foundation.ScrollState,
+    editing: DiffEditor?,
+    review: DiffReview?,
+    modifier: Modifier,
+) {
+    val number = line.number
+    val editable = editing != null && review != null && number != null && line.kind != DiffKind.DELETE
+    if (editable && editing.draft != null) {
+        DiffLineField(editing, line, text, modifier)
+        return
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val action =
+        if (editable) {
+            var column by remember(line) { mutableStateOf(0) }
+            Modifier
+                .pointerHoverIcon(PointerIcon.Text)
+                .pointerInput(line, scroll) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val point = down.position.copy(x = down.position.x + scroll.value)
+                        column = layout?.getOffsetForPosition(point) ?: 0
+                    }
+                }.clickable(onClickLabel = "Edit working tree line $number") {
+                    editing.begin(review, number, column)
+                }
+        } else {
+            Modifier
+        }
+    Text(
+        text = text.ifEmpty { AnnotatedString(" ") },
+        color = diffTextColor(line.kind, LocalIntelliJColors.current),
+        fontSize = 14.sp,
+        fontFamily = JetaProgFonts.codeFont,
+        maxLines = 1,
+        onTextLayout = { if (editable) layout = it },
+        modifier = modifier.then(action).horizontalScroll(scroll).padding(end = Spacing.sm.dp),
+    )
 }
 
 private fun diffLineBackground(

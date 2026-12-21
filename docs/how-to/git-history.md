@@ -19,6 +19,21 @@ initialization, review and changes. Mercurial (`hg`) supports initialization
 and local review. Use
 **Refresh changes** after an external Mercurial operation.
 
+## Edit a file in the diff
+
+Select an unstaged text file. Click a line on the working-tree side or choose
+**Edit working tree** in the diff toolbar. In unified view, click an added or
+unchanged line. The original, staged and historical versions stay read-only.
+
+Edit the text, press Enter to insert a line, or use the trash icon to remove a
+line. **Save diff edits** writes the file and refreshes the diff. Stage the
+file separately when you're ready. **Cancel diff edits** discards the draft.
+
+Drafts stay in memory while you switch files or layouts. Save them before
+closing the project. If the file changed on disk or has unsaved editor changes,
+resolve those changes before saving. Copy any draft text you need before
+canceling to reload a changed file.
+
 ## Start version control in an existing folder
 
 1. Choose **VCS → Initialize Repository…** or click **Initialize Repository…**
