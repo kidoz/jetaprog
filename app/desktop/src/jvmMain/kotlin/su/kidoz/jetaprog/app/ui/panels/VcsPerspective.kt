@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -46,6 +44,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,6 +58,8 @@ import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.editor.ComparisonCode
+import su.kidoz.jetaprog.app.ui.editor.DiskComparisonScroll
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -320,7 +322,7 @@ private fun NewFileDiffColumn(
     listState: LazyListState,
 ) {
     val palette = LocalIntelliJColors.current
-    val scroll = rememberScrollState()
+    val scroll = remember(review) { DiskComparisonScroll() }
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = headerTitle,
@@ -553,8 +555,8 @@ private fun SideBySideDiffColumns(
     val palette = LocalIntelliJColors.current
     val oldLines = review.old
     val newLines = review.new
-    val oldScroll = rememberScrollState()
-    val newScroll = rememberScrollState()
+    val oldScroll = remember(review) { DiskComparisonScroll() }
+    val newScroll = remember(review) { DiskComparisonScroll() }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier =
@@ -641,7 +643,7 @@ private fun UnifiedDiffColumn(
     listState: LazyListState,
 ) {
     val palette = LocalIntelliJColors.current
-    val scroll = rememberScrollState()
+    val scroll = remember(review) { DiskComparisonScroll() }
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = headerTitle,
@@ -679,7 +681,7 @@ private fun UnifiedDiffColumn(
 private fun UnifiedDiffLineRow(
     row: UnifiedDiffRow,
     extension: String,
-    horizontalScroll: androidx.compose.foundation.ScrollState,
+    horizontalScroll: DiskComparisonScroll,
     editing: DiffEditor?,
     review: DiffReview,
 ) {
@@ -775,7 +777,7 @@ private fun DiffRow(
     line: DiffLine,
     counterpartText: String?,
     extension: String,
-    horizontalScroll: androidx.compose.foundation.ScrollState,
+    horizontalScroll: DiskComparisonScroll,
     modifier: Modifier = Modifier,
     editing: DiffEditor? = null,
     review: DiffReview? = null,
@@ -845,7 +847,7 @@ private fun DiffRow(
 private fun DiffLineText(
     line: DiffLine,
     text: AnnotatedString,
-    scroll: androidx.compose.foundation.ScrollState,
+    scroll: DiskComparisonScroll,
     editing: DiffEditor?,
     review: DiffReview?,
     modifier: Modifier,
@@ -865,7 +867,7 @@ private fun DiffLineText(
                 .pointerInput(line, scroll) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val point = down.position.copy(x = down.position.x + scroll.value)
+                        val point = down.position.copy(x = down.position.x + scroll.offsetPx)
                         column = layout?.getOffsetForPosition(point) ?: 0
                     }
                 }.clickable(onClickLabel = "Edit working tree line $number") {
@@ -874,14 +876,21 @@ private fun DiffLineText(
         } else {
             Modifier
         }
-    Text(
-        text = text.ifEmpty { AnnotatedString(" ") },
+    ComparisonCode(
+        code = text.ifEmpty { AnnotatedString(" ") },
+        scroll = scroll,
+        index = number ?: 0,
+        change = null,
+        target = null,
         color = diffTextColor(line.kind, LocalIntelliJColors.current),
         fontSize = 14.sp,
-        fontFamily = JetaProgFonts.codeFont,
-        maxLines = 1,
         onTextLayout = { if (editable) layout = it },
-        modifier = modifier.then(action).horizontalScroll(scroll).padding(end = Spacing.sm.dp),
+        modifier =
+            modifier
+                .then(action)
+                .then(scroll.input())
+                .semantics { horizontalScrollAxisRange = scroll.axisRange }
+                .padding(end = Spacing.sm.dp),
     )
 }
 

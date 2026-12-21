@@ -4,15 +4,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -29,9 +32,56 @@ import su.kidoz.jetaprog.vcs.GitChangeType
 import su.kidoz.jetaprog.vcs.GitCommit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class VcsPerspectiveUiTest {
+    @Test
+    fun horizontalWheelMovesAllLinesInOnePaneAndLeavesGuttersFixed() =
+        runComposeUiTest {
+            val long = "old " + "column ".repeat(30)
+            val vm = mockk<GitViewModel>()
+            every { vm.state } returns
+                MutableStateFlow(
+                    GitState(
+                        selected = GitChange("query.sql", GitChangeType.MODIFIED, staged = false),
+                        diff = "@@ -1,2 +1,2 @@\n-$long\n-short\n+replacement\n+end\n",
+                    ),
+                )
+            setContent { JetaProgTheme(darkTheme = true) { VcsMainArea(vm, Modifier.size(680.dp, 320.dp)) } }
+
+            fun x(text: String) = onNodeWithText(text).getUnclippedBoundsInRoot().left
+
+            fun pan(
+                text: String,
+                delta: Float,
+            ) {
+                onNodeWithText(text).performMouseInput {
+                    updatePointerTo(center)
+                    scroll(delta, ScrollWheel.Horizontal)
+                }
+                waitForIdle()
+            }
+
+            val start = x(long)
+            val other = x("replacement")
+            val gutters = onAllNodesWithText("1").fetchSemanticsNodes().map { it.boundsInRoot }
+            pan("short", 3f)
+            assertTrue(x(long) < start)
+            assertEquals(x(long), x("short"))
+            assertEquals(other, x("replacement"))
+            onRoot().saveUiArtifacts("git-horizontal-scroll")
+            assertEquals(gutters, onAllNodesWithText("1").fetchSemanticsNodes().map { it.boundsInRoot })
+            pan(long, -5f)
+            assertEquals(start, x("short"))
+
+            onNodeWithContentDescription("Switch to unified diff").performClick()
+            val unifiedStart = x(long)
+            pan("replacement", 3f)
+            assertTrue(x(long) < unifiedStart)
+            assertEquals(x(long), x("replacement"))
+        }
+
     @Test
     fun alignedDiffAndIndexLabelsInDarkTheme() = checkDiff(dark = true)
 

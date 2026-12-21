@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -39,12 +40,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** A single scroll range for both columns. A short row must never clamp a longer neighbor. */
+/** A single scroll range for all attached code cells. A short row must never clamp a longer neighbor. */
 internal class DiskComparisonScroll : ScrollbarAdapter {
     private data class Extent(
         val index: Int,
@@ -60,6 +62,8 @@ internal class DiskComparisonScroll : ScrollbarAdapter {
     override val viewportSize: Double get() = widest?.viewport?.toDouble() ?: 0.0
     override val contentSize: Double get() = viewportSize + limit
     override val scrollOffset: Double get() = position.coerceIn(0.0, limit)
+    val offsetPx: Int get() = scrollOffset.roundToInt()
+    val axisRange = ScrollAxisRange({ scrollOffset.toFloat() }, { limit.toFloat() })
     private val gestures = ScrollableState { delta -> moveBy(delta) }
 
     fun measure(
@@ -139,8 +143,7 @@ internal fun ComparisonScrollBar(scroll: DiskComparisonScroll) {
         modifier =
             Modifier.fillMaxWidth().semantics {
                 contentDescription = "Scroll both panes horizontally"
-                horizontalScrollAxisRange =
-                    ScrollAxisRange({ scroll.scrollOffset.toFloat() }, { scroll.limit.toFloat() })
+                horizontalScrollAxisRange = scroll.axisRange
                 scrollBy { x, _ -> scroll.moveBy(x) != 0f }
             },
     )
@@ -154,8 +157,10 @@ internal fun ComparisonCode(
     change: Int?,
     target: DiskSearchTarget?,
     modifier: Modifier,
+    color: Color = LocalIntelliJColors.current.textPrimary,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
-    val colors = LocalIntelliJColors.current
     key(scroll) {
         val id = remember { Any() }
         val requester = remember { BringIntoViewRequester() }
@@ -178,18 +183,20 @@ internal fun ComparisonCode(
                 if (scroll == null) {
                     Modifier
                 } else {
-                    Modifier.offset { IntOffset(-scroll.scrollOffset.roundToInt(), 0) }
+                    Modifier.offset { IntOffset(-scroll.offsetPx, 0) }
                 }
             Text(
                 code,
                 Modifier.fillMaxWidth().then(pan).bringIntoViewRequester(requester),
                 fontFamily = JetaProgFonts.codeFont,
-                color = colors.textPrimary,
+                color = color,
+                fontSize = fontSize,
                 softWrap = scroll == null,
                 overflow = if (scroll == null) TextOverflow.Clip else TextOverflow.Visible,
                 onTextLayout = {
                     scroll?.measure(id, index, change, it)
                     layout = it
+                    onTextLayout?.invoke(it)
                 },
             )
         }

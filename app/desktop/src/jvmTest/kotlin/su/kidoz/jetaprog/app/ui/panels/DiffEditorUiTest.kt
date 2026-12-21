@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
@@ -98,6 +101,31 @@ class DiffEditorUiTest {
     private fun ComposeUiTest.awaitAction(name: String) {
         waitUntil(timeoutMillis = 5000) { onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test
+    fun clickingAfterPanningANewFileUsesTheVisibleColumn() =
+        runComposeUiTest {
+            val long = "abcdefghij".repeat(24)
+            file.writeText("$long\nshort\n")
+            state.value =
+                state.value.copy(
+                    selected = change.copy(type = VcsChangeType.UNTRACKED),
+                    diff = "@@ -0,0 +1,2 @@\n+$long\n+short\n",
+                )
+            show()
+            onNodeWithText("short").performMouseInput {
+                updatePointerTo(center)
+                scroll(500f, ScrollWheel.Horizontal)
+            }
+            waitForIdle()
+            onNodeWithText(long).performMouseInput { click(Offset(width - 1f, center.y)) }
+            awaitAction("Working tree line 1")
+            val selection =
+                action(
+                    "Working tree line 1",
+                ).fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+            assertEquals(long.length, selection.start)
+        }
 
     @Test
     fun editingPartiallyStagedFileRefreshesOnlyWorkingTree() =
