@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,11 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,27 +74,17 @@ private data class DiffTarget(
     val isNewFile: Boolean = false,
 )
 
-/**
- * Shows the diff of the selected change or historical file above the resizable
- * commit log and inspector in the Version Control tab.
- *
- * @param viewModel the selected repository’s review model.
- * @param modifier the layout modifier.
- * @param onOpenFile optional callback to jump to the selected repository-relative file in the editor.
- * @param onCopyHash optional callback to copy a commit hash to the clipboard.
- */
+/** The bottom History tab remains searchable while a file is being reviewed in the editor. */
 @Composable
-public fun VcsMainArea(
+internal fun VcsHistoryPanel(
     viewModel: VcsReviewModel,
     modifier: Modifier = Modifier,
-    onOpenFile: ((String) -> Unit)? = null,
     onCopyHash: ((String) -> Unit)? = null,
-    onReturnToEditor: (() -> Unit)? = null,
-    onShowChanges: (() -> Unit)? = null,
+    onPreview: () -> Unit = {},
     onOpenProject: (() -> Unit)? = null,
     onSaveOpenDocuments: suspend () -> Boolean = { true },
-    rootLabel: String = "",
     onInitialize: (() -> Unit)? = null,
+    repositoryPicker: (@Composable () -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     if (!state.isRepository) {
@@ -109,7 +95,6 @@ public fun VcsMainArea(
             )
             onInitialize?.let { IntelliJButton("Initialize Repository…", it, style = ButtonStyle.PRIMARY) }
             onOpenProject?.let { IntelliJButton("Open project…", onClick = it) }
-            onReturnToEditor?.let { IntelliJButton("Return to editor", onClick = it) }
         }
         return
     }
@@ -118,6 +103,22 @@ public fun VcsMainArea(
             RebaseEditor(plan, state, viewModel::dismissReview) { viewModel.applyRebase(it, onSaveOpenDocuments) }
         }
     }
+    Column(modifier.fillMaxSize()) {
+        repositoryPicker?.invoke()
+        GitLogTable(state, viewModel, onSaveOpenDocuments, onPreview, onCopyHash)
+    }
+}
+
+/** A file occupies the editor slot independently of the visible bottom tab. */
+@Composable
+public fun VcsMainArea(
+    viewModel: VcsReviewModel,
+    modifier: Modifier = Modifier,
+    onOpenFile: ((String) -> Unit)? = null,
+    onReturnToEditor: (() -> Unit)? = null,
+    rootLabel: String = "",
+) {
+    val state by viewModel.state.collectAsState()
     val target =
         remember(state.selected, state.selectedCommit, state.selectedCommitFile) {
             when {
@@ -155,11 +156,6 @@ public fun VcsMainArea(
                 }
             }
         }
-    var logOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val isLogExpanded =
-        logOverride ?: ((target == null || state.selectedCommitFile != null) && state.branches.isNotEmpty())
-    val historyOnly = isLogExpanded && target == null
-    var logHeightDp by remember { mutableStateOf(Dimensions.gitLogExpandedHeight.dp) }
     val viewports = rememberWorkspaceViewports()
     val revision = if (state.selected == null) state.selectedCommit?.hash else null
     val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision, rootLabel) }
@@ -175,9 +171,6 @@ public fun VcsMainArea(
     val extension = target?.path?.substringAfterLast('.', "") ?: ""
 
     Column(modifier = modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
-        if (onShowChanges != null) {
-            IntelliJButton("Back to changes", onClick = onShowChanges)
-        }
         DiffHeader(
             onReturn = onReturnToEditor,
             rootLabel = rootLabel,
@@ -200,36 +193,20 @@ public fun VcsMainArea(
                     .height(Dimensions.splitterThickness.dp)
                     .background(LocalIntelliJColors.current.divider),
         )
-        if (!historyOnly) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                DiffBody(
-                    target = target,
-                    cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
-                    isDiffLoading = state.isDiffLoading || prepared == null,
-                    isDiffLoaded = state.isDiffLoaded && prepared != null,
-                    rawDiff = state.diff,
-                    oldLines = review.old,
-                    newLines = review.new,
-                    unifiedRows = review.unified,
-                    extension = extension,
-                    viewMode = viewMode,
-                    singlePaneNewFile = singlePaneNewFile,
-                    listState = listState,
-                )
-            }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Reserve room for the diff even when the panel was resized for another tool.
-            val limit = (maxHeight - Dimensions.gitLogMinHeight.dp).coerceAtLeast(Dimensions.gitLogMinHeight.dp)
-            GitLogTable(
-                state = state,
-                viewModel = viewModel,
-                expanded = isLogExpanded,
-                expandedHeight = if (historyOnly) null else minOf(logHeightDp, limit),
-                onHeightChange = { logHeightDp = it },
-                onToggleExpanded = { logOverride = !isLogExpanded },
-                prepare = onSaveOpenDocuments,
-                onCopyHash = onCopyHash,
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            DiffBody(
+                target = target,
+                cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
+                isDiffLoading = state.isDiffLoading || prepared == null,
+                isDiffLoaded = state.isDiffLoaded && prepared != null,
+                rawDiff = state.diff,
+                oldLines = review.old,
+                newLines = review.new,
+                unifiedRows = review.unified,
+                extension = extension,
+                viewMode = viewMode,
+                singlePaneNewFile = singlePaneNewFile,
+                listState = listState,
             )
         }
     }

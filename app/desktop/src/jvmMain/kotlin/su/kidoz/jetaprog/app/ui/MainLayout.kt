@@ -4,12 +4,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
-import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.project.state.PanelLayout
 
 /** The activity-bar button a tool-window action drives, or null for any other action. */
@@ -41,14 +40,6 @@ internal fun shouldDockAgentForEditor(
     agentDocked: Boolean,
 ): Boolean = selectedItem == ActivityBarItem.AGENT && !agentDocked
 
-/** Move the former Version Control sidebar to the bottom without replacing an already open tab. */
-internal fun PanelLayout.dockVersionControl(): PanelLayout =
-    if (sidebarItem == ActivityBarItem.VCS.name) {
-        withSidebar(ActivityBarItem.PROJECT).copy(activeBottomPanel = activeBottomPanel ?: BottomTab.VCS.name)
-    } else {
-        this
-    }
-
 /** A fresh workspace opens Project. An explicitly closed sidebar stays closed. */
 internal fun PanelLayout.restoredSidebar(): ActivityBarItem? {
     val item = ActivityBarItem.entries.firstOrNull { it.name == sidebarItem }
@@ -66,7 +57,7 @@ internal fun PanelLayout.restoredSidebar(): ActivityBarItem? {
 internal fun PanelLayout.withSidebar(item: ActivityBarItem?): PanelLayout =
     copy(sidebarItem = item?.name, projectPanelVisible = item == ActivityBarItem.PROJECT)
 
-/** The activity bar keeps the same height when an output tab opens or closes. */
+/** The bottom tools span the window, including the space below the activity bar. */
 @Composable
 internal fun ColumnScope.WorkspaceBody(
     panelOnly: Boolean,
@@ -74,11 +65,13 @@ internal fun ColumnScope.WorkspaceBody(
     main: @Composable RowScope.() -> Unit,
     output: @Composable ColumnScope.() -> Unit,
 ) {
-    Row(Modifier.weight(1f)) {
-        if (!panelOnly) rail()
-        Column(Modifier.weight(1f).fillMaxSize()) {
-            if (!panelOnly) Row(Modifier.weight(1f), content = main)
-            output()
+    Column(Modifier.weight(1f).fillMaxWidth()) {
+        if (!panelOnly) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                rail()
+                main()
+            }
         }
+        output()
     }
 }

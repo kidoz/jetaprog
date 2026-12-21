@@ -113,7 +113,7 @@ class VcsPerspectiveUiTest {
         }
 
     @Test
-    fun logStripKeepsCommitCountAndExpandControlReachable() =
+    fun historyShowsSearchAndCommitsWithoutExpanding() =
         runComposeUiTest {
             val vm = mockk<GitViewModel>(relaxed = true)
             every { vm.state } returns
@@ -133,11 +133,10 @@ class VcsPerspectiveUiTest {
                             ),
                     ),
                 )
-            setContent { JetaProgTheme { VcsMainArea(vm) } }
+            setContent { JetaProgTheme { VcsHistoryPanel(vm) } }
 
             onNodeWithText("1 commit").assertIsDisplayed()
-            onNodeWithContentDescription("Expand log").assertIsDisplayed().performClick()
-            onNodeWithContentDescription("Collapse log").assertIsDisplayed()
+            onNodeWithContentDescription("Message, author, ref or hash").assertIsDisplayed()
             onNodeWithText("Branch / Commit").assertIsDisplayed()
             onNodeWithText("main").assertIsDisplayed()
             onNodeWithText("origin/main").assertIsDisplayed()

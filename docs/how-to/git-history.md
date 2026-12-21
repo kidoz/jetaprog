@@ -1,8 +1,13 @@
 # Initialize a repository, browse history and integrate Git branches
 
-Open the **Version Control** tab after **Debugger** in the bottom panel.
-If the panel is closed, choose **Git → Show Version Control** (or **VCS →
-Show Version Control**). Drag the top edge of the panel to resize it.
+Click **Version Control** below **Project** on the left, or choose **Git →
+Show Version Control** (or **VCS → Show Version Control**). The sidebar
+shows changed files and, for Git, the commit message and actions. Click a file
+to review its diff in the editor area. Choose **Return to editor** to go back.
+
+Use the checkboxes to stage files. The staged version of each file goes into
+the commit, even if you're previewing a different change. If a file appears in
+both lists, select its **Staged Changes** row to check exactly what will go in.
 
 JetaProg uses the repository containing the active file when it opens this
 view. If the project has several repositories, use
@@ -66,9 +71,10 @@ restore the previous tree.
 
 ## Find a branch or commit
 
-With no file selected, the log fills the review area. When reviewing a diff,
-expand **Log** at the bottom. In a narrow workspace, choose **Branch history**
-and use **Show branches** or **Hide branches** to switch views.
+Open **History** next to **Terminal** in the bottom panel. If the panel is
+closed, use **Show history** in the sidebar or choose **Git → Show History**.
+Drag the top edge to resize the graph and commit list. In a narrow workspace,
+use **Show branches** or **Hide branches** to switch views.
 
 1. Find a branch by name or tip hash. In Git the check mark identifies the
    checked out branch. Mercurial lists branch heads and bookmarks separately.
@@ -88,7 +94,7 @@ and use **Show branches** or **Hide branches** to switch views.
 
 ## Delete a local Git branch
 
-In **Log**, click the trash icon beside a branch under **Local**. Check the
+In **History**, click the trash icon beside a branch under **Local**. Check the
 branch name and repository path, then choose **Delete**. If you delete the
 branch you were viewing, the log returns to **All branches**.
 

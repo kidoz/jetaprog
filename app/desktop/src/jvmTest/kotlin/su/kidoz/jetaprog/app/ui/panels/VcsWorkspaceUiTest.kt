@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.panels
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -130,11 +131,11 @@ class VcsWorkspaceUiTest {
             every { model.state } returns state
             setContent {
                 JetaProgTheme {
-                    VcsMainArea(
-                        model,
-                        Modifier.size(980.dp, 420.dp),
-                        rootLabel = "Mercurial · demo",
-                    )
+                    if (state.collectAsState().value.selected == null) {
+                        VcsHistoryPanel(model, Modifier.size(980.dp, 420.dp))
+                    } else {
+                        VcsMainArea(model, Modifier.size(980.dp, 420.dp), rootLabel = "Mercurial · demo")
+                    }
                 }
             }
             onNodeWithText("Branch heads").assertIsDisplayed()

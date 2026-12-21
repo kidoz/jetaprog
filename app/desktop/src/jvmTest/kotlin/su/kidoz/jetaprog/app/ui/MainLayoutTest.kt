@@ -141,14 +141,13 @@ class MainLayoutTest {
     }
 
     @Test
-    fun legacyGitLayoutMovesToTheBottomOnceAndHonorsAnExistingTab() {
-        val old = PanelLayout().withSidebar(ActivityBarItem.VCS)
-        val migrated = old.dockVersionControl()
-        assertEquals(ActivityBarItem.PROJECT, migrated.restoredSidebar())
-        assertEquals(BottomTab.VCS.name, migrated.activeBottomPanel)
-        assertNull(migrated.copy(activeBottomPanel = null).dockVersionControl().activeBottomPanel)
-        val terminal = old.copy(activeBottomPanel = BottomTab.TERMINAL.name)
-        assertEquals(BottomTab.TERMINAL.name, terminal.dockVersionControl().activeBottomPanel)
+    fun versionControlAndBottomTabRestoreIndependently() {
+        for (tab in listOf(null, BottomTab.VCS.name, BottomTab.TERMINAL.name)) {
+            val layout = PanelLayout(activeBottomPanel = tab).withSidebar(ActivityBarItem.VCS)
+            assertEquals(ActivityBarItem.VCS, layout.restoredSidebar())
+            assertEquals(tab, layout.activeBottomPanel)
+            assertEquals(tab, layout.withSidebar(ActivityBarItem.PROJECT).activeBottomPanel)
+        }
     }
 
     @Test

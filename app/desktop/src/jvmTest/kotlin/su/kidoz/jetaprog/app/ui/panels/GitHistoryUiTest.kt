@@ -23,8 +23,6 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.GitState
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
-import su.kidoz.jetaprog.app.viewmodel.VcsRoot
-import su.kidoz.jetaprog.app.viewmodel.VcsWorkspaceState
 import su.kidoz.jetaprog.vcs.GitBranch
 import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
@@ -32,7 +30,6 @@ import su.kidoz.jetaprog.vcs.GitCommit
 import su.kidoz.jetaprog.vcs.GitCommitDetails
 import su.kidoz.jetaprog.vcs.GitCommitFile
 import su.kidoz.jetaprog.vcs.GitIntegration
-import su.kidoz.jetaprog.vcs.VcsSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -96,7 +93,12 @@ class GitHistoryUiTest {
 
     private fun checkHistory(dark: Boolean) =
         runComposeUiTest {
-            setContent { JetaProgTheme(darkTheme = dark) { VcsMainArea(vm, Modifier.size(1000.dp, 440.dp)) } }
+            var preview = false
+            setContent {
+                JetaProgTheme(darkTheme = dark) {
+                    VcsHistoryPanel(vm, Modifier.size(1000.dp, 440.dp), onPreview = { preview = true })
+                }
+            }
             onNodeWithText("All branches").assertIsDisplayed()
             onNodeWithText("origin/main").assertIsDisplayed()
             onNodeWithText("89ab37c").assertIsDisplayed()
@@ -114,7 +116,9 @@ class GitHistoryUiTest {
                             ),
                     )
             }
-            onNodeWithText("SearchPanel.kt").assertIsDisplayed()
+            onNodeWithText("SearchPanel.kt").assertIsDisplayed().performClick()
+            verify { vm.selectCommitFile(commits.first(), GitCommitFile("SearchPanel.kt", GitChangeType.MODIFIED)) }
+            assertTrue(preview)
             onRoot().saveUiArtifacts("git-history-${if (dark) "dark" else "light"}")
             onNodeWithContentDescription("Close commit details").performClick()
             runOnIdle { state.value = state.value.copy(selectedCommit = null, commitDetails = null) }
@@ -139,7 +143,7 @@ class GitHistoryUiTest {
     fun deleteRequiresConfirmationAndOnlyTargetsInactiveLocalBranches() =
         runComposeUiTest {
             state.value = state.value.copy(repositoryPath = "/work/project")
-            setContent { JetaProgTheme { VcsMainArea(vm, Modifier.size(1000.dp, 440.dp)) } }
+            setContent { JetaProgTheme { VcsHistoryPanel(vm, Modifier.size(1000.dp, 440.dp)) } }
             onNodeWithContentDescription("Delete branch main").assertDoesNotExist()
             onNodeWithContentDescription("Delete branch origin/main").assertDoesNotExist()
             val delete = onNodeWithContentDescription("Delete branch ${topic.name}")
@@ -164,7 +168,7 @@ class GitHistoryUiTest {
             state.value = state.value.copy(historyBranch = topic, hasMoreHistory = true)
             val old = commit("deadbeef", "Earlier change")
             coEvery { vm.historyPage(topic, commits.size, any()) } returns Result.success(listOf(old))
-            setContent { JetaProgTheme { VcsMainArea(vm, Modifier.size(1000.dp, 440.dp)) } }
+            setContent { JetaProgTheme { VcsHistoryPanel(vm, Modifier.size(1000.dp, 440.dp)) } }
             onNodeWithContentDescription("Message, author, ref or hash").performTextInput("DEADBE")
             waitUntil { runCatching { onNodeWithText("1 / 7 commits").assertIsDisplayed() }.isSuccess }
             onNodeWithText("Earlier change").performClick()
@@ -178,48 +182,35 @@ class GitHistoryUiTest {
         runComposeUiTest {
             val width = mutableStateOf(1000.dp)
             val dark = mutableStateOf(true)
-            val workspace = VcsWorkspaceState(VcsRoot("/work/project", VcsSystem.GIT), vm)
             val change = GitChange("SearchPanel.kt", GitChangeType.MODIFIED, false)
             state.value = state.value.copy(unstaged = listOf(change))
             setContent {
                 JetaProgTheme(darkTheme = dark.value) {
                     Box(Modifier.size(width.value, 440.dp)) {
                         BottomPanel(BottomTab.VCS, 0, onSelectTab = {}, onClose = {}) {
-                            VcsBottomPanel(
-                                workspace = workspace,
-                                requestedDiff = null,
-                                onSelectRoot = {},
-                                onInitialize = {},
-                                onSaveOpenDocuments = { true },
-                                onOpenProject = {},
-                                onOpenFile = {},
-                                onGitignoreUpdated = {},
-                                onCopyHash = {},
-                            )
+                            VcsHistoryPanel(vm)
                         }
                     }
                 }
             }
-            onNodeWithText("SearchPanel.kt").assertIsDisplayed()
+            onNodeWithText("SearchPanel.kt").assertDoesNotExist()
             onNodeWithContentDescription("Delete branch ${topic.name}").assertIsDisplayed()
             onRoot().saveUiArtifacts("version-control-dark")
             runOnIdle { dark.value = false }
             onNodeWithText("Merge feature/search").assertIsDisplayed()
             onRoot().saveUiArtifacts("version-control-light")
             runOnIdle { width.value = 360.dp }
-            onNodeWithText("Branch history").performClick()
+            onNodeWithContentDescription("Message, author, ref or hash").assertIsDisplayed()
             onNodeWithContentDescription("Show branches").performClick()
             onNodeWithContentDescription("Delete branch ${topic.name}").assertIsDisplayed()
-            onNodeWithText("Back to changes").performClick()
-            onNodeWithText("SearchPanel.kt").performClick()
-            verify { vm.select(change) }
-            onNodeWithText("Back to changes").assertIsDisplayed()
+            onNodeWithContentDescription("Hide branches").performClick()
+            onNodeWithText("Merge feature/search").assertIsDisplayed()
         }
 
     @Test
     fun narrowLogCanSwitchBetweenBranchListAndCommitInspector() =
         runComposeUiTest {
-            setContent { JetaProgTheme { VcsMainArea(vm, Modifier.size(340.dp, 420.dp)) } }
+            setContent { JetaProgTheme { VcsHistoryPanel(vm, Modifier.size(340.dp, 420.dp)) } }
             onNodeWithContentDescription("Show branches").performClick()
             onNodeWithContentDescription("Branch or hash").performTextInput("7ab0")
             waitUntil { runCatching { onNodeWithText(topic.name).assertIsDisplayed() }.isSuccess }

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,8 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,13 +39,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -58,8 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
-import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -74,15 +70,12 @@ import su.kidoz.jetaprog.vcs.VcsRevisionFile
 internal fun GitLogTable(
     state: VcsState,
     viewModel: VcsReviewModel,
-    expanded: Boolean,
-    expandedHeight: Dp?,
-    onHeightChange: (Dp) -> Unit,
-    onToggleExpanded: () -> Unit,
     prepare: suspend () -> Boolean,
+    onPreview: () -> Unit,
     onCopyHash: ((String) -> Unit)? = null,
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var regex by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var regex by rememberSaveable { mutableStateOf(false) }
     var resultLimit by remember(searchQuery, regex, state.historyBranch) { mutableStateOf(RESULT_PAGE) }
     val matches = revisionMatches(state, viewModel, searchQuery, regex, resultLimit)
     val loadMore: (() -> Unit)? =
@@ -92,21 +85,8 @@ internal fun GitLogTable(
             else -> ({ resultLimit = matches.items.size + RESULT_PAGE })
         }
     val selectedCommit = state.selectedCommit
-    val minHeight = Dimensions.gitLogMinHeight.dp
-    val maxHeight = Dimensions.gitLogMaxHeight.dp
 
-    BoxWithConstraints(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .then(
-                    when {
-                        !expanded -> Modifier.height(Dimensions.gitLogCollapsedHeight.dp)
-                        expandedHeight == null -> Modifier.fillMaxHeight()
-                        else -> Modifier.height(expandedHeight)
-                    },
-                ).background(LocalIntelliJColors.current.background),
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
         val branchWidth = Dimensions.gitLogSearchWidth.dp + Spacing.xxl.dp
         val inspectorWidth = Dimensions.gitLogInspectorWidth.dp
         val compact = maxWidth < branchWidth + Dimensions.gitLogShowAuthorBreakpoint.dp
@@ -120,23 +100,9 @@ internal fun GitLogTable(
         val inspectorOnly = showInspector && tableWidth < Dimensions.toolWindowMinWidth.dp
         val remoteNames = remember(state.remoteBranches) { state.remoteBranches.mapTo(hashSetOf()) { it.name } }
         Column(Modifier.fillMaxSize()) {
-            if (expanded && expandedHeight != null) {
-                HorizontalDragHandle(
-                    onDelta = { delta ->
-                        onHeightChange((expandedHeight - delta).coerceInDp(minHeight, maxHeight))
-                    },
-                )
-            } else {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(Dimensions.splitterThickness.dp)
-                            .background(LocalIntelliJColors.current.divider),
-                )
-            }
             LogHeaderStrip(
                 branch = state.historyBranch?.name,
+                branchWidth = branchWidth,
                 hasMore = matches.more,
                 totalCount = matches.scanned,
                 visibleCount = matches.items.size,
@@ -145,53 +111,52 @@ internal fun GitLogTable(
                 onToggleBranches = { showBranches = !showBranches },
                 regex = regex,
                 onToggleRegex = { regex = !regex },
-                expanded = expanded,
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },
-                onToggleExpanded = onToggleExpanded,
             )
-            if (expanded) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    if (showBranches) {
-                        GitHistoryBranches(
-                            state,
-                            viewModel,
-                            prepare,
-                            if (branchesOnly) Modifier.fillMaxSize() else Modifier.width(branchWidth).fillMaxHeight(),
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (showBranches) {
+                    GitHistoryBranches(
+                        state,
+                        viewModel,
+                        prepare,
+                        if (branchesOnly) Modifier.fillMaxSize() else Modifier.width(branchWidth).fillMaxHeight(),
+                    )
+                    if (!branchesOnly) LogDivider()
+                }
+                if (!branchesOnly) {
+                    if (!inspectorOnly) {
+                        GitLogRows(
+                            commits = matches.items,
+                            remoteNames = remoteNames,
+                            emptyMessage = if (searchQuery.isBlank()) "No commits yet" else "No matching commits",
+                            status = if (matches.searching) "Searching…" else matches.error,
+                            selectedCommit = selectedCommit,
+                            onSelectCommit = viewModel::selectCommit,
+                            onLoadMore = loadMore,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
-                        if (!branchesOnly) LogDivider()
                     }
-                    if (!branchesOnly) {
-                        if (!inspectorOnly) {
-                            GitLogRows(
-                                commits = matches.items,
-                                remoteNames = remoteNames,
-                                emptyMessage = "No matching commits",
-                                status = if (matches.searching) "Searching…" else matches.error,
-                                selectedCommit = selectedCommit,
-                                onSelectCommit = viewModel::selectCommit,
-                                onLoadMore = loadMore,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                            )
-                        }
-                        if (selectedCommit != null && showInspector) {
-                            if (!inspectorOnly) LogDivider()
-                            CommitInspectorPane(
-                                commit = selectedCommit,
-                                details = state.commitDetails?.takeIf { it.hash == selectedCommit.hash },
-                                isLoading = state.isCommitDetailsLoading,
-                                selectedFile = state.selectedCommitFile,
-                                onSelectFile = { file -> viewModel.selectCommitFile(selectedCommit, file) },
-                                onClose = { viewModel.selectCommit(null) },
-                                onCopyHash = onCopyHash,
-                                modifier =
-                                    if (inspectorOnly) {
-                                        Modifier.fillMaxSize()
-                                    } else {
-                                        Modifier.width(inspectorWidth).fillMaxHeight()
-                                    },
-                            )
-                        }
+                    if (selectedCommit != null && showInspector) {
+                        if (!inspectorOnly) LogDivider()
+                        CommitInspectorPane(
+                            commit = selectedCommit,
+                            details = state.commitDetails?.takeIf { it.hash == selectedCommit.hash },
+                            isLoading = state.isCommitDetailsLoading,
+                            selectedFile = state.selectedCommitFile,
+                            onSelectFile = { file ->
+                                viewModel.selectCommitFile(selectedCommit, file)
+                                onPreview()
+                            },
+                            onClose = { viewModel.selectCommit(null) },
+                            onCopyHash = onCopyHash,
+                            modifier =
+                                if (inspectorOnly) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier.width(inspectorWidth).fillMaxHeight()
+                                },
+                        )
                     }
                 }
             }
@@ -207,6 +172,7 @@ private fun LogDivider() {
 @Composable
 private fun LogHeaderStrip(
     branch: String?,
+    branchWidth: Dp,
     hasMore: Boolean,
     compact: Boolean,
     showBranches: Boolean,
@@ -215,10 +181,8 @@ private fun LogHeaderStrip(
     onToggleRegex: () -> Unit,
     totalCount: Int,
     visibleCount: Int,
-    expanded: Boolean,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
-    onToggleExpanded: () -> Unit,
 ) {
     val total = if (hasMore) "$totalCount+" else totalCount.toString()
     val countLabel =
@@ -237,51 +201,44 @@ private fun LogHeaderStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        if (expanded) {
+        // A changing result count must not move the search field while typing.
+        Row(
+            modifier = if (compact) Modifier else Modifier.width(branchWidth - Spacing.md.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
             Icon(
                 Icons.Filled.AccountTree,
                 if (showBranches) "Hide branches" else "Show branches",
                 tint = if (showBranches) LocalIntelliJColors.current.accent else LocalIntelliJColors.current.textMuted,
-                modifier = Modifier.size(Dimensions.iconLg.dp).clickable(onClick = onToggleBranches),
+                modifier =
+                    Modifier
+                        .size(Dimensions.compactActionSize.dp)
+                        .clickable(onClick = onToggleBranches)
+                        .padding(Spacing.xs.dp),
             )
-        } else {
-            LogTab(icon = Icons.Filled.AccountTree, label = "Log", selected = true)
+            if (branch != null && !compact) {
+                Text(
+                    text = branch,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontFamily = JetaProgFonts.codeFont,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!compact) {
+                Text(
+                    text = countLabel,
+                    color = LocalIntelliJColors.current.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
         }
-        if (branch != null && expanded && (!compact || !showBranches)) {
-            Text(
-                text = branch,
-                color = LocalIntelliJColors.current.textPrimary,
-                fontFamily = JetaProgFonts.codeFont,
-                modifier = Modifier.widthIn(max = Dimensions.gitLogAuthorColumnWidth.dp),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (!compact || !expanded) {
-            Text(
-                text = countLabel,
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
-                maxLines = 1,
-            )
-        }
-        if (expanded) {
-            LogSearchField(searchQuery, onSearchQueryChange, "Message, author, ref or hash", Modifier.weight(1f))
-            SearchOptionToggle(".*", "Commit regular expression", regex, onToggleRegex)
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-        Icon(
-            imageVector = if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-            contentDescription = if (expanded) "Collapse log" else "Expand log",
-            tint = LocalIntelliJColors.current.textSecondary,
-            modifier =
-                Modifier
-                    .size(Dimensions.iconMd.dp)
-                    .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
-                    .clickable(onClick = onToggleExpanded),
-        )
+        LogSearchField(searchQuery, onSearchQueryChange, "Message, author, ref or hash", Modifier.weight(1f))
+        SearchOptionToggle(".*", "Commit regular expression", regex, onToggleRegex)
     }
 }
 
@@ -293,61 +250,54 @@ internal fun LogSearchField(
     modifier: Modifier,
 ) {
     val palette = LocalIntelliJColors.current
-    Row(
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp, fontFamily = JetaProgFonts.codeFont),
+        cursorBrush = SolidColor(palette.accent),
         modifier =
             modifier
                 .height(Dimensions.gitDiffHunkHeight.dp)
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
+                .clip(shape)
                 .background(palette.inputBackground)
                 .border(
                     width = Dimensions.dividerThickness.dp,
-                    color = palette.inputBorder,
-                    shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
-                ).padding(horizontal = Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = null,
-            tint = palette.textMuted,
-            modifier = Modifier.size(Dimensions.iconXs.dp),
-        )
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    color = palette.inputPlaceholder,
-                    fontSize = 11.sp,
-                    maxLines = 1,
+                    color = if (focused) palette.inputBorderFocused else palette.inputBorder,
+                    shape = shape,
+                ).onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = placeholder },
+        decorationBox = { input ->
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = Spacing.xs.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(Dimensions.iconXs.dp),
                 )
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(placeholder, color = palette.inputPlaceholder, fontSize = 11.sp, maxLines = 1)
+                    }
+                    input()
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear $placeholder",
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(Dimensions.iconXs.dp).clickable { onQueryChange("") },
+                    )
+                }
             }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle =
-                    TextStyle(
-                        color = palette.textPrimary,
-                        fontSize = 11.sp,
-                        fontFamily = JetaProgFonts.codeFont,
-                    ),
-                cursorBrush = SolidColor(palette.accent),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
-            )
-        }
-        if (query.isNotEmpty()) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "Clear $placeholder",
-                tint = palette.textMuted,
-                modifier =
-                    Modifier
-                        .size(Dimensions.iconXs.dp)
-                        .clickable { onQueryChange("") },
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -367,8 +317,8 @@ private fun GitLogRows(
         val showAuthor = maxWidth >= Dimensions.gitLogShowDateBreakpoint.dp
         val inlineRefs =
             when {
-                maxWidth < Dimensions.toolWindowMinWidth.dp + Dimensions.gitLogDateColumnWidth.dp -> 0
-                maxWidth < Dimensions.gitLogShowDateBreakpoint.dp -> 1
+                maxWidth < Dimensions.gitLogShowAuthorBreakpoint.dp -> 0
+                maxWidth < (Dimensions.gitLogShowDateBreakpoint + Dimensions.gitLogAuthorColumnWidth).dp -> 1
                 else -> MAX_INLINE_REFS
             }
         val showDate = maxWidth >= (Dimensions.gitLogShowDateBreakpoint + Dimensions.gitLogDateColumnWidth).dp
@@ -449,59 +399,6 @@ private fun GitLogRows(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LogTab(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-) {
-    // Wrap content so the selected underline does not stretch siblings down to zero width.
-    Box(
-        modifier =
-            Modifier
-                .height(Dimensions.gitLogTabStripHeight.dp)
-                .width(IntrinsicSize.Max),
-    ) {
-        Row(
-            modifier = Modifier.height(Dimensions.gitLogTabStripHeight.dp).padding(horizontal = Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Dimensions.gitLogRefHorizontalPadding.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint =
-                    if (selected) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        LocalIntelliJColors.current.textSecondary
-                    },
-                modifier = Modifier.size(Dimensions.gitLogIconSize.dp),
-            )
-            Text(
-                text = label,
-                color =
-                    if (selected) {
-                        LocalIntelliJColors.current.textPrimary
-                    } else {
-                        LocalIntelliJColors.current.textSecondary
-                    },
-                fontSize = 12.sp,
-            )
-        }
-        if (selected) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(Dimensions.selectionAccentWidth.dp)
-                        .background(LocalIntelliJColors.current.accent),
-            )
         }
     }
 }

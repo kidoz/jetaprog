@@ -8,12 +8,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -29,6 +31,38 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class WorkspaceLayoutUiTest {
+    @Test
+    fun historySearchKeepsItsQueryAcrossBottomTabSwitches() =
+        runDesktopComposeUiTest(1280, 800) {
+            val profile = Files.createTempDirectory("history-layout-user").toFile()
+            val previousHome = System.setProperty("user.home", profile.path)
+            val window = ProjectWindows().open.single()
+            val root = Files.createTempDirectory("history-layout").toRealPath().toFile()
+            try {
+                check(ProcessBuilder("git", "init", "-q", root.path).start().waitFor() == 0)
+                runBlocking {
+                    window.initialize()
+                    window.requestOpen(root.path)
+                }
+                setContent { JetaProgTheme { MainScreen(window) } }
+                onNodeWithContentDescription("Version Control").performClick()
+                val search = onNodeWithContentDescription("Message, author, ref or hash")
+                waitUntil(timeoutMillis = 10000) { runCatching { search.assertIsDisplayed() }.isSuccess }
+                search.performClick().assertIsFocused().performTextInput("retries")
+                onNodeWithText("Problems").performClick()
+                search.assertDoesNotExist()
+                onNodeWithText("History").performClick()
+                onNodeWithText("retries").assertIsDisplayed()
+                onNodeWithContentDescription("Clear Message, author, ref or hash").performClick()
+                onNodeWithText("retries").assertDoesNotExist()
+            } finally {
+                runBlocking { window.app.shutdown() }
+                System.setProperty("user.home", previousHome)
+                profile.deleteRecursively()
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun toolsKeepTheirPositionsAndCompactViewsReturnToVisibleCode() =
         runDesktopComposeUiTest(1280, 800) {
@@ -55,24 +89,37 @@ class WorkspaceLayoutUiTest {
                 waitUntil(timeoutMillis = 10000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
 
                 fun positions() =
-                    listOf("AI Agent", "Settings", "Version Control").map {
+                    listOf("AI Agent", "Build", "Version Control").map {
                         onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot
                     }
                 val initial = positions()
                 onNodeWithText("VCS").performClick()
                 onNodeWithText("Show Version Control").performClick()
-                onNodeWithText("Version Control").assertIsSelected().assertIsDisplayed()
+                onNodeWithText("History").assertIsSelected().assertIsDisplayed()
                 onNodeWithContentDescription("Version Control").assertIsSelected()
-                onNodeWithContentDescription("Project").assertIsSelected()
+                onNodeWithText("No repository found").assertIsDisplayed()
                 onNode(hasSetTextAction()).assertIsDisplayed()
-                val debugger = onNodeWithText("Debugger").fetchSemanticsNode().boundsInRoot
-                val versionControl = onNodeWithText("Version Control").fetchSemanticsNode().boundsInRoot
-                assertEquals(debugger.right, versionControl.left)
+                val terminal = onNodeWithText("Terminal").fetchSemanticsNode().boundsInRoot
+                val history = onNodeWithText("History").fetchSemanticsNode().boundsInRoot
+                assertEquals(onNodeWithTag("workspace").fetchSemanticsNode().boundsInRoot.left, terminal.left)
+                assertEquals(terminal.right, history.left)
+                val settings = onNodeWithContentDescription("Settings").assertIsDisplayed().fetchSemanticsNode()
+                assertTrue(settings.boundsInRoot.bottom <= terminal.top)
+                val changes = onNodeWithText("No repository found").fetchSemanticsNode().boundsInRoot
+                assertTrue(terminal.left <= changes.left && changes.bottom < terminal.top)
                 onNodeWithText("Problems").performClick()
-                onNodeWithText("Version Control").performClick()
-                onNodeWithText("Version Control").assertIsSelected()
+                onNodeWithContentDescription("Version Control").assertIsSelected()
+                onNodeWithContentDescription("Project").performClick()
+                onNodeWithContentDescription("Project").assertIsSelected()
+                onNodeWithText("No repository found").assertDoesNotExist()
+                onNodeWithText("Problems").assertIsSelected()
                 onNodeWithContentDescription("Version Control").performClick()
-                onNodeWithText("Version Control").assertDoesNotExist()
+                onNodeWithText("Problems").assertIsSelected()
+                onNodeWithText("History").performClick()
+                onNodeWithContentDescription("Version Control").performClick()
+                onNodeWithText("History").assertIsSelected()
+                onNodeWithContentDescription("Close panel").performClick()
+                onNodeWithContentDescription("Project").performClick()
                 assertEquals(initial, positions())
                 onNodeWithContentDescription("Build").performSemanticsAction(SemanticsActions.OnClick)
                 repeat(2) { index ->
@@ -92,6 +139,7 @@ class WorkspaceLayoutUiTest {
                 onNodeWithText("Choose a runnable target to debug.").assertIsDisplayed()
                 onNodeWithContentDescription("Debug tools").performClick()
                 onNodeWithText("Choose a runnable target to debug.").assertDoesNotExist()
+                onNodeWithTag("workspace").performMouseInput { moveTo(center) }
                 for (factor in listOf(1f, 1.25f, 1.5f, 2f)) {
                     width.value = if (factor == 2f) 640 else 720
                     height.value = if (factor == 2f) 390 else 480

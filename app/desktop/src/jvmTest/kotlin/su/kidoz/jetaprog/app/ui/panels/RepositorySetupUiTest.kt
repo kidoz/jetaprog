@@ -40,7 +40,7 @@ class RepositorySetupUiTest {
             var browsed: String? = null
             setContent {
                 JetaProgTheme(darkTheme = true) {
-                    VcsMainArea(
+                    VcsHistoryPanel(
                         model,
                         Modifier.size(680.dp, 420.dp),
                         onInitialize = { state.value = RepositorySetupState(directory = "/work/demo") },

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +56,8 @@ internal fun GitHistoryBranches(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalIntelliJColors.current
-    var query by remember { mutableStateOf("") }
-    var regex by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var regex by rememberSaveable { mutableStateOf(false) }
     val branches =
         remember(state.branches, state.remoteBranches) {
             (state.branches + state.remoteBranches).sortedWith(

@@ -98,7 +98,7 @@ private const val EDITOR_TAB_HEIGHT_FRACTION = 0.5f
  *
  * Replaces the previously stacked panels with a single resizable container whose
  * tab strip switches the foreground tool. The Problems tab shows a live count badge.
- * Version Control, Query Results and Scratches & Notes start at half the available height.
+ * Query Results and Scratches & Notes start at half the available height.
  *
  * @param selectedTab The currently foreground tab.
  * @param problemsCount Total workspace diagnostics for the Problems badge.
@@ -130,10 +130,9 @@ public fun BottomPanel(
         val preferredMinimum =
             when (selectedTab) {
                 BottomTab.LIBRARY, BottomTab.BUILD, BottomTab.DEBUGGER, BottomTab.PROBLEMS -> inspectionMinimum
-                BottomTab.VCS -> Dimensions.bottomPanelInitialHeight.dp
                 else -> Dimensions.bottomPanelMinHeight.dp
             }
-        // Leave room for a full terminal or a larger changes and history review.
+        // Leave room for a full terminal or a larger history view.
         val room = (available - editorMinimum).coerceAtLeast(Spacing.none.dp)
         val limit =
             when (selectedTab) {
@@ -142,7 +141,7 @@ public fun BottomPanel(
             }
         val minimum = minOf(preferredMinimum, limit)
         val largeTab =
-            selectedTab == BottomTab.DATABASE || selectedTab == BottomTab.LIBRARY || selectedTab == BottomTab.VCS
+            selectedTab == BottomTab.DATABASE || selectedTab == BottomTab.LIBRARY
         val automatic =
             if (largeTab && constraints.hasBoundedHeight) {
                 maxOf(Dimensions.bottomPanelInitialHeight.dp, maxHeight * EDITOR_TAB_HEIGHT_FRACTION)
@@ -203,6 +202,13 @@ public fun BottomPanel(
                     )
                     BottomTabItem(
                         scroll = tabScroll,
+                        icon = Icons.Filled.AccountTree,
+                        label = "History",
+                        selected = selectedTab == BottomTab.VCS,
+                        onClick = { onSelectTab(BottomTab.VCS) },
+                    )
+                    BottomTabItem(
+                        scroll = tabScroll,
                         icon = Icons.Filled.PlayArrow,
                         label = "Run",
                         selected = selectedTab == BottomTab.RUN,
@@ -247,13 +253,6 @@ public fun BottomPanel(
                         label = "Debugger",
                         selected = selectedTab == BottomTab.DEBUGGER,
                         onClick = { onSelectTab(BottomTab.DEBUGGER) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.AccountTree,
-                        label = "Version Control",
-                        selected = selectedTab == BottomTab.VCS,
-                        onClick = { onSelectTab(BottomTab.VCS) },
                     )
                     BottomTabItem(
                         scroll = tabScroll,

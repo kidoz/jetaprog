@@ -58,6 +58,9 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 /** Narrowest a badge gets, so that a single digit sits in a round pill. */
 private val BADGE_MIN_WIDTH = 16.dp
 
+/** Keep the same button positions as the full-width panel opens and closes. */
+private val ACTIVITY_SLOT = 40.dp
+
 /** Corner radius that rounds the badge into a pill. */
 private const val BADGE_CORNER_PERCENT = 50
 
@@ -72,13 +75,13 @@ public enum class ActivityBarItem(
     public val label: String,
 ) {
     PROJECT(Icons.Default.Folder, "Project"),
+    VCS(Icons.Default.AccountTree, "Version Control"),
     SOLUTION(Icons.Default.Layers, "Solution Explorer"),
     TEST_EXPLORER(Icons.Default.Science, "Test Explorer"),
     SEARCH(Icons.Default.Search, "Search"),
     BUILD(Icons.Default.Build, "Build"),
     DEBUG(Icons.Default.BugReport, "Debug tools"),
     TERMINAL(Icons.Default.Terminal, "Terminal"),
-    VCS(Icons.Default.AccountTree, "Version Control"),
     DATABASE(Icons.Default.Storage, "Database"),
     AGENT(Icons.Default.AutoAwesome, "AI Agent"),
     SETTINGS(Icons.Default.Settings, "Settings"),
@@ -125,15 +128,14 @@ public fun ActivityBar(
 ) {
     BoxWithConstraints(modifier.width(Dimensions.activityBarWidth.dp).fillMaxHeight()) {
         val colors = LocalIntelliJColors.current
-        val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL, ActivityBarItem.VCS)
+        val outputs = listOf(ActivityBarItem.BUILD, ActivityBarItem.TERMINAL)
         val items =
             ActivityBarItem.entries.filterNot {
                 val dotNetItem = it == ActivityBarItem.SOLUTION || it == ActivityBarItem.TEST_EXPLORER
                 it in outputs || it == ActivityBarItem.SETTINGS || (dotNetItem && !showSolution)
             } +
                 outputs + ActivityBarItem.SETTINGS
-        val slotHeight = Dimensions.activityBarWidth.dp
-        val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp - 1.dp) / slotHeight).toInt().coerceAtLeast(1)
+        val slots = ((maxHeight - Spacing.sm.dp - Spacing.md.dp - 1.dp) / ACTIVITY_SLOT).toInt().coerceAtLeast(1)
         val priority =
             items.filter { (badges[it]?.count ?: 0) > 0 } + ActivityBarItem.SETTINGS + listOfNotNull(selectedItem)
         val visible =
@@ -174,7 +176,7 @@ public fun ActivityBar(
                         tint = LocalIntelliJColors.current.activityBarForegroundActive,
                         modifier =
                             Modifier
-                                .size(slotHeight)
+                                .size(ACTIVITY_SLOT)
                                 .focusOutline()
                                 .clickable(role = Role.Button) { expanded = true }
                                 .padding(Spacing.md.dp),
@@ -244,8 +246,8 @@ private fun ActivityBarButton(
     Box(
         modifier =
             Modifier
-                .padding(vertical = Spacing.xs.dp, horizontal = Spacing.xs.dp)
-                .size(40.dp)
+                .size(ACTIVITY_SLOT)
+                .padding(vertical = Spacing.xxs.dp)
                 .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
                 .background(backgroundColor)
                 .focusOutline()

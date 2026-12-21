@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.UnfoldLess
@@ -109,7 +110,7 @@ import su.kidoz.jetaprog.vcs.GitChange
 import su.kidoz.jetaprog.vcs.GitChangeType
 
 /**
- * The Git commit panel on the left side of the Version Control tab shows
+ * The Git commit sidebar shows
  * changed files grouped into Staged Changes, Unstaged Changes, and Unversioned Files
  * with stage checkboxes, context menus, compact IntelliJ-style toolbar actions,
  * resizable commit message area, and Commit / Commit and Push.
@@ -173,7 +174,7 @@ public fun GitPanel(
     var pendingRollback by remember { mutableStateOf<List<GitChange>?>(null) }
     var selectedKeys by remember { mutableStateOf(setOfNotNull(state.selected?.selectionKey())) }
     var selectionAnchor by remember { mutableStateOf(state.selected?.selectionKey()) }
-    var commitAreaHeight by remember { mutableStateOf(Dimensions.gitCommitAreaDefaultHeight.dp) }
+    var preferredCommitHeight by remember { mutableStateOf<Dp?>(null) }
     val currentKeys = remember(changes) { changes.mapTo(mutableSetOf()) { it.selectionKey() } }
     LaunchedEffect(currentKeys) {
         fun retained(key: GitChangeKey): GitChangeKey? =
@@ -273,14 +274,20 @@ public fun GitPanel(
         // Allow one full indent at minimum width, then share extra space with the filename.
         val indentBudget = Spacing.lg.dp + (maxWidth - Dimensions.toolWindowMinWidth.dp) / 2
         val indentStep = (indentBudget / maxDepth).coerceIn(Spacing.none.dp, Spacing.lg.dp)
-        val reviewHeight =
-            (
-                Dimensions.panelHeaderHeight + Dimensions.gitChangesHeaderHeight +
-                    Dimensions.gitChangeRowHeight * 5
-            ).dp
-        val compact = maxHeight < reviewHeight + Dimensions.gitCommitAreaMinHeight.dp
+        val stacked = maxWidth < (Dimensions.gitCommitButtonMinHorizontalWidth + Spacing.sm * 2).dp
+        val editorMinimum = if (stacked) Dimensions.gitCommitAreaMinHeight.dp else Dimensions.gitCommitCompactHeight.dp
+        val headerHeight = (Dimensions.panelHeaderHeight + Dimensions.gitChangesHeaderHeight).dp
+        val minimumReview = headerHeight + Dimensions.gitChangeRowHeight.dp * 3
+        val compact = maxHeight < minimumReview + editorMinimum
         var composing by remember(compact, state.integration) { mutableStateOf(false) }
-        val available = (maxHeight - reviewHeight).coerceAtLeast(Dimensions.gitCommitAreaMinHeight.dp)
+        val reviewHeight = headerHeight + Dimensions.gitChangeRowHeight.dp * 7
+        val automatic = minOf(Dimensions.gitCommitAreaDefaultHeight.dp, maxHeight - reviewHeight)
+        val maximum =
+            minOf(
+                Dimensions.gitCommitAreaMaxHeight.dp,
+                maxHeight - minimumReview,
+            ).coerceAtLeast(editorMinimum)
+        val commitHeight = (preferredCommitHeight ?: automatic).coerceInDp(editorMinimum, maximum)
         Column(Modifier.fillMaxSize()) {
             if (!compact || !composing) {
                 CommitHeader(
@@ -289,6 +296,7 @@ public fun GitPanel(
                     viewMode = state.changesViewMode,
                     hasDirectories = allDirectoryPaths.isNotEmpty(),
                     onRefresh = viewModel::refresh,
+                    onShowHistory = onShowHistory,
                     onRevertSelected = { requestRollback(selection.files) },
                     onToggleViewMode = {
                         viewModel.setChangesViewMode(
@@ -303,7 +311,6 @@ public fun GitPanel(
                     onCollapseAll = { collapsedDirectories = allDirectoryPaths },
                 )
 
-                onShowHistory?.let { IntelliJButton("Branch history", it, Modifier.fillMaxWidth()) }
                 state.error?.let { error ->
                     Text(
                         text = error,
@@ -455,18 +462,19 @@ public fun GitPanel(
                 IntegrationRecovery(state, viewModel, onSaveOpenDocuments)
             } else if (compact) {
                 IntelliJButton(
-                    text = if (composing) "Back to changes" else "Commit… (${state.staged.size} staged)",
+                    text =
+                        if (composing) {
+                            "Back to changes (${state.staged.size} staged)"
+                        } else {
+                            "Commit… (${state.staged.size} staged)"
+                        },
                     onClick = { composing = !composing },
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 HorizontalDragHandle(
                     onDelta = { delta ->
-                        commitAreaHeight =
-                            (minOf(available, commitAreaHeight) - delta).coerceInDp(
-                                Dimensions.gitCommitAreaMinHeight.dp,
-                                Dimensions.gitCommitAreaMaxHeight.dp,
-                            )
+                        preferredCommitHeight = (commitHeight - delta).coerceInDp(editorMinimum, maximum)
                     },
                 )
             }
@@ -479,7 +487,7 @@ public fun GitPanel(
                         if (compact) {
                             Modifier.weight(1f)
                         } else {
-                            Modifier.height(minOf(available, commitAreaHeight))
+                            Modifier.height(commitHeight)
                         },
                 )
             }
@@ -652,6 +660,7 @@ private fun CommitHeader(
     viewMode: GitChangesViewMode,
     hasDirectories: Boolean,
     onRefresh: () -> Unit,
+    onShowHistory: (() -> Unit)?,
     onRevertSelected: () -> Unit,
     onToggleViewMode: () -> Unit,
     onExpandAll: () -> Unit,
@@ -659,6 +668,7 @@ private fun CommitHeader(
 ) {
     val flat = viewMode == GitChangesViewMode.FLAT
     ToolWindowHeader("Commit") {
+        onShowHistory?.let { ToolWindowButton(Icons.Default.History, it, "Show history") }
         ToolWindowButton(Icons.Default.Refresh, onRefresh, "Refresh Git status", enabled = !isBusy)
         ToolWindowButton(Icons.AutoMirrored.Filled.Undo, onRevertSelected, "Revert", enabled = canRevertSelected)
         ToolWindowButton(
