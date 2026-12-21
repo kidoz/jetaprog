@@ -1271,9 +1271,10 @@ private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
 
 private fun TerminalColor.toComposeColor(): Color = Color(red, green, blue)
 
-// Keep history navigation, reverse search and literal Ctrl+V available while output has focus.
+// Keep multiline input, history navigation, reverse search and literal Ctrl+V available while output has focus.
 private fun KeyEvent.isTerminalInputShortcut(): Boolean {
-    if (isShiftPressed || isMetaPressed || isAltPressed) return false
+    if (isMetaPressed || isAltPressed) return false
+    if (isShiftPressed) return !isCtrlPressed && (key == Key.Enter || key == Key.NumPadEnter)
     if (isCtrlPressed) return key == Key.R || key == Key.V
     return key == Key.DirectionUp || key == Key.DirectionDown
 }

@@ -8,6 +8,15 @@ import kotlin.test.assertNull
 
 class TerminalInputMapperTest {
     @Test
+    fun shiftEnterSendsLineFeedWhileEnterSendsCarriageReturn() {
+        for (key in listOf(Key.Enter, Key.NumPadEnter)) {
+            assertEquals("\n", terminalInputForKey(key, KeyEventType.KeyDown, isShiftPressed = true))
+            assertEquals("\r", terminalInputForKey(key, KeyEventType.KeyDown))
+            assertNull(terminalInputForKey(key, KeyEventType.KeyUp, isShiftPressed = true))
+        }
+    }
+
+    @Test
     fun deleteUsesVtDeleteSequence() {
         val input = terminalInputForKey(Key.Delete, KeyEventType.KeyDown)
 

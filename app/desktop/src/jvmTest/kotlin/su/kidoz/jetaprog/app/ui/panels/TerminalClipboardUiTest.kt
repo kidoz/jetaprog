@@ -176,6 +176,21 @@ class TerminalClipboardUiTest {
         }
 
     @Test
+    fun shiftEnterInsertsOneLineFeedWithInputOrOutputFocused() =
+        runComposeUiTest {
+            val inputs = showTerminal(TestClipboard())
+            onRoot().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+            selectOutput()
+            onRoot().performKeyInput {
+                withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) }
+                pressKey(Key.Enter)
+            }
+            waitForIdle()
+            assertEquals(listOf("\n", "\n", "\r"), inputs)
+            onNodeWithContentDescription("Terminal input", useUnmergedTree = true).assertIsFocused()
+        }
+
+    @Test
     fun historyKeysReachTheShell() =
         runComposeUiTest {
             val inputs = showTerminal(TestClipboard())

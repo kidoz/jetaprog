@@ -84,8 +84,10 @@ internal fun terminalInputForKey(
         controlInput(key)?.let { return it }
     }
 
+    // CLI prompt editors use LF (Ctrl+J) for a new line and CR for submission.
+    val shiftOnly = isShiftPressed && !isCtrlPressed && !isAltPressed && !isMetaPressed
     return when (key) {
-        Key.Enter -> "\r"
+        Key.Enter, Key.NumPadEnter -> if (shiftOnly) "\n" else "\r"
         Key.Backspace -> "\u007f"
         Key.Tab -> if (isShiftPressed) "\u001b[Z" else "\t"
         Key.Escape -> "\u001b"
