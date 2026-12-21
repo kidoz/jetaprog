@@ -780,13 +780,13 @@ issues.
 
 | Area | Technology |
 |------|------------|
-| Language | Kotlin 2.4.20 (JVM target 26) |
-| UI | Compose Multiplatform 1.12.1 (Desktop) |
+| Language | Kotlin 2.5.0 (JVM target 26) |
+| UI | Compose Multiplatform 1.12.2 (Desktop) |
 | Async | Kotlin Coroutines 1.11.0 |
 | DI | Manual constructor injection |
-| Serialization | kotlinx.serialization 1.11.0 (JSON settings/storage) |
-| HTTP / WebSocket | Ktor 3.6.0 |
-| Build | Gradle 9.8 (Kotlin DSL, version catalog, convention plugins) |
+| Serialization | kotlinx.serialization 1.13.0 (JSON settings/storage) |
+| HTTP / WebSocket | Ktor 3.6.3 |
+| Build | Gradle 9.9 (Kotlin DSL, version catalog, convention plugins) |
 | Quality | ktlint, detekt, explicit API mode, all warnings as errors |
 
 ---
