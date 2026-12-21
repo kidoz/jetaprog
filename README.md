@@ -259,6 +259,13 @@ Open **Settings → Tools → Terminal** in the **User** scope. Select a default
 to configure an executable. **+** starts the default shell. The arrow beside it opens a specific profile
 without changing the default. Changes apply to new tabs.
 
+**Open a project file** — Hover over a path in terminal output and choose **Open in Editor**.
+The default gestures are **⌘-click** on macOS and **Ctrl-click** on Windows and Linux.
+Click anywhere in a path such as `Integration.Application/DEV-3479-payment-methods.md`.
+A suffix like `:42:7` jumps to line 42, column 7. If an agent prints only a filename,
+use the same modified click to search the project. Choose a path if several files match.
+Ordinary clicks still reach interactive programs such as Codex.
+
 **Codex image previews** — Choose **Codex** from the arrow beside **+** to start a new session with
 inline previews. The profile appears when JetaProg finds the Codex executable on its terminal PATH.
 In an existing macOS or Linux shell, launch a new session with `TERM_PROGRAM=JetaProg-kitty-graphics codex`.

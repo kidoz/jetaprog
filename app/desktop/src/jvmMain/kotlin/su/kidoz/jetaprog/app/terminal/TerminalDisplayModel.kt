@@ -44,6 +44,10 @@ public data class TerminalStyledSegment(
 public data class TerminalStyledLine(
     val plainText: String,
     val segments: List<TerminalStyledSegment>,
+    /** Shell directory at the time of writing, retaining the authority of OSC 7 file URIs. */
+    val directory: String? = null,
+    /** True when a printable character overflowed the preceding grid row. */
+    val wrapped: Boolean = false,
 )
 
 /** A snapshot shares immutable scrollback and materializes plain text only on demand. */

@@ -222,6 +222,7 @@ import su.kidoz.jetaprog.app.ui.panels.VcsMainArea
 import su.kidoz.jetaprog.app.ui.panels.WorkspaceTerminalPanel
 import su.kidoz.jetaprog.app.ui.panels.needsPanelWorkspace
 import su.kidoz.jetaprog.app.ui.panels.rememberDiffEditor
+import su.kidoz.jetaprog.app.ui.panels.terminalFileIntent
 import su.kidoz.jetaprog.app.ui.plugin.PluginDialogHost
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
@@ -2550,7 +2551,14 @@ private fun MainScreenContent(
                     ) { currentTab ->
                         when (currentTab) {
                             BottomTab.TERMINAL -> {
-                                WorkspaceTerminalPanel(session.terminalViewModel, terminalFocusRequest) {
+                                WorkspaceTerminalPanel(
+                                    model = session.terminalViewModel,
+                                    focusRequest = terminalFocusRequest,
+                                    projectPath = currentProjectPath,
+                                    onOpenFile = { path, position ->
+                                        session.editorViewModel.dispatch(terminalFileIntent(path, position))
+                                    },
+                                ) {
                                     app.settingsViewModel.dispatch(SettingsIntent.ShowTerminal)
                                 }
                             }

@@ -83,6 +83,7 @@ internal class TerminalEmulator(
         private set
 
     private var directory: String? = null
+    private var directorySource: String? = null
     private var lastCommandExit: Int? = null
     private val pendingResponses: ArrayDeque<String> = ArrayDeque()
 
@@ -368,6 +369,11 @@ internal class TerminalEmulator(
         }
     }
 
+    private fun setShellDirectory(path: String) {
+        directorySource = path
+        directory = path
+    }
+
     private fun executeOsc(sequence: String) {
         val command = sequence.substringBefore(';')
         val payload = sequence.substringAfter(';', missingDelimiterValue = "")
@@ -383,12 +389,13 @@ internal class TerminalEmulator(
 
             "7" -> {
                 if (payload.startsWith("file://")) {
-                    runCatching { java.net.URI(payload).path }.getOrNull()?.let { directory = it }
+                    directorySource = payload
+                    directory = runCatching { java.net.URI(payload).path }.getOrNull()
                 }
             }
 
             "9" -> {
-                if (payload.startsWith("9;")) directory = payload.drop(2).trim('"')
+                if (payload.startsWith("9;")) setShellDirectory(payload.drop(2).trim('"'))
             }
 
             "133", "633" -> {
@@ -408,7 +415,7 @@ internal class TerminalEmulator(
                     }
 
                     "P" -> {
-                        if (payload.startsWith("P;Cwd=")) directory = payload.removePrefix("P;Cwd=")
+                        if (payload.startsWith("P;Cwd=")) setShellDirectory(payload.removePrefix("P;Cwd="))
                     }
                 }
             }
@@ -672,10 +679,14 @@ internal class TerminalEmulator(
     }
 
     private fun putCell(cell: TerminalCell) {
-        if (cursorColumn + cell.width > columns) {
+        val wrapped = cursorColumn + cell.width > columns
+        if (wrapped) {
             cursorColumn = 0
             lineFeed()
         }
+        val row = screen[cursorRow]
+        if (cursorColumn == 0) row.wrapped = wrapped
+        row.directory = directorySource
         replaceCell(cursorRow, cursorColumn, cell)
         if (cell.width == WIDE_CELL_WIDTH) {
             replaceCell(cursorRow, cursorColumn + 1, TerminalCell.continuation())
@@ -915,6 +926,8 @@ internal class TerminalEmulator(
         visibleRows.forEach { oldRow ->
             val newRow = GridRow(newColumns, blankCell())
             for (column in 0 until minOf(oldColumns, newColumns)) newRow[column] = oldRow[column]
+            newRow.directory = oldRow.directory
+            newRow.wrapped = oldRow.wrapped
             result += newRow
         }
         while (result.size < newRows) result += GridRow(newColumns, blankCell())
@@ -963,6 +976,8 @@ internal class TerminalEmulator(
         columns: Int,
         blank: TerminalCell,
     ) {
+        var directory: String? = null
+        var wrapped = false
         private val cells = MutableList(columns) { blank }
         private var cached: TerminalStyledLine? = null
 
@@ -976,7 +991,8 @@ internal class TerminalEmulator(
             cached = null
         }
 
-        fun styled(): TerminalStyledLine = cached ?: cells.toStyledLine(cells.size).also { cached = it }
+        fun styled(): TerminalStyledLine =
+            cached ?: cells.toStyledLine(cells.size, directory, wrapped).also { cached = it }
     }
 
     internal data class TerminalCell(
@@ -1041,7 +1057,11 @@ internal class TerminalEmulator(
     }
 }
 
-private fun List<TerminalEmulator.TerminalCell>.toStyledLine(columns: Int): TerminalStyledLine {
+private fun List<TerminalEmulator.TerminalCell>.toStyledLine(
+    columns: Int,
+    directory: String?,
+    wrapped: Boolean,
+): TerminalStyledLine {
     val lastContentColumn = indexOfLast { it.text.isNotEmpty() || it.isContinuation }
     if (lastContentColumn < 0) return TerminalStyledLine("", emptyList())
     val segments = mutableListOf<TerminalStyledSegment>()
@@ -1076,7 +1096,7 @@ private fun List<TerminalEmulator.TerminalCell>.toStyledLine(columns: Int): Term
         column += cell.width.coerceAtLeast(1)
     }
     flush()
-    return TerminalStyledLine(segments.joinToString("") { it.text }.trimEnd(), segments)
+    return TerminalStyledLine(segments.joinToString("") { it.text }.trimEnd(), segments, directory, wrapped)
 }
 
 private const val ZERO_WIDTH_JOINER = 0x200d

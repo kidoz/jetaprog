@@ -141,6 +141,7 @@ import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.app.viewmodel.TerminalTab
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
+import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.settings.model.TerminalCursor
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.settings.model.TerminalSettings
@@ -154,6 +155,8 @@ import java.util.Locale
 internal fun WorkspaceTerminalPanel(
     model: TerminalViewModel,
     focusRequest: Int,
+    projectPath: String? = null,
+    onOpenFile: ((String, TextPosition?) -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
     val state by model.state.collectAsState()
@@ -172,6 +175,8 @@ internal fun WorkspaceTerminalPanel(
         embedded = true,
         focusRequest = focusRequest,
         settings = model::terminalSettings,
+        projectPath = projectPath,
+        onOpenFile = onOpenFile,
         onSettings = onSettings,
     )
 }
@@ -179,6 +184,8 @@ internal fun WorkspaceTerminalPanel(
 /**
  * Terminal panel with tabs and search.
  *
+ * @param projectPath Root for local file links. Omit to disable file navigation.
+ * @param onOpenFile Opens a verified project path and optional zero-based position.
  * @param focusRequest Increment to focus the active shell or its filter when the panel is already visible.
  */
 @Composable
@@ -189,6 +196,8 @@ public fun TerminalPanel(
     embedded: Boolean = false,
     focusRequest: Int = 0,
     settings: () -> TerminalSettings = { TerminalSettings() },
+    projectPath: String? = null,
+    onOpenFile: ((String, TextPosition?) -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
     if (!embedded && !state.isVisible) return
@@ -265,6 +274,8 @@ public fun TerminalPanel(
         // Terminal content
         if (activeTab != null) {
             TerminalContent(
+                projectPath = projectPath.takeIf { onOpenFile != null },
+                onOpenFile = onOpenFile,
                 tab = activeTab,
                 lines = lines,
                 errors = errors,
@@ -706,6 +717,8 @@ private fun SearchBar(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TerminalContent(
+    projectPath: String?,
+    onOpenFile: ((String, TextPosition?) -> Unit)?,
     tab: TerminalTab,
     lines: TerminalRows,
     errors: List<String>,
@@ -821,6 +834,11 @@ private fun TerminalContent(
         }
     }
 
+    val links =
+        remember(tab.id, projectPath, filter, options.shellIntegration) {
+            projectPath?.let { TerminalLinkState(it, tab.workingDirectory, options.shellIntegration) }
+        }
+
     fun copySelection(): Boolean {
         val text = selection.selectedTexts.joinToString("\n") { it.text }
         if (text.isNotEmpty()) clipboard.copyText(text)
@@ -904,6 +922,7 @@ private fun TerminalContent(
                             .fillMaxSize()
                             .padding(Spacing.sm.dp)
                             .horizontalScroll(horizontalScrollState)
+                            .terminalFileLinks(links, lines, cellSize, listState, horizontalScrollState)
                             .terminalMouse(tab, cellSize, listState, searching, onInput)
                             .terminalImages(
                                 if (filter.isEmpty()) tab.images else emptyList(),
@@ -917,6 +936,7 @@ private fun TerminalContent(
                     items(lines.size, key = { lines.lineId(it) }) { index ->
                         TerminalOutputLine(
                             line = lines[index],
+                            underline = links?.range(lines.lineId(index), lines[index]),
                             rowHeight = rowHeight,
                             cursorColumn =
                                 if (showCursor && index == tab.cursorLineIndex && cursorOn) tab.cursorColumn else -1,
@@ -930,6 +950,10 @@ private fun TerminalContent(
                     }
                 }
             }
+        }
+
+        if (links != null && onOpenFile != null) {
+            TerminalFileOverlay(links, lines, listState, onOpenFile)
         }
 
         if (listState.canScrollForward && totalItems > 0) {
@@ -1095,6 +1119,7 @@ private fun TerminalInputCapture(
  */
 @Composable
 private fun TerminalOutputLine(
+    underline: IntRange?,
     line: TerminalStyledLine,
     rowHeight: Dp,
     cursorColumn: Int,
@@ -1107,8 +1132,8 @@ private fun TerminalOutputLine(
     // Paint a solid ANSI row once, including line spacing and gaps between differently colored runs.
     val fill = remember(line, cursorColumn) { line.uniformBackground(cursorColumn) }
     val annotated =
-        remember(line, cursor, colors, fill, shape, symbolStyle) {
-            line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK, symbolStyle)
+        remember(line, cursor, colors, fill, shape, symbolStyle, underline) {
+            line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK, symbolStyle, underline)
         }
     // A cursor move need not trigger text layout. Resolve its current bounds while drawing.
     val overlay = cursor?.takeIf { shape != TerminalCursor.BLOCK || it.start >= line.plainText.length }
@@ -1179,6 +1204,7 @@ private fun TerminalStyledLine.toAnnotatedString(
     fill: Color?,
     block: Boolean,
     symbolStyle: SpanStyle,
+    underline: IntRange?,
 ): AnnotatedString =
     buildAnnotatedString {
         segments.forEach { segment ->
@@ -1223,8 +1249,13 @@ private fun TerminalStyledLine.toAnnotatedString(
                 length,
             )
             segment.hyperlink?.let { destination ->
-                addLink(LinkAnnotation.Url(destination), start, length)
+                if (!destination.startsWith("file:", ignoreCase = true)) {
+                    addLink(LinkAnnotation.Url(destination), start, length)
+                }
             }
+        }
+        if (underline != null) {
+            addStyle(SpanStyle(textDecoration = TextDecoration.Underline), underline.first, underline.last + 1)
         }
         terminalSymbolRun.findAll(plainText).forEach { run ->
             addStyle(symbolStyle, run.range.first, run.range.last + 1)
@@ -1245,7 +1276,7 @@ private fun TerminalStyledLine.toAnnotatedString(
     }
 
 /** Convert grid columns to UTF-16 offsets, keeping a whole grapheme under the block cursor. */
-private fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
+internal fun TerminalStyledLine.cursorTextRange(targetColumn: Int): TextRange {
     var offset = 0
     for (segment in segments) {
         if (targetColumn < segment.cellStart + segment.cellWidth) {
@@ -1304,7 +1335,7 @@ private fun Clipboard.terminalPasteInput(mode: TerminalInputMode): String? =
         }
     }.getOrNull()
 
-private data class TerminalCellSize(
+internal data class TerminalCellSize(
     val width: Float,
     val height: Int,
 )
