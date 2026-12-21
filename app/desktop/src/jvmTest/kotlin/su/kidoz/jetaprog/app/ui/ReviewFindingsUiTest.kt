@@ -169,6 +169,7 @@ class ReviewFindingsUiTest {
                                 onUpdate = {},
                                 onPush = {},
                                 onCheckoutBranch = {},
+                                onCheckoutRemote = { _, _ -> },
                                 onCreateBranch = {},
                                 onDeleteBranch = {},
                                 onRenameBranch = { _, _ -> },

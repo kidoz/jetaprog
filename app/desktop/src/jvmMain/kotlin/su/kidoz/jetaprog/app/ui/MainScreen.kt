@@ -713,6 +713,8 @@ private fun MainScreenContent(
     val review = if (inVcs) vcs.model else session.gitViewModel
     val activeGit = review as? GitViewModel
     val gitState by key(review) { review.state.collectAsState() }
+    val selectorBranches =
+        remember(gitState.branches, gitState.remoteBranches) { gitState.branches + gitState.remoteBranches }
     val projectGit by session.gitViewModel.state.collectAsState()
     val debugger by session.debugger.current.collectAsState()
     val debugState = debugger?.state?.collectAsState()?.value ?: session.currentDebug()
@@ -1521,13 +1523,14 @@ private fun MainScreenContent(
                         }
                     },
                     branchName = gitState.branch.takeIf { activeGit != null },
-                    branches = gitState.branches,
+                    branches = selectorBranches,
                     ahead = gitState.ahead,
                     behind = gitState.behind,
                     isGitBusy = gitState.isBusy,
                     onUpdate = { activeGit?.pull() },
                     onPush = { activeGit?.push() },
                     onCheckoutBranch = { name -> activeGit?.checkoutBranch(name) },
+                    onCheckoutRemote = { remote, name -> activeGit?.checkoutTrackingBranch(remote, name) },
                     onCreateBranch = { name -> activeGit?.createBranch(name) },
                     onDeleteBranch = { name -> activeGit?.deleteBranch(name) },
                     onRenameBranch = { oldName, newName -> activeGit?.renameBranch(oldName, newName) },
@@ -2755,8 +2758,9 @@ private fun MainScreenContent(
                         gitState.branch?.let { branch ->
                             BranchSelector(
                                 branchName = branch,
-                                branches = gitState.branches,
+                                branches = selectorBranches,
                                 onCheckoutBranch = activeGit::checkoutBranch,
+                                onCheckoutRemote = activeGit::checkoutTrackingBranch,
                                 onCreateBranch = activeGit::createBranch,
                                 onDeleteBranch = activeGit::deleteBranch,
                                 onRenameBranch = activeGit::renameBranch,
@@ -3695,6 +3699,7 @@ internal fun MainToolbar(
     onUpdate: () -> Unit,
     onPush: () -> Unit,
     onCheckoutBranch: (String) -> Unit,
+    onCheckoutRemote: (su.kidoz.jetaprog.vcs.GitBranch, String) -> Unit,
     onCreateBranch: (String) -> Unit,
     onDeleteBranch: (String) -> Unit,
     onRenameBranch: (oldName: String, newName: String) -> Unit,
@@ -3781,6 +3786,7 @@ internal fun MainToolbar(
                                 branchName = branchName,
                                 branches = branches,
                                 onCheckoutBranch = onCheckoutBranch,
+                                onCheckoutRemote = onCheckoutRemote,
                                 onCreateBranch = onCreateBranch,
                                 onDeleteBranch = onDeleteBranch,
                                 onRenameBranch = onRenameBranch,

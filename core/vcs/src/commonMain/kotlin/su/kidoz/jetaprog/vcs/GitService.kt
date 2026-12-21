@@ -92,6 +92,12 @@ public interface GitService : VcsReview {
     /** Creates the branch [name] and checks it out; returns git's output. */
     public suspend fun createBranch(name: String): Result<String>
 
+    /** Creates and checks out a new local branch tracking [remote], without replacing an existing branch. */
+    public suspend fun checkoutTrackingBranch(
+        remote: GitBranch,
+        localName: String,
+    ): Result<String>
+
     /**
      * Reverts the working tree of [paths] to HEAD: tracked modifications are
      * checked out (also unstaging them) and untracked files are removed.
@@ -365,6 +371,17 @@ public class DefaultGitService(
     override suspend fun createBranch(name: String): Result<String> =
         run("checkout", "-b", name).mapCatching { result ->
             if (!result.isSuccess) error(result.stderr.ifBlank { result.stdout.ifBlank { "git checkout -b failed" } })
+            result.stderr.ifBlank { result.stdout }
+        }
+
+    override suspend fun checkoutTrackingBranch(
+        remote: GitBranch,
+        localName: String,
+    ): Result<String> =
+        gitCatching {
+            require(remote.isRemote && remote.kind == VcsRefKind.BRANCH) { "Select a remote branch to track." }
+            val result = run("checkout", "--track", "-b", localName, remote.fullRef, "--").getOrThrow()
+            if (!result.isSuccess) error(result.stderr.ifBlank { result.stdout.ifBlank { "Git checkout failed" } })
             result.stderr.ifBlank { result.stdout }
         }
 

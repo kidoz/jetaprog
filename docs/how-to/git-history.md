@@ -29,6 +29,21 @@ create a commit or configure a remote. For Git, select the files to stage
 under **Unversioned Files** and write your first commit message. For
 Mercurial, use `hg` to add and commit files, then refresh the view.
 
+## Switch Git branches
+
+Click the branch name in the toolbar or status bar. Expand **Local** or
+**Remote**, then expand folders to follow a branch name such as
+`feature/DEV-0000/consul`. The current branch has a check mark. Search
+matches the full name and opens matching folders. Clear the search to
+restore the previous tree.
+
+- Select a local branch to switch to it. Hover over a local branch to rename
+  it or delete it.
+- Select a remote branch under its remote name, such as **origin**. Confirm
+  the proposed local name or enter an unused name and choose **Check out**.
+  Git creates a local tracking branch using the last fetched commit.
+  This leaves the remote unchanged.
+
 ## Find a branch or commit
 
 With no file selected, the log fills the review area. When reviewing a diff,

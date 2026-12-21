@@ -776,6 +776,18 @@ public class GitViewModel(
         }
     }
 
+    internal fun checkoutTrackingBranch(
+        remote: GitBranch,
+        localName: String,
+    ) {
+        runOperation {
+            service
+                .checkoutTrackingBranch(remote, localName)
+                .onSuccess { refreshStatus() }
+                .onFailure(::fail)
+        }
+    }
+
     /** Deletes the local branch [name]; fails when it is not fully merged. */
     public fun deleteBranch(name: String) {
         runOperation {

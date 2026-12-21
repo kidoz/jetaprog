@@ -124,6 +124,34 @@ class GitWorkflowRegressionTest {
         }
 
     @Test
+    fun remoteCheckoutCreatesALocalTrackingBranchAndNeverReplacesAnExistingBranch() =
+        runBlocking {
+            val dir = repo()
+            git(dir, "remote", "add", "origin", dir.path)
+            git(dir, "update-ref", "refs/remotes/origin/feature/search", "HEAD")
+            git(dir, "commit", "--allow-empty", "-m", "Local work")
+            val vm = GitViewModel(JvmProcessExecutor(), dir.path)
+            try {
+                withTimeout(15_000) {
+                    val remote =
+                        vm.state
+                            .first { it.remoteBranches.isNotEmpty() }
+                            .remoteBranches
+                            .single()
+                    vm.checkoutTrackingBranch(remote, "main")
+                    vm.state.first { !it.isBusy && it.error != null }
+                    assertEquals("Local work", git(dir, "log", "-1", "--format=%s", "main").trim())
+                    vm.checkoutTrackingBranch(remote, "feature/search")
+                    val checkedOut = vm.state.first { !it.isBusy && it.branch == "feature/search" }
+                    assertEquals(remote.sha, checkedOut.branches.single { it.isCurrent }.sha)
+                    assertEquals(remote.name, git(dir, "rev-parse", "--abbrev-ref", "@{upstream}").trim())
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
     fun scopedHistoryAndConflictedMergeRefreshWithoutSwitchingBranches() =
         runBlocking {
             val dir = repo()

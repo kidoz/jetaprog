@@ -43,6 +43,7 @@ class GitUiEnhancementsTest {
                         branchName = "main",
                         branches = branches,
                         onCheckoutBranch = {},
+                        onCheckoutRemote = { _, _ -> },
                         onCreateBranch = {},
                         onDeleteBranch = {},
                         onRenameBranch = { _, _ -> },
@@ -52,7 +53,8 @@ class GitUiEnhancementsTest {
 
             onNodeWithContentDescription("Branch: main").assertIsDisplayed().performClick()
             onNodeWithText("Search branches…").assertIsDisplayed()
-            onNodeWithText("design/application-branding").assertIsDisplayed()
+            onNodeWithText("design").performClick()
+            onNodeWithText("application-branding").assertIsDisplayed()
             assertEquals(listOf("feature/git-ui"), filterBranches(branches, "git").map { it.name })
         }
 

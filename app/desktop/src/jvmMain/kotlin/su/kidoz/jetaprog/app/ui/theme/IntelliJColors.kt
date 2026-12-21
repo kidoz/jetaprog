@@ -629,7 +629,7 @@ public object Dimensions {
     public const val gitLogRefHorizontalPadding: Int = 6
     public const val gitLogRefVerticalPadding: Int = 1
     public const val gitLogAvatarSpacing: Int = 7
-    public const val gitBranchPopupWidth: Int = 280
+    public const val gitBranchPopupWidth: Int = 344
     public const val gitBranchPopupMaxHeight: Int = 320
     public const val gitBranchMenuItemVerticalPadding: Int = 6
     public const val gitBranchActionSize: Int = 20
