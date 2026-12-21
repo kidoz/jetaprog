@@ -58,7 +58,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 /** Narrowest a badge gets, so that a single digit sits in a round pill. */
 private val BADGE_MIN_WIDTH = 16.dp
 
-/** Keep the same button positions as the full-width panel opens and closes. */
+/** Vertical space reserved for each activity button. */
 private val ACTIVITY_SLOT = 40.dp
 
 /** Corner radius that rounds the badge into a pill. */

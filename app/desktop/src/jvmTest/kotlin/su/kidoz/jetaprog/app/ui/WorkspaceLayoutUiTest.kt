@@ -89,7 +89,7 @@ class WorkspaceLayoutUiTest {
                 waitUntil(timeoutMillis = 10000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
 
                 fun positions() =
-                    listOf("AI Agent", "Build", "Version Control").map {
+                    listOf("AI Agent", "Build", "Version Control", "Settings").map {
                         onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot
                     }
                 val initial = positions()
@@ -101,10 +101,11 @@ class WorkspaceLayoutUiTest {
                 onNode(hasSetTextAction()).assertIsDisplayed()
                 val terminal = onNodeWithText("Terminal").fetchSemanticsNode().boundsInRoot
                 val history = onNodeWithText("History").fetchSemanticsNode().boundsInRoot
-                assertEquals(onNodeWithTag("workspace").fetchSemanticsNode().boundsInRoot.left, terminal.left)
+                assertEquals(initial, positions())
                 assertEquals(terminal.right, history.left)
-                val settings = onNodeWithContentDescription("Settings").assertIsDisplayed().fetchSemanticsNode()
-                assertTrue(settings.boundsInRoot.bottom <= terminal.top)
+                val settings =
+                    onNodeWithContentDescription("Settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue(settings.right <= terminal.left && settings.top > terminal.bottom)
                 val changes = onNodeWithText("No repository found").fetchSemanticsNode().boundsInRoot
                 assertTrue(terminal.left <= changes.left && changes.bottom < terminal.top)
                 onNodeWithText("Problems").performClick()

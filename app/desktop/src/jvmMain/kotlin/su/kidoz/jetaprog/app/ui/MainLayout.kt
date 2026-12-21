@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -57,7 +58,7 @@ internal fun PanelLayout.restoredSidebar(): ActivityBarItem? {
 internal fun PanelLayout.withSidebar(item: ActivityBarItem?): PanelLayout =
     copy(sidebarItem = item?.name, projectPanelVisible = item == ActivityBarItem.PROJECT)
 
-/** The bottom tools span the window, including the space below the activity bar. */
+/** The activity bar spans the workspace beside both the editor and bottom tools. */
 @Composable
 internal fun ColumnScope.WorkspaceBody(
     panelOnly: Boolean,
@@ -65,13 +66,13 @@ internal fun ColumnScope.WorkspaceBody(
     main: @Composable RowScope.() -> Unit,
     output: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.weight(1f).fillMaxWidth()) {
-        if (!panelOnly) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                rail()
-                main()
+    Row(Modifier.weight(1f).fillMaxWidth()) {
+        if (!panelOnly) rail()
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            if (!panelOnly) {
+                Row(Modifier.weight(1f).fillMaxWidth(), content = main)
             }
+            output()
         }
-        output()
     }
 }
