@@ -1901,6 +1901,16 @@ private fun MainScreenContent(
                                 }
 
                                 ActivityBarItem.SOLUTION -> {
+                                    val dotNetToolSettings = editorSettings.languages.dotNet
+                                    val roslynReady =
+                                        remember(dotNetToolSettings) {
+                                            val resolved =
+                                                su.kidoz.jetaprog.app.build.DotNetTools().resolve(
+                                                    dotNetToolSettings,
+                                                )
+                                            val roslynFile = java.io.File(resolved.roslyn)
+                                            roslynFile.isAbsolute && roslynFile.isFile && roslynFile.canExecute()
+                                        }
                                     SolutionExplorer(
                                         root = currentProjectPath,
                                         workspace = dotNetWorkspace,
@@ -1916,6 +1926,21 @@ private fun MainScreenContent(
                                             )
                                         },
                                         modifier = panelModifier,
+                                        toolWarning =
+                                            if (!roslynReady) {
+                                                "Roslyn language server not found. C# completion, navigation and hints require Roslyn."
+                                            } else {
+                                                null
+                                            },
+                                        onToolWarningAction = {
+                                            app.settingsViewModel.dispatch(SettingsIntent.Show)
+                                            app.settingsViewModel.dispatch(
+                                                SettingsIntent.SelectSubItem(
+                                                    ".NET",
+                                                    su.kidoz.jetaprog.settings.SettingsCategory.LANGUAGES,
+                                                ),
+                                            )
+                                        },
                                     )
                                 }
 
@@ -2552,8 +2577,19 @@ private fun MainScreenContent(
                                                         ) { TextDocumentAdapter(editorState) },
                                                     text = editorState.content,
                                                     enabled =
-                                                        editorState.languageId.value != "python" ||
-                                                            pythonAnalysisState.inlayHintsEnabled,
+                                                        when (editorState.languageId.value) {
+                                                            "python" -> {
+                                                                pythonAnalysisState.inlayHintsEnabled
+                                                            }
+
+                                                            "csharp", "razor", "vb" -> {
+                                                                editorSettings.languages.dotNet.inlayHintsEnabled
+                                                            }
+
+                                                            else -> {
+                                                                true
+                                                            }
+                                                        },
                                                 ),
                                             runTargets =
                                                 if (pythonPath != null && !activeTab.isDirty &&
@@ -2647,6 +2683,7 @@ private fun MainScreenContent(
                                 BottomTab.LIBRARY -> selectedBottomTab = BottomTab.LIBRARY
                                 BottomTab.DATABASE -> openDatabaseTab()
                                 BottomTab.PYTHON -> selectedBottomTab = BottomTab.PYTHON
+                                BottomTab.DOTNET -> selectedBottomTab = BottomTab.DOTNET
                             }
                         },
                         onClose = dismissBottomPanel,
@@ -2813,6 +2850,15 @@ private fun MainScreenContent(
                                     onDispose { workbench.close() }
                                 }
                                 PythonWorkbenchPanel(workbench, Modifier.fillMaxSize())
+                            }
+
+                            BottomTab.DOTNET -> {
+                                val workbench = remember(session) { session.createDotNetWorkbench() }
+                                DisposableEffect(workbench) {
+                                    onDispose { workbench.close() }
+                                }
+                                su.kidoz.jetaprog.app.dotnet
+                                    .DotNetWorkbenchPanel(workbench, Modifier.fillMaxSize())
                             }
 
                             BottomTab.TESTS -> {
@@ -3664,6 +3710,7 @@ private fun IntelliJMenuBar(
                     MenuEntry("Build", onClick = onOpenBuildTab),
                     MenuEntry("Tests", onClick = onOpenTestsTab),
                     MenuEntry("Python") { onSelectBottomTab(BottomTab.PYTHON) },
+                    MenuEntry(".NET") { onSelectBottomTab(BottomTab.DOTNET) },
                     MenuEntry("Debugger", onClick = onOpenDebuggerTab),
                     MenuEntry("Problems", null) { onSelectBottomTab(BottomTab.PROBLEMS) },
                     MenuEntry("Scratches & Notes") { onSelectBottomTab(BottomTab.LIBRARY) },

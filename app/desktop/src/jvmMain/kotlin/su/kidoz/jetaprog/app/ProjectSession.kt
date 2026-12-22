@@ -160,6 +160,7 @@ import su.kidoz.jetaprog.common.completion.CompletionStatistics
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -179,6 +180,8 @@ import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
+import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
 import su.kidoz.jetaprog.editor.navigation.index.IndexedNavigationService
@@ -198,6 +201,7 @@ import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import su.kidoz.jetaprog.lint.JvmLintConfigurationStorage
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
+import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
 import su.kidoz.jetaprog.lsp.server.DefaultServerRegistry
 import su.kidoz.jetaprog.lsp.server.EmbeddedServerConfig
 import su.kidoz.jetaprog.lsp.server.EmbeddedServerRegistry
@@ -207,6 +211,8 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import su.kidoz.jetaprog.platform.filesystem.watchProject
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
+import su.kidoz.jetaprog.plugins.api.services.CodeActionKind
 import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
@@ -248,6 +254,7 @@ import su.kidoz.jetaprog.plugins.runtime.services.WorkspaceServiceImpl
 import su.kidoz.jetaprog.plugins.rust.RustPlugin
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.plugins.support.LanguageServerManager
+import su.kidoz.jetaprog.plugins.support.toLspTextEdit
 import su.kidoz.jetaprog.plugins.vala.ValaPlugin
 import su.kidoz.jetaprog.project.service.JvmFileOperations
 import su.kidoz.jetaprog.project.service.ProjectDirectoryService
@@ -574,6 +581,7 @@ public class ProjectSession(
                             languageRegistryProvider = { languageRegistry },
                             history = navigationHistory,
                             liveContent = ::openDocumentContent,
+                            csharpDecompileFallback = { filePath, position -> decompileCSharpAt(filePath, position) },
                         ),
                     symbols = kotlinSymbols,
                     fileSystem = fileSystem,
@@ -1582,9 +1590,18 @@ public class ProjectSession(
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
         languageRegistry.registerCompletionProvider(
             languageId = "msbuild",
-            provider = MsBuildCompletion { dotNet.state.value },
+            provider =
+                MsBuildCompletion(
+                    versionLookup = { packageId -> nuGetVersionCatalog.versions(packageId, prerelease = true) },
+                    model = { dotNet.state.value },
+                ),
             triggerCharacters = setOf('<', '>', '(', '"', ';'),
         )
+        editorViewModel.csharpFormatOnSave =
+            settingsService
+                .getCurrentSettings()
+                .languages.dotNet.formatOnSave
+        registerDotNetSessionCommands()
 
         // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
         val sqlCompletionProvider = SqlDatabaseCompletionProvider(databaseViewModel::ensureProfiles)
@@ -1658,6 +1675,7 @@ public class ProjectSession(
         }
         sessionScope.launch {
             settingsService.languages.map { it.dotNet }.distinctUntilChanged().drop(1).collect {
+                editorViewModel.csharpFormatOnSave = it.formatOnSave
                 if (dotNet.state.value.entry != null) dotNet.dispatch(DotNetIntent.Refresh)
             }
         }
@@ -2256,11 +2274,210 @@ public class ProjectSession(
         kotlinSemanticAnalyzer.dispose()
         pythonConsoleCommandDisposable?.dispose()
         pythonConsoleCommandDisposable = null
+        dotNetCommandDisposables.forEach { it.dispose() }
+        dotNetCommandDisposables.clear()
+        dotNetWatchRunner.closeActive()
+    }
+
+    private val dotNetCommandDisposables = mutableListOf<Disposable>()
+    private var dotNetCommandsRegistered = false
+    private val nuGetVersionCatalog by lazy {
+        su.kidoz.jetaprog.build.dotnet
+            .NuGetVersionCatalog()
+    }
+    private val ilSpyDecompiler by lazy {
+        su.kidoz.jetaprog.build.dotnet.IlSpyDecompiler(
+            su.kidoz.jetaprog.platform.process
+                .JvmProcessExecutor(),
+            dotNetTools(),
+        )
+    }
+    internal val dotNetWatchRunner by lazy {
+        su.kidoz.jetaprog.app.dotnet
+            .DotNetWorkbenchTools(dotNetTools, processExecutor, sessionScope)
+    }
+
+    /** Create the MVI model for the .NET bottom workbench. */
+    internal fun createDotNetWorkbench(): su.kidoz.jetaprog.app.dotnet.DotNetWorkbenchModel =
+        su.kidoz.jetaprog.app.dotnet.DotNetWorkbenchModel(
+            root = projectPath,
+            workspaceProvider = { dotNet.state.value },
+            clients = dotNetWatchRunner,
+            openFileAt = { path, line ->
+                editorViewModel.dispatch(
+                    su.kidoz.jetaprog.editor.state.EditorIntent.NavigateTo(
+                        path = path,
+                        position = TextPosition(line.coerceAtLeast(0), 0),
+                    ),
+                )
+            },
+        )
+
+    private fun registerDotNetSessionCommands() {
+        if (dotNetCommandsRegistered) return
+        dotNetCommandsRegistered = true
+        dotNetCommandDisposables +=
+            commandService.registerCommand("dotnet.organizeUsings") {
+                organizeCSharpUsings()
+            }
+        dotNetCommandDisposables +=
+            commandService.registerCommand("dotnet.decompileType") { args ->
+                val typeName = args.filterIsInstance<String>().firstOrNull()
+                decompileCSharpCommand(typeName)
+            }
+    }
+
+    private suspend fun organizeCSharpUsings(): String {
+        val active = editorViewModel.state.value
+        if (active.languageId.value != "csharp" || active.activeDocumentUri == null) {
+            return "Open a C# file to organize usings"
+        }
+        val document =
+            su.kidoz.jetaprog.app.adapter
+                .TextDocumentAdapter(active)
+        val lines = active.content.lines()
+        val endLine = (lines.size - 1).coerceAtLeast(0)
+        val fullRange = TextRange(TextPosition(0, 0), TextPosition(endLine, lines.lastOrNull()?.length ?: 0))
+        val titles = setOf("Sort Usings", "Remove unnecessary usings")
+        var actions =
+            languageRegistry
+                .provideLspCodeActions(
+                    document,
+                    fullRange,
+                    CodeActionContext(diagnostics = emptyList(), only = listOf(CodeActionKind.SourceOrganizeImports)),
+                ).filter { it.title in titles }
+        if (actions.isEmpty()) {
+            actions =
+                languageRegistry
+                    .provideLspCodeActions(
+                        document,
+                        fullRange,
+                        CodeActionContext(diagnostics = emptyList()),
+                    ).filter { it.title in titles }
+        }
+        var applied = 0
+        for (action in actions) {
+            val edit = action.edit ?: action.resolveEdit?.invoke() ?: continue
+            val lspEdit =
+                LspWorkspaceEdit(
+                    changes = edit.changes.mapValues { (_, value) -> value.map { it.toLspTextEdit() } },
+                )
+            if (languageRegistry.applyWorkspaceEdit(action.title, lspEdit)) applied++
+        }
+        return if (applied > 0) {
+            "Applied $applied Roslyn using action(s)"
+        } else {
+            "No Roslyn using actions available. Sync .NET and wait for Roslyn to start."
+        }
+    }
+
+    private suspend fun decompileCSharpCommand(typeName: String?): String {
+        val active = editorViewModel.state.value
+        val source = active.content
+        val word = typeName ?: wordAt(source, active.cursor.position)
+        if (word.isBlank()) return "Place the caret on a type name or pass a type name argument"
+        val filePath = active.activeDocumentUri?.value?.let { value -> runCatching { value.filePath() }.getOrNull() }
+        val target = findAndCacheDecompiledType(word, filePath)
+        return target?.let { "Decompiled $word to ${it.absolutePath}" }
+            ?: "Could not locate type $word in referenced assemblies"
+    }
+
+    private suspend fun decompileCSharpAt(
+        filePath: String,
+        position: TextPosition,
+    ): NavigationTarget? {
+        val text =
+            openDocumentContent(filePath)
+                ?: withContext(kotlinx.coroutines.Dispatchers.IO) { fileSystem.readText(filePath).getOrNull() }
+                ?: return null
+        val word = wordAt(text, position)
+        if (word.isBlank() || !word.first().isUpperCase()) return null
+        val decompiled = findAndCacheDecompiledType(word, filePath) ?: return null
+        val lineOffset = decompiled.readText().indexOfFirst { it == '\n' }
+        val startLine = if (lineOffset >= 0) 1 else 0
+        return NavigationTarget(
+            name = word,
+            qualifiedName = word,
+            kind = NavigationSymbolKind.CLASS,
+            filePath = decompiled.absolutePath,
+            position = TextPosition(startLine, 0),
+            detail = "Decompiled from referenced assembly (ilspycmd)",
+            languageId = "csharp",
+        )
+    }
+
+    private suspend fun findAndCacheDecompiledType(
+        typeName: String,
+        contextFile: String?,
+    ): java.io.File? =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(DECOMPILE_TIMEOUT_MS) {
+                val candidates = candidateAssembliesForDecompile(contextFile)
+                val found =
+                    ilSpyDecompiler.findType(typeName, candidates, maxAssemblies = 60) ?: return@withTimeoutOrNull null
+                ilSpyDecompiler.decompileToCacheFile(found.second, found.first).getOrNull()
+            }
+        }
+
+    private fun candidateAssembliesForDecompile(contextFile: String?): List<String> {
+        val result = LinkedHashSet<String>()
+        val workspace = dotNet.state.value
+        val activeTarget = contextFile?.let { workspace.compilation(it) } ?: workspace.startup
+        val targetsToUse = listOfNotNull(activeTarget) + workspace.targets.filter { it != activeTarget }
+        for (target in targetsToUse) {
+            val outputDir = target.output?.let { java.io.File(it).parentFile }
+            val binDlls =
+                outputDir?.listFiles { f -> f.isFile && f.extension.equals("dll", ignoreCase = true) }.orEmpty()
+            for (dll in binDlls) result += dll.absolutePath
+            for (pkg in target.packages) {
+                val version = pkg.version ?: pkg.restoredVersion ?: continue
+                val nugetCache = java.io.File(System.getProperty("user.home"), ".nuget/packages")
+                val pkgDir = java.io.File(nugetCache, pkg.id.lowercase())
+                val versionDir = java.io.File(pkgDir, version)
+                val libDir =
+                    java.io.File(versionDir, "lib").takeIf { it.isDirectory } ?: java.io.File(versionDir, "ref")
+                val tfmDir = libDir.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name } ?: continue
+                val dlls = tfmDir.listFiles { f -> f.isFile && f.extension.equals("dll", ignoreCase = true) }.orEmpty()
+                for (dll in dlls) result += dll.absolutePath
+            }
+        }
+        val cliFile = runCatching { java.io.File(dotNetTools().cli).canonicalFile }.getOrNull()
+        val dotnetRoot = cliFile?.parentFile
+        val sharedDir = dotnetRoot?.let { java.io.File(java.io.File(it, "shared"), "Microsoft.NETCore.App") }
+        val runtimeDir = sharedDir?.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+        val preferred =
+            listOf(
+                "System.Private.CoreLib.dll",
+                "System.Runtime.dll",
+                "System.Collections.dll",
+                "System.Linq.dll",
+                "System.Net.Http.dll",
+                "System.Threading.Tasks.dll",
+            )
+        val coreDlls = preferred.mapNotNull { name -> runtimeDir?.listFiles { f -> f.name == name }?.firstOrNull() }
+        val otherDlls = runtimeDir?.listFiles { f -> f.extension.equals("dll", ignoreCase = true) }.orEmpty().toList()
+        (coreDlls + otherDlls).forEach { result += it.absolutePath }
+        return result.toList()
+    }
+
+    private fun wordAt(
+        text: String,
+        position: TextPosition,
+    ): String {
+        val lines = text.lines()
+        val lineText = lines.getOrNull(position.line) ?: return ""
+        val col = position.column.coerceIn(0, lineText.length)
+        var start = col
+        while (start > 0 && (lineText[start - 1].isLetterOrDigit() || lineText[start - 1] == '_')) start--
+        var end = col
+        while (end < lineText.length && (lineText[end].isLetterOrDigit() || lineText[end] == '_')) end++
+        return lineText.substring(start, end)
     }
 
     private companion object {
         /** Debounce for repository file events before refreshing Git state. */
         const val PROJECT_WATCH_REFRESH_DEBOUNCE_MS = 400L
+        const val DECOMPILE_TIMEOUT_MS = 25_000L
 
         /** How many project files the agent `@` menu asks navigation to return. */
         const val MENTION_FILE_LIMIT = 8

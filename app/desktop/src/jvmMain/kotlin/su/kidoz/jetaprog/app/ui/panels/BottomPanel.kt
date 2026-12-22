@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
@@ -70,6 +71,7 @@ public enum class BottomTab {
     BUILD,
     TESTS,
     PYTHON,
+    DOTNET,
     PROBLEMS,
     DEBUGGER,
     VCS,
@@ -238,6 +240,13 @@ public fun BottomPanel(
                         label = "Python",
                         selected = selectedTab == BottomTab.PYTHON,
                         onClick = { onSelectTab(BottomTab.PYTHON) },
+                    )
+                    BottomTabItem(
+                        scroll = tabScroll,
+                        icon = Icons.Filled.Layers,
+                        label = ".NET",
+                        selected = selectedTab == BottomTab.DOTNET,
+                        onClick = { onSelectTab(BottomTab.DOTNET) },
                     )
                     BottomTabItem(
                         scroll = tabScroll,

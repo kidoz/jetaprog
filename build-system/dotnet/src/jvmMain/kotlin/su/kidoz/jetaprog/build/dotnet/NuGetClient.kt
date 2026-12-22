@@ -38,6 +38,47 @@ public class NuGetClient(
             parseNuGetResults(execute(entry, args))
         }
 
+    /** List outdated top-level and optional transitive packages from configured feeds. */
+    public suspend fun outdated(
+        entry: String,
+        project: String? = null,
+        includeTransitive: Boolean = true,
+    ): List<NuGetAuditPackage> {
+        val target = project ?: entry
+        val args =
+            buildList {
+                addAll(listOf("list", target, "package", "--outdated", "--format", "json"))
+                if (includeTransitive) add("--include-transitive")
+            }
+        val output = withContext(Dispatchers.IO) { execute(target, args) }
+        return parseNuGetAuditPackages(output)
+    }
+
+    /** List vulnerable top-level and transitive packages reported by configured NuGet sources. */
+    public suspend fun vulnerable(
+        entry: String,
+        project: String? = null,
+    ): List<NuGetAuditPackage> {
+        val target = project ?: entry
+        val args = listOf("list", target, "package", "--vulnerable", "--include-transitive", "--format", "json")
+        val output = withContext(Dispatchers.IO) { execute(target, args) }
+        return parseNuGetAuditPackages(output)
+    }
+
+    /** Install or update a package reference to an exact version via the SDK package command. */
+    public suspend fun setPackageVersion(
+        project: String,
+        packageId: String,
+        version: String,
+    ): String {
+        require(Regex("""^[A-Za-z0-9][A-Za-z0-9._-]*$""").matches(packageId)) { "Invalid package ID" }
+        require(version.isNotBlank() && !version.startsWith('-')) { "Invalid package version" }
+        withContext(Dispatchers.IO) {
+            execute(project, listOf("package", "add", packageId, "--project", project, "--version", version))
+        }
+        return "Updated $packageId to $version"
+    }
+
     /** Apply an explicitly reviewed change. Restore after removal to refresh the project's assets file. */
     public suspend fun apply(change: NuGetChange): Unit =
         withContext(Dispatchers.IO) {

@@ -112,6 +112,8 @@ internal fun SolutionExplorer(
     open: (String) -> Unit,
     modifier: Modifier = Modifier,
     managePackages: ((String?, String?) -> Unit)? = null,
+    toolWarning: String? = null,
+    onToolWarningAction: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val entry = workspace.entry
@@ -165,6 +167,24 @@ internal fun SolutionExplorer(
             }
         }
         SolutionStatus(workspace)
+        if (toolWarning != null) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                Text(
+                    toolWarning,
+                    color = colors.warning,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (onToolWarningAction != null) {
+                    su.kidoz.jetaprog.app.ui.components.IntelliJButton(
+                        text = "Configure .NET tools",
+                        onClick = onToolWarningAction,
+                    )
+                }
+            }
+        }
         if (entry == null) return@Column
         key(entry) {
             val roots by produceState<List<SolutionNode>?>(
