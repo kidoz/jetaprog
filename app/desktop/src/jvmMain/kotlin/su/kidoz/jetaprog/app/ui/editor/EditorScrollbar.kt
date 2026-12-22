@@ -294,7 +294,10 @@ internal fun EditorScrollbar(
                             if (change.position == down.position && !moved) continue
                             moved = true
                             change.consume()
-                            scroll.dispatchRawDelta(thumb.offset(change.position.y - grab) - scroll.value)
+                            // Layout can resend the same pointer position. Round the absolute target
+                            // so fractional deltas cannot keep moving the viewport between two pixels.
+                            val targetOffset = thumb.offset(change.position.y - grab).roundToInt()
+                            scroll.dispatchRawDelta((targetOffset - scroll.value).toFloat())
                         }
                     } finally {
                         dragging = false
