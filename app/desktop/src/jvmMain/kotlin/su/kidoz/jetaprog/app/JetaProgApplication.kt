@@ -514,6 +514,7 @@ public class JetaProgApplication(
             ideMcpEndpoint = {
                 server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
             },
+            isCurrent = { _session.value === it && pendingProjectTransition.value == null },
             approveDotNet = {
                 gradleApprovals.confirm(
                     title = "Trust this .NET workspace?",

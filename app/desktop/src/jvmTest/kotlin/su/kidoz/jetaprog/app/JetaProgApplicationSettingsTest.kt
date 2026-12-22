@@ -8,17 +8,26 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
+import su.kidoz.jetaprog.configuration.ConfigurationId
+import su.kidoz.jetaprog.configuration.ConfigurationIntent
+import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.ConfigurationType
+import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
 import su.kidoz.jetaprog.settings.model.Theme
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
 import su.kidoz.jetaprog.settings.window.WindowStateStore
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -109,6 +118,47 @@ class JetaProgApplicationSettingsTest {
                 assertTrue(server.prompts.list().isEmpty())
             } finally {
                 app.shutdown()
+            }
+        }
+
+    @Test
+    fun editorLaunchReadsTheNewArgumentFileWithAllBackgroundTriggersOff() =
+        runBlocking {
+            val root = Files.createTempDirectory("autosave-launch").toRealPath().toFile()
+            val arguments = root.resolve("launch.args").apply { writeText("--invalid-option") }
+            val storage = InMemorySettingsStorage()
+            storage.documents[USER] =
+                AllSettings(editor = EditorSettings(autoSaveAfterEdit = false, saveOnFocusLoss = false))
+            val app = JetaProgApplication(settingsStorage = storage, mcpPort = 0)
+            try {
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val editor = session.editorViewModel
+                editor.perform(EditorIntent.OpenFile(arguments.path))
+                editor.perform(EditorIntent.UpdateContent("--version"))
+                assertEquals("--invalid-option", arguments.readText())
+                val bin = File(System.getProperty("java.home"), "bin")
+                val java = bin.resolve("java.exe").takeIf { it.isFile } ?: bin.resolve("java")
+                val config =
+                    RunConfiguration(
+                        id = ConfigurationId("save-first"),
+                        name = "Check JVM version",
+                        type = ConfigurationType.APPLICATION,
+                        settings =
+                            ConfigurationSettings.Application(
+                                java.path,
+                                programArguments = listOf("@launch.args"),
+                            ),
+                    )
+                val run = session.configurationViewModel
+                run.perform(ConfigurationIntent.EditorTarget(config))
+                val result = withTimeout(15_000) { run.state.first { it.lastExecutionExitCode != null } }
+                assertEquals(0, result.lastExecutionExitCode, result.executionOutput.toString())
+                assertEquals("--version\n", arguments.readText())
+                assertFalse(editor.state.value.hasUnsavedChanges)
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
             }
         }
 

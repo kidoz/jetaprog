@@ -73,6 +73,7 @@ import su.kidoz.jetaprog.app.library.LibraryIntent
 import su.kidoz.jetaprog.app.library.LibraryStore
 import su.kidoz.jetaprog.app.library.LibraryViewModel
 import su.kidoz.jetaprog.app.maven.ProjectMaven
+import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
 import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.app.navigation.DiskFileContentProvider
@@ -301,11 +302,22 @@ public class ProjectSession(
     /** Application-wide keymap honoring user shortcut overrides. */
     private val keymapManager: KeymapManager,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
+    private val isCurrent: (ProjectSession) -> Boolean = { true },
     approveDotNet: suspend () -> Boolean = { false },
     approveGradle: suspend () -> Boolean = { false },
     approveMaven: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val launchConfirmation = McpApprovalRequests()
+
+    private suspend fun saveBeforeLaunch(): Boolean =
+        editorViewModel.saveBeforeLaunch {
+            launchConfirmation.confirm(
+                title = "Save modified files?",
+                message = "Auto-Save is off. Save all modified project files before continuing?",
+            )
+        }
+
     private val libraryDelegate =
         lazy {
             val userData = projectUserData(projectPath)
@@ -330,7 +342,7 @@ public class ProjectSession(
     }
 
     internal val gradle =
-        ProjectGradle(sessionScope, projectPath, fileSystem, approveGradle) {
+        ProjectGradle(sessionScope, projectPath, fileSystem, approveGradle, ::saveBeforeLaunch) {
             JvmGradleExecutionService(processExecutor)
         }
     internal val maven =
@@ -340,6 +352,7 @@ public class ProjectSession(
             processExecutor,
             approveMaven,
             ::refreshMaven,
+            saveBeforeBuild = ::saveBeforeLaunch,
             edited = { editorViewModel.dispatch(EditorIntent.ReloadFile(it)) },
             dirty = { file ->
                 editorViewModel.state.value.tabs.any {
@@ -940,6 +953,7 @@ public class ProjectSession(
                 QuickFixProvider { path, content, position ->
                     kotlinQuickFixesFor(path)?.quickFixes(path, content, position).orEmpty()
                 },
+            sessionActive = { isCurrent(this) },
             javaLevel = { path -> buildModelService.languageLevel(path, "java") },
             autoImportProvider =
                 AutoImportProvider { path, content, name ->
@@ -1048,6 +1062,7 @@ public class ProjectSession(
             sessionScope,
             approveDotNet,
             dotNetTools,
+            saveBeforeTests = ::saveBeforeLaunch,
             testDebugger =
                 DotNetTestDebugger { pid, stop ->
                     debugger.withFeature { it.attachTestHost(pid, stop) }
@@ -1477,6 +1492,7 @@ public class ProjectSession(
             gradleExecutionService = gradle,
             configurationDiscovery = configurationDiscovery,
             dotNet = { dotNet.state.value },
+            saveBeforeLaunch = ::saveBeforeLaunch,
             dotNetBuildFinished = dotNet::buildFinished,
             discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
             prepareTarget = { config, debug ->

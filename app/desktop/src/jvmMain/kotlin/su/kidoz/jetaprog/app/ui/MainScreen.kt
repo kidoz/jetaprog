@@ -624,7 +624,8 @@ private fun MainScreenContent(
         .value
         ?.let { NuGetDialog(it, session.dotNet, session.projectPath) }
     val buildApproval by app.gradleApprovals.requests.collectAsState()
-    if (buildApproval == null) {
+    val saveRequest by session.launchConfirmation.requests.collectAsState()
+    if (buildApproval == null && saveRequest == null) {
         MavenDialog(session.maven, session.configurationViewModel::dispatch) { file, line ->
             session.editorViewModel.dispatch(
                 EditorIntent.NavigateTo(path = file.path, position = TextPosition(line, 0)),
@@ -2651,6 +2652,7 @@ private fun MainScreenContent(
                             BottomTab.TERMINAL -> {
                                 WorkspaceTerminalPanel(
                                     model = session.terminalViewModel,
+                                    onShellFocus = { session.editorViewModel.requestAutoSave() },
                                     focusRequest = terminalFocusRequest,
                                     projectPath = currentProjectPath,
                                     onOpenFile = { path, position ->
@@ -3171,6 +3173,15 @@ private fun MainScreenContent(
         // last children so they sit above everything except modals.
         PluginDialogHost(requestQueue = app.pluginDialogRequests)
         McpApprovalHost(requests = app.mcpApprovals)
+        saveRequest?.let { request ->
+            ConfirmationDialog(
+                title = request.title,
+                message = request.message,
+                confirmLabel = "Save and Continue",
+                onConfirm = request::allow,
+                onDismiss = request::deny,
+            )
+        }
         McpApprovalHost(requests = app.gradleApprovals)
         val setup by session.repositorySetup.state.collectAsState()
         RepositorySetupDialog(setup, session.repositorySetup::dispatch) { directory ->
