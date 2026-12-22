@@ -1781,6 +1781,45 @@ private fun DotNetDebugSettingsEditor(
     )
 
     IntelliJTextField(
+        value = settings.launchProfile ?: "",
+        onValueChange = { onSettingsChange(settings.copy(launchProfile = it.trim().ifBlank { null })) },
+        label = "Launch profile:",
+        placeholder = "Profile from Properties/launchSettings.json (env, URLs, args)",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    IntelliJTextField(
+        value = settings.attachProcessId?.toString() ?: "",
+        onValueChange = { text -> onSettingsChange(settings.copy(attachProcessId = text.trim().toIntOrNull())) },
+        label = "Attach to PID:",
+        placeholder = "Optional process ID of an already running .NET process",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    IntelliJTextField(
+        value = settings.console,
+        onValueChange = { onSettingsChange(settings.copy(console = it)) },
+        label = "Console:",
+        placeholder = "internalConsole, integratedTerminal or externalTerminal",
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = settings.buildBeforeDebug,
+            onCheckedChange = { onSettingsChange(settings.copy(buildBeforeDebug = it)) },
+            colors =
+                CheckboxDefaults.colors(
+                    checkedColor = LocalIntelliJColors.current.accent,
+                ),
+        )
+        Text(
+            "Build missing output before debugging",
+            color = LocalIntelliJColors.current.textPrimary,
+        )
+    }
+
+    IntelliJTextField(
         value = settings.adapterCommand,
         onValueChange = { onSettingsChange(settings.copy(adapterCommand = it.ifBlank { "netcoredbg" })) },
         label = "Adapter command:",

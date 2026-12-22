@@ -244,6 +244,7 @@ public class DebugService(
                 val client = DapClient(inputStream, outputStream, scope)
                 client.start()
 
+                val attachPid = (configuration.settings as? ConfigurationSettings.DotNetDebug)?.attachProcessId
                 val session =
                     DebugSession(
                         id = DebugSession.generateId(),
@@ -254,6 +255,7 @@ public class DebugService(
                         initialBreakpoints = breakpoints.lines,
                         initialExceptions = breakpoints.exceptions,
                         stopHost = host?.stop,
+                        attachOnly = host != null || attachPid != null,
                     )
                 pending = session
 
@@ -270,11 +272,11 @@ public class DebugService(
                 client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
 
                 // Some adapters emit initialized early, others await configurationDone before responding.
-                if (host == null) {
+                if (host == null && attachPid == null) {
                     val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
                     client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
                 } else {
-                    val args = AttachRequestArguments(processId = host.pid)
+                    val args = AttachRequestArguments(processId = host?.pid ?: attachPid)
                     client.attach(args, onSent = session::startEventListener).getOrThrow()
                 }
                 session.setRunning()
@@ -673,7 +675,7 @@ public class DebugService(
                 env = settings.environment,
                 stopOnEntry = settings.stopAtEntry,
                 stopAtEntry = settings.stopAtEntry,
-                console = "internalConsole",
+                console = settings.console.ifBlank { "internalConsole" },
             ),
         )
     }

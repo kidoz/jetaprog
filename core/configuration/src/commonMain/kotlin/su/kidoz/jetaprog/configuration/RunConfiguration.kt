@@ -638,6 +638,14 @@ public sealed interface ConfigurationSettings {
         val adapterArguments: List<String> = listOf("--interpreter=vscode"),
         /** Stop at the program entry point. */
         val stopAtEntry: Boolean = false,
+        /** Launch profile from `Properties/launchSettings.json` applied to debug environment and arguments. */
+        val launchProfile: String? = null,
+        /** Build the project before debugging when the output assembly is missing (temporary configs always build). */
+        val buildBeforeDebug: Boolean = true,
+        /** Attach to an already running .NET process by OS PID instead of launching a program. */
+        val attachProcessId: Int? = null,
+        /** Debug console mode: `internalConsole`, `integratedTerminal` or `externalTerminal`. */
+        val console: String = "internalConsole",
     ) : ConfigurationSettings
 
     /**

@@ -263,24 +263,70 @@ internal class DotNetSession(
             }
 
             is ConfigurationSettings.DotNetDebug -> {
-                settings.programPath?.takeIf { it.isNotBlank() }?.let { path ->
+                val attachPid = settings.attachProcessId
+                if (attachPid != null) {
+                    check(attachPid > 0) { "Attach process ID must be positive" }
+                    return config
+                }
+                val launchProfile =
+                    settings.launchProfile?.takeIf { it.isNotBlank() }?.let { profileName ->
+                        val targetProject =
+                            settings.projectPath?.let {
+                                File(root, it).takeIf { p -> p.isAbsolute }
+                                    ?: File(root, it).normalize()
+                            }
+                        readLaunchProfile(targetProject, profileName)
+                            ?: error("Launch profile '$profileName' not found in launchSettings.json")
+                    }
+                val profileEnv =
+                    su.kidoz.jetaprog.build.dotnet.DotNetLaunchSettings
+                        .environmentFor(launchProfile)
+                val mergedEnv = profileEnv + settings.environment
+                val mergedArgs =
+                    su.kidoz.jetaprog.build.dotnet.DotNetLaunchSettings.argumentsFor(
+                        launchProfile,
+                        settings.programArguments,
+                    )
+                val enriched = settings.copy(environment = mergedEnv, programArguments = mergedArgs)
+                enriched.programPath?.takeIf { it.isNotBlank() }?.let { path ->
                     val program = File(settings.workingDirectory ?: root).resolve(path)
                     check(withContext(Dispatchers.IO) { program.isFile }) { "Missing debug program $program" }
-                    return config.copy(settings = settings.copy(programPath = program.absolutePath))
+                    return config.copy(settings = enriched.copy(programPath = program.absolutePath))
                 }
                 val target = resolve(settings.projectPath, settings.targetFramework, settings.configuration.value)
                 val program = requireNotNull(target.output) { "MSBuild did not supply TargetPath" }
-                if (config.isTemporary) buildForEditorDebug(target, settings)
+                val outputExists = withContext(Dispatchers.IO) { File(program).isFile }
+                if (config.isTemporary || (settings.buildBeforeDebug && !outputExists)) {
+                    buildForEditorDebug(target, enriched)
+                }
                 check(
                     withContext(Dispatchers.IO) {
                         File(program).isFile
                     },
                 ) { "Build ${target.assembly} before debugging. Missing $program" }
-                config.copy(settings = settings.copy(programPath = program, targetFramework = target.framework))
+                config.copy(
+                    settings = enriched.copy(programPath = program, targetFramework = target.framework),
+                )
             }
 
             else -> {
                 config
+            }
+        }
+    }
+
+    private suspend fun readLaunchProfile(
+        projectFile: File?,
+        name: String,
+    ): su.kidoz.jetaprog.build.dotnet.DotNetLaunchProfile? {
+        val dir = projectFile?.parentFile ?: File(root)
+        val file = File(dir, "Properties/launchSettings.json")
+        return withContext(Dispatchers.IO) {
+            if (!file.isFile) {
+                null
+            } else {
+                su.kidoz.jetaprog.build.dotnet.DotNetLaunchSettings
+                    .parse(file.readText())[name]
             }
         }
     }

@@ -81,6 +81,8 @@ public class DebugSession(
     initialBreakpoints: List<UserBreakpoint> = emptyList(),
     private val stopHost: (() -> Unit)? = null,
     initialExceptions: Set<DotNetExceptionFilter> = emptySet(),
+    /** When true, stopping disconnects without terminating the debuggee. */
+    private val attachOnly: Boolean = false,
 ) : Disposable {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -271,7 +273,7 @@ public class DebugSession(
             stopHost.invoke()
             return Result.success(Unit)
         }
-        return client.disconnect(terminateDebuggee = true)
+        return client.disconnect(terminateDebuggee = !attachOnly)
     }
 
     /**
