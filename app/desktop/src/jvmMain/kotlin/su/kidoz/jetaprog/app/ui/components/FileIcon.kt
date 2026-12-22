@@ -87,6 +87,7 @@ internal fun fileBadgeFor(
         LanguageId.MARKDOWN -> palette.fileIconMarkdown to "Md"
         LanguageId.YAML -> palette.fileIconMarkup to "Y"
         LanguageId.TOML -> palette.fileIconToml to "T"
+        LanguageId.DOTENV -> palette.fileIconData to "E"
         LanguageId.CMAKE -> palette.fileIconGradle to "CM"
         LanguageId.MESON -> palette.fileIconGradle to "Me"
         LanguageId.GITIGNORE -> palette.iconGit to "G"

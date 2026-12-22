@@ -80,6 +80,7 @@ public value class LanguageId(
         public val GITIGNORE: LanguageId = LanguageId("gitignore")
         public val JUST: LanguageId = LanguageId("just")
         public val PKGBUILD: LanguageId = LanguageId("pkgbuild")
+        public val DOTENV: LanguageId = LanguageId("dotenv")
 
         private val displayNames: Map<String, String> =
             mapOf(
@@ -119,6 +120,7 @@ public value class LanguageId(
                 "gitignore" to "Git Ignore",
                 "just" to "Just",
                 "pkgbuild" to "PKGBUILD",
+                "dotenv" to "Dotenv",
             )
     }
 

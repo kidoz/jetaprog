@@ -308,6 +308,8 @@ public sealed interface ConfigurationSettings {
         val module: String? = null,
         /** Installed console entry point, resolved inside the selected environment. */
         val consoleScript: String? = null,
+        /** Optional `.env` file path; defaults to `.env` in working or project directory when present. */
+        val envFile: String? = null,
     ) : ConfigurationSettings
 
     /**

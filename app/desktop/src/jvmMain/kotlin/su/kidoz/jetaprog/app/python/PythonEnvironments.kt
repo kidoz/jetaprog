@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.build.python.PythonBuildTool
 import su.kidoz.jetaprog.build.python.PythonManifest
 import su.kidoz.jetaprog.build.python.PythonProjects
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.DotEnv
 import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.UvCommand
@@ -211,17 +212,24 @@ internal class PythonEnvironments(
                 is ConfigurationSettings.Poetry -> settings.workingDirectory
                 else -> return config
             } ?: workspace
+        val projectRoot = locate(File(directory, "pyproject.toml").path).workspaceRoot
         if (settings is ConfigurationSettings.Python &&
             settings.pythonInterpreter != defaultPythonInterpreter()
         ) {
-            return config
+            return config.copy(
+                settings = settings.copy(environment = DotEnv.mergedEnvironment(settings, projectRoot)),
+            )
         }
         val environment = resolve(locate(File(directory, "pyproject.toml").path))
         val executable = environment.executable
         if (settings is ConfigurationSettings.Python) {
+            val withEnv =
+                settings.copy(
+                    environment = DotEnv.mergedEnvironment(settings, environment.manifest.workspaceRoot),
+                )
             return config.copy(
                 settings =
-                    settings.copy(
+                    withEnv.copy(
                         pythonInterpreter =
                             requireNotNull(executable) {
                                 environment.warning.orEmpty()
@@ -300,7 +308,12 @@ internal class PythonEnvironments(
                     error("Choose a Python script, module or installed entry point to debug.")
                 }
             }
-        return config.copy(settings = resolved)
+        return config.copy(
+            settings =
+                resolved.copy(
+                    environment = DotEnv.mergedEnvironment(resolved, environment.manifest.workspaceRoot),
+                ),
+        )
     }
 
     companion object {

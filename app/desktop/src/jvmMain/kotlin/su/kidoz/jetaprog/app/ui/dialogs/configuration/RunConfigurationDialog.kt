@@ -1184,6 +1184,13 @@ private fun PythonSettingsEditor(
             placeholder = "Optional command from project.scripts",
             modifier = Modifier.fillMaxWidth(),
         )
+        IntelliJTextField(
+            value = settings.envFile.orEmpty(),
+            onValueChange = { onSettingsChange(settings.copy(envFile = it.ifBlank { null })) },
+            label = "Env file:",
+            placeholder = "Optional .env path (defaults to .env when present)",
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
