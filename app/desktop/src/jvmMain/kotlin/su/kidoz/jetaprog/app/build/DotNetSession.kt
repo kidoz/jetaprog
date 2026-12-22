@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.build.dotnet.DotNetTestDebugger
 import su.kidoz.jetaprog.build.dotnet.DotNetTestRequest
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostic
 import su.kidoz.jetaprog.build.dotnet.MsBuildEvaluator
 import su.kidoz.jetaprog.build.dotnet.NuGetChange
 import su.kidoz.jetaprog.build.dotnet.NuGetClient
@@ -146,13 +147,29 @@ internal class DotNetSession(
         mutable.value = old.copy(loading = true)
         val passive = restored(discovery.scan(root, entry))
         if (!trusted || passive.entry == null) return passive
+        val diagnostics = mutableSetOf<MsBuildDiagnostic>()
         return try {
-            restored(evaluator.evaluate(passive)).copy(loading = false)
+            val result = MsBuildEvaluator(processes, tools()) { diagnostics.add(it) }.evaluate(passive)
+            restored(result).copy(loading = false, diagnostics = diagnostics.toList())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             val fallback = if (old.evaluated && old.entry == passive.entry) old else passive
-            fallback.copy(loading = false, problem = failure.message ?: "MSBuild evaluation failed")
+            fallback.copy(
+                loading = false,
+                problem = failure.message ?: "MSBuild evaluation failed",
+                diagnostics = diagnostics.toList(),
+            )
+        }
+    }
+
+    fun buildFinished(diagnostics: List<MsBuildDiagnostic>) {
+        scope.launch {
+            lock.withLock {
+                val next = state.value.copy(diagnostics = diagnostics)
+                mutable.value = next
+                changed(next)
+            }
         }
     }
 

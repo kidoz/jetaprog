@@ -245,10 +245,14 @@ class ProjectPluginsTest {
             val documents = MutableStateFlow(mapOf("file:///App.csproj" to "msbuild"))
             val ids = listOf("restore", "build", "run", "test", "publish", "pack", "info").map { "dotnet.$it" }
             assertEquals(ids, manifest.contributes.commands.map { it.command })
-            assertEquals(listOf("onLanguage:csharp") + ids.map { "onCommand:$it" }, manifest.activationEvents)
+            val triggers = listOf("csharp", "msbuild", "sln", "slnx", "slnf").map { "onLanguage:$it" }
+            assertEquals(triggers + ids.map { "onCommand:$it" }, manifest.activationEvents)
             try {
                 host.start(backgroundScope, documents, disabled, commands.runningCommands, emptySet())
                 runCurrent()
+                assertTrue(manager.isPluginActive(manifest.id))
+                documents.value = emptyMap()
+                advanceTimeBy(150)
                 assertNull(manager.getPlugin(manifest.id))
                 assertTrue(commands.getCommands().containsAll(ids))
                 for (id in ids - "dotnet.info") {

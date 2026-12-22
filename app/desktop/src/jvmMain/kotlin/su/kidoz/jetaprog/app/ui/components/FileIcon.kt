@@ -70,6 +70,7 @@ internal fun fileBadgeFor(
         LanguageId.C -> palette.iconCpp to "C"
         LanguageId.CPP -> palette.iconCpp to "C++"
         LanguageId.CSHARP -> palette.iconVala to "C#"
+        LanguageId.SLNF -> palette.fileIconGradle to "SF"
         LanguageId.MSBUILD -> palette.fileIconGradle to "MS"
         LanguageId.DOTPROLOG -> palette.iconRust to "PL"
         LanguageId.RUST -> palette.iconRust to "Rs"

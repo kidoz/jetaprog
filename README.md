@@ -357,6 +357,20 @@ choose the solution or standalone project, then the startup project and target f
 Selections are local to this machine. Build and Test use the selected entry. Run and Debug use
 the startup project. Build the matching configuration before debugging.
 
+Open a `.csproj`, `.props`, `.sln`, `.slnx` or `.slnf` file for highlighting and inline
+validation without the SDK. With the .NET plugin enabled, hover over a keyword or use
+**Go to Definition** on a literal workspace path. Press **Alt+Enter** to correct a
+recognized XML element typo or remove an incompatible trailing comma in a solution filter.
+Checks run on open, after a typing pause and on save. If the project has a
+`.jetaprog/lint.json` file, its `lintOnType` and `lintOnSave` settings take precedence.
+
+A `.slnf` filter is editable independently of the selected build entry. The editor checks
+its project list against the saved solution. The solution path is relative to the filter,
+and project paths are relative to the solution. Comments and trailing commas can cause
+compatibility warnings for the .NET 10 CLI. Literal path checks stay inside the workspace.
+Use trusted sync for conditional imports, computed values and central package versions.
+Sync and Build diagnostics appear on saved project files when the SDK identifies the file.
+
 Choose **Sync .NET** for a trusted workspace to evaluate MSBuild imports, shared properties,
 central package versions and C# language levels. Sync uses the installed `dotnet` SDK and
 respects `global.json`. The usual defaults are C# 14 for `net10.0` and C# 15 for `net11.0`.

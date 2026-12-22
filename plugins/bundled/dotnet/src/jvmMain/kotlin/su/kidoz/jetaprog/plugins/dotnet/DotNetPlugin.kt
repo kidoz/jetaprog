@@ -18,6 +18,8 @@ import su.kidoz.jetaprog.build.dotnet.DotNetRunner
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
+import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostic
+import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostics
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
@@ -47,13 +49,16 @@ public class DotNetPlugin(
     public constructor(
         workspace: StateFlow<DotNetWorkspace>,
         tools: () -> DotNetToolchain,
+        buildFinished: (List<MsBuildDiagnostic>) -> Unit = {},
         observeRoslyn: (DotNetPlugin) -> Job,
     ) : this(tools, { workspace.value }) {
+        this.buildFinished = buildFinished
         this.observeRoslyn = observeRoslyn
     }
 
     private var observeRoslyn: ((DotNetPlugin) -> Job)? = null
     private var observation: Job? = null
+    private var buildFinished: (List<MsBuildDiagnostic>) -> Unit = {}
 
     @Volatile private var active = false
     private var runner: DotNetRunner? = null
@@ -86,6 +91,7 @@ public class DotNetPlugin(
         if (observeRoslyn == null) registerLanguages()
         active = true
         registerDotNetCommands()
+        DotNetEditing(context.workspace.rootPath, selection).register(context)
         observation = observeRoslyn?.invoke(this)
 
         logger.info { ".NET plugin activated" }
@@ -124,23 +130,15 @@ public class DotNetPlugin(
     }
 
     private fun registerLanguages() {
-        context.languages
-            .registerLanguage(
+        for (language in LANGUAGES) {
+            val config =
                 LanguageConfiguration(
-                    id = LanguageId.CSHARP,
-                    extensions = listOf(".cs", ".csx"),
-                    aliases = listOf("C#", "csharp"),
-                ),
-            ).also { context.subscriptions.add(it) }
-
-        context.languages
-            .registerLanguage(
-                LanguageConfiguration(
-                    id = LanguageId.MSBUILD,
-                    extensions = listOf(".csproj", ".fsproj", ".vbproj", ".dplproj", ".props", ".targets", ".slnx"),
-                    aliases = listOf("MSBuild", ".NET Project"),
-                ),
-            ).also { context.subscriptions.add(it) }
+                    id = LanguageId(language.id),
+                    extensions = language.extensions,
+                    aliases = language.aliases,
+                )
+            context.subscriptions.add(context.languages.registerLanguage(config))
+        }
     }
 
     /** Start Roslyn for a trusted selection with editor demand. Passing null releases it. */
@@ -210,7 +208,10 @@ public class DotNetPlugin(
             .registerCommand("dotnet.build") { args ->
                 val project = dotNetProject ?: return@registerCommand "No .NET project or solution found"
                 val configuration = args.toConfiguration()
-                executeDotNetCommand { dotNetRunner.build(project, configuration = configuration) }
+                val output = executeDotNetCommand { dotNetRunner.build(project, configuration = configuration) }
+                val diagnostics = output.lineSequence().mapNotNull { MsBuildDiagnostics.parse(it, project.rootPath) }
+                buildFinished(diagnostics.distinct().take(500).toList())
+                output
             }.also { context.subscriptions.add(it) }
 
         context.commands
@@ -294,33 +295,21 @@ public class DotNetPlugin(
                 name = ".NET Language Support",
                 version = "1.0.0",
                 description = ".NET support with Roslyn LSP and dotnet CLI integration",
-                activationEvents = listOf("onLanguage:csharp") + COMMANDS.map { "onCommand:${it.command}" },
-                contributes =
-                    Contributions(
-                        commands = COMMANDS,
-                        languages =
-                            listOf(
-                                LanguageContribution(
-                                    id = "csharp",
-                                    extensions = listOf(".cs", ".csx"),
-                                    aliases = listOf("C#", "csharp"),
-                                ),
-                                LanguageContribution(
-                                    id = "msbuild",
-                                    extensions =
-                                        listOf(
-                                            ".csproj",
-                                            ".fsproj",
-                                            ".vbproj",
-                                            ".dplproj",
-                                            ".props",
-                                            ".targets",
-                                            ".slnx",
-                                        ),
-                                    aliases = listOf("MSBuild", ".NET Project"),
-                                ),
-                            ),
-                    ),
+                activationEvents = LANGUAGES.map { "onLanguage:${it.id}" } + COMMANDS.map { "onCommand:${it.command}" },
+                contributes = Contributions(commands = COMMANDS, languages = LANGUAGES),
+            )
+
+        private val LANGUAGES =
+            listOf(
+                LanguageContribution("csharp", listOf(".cs", ".csx"), aliases = listOf("C#", "csharp")),
+                LanguageContribution(
+                    "msbuild",
+                    listOf(".csproj", ".fsproj", ".vbproj", ".dplproj", ".props", ".targets"),
+                    aliases = listOf("MSBuild", ".NET Project"),
+                ),
+                LanguageContribution("sln", listOf(".sln"), aliases = listOf("Visual Studio Solution")),
+                LanguageContribution("slnx", listOf(".slnx"), aliases = listOf("XML Solution")),
+                LanguageContribution("slnf", listOf(".slnf"), aliases = listOf("Solution Filter")),
             )
 
         /** Plugin identifier used by the bundled plugin manager. */

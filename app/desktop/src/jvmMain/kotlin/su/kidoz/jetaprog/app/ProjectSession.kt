@@ -804,7 +804,7 @@ public class ProjectSession(
             BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers) },
             BundledPlugin(CppPlugin.descriptor()) { CppPlugin(clangdHost = clangdServers) },
             BundledPlugin(DotNetPlugin.descriptor()) {
-                DotNetPlugin(dotNet.state, dotNetTools) { plugin ->
+                DotNetPlugin(dotNet.state, dotNetTools, dotNet::buildFinished) { plugin ->
                     sessionScope.observeRoslynDocuments(
                         plugin,
                         languageRegistry,
@@ -1033,6 +1033,7 @@ public class ProjectSession(
                 },
         ) {
             configurationViewModel.dispatch(ConfigurationIntent.RefreshDotNet)
+            editorViewModel.refreshDotNetDiagnostics()
             refreshPluginScope()
         }
     internal val tests = testExplorerFeature(sessionScope, dotNet)
@@ -1321,6 +1322,7 @@ public class ProjectSession(
             gradleExecutionService = gradle,
             configurationDiscovery = configurationDiscovery,
             dotNet = { dotNet.state.value },
+            dotNetBuildFinished = dotNet::buildFinished,
             discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
             prepareTarget = { config, debug ->
                 when (val settings = config.settings) {
@@ -1424,7 +1426,9 @@ public class ProjectSession(
         }
 
         // Load the project lint configuration (.jetaprog/lint.json)
-        JvmLintConfigurationStorage()
+        val lintStorage = JvmLintConfigurationStorage()
+        editorViewModel.defaultDotNetLintOnType = !lintStorage.exists(projectPath)
+        lintStorage
             .load(projectPath)
             .onSuccess { lintService.setConfiguration(it) }
 

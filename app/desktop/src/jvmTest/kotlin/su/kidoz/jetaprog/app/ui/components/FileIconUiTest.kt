@@ -45,6 +45,8 @@ class FileIconUiTest {
                 "module.ixx" to "C++",
                 "Demo.sln" to "SL",
                 "Demo.SLNX" to "SL",
+                "Demo.slnf" to "SF",
+                "src/App.csproj" to "MS",
                 "Directory.Build.props" to "MS",
                 "launcher.pyw" to "Py",
                 "db/query.Postgres.SQL" to "Pg",

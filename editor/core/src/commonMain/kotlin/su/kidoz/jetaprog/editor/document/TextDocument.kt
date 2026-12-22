@@ -55,6 +55,9 @@ public value class LanguageId(
         public val PYTHON: LanguageId = LanguageId("python")
         public val CSHARP: LanguageId = LanguageId("csharp")
         public val MSBUILD: LanguageId = LanguageId("msbuild")
+        public val SLN: LanguageId = LanguageId("sln")
+        public val SLNX: LanguageId = LanguageId("slnx")
+        public val SLNF: LanguageId = LanguageId("slnf")
         public val DOTPROLOG: LanguageId = LanguageId("dotprolog")
         public val SQL: LanguageId = LanguageId("sql")
         public val POSTGRESQL: LanguageId = LanguageId("postgresql")
@@ -91,6 +94,9 @@ public value class LanguageId(
                 "python" to "Python",
                 "csharp" to "C#",
                 "msbuild" to "MSBuild",
+                "sln" to "Visual Studio Solution",
+                "slnx" to "XML Solution",
+                "slnf" to "Solution Filter",
                 "dotprolog" to "DotProlog",
                 "sql" to "SQL",
                 "postgresql" to "PostgreSQL",

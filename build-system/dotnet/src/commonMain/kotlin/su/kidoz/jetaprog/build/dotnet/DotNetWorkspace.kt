@@ -31,6 +31,15 @@ public data class DotNetTarget(
             path.substringAfterLast('.').lowercase() in setOf("csproj", "dplproj")
 }
 
+/** Optional one-based source location from the SDK console logger. */
+public data class MsBuildDiagnostic(
+    val path: String,
+    val line: Int?,
+    val column: Int?,
+    val warning: Boolean,
+    val message: String,
+)
+
 /** A single solution or standalone project with a user-selectable startup compilation. */
 public data class DotNetWorkspace(
     val entries: List<String> = emptyList(),
@@ -42,6 +51,7 @@ public data class DotNetWorkspace(
     val loading: Boolean = false,
     /** Logical solution folders keyed by normalized project path, including unreadable members. */
     val solutionFolders: Map<String, List<String>> = emptyMap(),
+    val diagnostics: List<MsBuildDiagnostic> = emptyList(),
 ) {
     /** Select only an unambiguous runnable compilation. */
     public fun select(

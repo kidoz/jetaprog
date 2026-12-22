@@ -49,6 +49,36 @@ class DotNetSessionTest {
     }
 
     @Test
+    fun failedSyncReportsTheProjectAndSuccessfulSyncClearsDiagnostics() =
+        runBlocking {
+            val installed =
+                processes
+                    .execute(listOf("dotnet", "--list-sdks"), workingDirectory = root.path)
+                    .getOrNull()
+                    ?.stdout
+                    .orEmpty()
+            if (installed.lines().none { it.startsWith("11.") || it.startsWith("10.") }) return@runBlocking
+            val file = root.resolve("App.csproj")
+            file.writeText("<Project><PropertyGrop/></Project>")
+            val changes = Channel<DotNetWorkspace>(Channel.UNLIMITED)
+            val session = DotNetSession(root.path, fs, processes, this, { true }) { changes.send(it) }
+            session.initialize(file.path)
+            assertTrue(
+                session.state.value.diagnostics
+                    .isEmpty(),
+            )
+            session.dispatch(DotNetIntent.Sync)
+            val failed = withTimeout(30000) { changes.receive() }
+            assertNotNull(failed.problem)
+            assertTrue(failed.diagnostics.any { it.path == file.path && "MSB4067" in it.message }, failed.problem)
+            file.writeText("<Project/>")
+            session.dispatch(DotNetIntent.Sync)
+            val fixed = withTimeout(30000) { changes.receive() }
+            assertNull(fixed.problem)
+            assertTrue(fixed.diagnostics.isEmpty())
+        }
+
+    @Test
     fun selectedFrameworkSurvivesReopeningAndRefreshPreservesEdits() =
         runBlocking {
             val app = root.resolve("App.csproj")

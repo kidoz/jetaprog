@@ -4,6 +4,9 @@
 
 ### Added
 
+- Edit .NET projects, shared props, classic and XML solutions, and solution filters with
+  syntax highlighting, inline checks, completion, hover help and navigation to referenced
+  files. Review SDK diagnostics after .NET sync or build.
 - Open an Arch Linux `PKGBUILD` to see syntax highlighting and inline errors for
   package metadata, missing packaging functions, and invalid checksum arrays.
 - In Version Control, right-click a selected file or use its revert icon to

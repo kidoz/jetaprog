@@ -198,6 +198,10 @@ public class EditorViewModel(
     private var completionSelectionMoved = false
     private var hoverJob: Job? = null
     private var signatureHelpJob: Job? = null
+
+    /** Use live .NET checks only in projects without an explicit lint configuration. */
+    @Volatile internal var defaultDotNetLintOnType: Boolean = false
+
     private val lintJobs = mutableMapOf<DocumentUri, Job>()
     private val autoSaveJobs = mutableMapOf<DocumentUri, Job>()
 
@@ -4699,7 +4703,7 @@ public class EditorViewModel(
         val triggerEnabled =
             when (trigger) {
                 LintTrigger.OPEN -> true
-                LintTrigger.TYPE -> configuration.lintOnType
+                LintTrigger.TYPE -> configuration.lintOnType || (defaultDotNetLintOnType && languageId in DOTNET_FILES)
                 LintTrigger.SAVE -> configuration.lintOnSave
             }
         if (!triggerEnabled) return
@@ -4772,6 +4776,17 @@ public class EditorViewModel(
         }
     }
 
+    internal fun refreshDotNetDiagnostics() {
+        viewModelScope.launch {
+            for (tab in currentState.tabs) {
+                val session = documentSessions[tab.uri.value] ?: continue
+                if (session.languageId in DOTNET_FILES && !session.lintOnFirstActivation) {
+                    scheduleLint(tab.uri, session.languageId, session.content, LintTrigger.OPEN)
+                }
+            }
+        }
+    }
+
     private fun clearDiagnostics(uri: DocumentUri) {
         lintJobs.remove(uri)?.cancel()
         lspDiagnostics.remove(uri.value)
@@ -4789,6 +4804,8 @@ public class EditorViewModel(
         )
 
     internal companion object {
+        private val DOTNET_FILES = setOf(LanguageId.MSBUILD, LanguageId.SLN, LanguageId.SLNX, LanguageId.SLNF)
+
         /** Typing pause before an edit location is recorded. */
         const val EDIT_LOCATION_DEBOUNCE_MS = 800L
 

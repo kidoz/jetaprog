@@ -22,6 +22,8 @@ import su.kidoz.jetaprog.app.nameProblem
 import su.kidoz.jetaprog.app.python.poetryPlugins
 import su.kidoz.jetaprog.app.validationProblem
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostic
+import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostics
 import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
@@ -81,6 +83,7 @@ public class ConfigurationViewModel internal constructor(
     private val dotNet: () -> DotNetWorkspace,
     private val discoverPython: () -> Boolean,
     private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration,
+    private val dotNetBuildFinished: (List<MsBuildDiagnostic>) -> Unit = {},
 ) : MviViewModel<ConfigurationIntent, ConfigurationState, ConfigurationEffect>(ConfigurationState()) {
     /** Construct a standalone configuration model with existing execution services. */
     public constructor(
@@ -1077,9 +1080,21 @@ public class ConfigurationViewModel internal constructor(
             prepareExecutionOutput(config.id)
             val session = executionOrchestrator.execute(config, projectPath)
             executionSessionId = session.id
+            val build = config.settings as? ConfigurationSettings.DotNetBuild
+            val diagnostics = mutableSetOf<MsBuildDiagnostic>()
+            val directory = build?.workingDirectory ?: projectPath
             val outputJob =
                 launch {
                     session.output.collect { output ->
+                        if (build != null && diagnostics.size < 500) {
+                            val line =
+                                when (output) {
+                                    is ExecutionOutput.Stdout -> output.line
+                                    is ExecutionOutput.Stderr -> output.line
+                                    else -> ""
+                                }
+                            MsBuildDiagnostics.parse(line, directory)?.let { diagnostics.add(it) }
+                        }
                         appendExecutionOutput(output.toRunOutputLine())
                     }
                 }
@@ -1103,6 +1118,7 @@ public class ConfigurationViewModel internal constructor(
                 }
             } finally {
                 outputJob.cancelAndJoin()
+                if (build != null) dotNetBuildFinished(diagnostics.toList())
                 if (executionSessionId == session.id) executionSessionId = null
             }
         }

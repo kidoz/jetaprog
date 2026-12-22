@@ -47,16 +47,30 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("C#"),
                 lexerId = "csharp",
             ),
+            LanguageDefinition(id = LanguageId.PLAIN_TEXT),
             LanguageDefinition(
-                id = LanguageId.PLAIN_TEXT,
+                id = LanguageId.SLN,
+                lexerId = "sln",
                 extensions = listOf("sln"),
                 aliases = listOf("Visual Studio Solution"),
             ),
             LanguageDefinition(
-                id = LanguageId.MSBUILD,
-                extensions = listOf("csproj", "fsproj", "vbproj", "dplproj", "props", "targets", "slnx"),
-                aliases = listOf("MSBuild"),
+                id = LanguageId.SLNX,
+                extensions = listOf("slnx"),
+                aliases = listOf("XML Solution"),
                 lexerId = "xml",
+            ),
+            LanguageDefinition(
+                id = LanguageId.SLNF,
+                extensions = listOf("slnf"),
+                aliases = listOf("Solution Filter"),
+                lexerId = "slnf",
+            ),
+            LanguageDefinition(
+                id = LanguageId.MSBUILD,
+                extensions = listOf("csproj", "fsproj", "vbproj", "dplproj", "props", "targets"),
+                aliases = listOf("MSBuild"),
+                lexerId = "msbuild",
             ),
             LanguageDefinition(
                 id = LanguageId.DOTPROLOG,
@@ -148,6 +162,7 @@ internal object BuiltinLanguageDefinitions {
                 id = LanguageId.JSON,
                 extensions = listOf("json"),
                 aliases = listOf("JSON"),
+                lexerId = "json",
             ),
             LanguageDefinition(
                 id = LanguageId("properties"),

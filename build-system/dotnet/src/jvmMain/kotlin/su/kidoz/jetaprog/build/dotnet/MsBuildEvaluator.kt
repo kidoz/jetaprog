@@ -17,6 +17,7 @@ import java.nio.file.Files
 public class MsBuildEvaluator(
     private val processes: ProcessExecutor,
     private val tools: DotNetToolchain = DotNetToolchain(),
+    private val report: (MsBuildDiagnostic) -> Unit = {},
 ) {
     /** Import solution membership and all inner builds without invoking restore or build targets. */
     public suspend fun evaluate(
@@ -101,6 +102,9 @@ public class MsBuildEvaluator(
                         timeoutMillis = TIMEOUT_MS,
                     ),
                 ).getOrThrow()
+        for (stream in listOf(result.stderr, result.stdout)) {
+            stream.lineSequence().mapNotNull { MsBuildDiagnostics.parse(it, folder.path) }.forEach(report)
+        }
         check(result.isSuccess) { (result.stderr + "\n" + result.stdout).trim().take(ERROR_LIMIT) }
         return result.stdout
     }

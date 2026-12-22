@@ -13,6 +13,8 @@ public object CommentSyntax {
             LanguageId.RUST.value to "//",
             LanguageId.C.value to "//",
             LanguageId.CPP.value to "//",
+            LanguageId.SLN.value to "#",
+            LanguageId.SLNF.value to "//",
             LanguageId.CSHARP.value to "//",
             LanguageId.SQL.value to "--",
             LanguageId.POSTGRESQL.value to "--",

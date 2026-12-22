@@ -12,7 +12,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 private val projectLine =
     Regex("""(?im)^\s*Project\("([^"]+)"\)\s*=\s*"([^"]*)"\s*,\s*"([^"]+)"(?:\s*,\s*"([^"]+)")?""")
 private val nesting = Regex("""(?m)^\s*(\{[^}\r\n]+})\s*=\s*(\{[^}\r\n]+})""")
-private const val SOLUTION_FOLDER = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}"
+internal const val SOLUTION_FOLDER = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}"
 private val frameworkVersion = Regex("""net(10|11)\.0(?:-.*)?""")
 
 internal fun parseDotNetXml(text: String): Element? {

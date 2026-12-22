@@ -65,8 +65,10 @@ class LanguageDefinitionRegistryTest {
 
     @Test
     fun distinguishesClassicSolutionTextFromXml() {
-        assertEquals(LanguageId.PLAIN_TEXT, LanguageDefinitionRegistry.detect("App.sln"))
-        for (path in listOf("App.slnx", "App.csproj", "Directory.Build.props", "Directory.Packages.props")) {
+        assertEquals(LanguageId.SLN, LanguageDefinitionRegistry.detect("App.sln"))
+        assertEquals(LanguageId.SLNX, LanguageDefinitionRegistry.detect("App.SLNX"))
+        assertEquals(LanguageId.SLNF, LanguageDefinitionRegistry.detect("filters/App.slnf"))
+        for (path in listOf("App.csproj", "Directory.Build.props", "Directory.Packages.props")) {
             assertEquals(LanguageId.MSBUILD, LanguageDefinitionRegistry.detect(path))
         }
     }
@@ -110,8 +112,10 @@ class LanguageDefinitionRegistryTest {
         assertEquals("go.mod", LanguageDefinitionRegistry.lexerIdFor(LanguageId.GO_MOD))
         assertEquals("go.work", LanguageDefinitionRegistry.lexerIdFor(LanguageId.GO_WORK))
         assertEquals("go.sum", LanguageDefinitionRegistry.lexerIdFor(LanguageId.GO_SUM))
-        assertEquals("xml", LanguageDefinitionRegistry.lexerIdFor(LanguageId.MSBUILD))
-        assertNull(LanguageDefinitionRegistry.lexerIdFor(LanguageId.JSON))
+        assertEquals("xml", LanguageDefinitionRegistry.lexerIdFor(LanguageId.SLNX))
+        for (id in listOf(LanguageId.MSBUILD, LanguageId.JSON, LanguageId.SLN, LanguageId.SLNF)) {
+            assertEquals(id.value, LanguageDefinitionRegistry.lexerIdFor(id))
+        }
     }
 
     @Test

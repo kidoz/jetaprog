@@ -191,6 +191,27 @@ class EditorViewModelLintTest {
         }
 
     @Test
+    fun dotNetLiveChecksUseUnsavedContentAndRespectProjectSettings() =
+        runTest {
+            every { lintService.getConfiguration() } returns LintConfiguration(lintOnType = false)
+            coEvery { lintService.lintFile(any(), "slnf", any()) } returns listOf(lintResult("initial"))
+            val editor = editorViewModel()
+            try {
+                editor.defaultDotNetLintOnType = true
+                editor.perform(EditorIntent.OpenFile("/p/Filter.slnf"))
+                editor.state.first { it.diagnostics.isNotEmpty() }
+                coEvery { lintService.lintFile(any(), "slnf", "{") } returns listOf(lintResult("edited"))
+                editor.perform(EditorIntent.UpdateContent("{"))
+                editor.state.first { it.diagnostics.singleOrNull()?.message == "edited" }
+                editor.defaultDotNetLintOnType = false
+                editor.perform(EditorIntent.UpdateContent("{}"))
+                coVerify(exactly = 0) { lintService.lintFile(any(), "slnf", "{}") }
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
     fun typingReLintsWhenLintOnTypeEnabled() =
         runTest {
             every { lintService.getConfiguration() } returns LintConfiguration(lintOnType = true)
