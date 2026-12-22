@@ -16,6 +16,7 @@ editing a small Kotlin file and checking the saved result.
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)
+- [Use C# and the .NET ecosystem](how-to/csharp-dotnet.md)
 - [Configure MCP connections and tools](how-to/mcp.md)
 - [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
 

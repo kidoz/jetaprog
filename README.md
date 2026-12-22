@@ -435,6 +435,13 @@ To run the live integration tests with both SDKs installed, set
 `JETAPROG_ROSLYN` to the server executable path and run
 `./gradlew :app:desktop:jvmTest --tests '*RoslynLiveTest'`.
 
+For one-click Roslyn and netcoredbg installation, C#/Razor inlay hints and semantic highlighting,
+Razor `.razor` support, NuGet version completion and audit tabs, CSharpier formatting and format on
+save, `ilspycmd` decompilation fallback, launch profile-aware debugging and PID attach, EF Core
+migration/script tooling, test coverage, `dotnet watch`, ASP.NET Core endpoint discovery and an
+HTTP client, use **Settings → Languages & Frameworks → .NET** and the **.NET** bottom tab (or
+**View → .NET**). See [Use C# and the .NET ecosystem](docs/how-to/csharp-dotnet.md).
+
 #### C# breakpoints
 
 Breakpoints follow their lines as you edit. Deleting a marked line removes
