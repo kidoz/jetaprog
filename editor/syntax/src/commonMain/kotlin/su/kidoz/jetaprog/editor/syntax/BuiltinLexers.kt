@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.editor.syntax.gomod.GoModLexer
 import su.kidoz.jetaprog.editor.syntax.java.JavaLexer
 import su.kidoz.jetaprog.editor.syntax.javascript.JavaScriptLexer
 import su.kidoz.jetaprog.editor.syntax.javascript.TypeScriptLexer
+import su.kidoz.jetaprog.editor.syntax.json.JsonLexer
 import su.kidoz.jetaprog.editor.syntax.just.JustLexer
 import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
 import su.kidoz.jetaprog.editor.syntax.markdown.MarkdownLexer
@@ -41,6 +42,7 @@ public object BuiltinLexers {
         LexerRegistry.register(JavaLexer())
         LexerRegistry.register(JavaScriptLexer())
         LexerRegistry.register(TypeScriptLexer())
+        LexerRegistry.register(JsonLexer())
         LexerRegistry.register(RustLexer())
         LexerRegistry.register(CLexer())
         LexerRegistry.register(CppLexer())

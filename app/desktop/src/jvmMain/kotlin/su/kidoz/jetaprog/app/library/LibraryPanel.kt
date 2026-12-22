@@ -455,7 +455,7 @@ private fun LibraryText(
     val transformation =
         remember(language, colors) {
             val theme = if (colors.isDark) DarkSyntaxTheme else LightSyntaxTheme
-            val lexer = LexerRegistry.get(if (language == "json") "javascript" else language)
+            val lexer = LexerRegistry.get(language)
             VisualTransformation { input ->
                 if (lexer == null || input.length > HIGHLIGHT_LIMIT) {
                     return@VisualTransformation VisualTransformation.None.filter(input)

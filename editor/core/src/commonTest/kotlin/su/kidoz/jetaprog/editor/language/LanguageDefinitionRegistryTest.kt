@@ -116,6 +116,8 @@ class LanguageDefinitionRegistryTest {
         for (id in listOf(LanguageId.MSBUILD, LanguageId.JSON, LanguageId.SLN, LanguageId.SLNF)) {
             assertEquals(id.value, LanguageDefinitionRegistry.lexerIdFor(id))
         }
+        assertEquals(LanguageId.JSON, LanguageDefinitionRegistry.detect("package.json"))
+        assertEquals("json", LanguageDefinitionRegistry.lexerIdFor(LanguageId.JSON))
     }
 
     @Test

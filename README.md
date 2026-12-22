@@ -65,6 +65,9 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Bundled language plugins: **Kotlin, Java (+Spring and Micronaut), Python, Rust, Vala, Go,
   JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
+- Native JSON highlighting and syntax checks. The editor flags the first error on open
+  and save. Set `"lintOnType": true` in `.jetaprog/lint.json` for checks while typing.
+  Formatting leaves invalid JSON unchanged.
 - Editor syntax support for Markdown, TOML, XML, Meson, Prolog, MSBuild, and more
 - Arch Linux `PKGBUILD` files get syntax highlighting and inline checks for required
   fields, packaging functions, and checksum formats and counts. Checks run without

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.support.formatters
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.syntax.json.JsonSyntax
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 
@@ -15,8 +16,13 @@ public class JsonFormatter : CodeFormatter {
     override fun format(
         content: String,
         options: FormattingOptions,
-    ): FormattingResult =
-        try {
+    ): FormattingResult {
+        val problem = JsonSyntax.validate(content)
+        if (problem != null) {
+            val position = problem.range.start
+            return FormattingResult.Failure("${problem.message} at ${position.line + 1}:${position.column + 1}")
+        }
+        return try {
             val formatted = prettyPrint(content.trim(), options)
             val finalContent =
                 if (options.insertFinalNewline && !formatted.endsWith("\n")) {
@@ -38,6 +44,7 @@ public class JsonFormatter : CodeFormatter {
         } catch (e: Exception) {
             FormattingResult.Failure("JSON parsing error: ${e.message}")
         }
+    }
 
     override fun formatRange(
         content: String,

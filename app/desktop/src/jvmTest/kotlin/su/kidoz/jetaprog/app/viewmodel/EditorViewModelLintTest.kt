@@ -20,13 +20,18 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.editor.syntax.TokenType
 import su.kidoz.jetaprog.lint.config.LintConfiguration
+import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.model.LintCategory
 import su.kidoz.jetaprog.lint.model.LintResult
 import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
+import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
+import su.kidoz.jetaprog.lint.providers.JsonLintProvider
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LintService
+import su.kidoz.jetaprog.plugins.runtime.services.LintServiceImpl
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
@@ -60,6 +65,30 @@ class EditorViewModelLintTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun jsonHighlightsAndClearsSyntaxErrorsAfterAnEdit() =
+        runTest {
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success("""{"a":1,}""")
+            val engine = DefaultLintEngine()
+            val registry = LintProviderRegistry(engine).apply { register(JsonLintProvider()) }
+            val service = LintServiceImpl(engine, registry)
+            service.setConfiguration(LintConfiguration(lintOnType = true, lintOnTypeDelayMs = 0))
+            val editor = EditorViewModel(fileSystem, settingsService, lintService = service)
+            try {
+                editor.perform(EditorIntent.OpenFile("/p/data.json"))
+                val state = editor.state.first { it.diagnostics.isNotEmpty() }
+                assertEquals(TokenType.PROPERTY, state.tokens.tokenAt(1)?.type)
+                val error = state.diagnostics.single()
+                assertEquals("json/syntax", error.code)
+                assertEquals(DiagnosticSeverity.ERROR, error.severity)
+                assertEquals(TextRange(TextPosition(0, 6), TextPosition(0, 7)), error.range)
+                editor.perform(EditorIntent.UpdateContent("""{"a":1}"""))
+                editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
+            } finally {
+                editor.dispose()
+            }
+        }
 
     @Test
     fun openingAnotherTabDoesNotCancelTheFirstDocumentsLint() =
