@@ -91,6 +91,12 @@ public interface LanguageService {
         provider: CodeActionProvider,
     ): Disposable
 
+    /** Register an in-process inline hint provider for the languages in [selector]. */
+    public fun registerInlayHintProvider(
+        selector: DocumentSelector,
+        provider: InlayHintProvider,
+    ): Disposable = Disposable {}
+
     /**
      * Creates a diagnostic collection.
      * @param name The name of the collection

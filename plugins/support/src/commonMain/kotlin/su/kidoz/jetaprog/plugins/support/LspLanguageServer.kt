@@ -19,9 +19,11 @@ import su.kidoz.jetaprog.lsp.protocol.DocumentFormattingParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.IncrementalTextChange
+import su.kidoz.jetaprog.lsp.protocol.InlayHintParams
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspFormattingOptions
+import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
@@ -113,6 +115,17 @@ public class LspLanguageServer(
     internal val supportsImplementation: Boolean get() = client.serverCapabilities?.implementationProvider == true
 
     internal val supportsRename: Boolean get() = client.serverCapabilities?.renameProvider == true
+
+    internal val supportsInlayHints: Boolean get() = client.serverCapabilities?.inlayHintProvider == true
+
+    /** Inline type and parameter hints for [uri] over [range] when supported and running. */
+    public suspend fun inlayHints(
+        uri: String,
+        range: LspRange,
+    ): List<LspInlayHint> {
+        if (!isRunning || !supportsInlayHints) return emptyList()
+        return client.inlayHint(InlayHintParams(TextDocumentIdentifier(uri), range)).orEmpty()
+    }
 
     internal fun versionOf(uri: String): Int? = documentVersions[uri]
 

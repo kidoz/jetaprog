@@ -123,6 +123,7 @@ public data class TextDocumentClientCapabilities(
     val callHierarchy: HierarchyClientCapabilities? = null,
     val typeHierarchy: HierarchyClientCapabilities? = null,
     val implementation: DefinitionClientCapabilities? = null,
+    val inlayHint: InlayHintClientCapabilities? = null,
 )
 
 /** Static hierarchy registration for editor navigation. */
@@ -342,6 +343,8 @@ public data class ServerCapabilities(
     @Serializable(with = LspCapabilitySerializer::class)
     val workspaceSymbolProvider: Boolean? = null,
     val semanticTokensProvider: SemanticTokensOptions? = null,
+    @Serializable(with = LspCapabilitySerializer::class)
+    val inlayHintProvider: Boolean? = null,
 )
 
 /**
@@ -714,6 +717,7 @@ public object LspMethod {
     public const val SEMANTIC_TOKENS_FULL: String = "textDocument/semanticTokens/full"
     public const val SEMANTIC_TOKENS_RANGE: String = "textDocument/semanticTokens/range"
     public const val SEMANTIC_TOKENS_DELTA: String = "textDocument/semanticTokens/full/delta"
+    public const val INLAY_HINT: String = "textDocument/inlayHint"
 
     // Call Hierarchy
     public const val CALL_HIERARCHY_PREPARE: String = "textDocument/prepareCallHierarchy"

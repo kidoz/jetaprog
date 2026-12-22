@@ -181,6 +181,12 @@ public interface IntelliJPalette {
     public val logpointOrange: Color
     public val executionLineBackground: Color
     public val inlineValueText: Color
+
+    /** Inline type and parameter hint foreground. */
+    public val inlayHintText: Color get() = inlineValueText
+
+    /** Inline type and parameter hint background chip. */
+    public val inlayHintBackground: Color get() = accentSubtle
     public val debugPausedText: Color
     public val debugRunningText: Color
     public val debugVarName: Color

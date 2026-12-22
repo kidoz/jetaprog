@@ -345,6 +345,12 @@ public object IntelliJColors : IntelliJPalette {
     /** End-of-line inline variable value hint. */
     public override val inlineValueText: Color = Color(0xFF9CBA98)
 
+    /** Inline type and parameter hint foreground. */
+    public override val inlayHintText: Color = Color(0xFFA6B4C2)
+
+    /** Inline type and parameter hint background chip. */
+    public override val inlayHintBackground: Color = Color(0xFF2D3340)
+
     /** PAUSED state chip text. */
     public override val debugPausedText: Color = Color(0xFFE0C060)
 
@@ -981,6 +987,8 @@ public object IntelliJLightColors : IntelliJPalette {
     public override val breakpointRed: Color = Color(0xFFDB5C5C)
     public override val executionLineBackground: Color = Color(0x29B58800)
     public override val inlineValueText: Color = Color(0xFF3E603B)
+    public override val inlayHintText: Color = Color(0xFF56606E)
+    public override val inlayHintBackground: Color = Color(0xFFE7ECF3)
     public override val debugPausedText: Color = Color(0xFF795D00)
     public override val debugRunningText: Color = Color(0xFF2E7D43)
     public override val debugVarName: Color = Color(0xFF6A4BA0)

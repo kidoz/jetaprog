@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.plugins.api.services.DefinitionProvider
 import su.kidoz.jetaprog.plugins.api.services.DiagnosticCollection
 import su.kidoz.jetaprog.plugins.api.services.FormattingProvider
 import su.kidoz.jetaprog.plugins.api.services.HoverProvider
+import su.kidoz.jetaprog.plugins.api.services.InlayHintProvider
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
@@ -67,6 +68,17 @@ public class LanguageServiceImpl(
             )
         }
 
+        return disposables
+    }
+
+    override fun registerInlayHintProvider(
+        selector: DocumentSelector,
+        provider: InlayHintProvider,
+    ): Disposable {
+        val disposables = DisposableCollection()
+        for (languageId in selector.getLanguageIds()) {
+            disposables.add(languageRegistry.registerInlayHintProvider(languageId, provider))
+        }
         return disposables
     }
 

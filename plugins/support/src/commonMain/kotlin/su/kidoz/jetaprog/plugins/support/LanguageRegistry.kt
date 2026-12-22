@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.lsp.client.LspClientConfig
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
+import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
@@ -41,6 +42,7 @@ import su.kidoz.jetaprog.plugins.api.services.DefinitionProvider
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.FormattingProvider
 import su.kidoz.jetaprog.plugins.api.services.HoverProvider
+import su.kidoz.jetaprog.plugins.api.services.InlayHintProvider
 import su.kidoz.jetaprog.plugins.api.services.LanguageDiagnostic
 import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpContext
@@ -428,6 +430,55 @@ public class LanguageRegistry(
         lspServers.values.any {
             it.isRunning && it.supportsImplementation && languageId in it.config.languageIds && it.config.accepts(uri)
         }
+
+    private val inlayProviders = java.util.concurrent.CopyOnWriteArrayList<Pair<String, InlayHintProvider>>()
+
+    /** Register an in-process inlay hint provider for [languageId]. */
+    public fun registerInlayHintProvider(
+        languageId: String,
+        provider: InlayHintProvider,
+    ): Disposable {
+        val entry = languageId to provider
+        inlayProviders.add(entry)
+        return Disposable { inlayProviders.remove(entry) }
+    }
+
+    /** Inline type and parameter hints from in-process providers and running LSP servers. */
+    public suspend fun provideInlayHints(
+        document: TextDocument,
+        range: TextRange,
+    ): List<LspInlayHint> {
+        val languageId = document.languageId.value
+        val uri = document.uri.value
+        val lspHints =
+            firstNonEmptyFromServers(languageId, uri, "inlayHint") {
+                inlayHints(uri, range.toLspRange())
+            }
+        val localHints = mutableListOf<LspInlayHint>()
+        for ((registeredLanguage, provider) in inlayProviders) {
+            if (registeredLanguage != languageId) continue
+            try {
+                for (hint in provider.provideInlayHints(document, range)) {
+                    localHints.add(
+                        LspInlayHint(
+                            label = hint.label,
+                            position = hint.position.toLspPosition(),
+                            kind = hint.kind,
+                            paddingLeft = hint.paddingLeft,
+                            paddingRight = hint.paddingRight,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logger.warn { "$languageId in-process inlayHint failed: ${error.message}" }
+            }
+        }
+        return (lspHints + localHints)
+            .distinctBy { Triple(it.position.line, it.position.character, it.label) }
+            .sortedWith(compareBy({ it.position.line }, { it.position.character }, { it.label }))
+    }
 
     /** Hierarchy providers that own this document and advertised the requested capability. */
     public fun hierarchyProviders(

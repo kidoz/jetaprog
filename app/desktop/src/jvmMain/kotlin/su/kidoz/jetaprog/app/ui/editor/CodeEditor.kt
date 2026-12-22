@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -207,6 +208,7 @@ public fun CodeEditor(
     runTargets: Map<Int, List<GutterRunTarget>> = emptyMap(),
     onSaveSelection: ((String, Int) -> Unit)? = null,
     onInsertSnippet: (() -> Unit)? = null,
+    inlayHints: List<EditorInlayHint> = emptyList(),
 ) {
     val palette = LocalIntelliJColors.current
     val bindings = editorBindings()
@@ -559,13 +561,17 @@ public fun CodeEditor(
             if (wrapEligible) wrapAnchor.modifier(verticalScrollState) else Modifier
         }
     val rowHeight = with(density) { textStyle.lineHeight.roundToPx() }
+
+    @Suppress("DEPRECATION")
+    val inlayLayoutState = remember { mutableStateOf<TransformedText?>(null) }
     val positionTop: (TextPosition) -> Int = { position ->
         val layout = if (wrapped) textLayout.value else null
         val measured = measuredWraps
         if (measured != null && measured.lines === documentLines) {
             measured.top(measured.row(documentLines.offset(position)))
-        } else if (layout != null && layout.layoutInput.text.length == projection.text.length) {
-            val offset = projection.originalToTransformed(documentLines.offset(position))
+        } else if (layout != null && layout.layoutInput.text.length == inlayLayoutState.value?.text?.length) {
+            val offset =
+                inlayLayoutState.value?.offsetMapping?.originalToTransformed(documentLines.offset(position)) ?: 0
             layout.getCursorRect(offset).top.roundToInt()
         } else {
             revealedLine(position.line) * rowHeight
@@ -764,8 +770,12 @@ public fun CodeEditor(
     val caretX: (TextPosition) -> Float = { position ->
         val layout = textLayout.value
         when {
-            wrapped && layout != null && layout.layoutInput.text.length == projection.text.length -> {
-                layout.getCursorRect(projection.originalToTransformed(documentLines.offset(position))).left
+            wrapped && layout != null && layout.layoutInput.text.length == inlayLayoutState.value?.text?.length -> {
+                layout
+                    .getCursorRect(
+                        inlayLayoutState.value?.offsetMapping?.originalToTransformed(documentLines.offset(position))
+                            ?: 0,
+                    ).left
             }
 
             viewport != null && layout != null && layout.layoutInput.text.length == viewport.length -> {
@@ -856,25 +866,57 @@ public fun CodeEditor(
             if (measuredWraps === wraps) measuredWraps = settled
         }
     }
+    val inlaySpanStyle =
+        remember(palette, textStyle) {
+            SpanStyle(
+                color = palette.inlayHintText,
+                background = palette.inlayHintBackground,
+                fontSize = textStyle.fontSize * INLAY_FONT_SCALE,
+            )
+        }
+    val inlayLineOffsets = remember(textFieldValue.text) { lineStartOffsets(textFieldValue.text) }
+    val inlayVisibleLines = remember(projection) { projection.visibleSourceLines.toSet() }
+    val inlayTransformed =
+        remember(
+            projection,
+            paragraphs,
+            highlighted,
+            settings.showWhitespace,
+            inlayHints,
+            inlaySpanStyle,
+            inlayLineOffsets,
+            inlayVisibleLines,
+        ) {
+            val baseText =
+                if (paragraphs != null) {
+                    paragraphs.highlight(highlighted.spanStyles)
+                } else {
+                    val source = if (settings.showWhitespace) highlighted.withVisibleWhitespace() else highlighted
+                    projection.project(source)
+                }
+            buildInlayTransformedText(
+                baseText = baseText,
+                baseMapping = paragraphs?.viewport ?: projection,
+                hints = inlayHints,
+                lineOffsets = inlayLineOffsets,
+                visibleSourceLines = inlayVisibleLines,
+                style = inlaySpanStyle,
+                hiddenRanges = if (paragraphs == null) projection.folds.map { it.start until it.end } else emptyList(),
+            )
+        }
+    SideEffect { inlayLayoutState.value = inlayTransformed }
     @Suppress("DEPRECATION")
     val transformation =
-        remember(projection, paragraphs, highlighted, settings.showWhitespace) {
-            if (paragraphs == null && projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() &&
+        remember(inlayTransformed, inlayHints, paragraphs, projection, highlighted, settings.showWhitespace) {
+            if (inlayHints.isEmpty() && paragraphs == null && projection.folds.isEmpty() &&
+                highlighted.spanStyles.isEmpty() &&
                 !settings.showWhitespace
             ) {
                 VisualTransformation.None
             } else {
-                val displayText =
-                    if (paragraphs != null) {
-                        paragraphs.highlight(highlighted.spanStyles)
-                    } else {
-                        val source = if (settings.showWhitespace) highlighted.withVisibleWhitespace() else highlighted
-                        projection.project(source)
-                    }
-                val displayed = TransformedText(displayText, paragraphs?.viewport ?: projection)
                 VisualTransformation { input ->
                     // IME changes can reach the field before the next composition.
-                    if (input.text == projection.source) displayed else VisualTransformation.None.filter(input)
+                    if (input.text == projection.source) inlayTransformed else VisualTransformation.None.filter(input)
                 }
             }
         }
@@ -1054,7 +1096,7 @@ public fun CodeEditor(
                                     val layout = textLayout.value ?: return null
                                     val point = Offset(pointer.x + scrollX, pointer.y + scrollY)
                                     val offset = layout.characterAt(point) ?: return null
-                                    val mapping = liveViewport ?: liveProjection
+                                    val mapping = inlayLayoutState.value?.offsetMapping ?: liveProjection
                                     return liveLines.position(mapping.transformedToOriginal(offset))
                                 }
 
@@ -1427,7 +1469,7 @@ public fun CodeEditor(
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
                             lineAt = { point ->
                                 val offset = textLayout.value?.getOffsetForPosition(point)
-                                val mapping = liveViewport ?: liveProjection
+                                val mapping = inlayLayoutState.value?.offsetMapping ?: liveProjection
                                 offset?.let { liveLines.lineOfOffset(mapping.transformedToOriginal(it)) + 1 }
                             },
                             prepareSelection = { position, selectWord ->
@@ -2346,6 +2388,9 @@ private const val SELECTION_OVERLAY_ALPHA = 0.55f
 
 /** Glyph run measured to derive a fractional character advance. */
 private const val CHAR_WIDTH_SAMPLE = 64
+
+/** Inline inlay hints render slightly smaller than source code. */
+private const val INLAY_FONT_SCALE = 0.92f
 
 /**
  * Extract the identifier prefix at the given cursor position.

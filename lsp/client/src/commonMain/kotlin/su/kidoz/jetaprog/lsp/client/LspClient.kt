@@ -54,6 +54,8 @@ import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.HoverClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.InitializeParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeResult
+import su.kidoz.jetaprog.lsp.protocol.InlayHintClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.InlayHintParams
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcMessage
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
@@ -70,6 +72,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbolResultSerializer
 import su.kidoz.jetaprog.lsp.protocol.LspHover
+import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspLocationsResultSerializer
 import su.kidoz.jetaprog.lsp.protocol.LspMethod
@@ -297,6 +300,7 @@ public class LspClient(
                             linkSupport = true,
                         ),
                     implementation = DefinitionClientCapabilities(linkSupport = true),
+                    inlayHint = InlayHintClientCapabilities(),
                     callHierarchy = HierarchyClientCapabilities(),
                     typeHierarchy = HierarchyClientCapabilities(),
                     references = ReferenceClientCapabilities(),
@@ -916,6 +920,19 @@ public class LspClient(
             params,
             SemanticTokensRangeParams.serializer(),
             SemanticTokens.serializer(),
+        )
+
+    /**
+     * Request inline type and parameter hints for a document range.
+     *
+     * @return Inlay hints reported by the server, or null when the server does not support them.
+     */
+    public suspend fun inlayHint(params: InlayHintParams): List<LspInlayHint>? =
+        sendRequest(
+            LspMethod.INLAY_HINT,
+            params,
+            InlayHintParams.serializer(),
+            kotlinx.serialization.builtins.ListSerializer(LspInlayHint.serializer()),
         )
 
     // ========================================================================
